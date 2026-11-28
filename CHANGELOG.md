@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - See manual comment authorship, thread auto-publishing, pin and automation choices immediately on iPhone and iPad after the Mac accepts the action. Failed actions restore the previous choice and show the result. Assigned-MR claims, comment changes and several local actions avoid a whole-board GitLab refresh before execution.
+
 - Use a system **Written with AI?** menu on Mac, iPhone and iPad. Its options always appear as **❓ Uncertain**, **✅ Yes** and **❌ No**. The automatic result is labeled **(Auto)** and selected by default.
 
 - Improve scrolling through threads with long comments in Mac merge request Details.
@@ -14,6 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Change **Auto-publishing** and **Written with AI?** as soon as comments are visible on a connected iPhone or iPad. Use the refresh button in merge request Details to reconnect if the connection drops.
 
 - Tap a discussion card to expand or collapse it on iPhone and iPad. Controls on the card handle their own taps, including when they are disabled. Keep comment controls available after a successful change and show blocked actions beside the discussion or at the top of Details.
+
+## 2.0.1 - 2026-11-28
+
+
+- The macOS build is signed ad hoc. If macOS blocks the first launch, use **Open Anyway** in **System Settings → Privacy & Security**. [Apple's first-launch instructions](https://support.apple.com/en-us/102445)
+
+- Enable **Auto-publishing** and **Written with AI?** on iPhone and iPad by loading the current discussion automatically when you open merge request Details.
 
 - Show merge request counts on a separate line in the iPhone board switcher to keep the buttons steady when switching lanes.
 
@@ -36,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Hide the empty **Next step** panel in Mac merge request Details when no decision is available, including while waiting on open review threads.
 
 - Trace MR activity from the Mac Event log and ask the agent about earlier events. See comment text, the people involved and links to the GitLab notes. Hover over a person's name for their profile.
+
 
 ## 2.0.0 - 2026-11-27
 
