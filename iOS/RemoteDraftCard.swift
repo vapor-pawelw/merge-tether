@@ -28,6 +28,7 @@ struct RemoteDraftCard: View {
                     .buttonStyle(.plain).foregroundStyle(.tint)
                     .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationOneAction))
                     .disabled(!canAct)
+                    .discussionControl()
                     .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
                 }
                 if let deleteAction {
@@ -40,6 +41,7 @@ struct RemoteDraftCard: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                     .accessibilityLabel(Text(runningActionID == deleteAction.id ? .Remote.remoteRunning : .CommentReview.commentReviewDelete))
                     .disabled(!canAct)
+                    .discussionControl()
                     .accessibilityIdentifier("remote.delete-draft.\(draft.id)")
                 }
             }
@@ -67,6 +69,7 @@ struct RemoteDraftCard: View {
                     .font(.caption.monospaced()).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
+                    .discussionControl()
                     .accessibilityLabel(Text(.RemoteDetail.remoteDetailContext) + Text(verbatim: ": " + context))
                 }
                 .tint(.secondary)
@@ -109,6 +112,7 @@ struct RemoteDraftCard: View {
                     .frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered).disabled(!canAct)
+                .discussionControl()
                 .accessibilityIdentifier("remote.publish-draft.\(draft.id)")
             }
         }
@@ -128,6 +132,7 @@ struct RemoteDraftCard: View {
                 }
             }
             .buttonStyle(.bordered).disabled(!canAct)
+            .discussionControl()
         }
     }
 }
@@ -161,6 +166,7 @@ private struct RemoteDraftReplyContext: View {
                 Text(expanded ? .RemoteDetail.remoteDetailHideConversation : .RemoteDetail.remoteDetailShowConversation)
                     .font(.caption).frame(minHeight: 44)
             }
+            .discussionControl()
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))

@@ -12,6 +12,7 @@ struct RemoteMRDetailContent: View {
     var canRefreshActivity = false
     /// Present when the Mac accepts comment-origin changes from this phone.
     var onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
+    var commentEditingNotice: LocalizedStringResource? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var showingApprovals = false
     @State private var reviewerEditor = ReviewerEditorState()
@@ -69,6 +70,8 @@ struct RemoteMRDetailContent: View {
                     if threads.isEmpty {
                         Text(details.truncated ? .RemoteDetail.remoteDetailTruncated : .RemoteDetail.remoteDetailNoDiscussions)
                             .font(.callout).foregroundStyle(.secondary)
+                    } else if let commentEditingNotice {
+                        Text(commentEditingNotice).font(.footnote).foregroundStyle(.secondary)
                     }
                     // Long conversations: only threads near the viewport are built and measured.
                     LazyVStack(alignment: .leading, spacing: 14) {
@@ -374,8 +377,7 @@ private struct RemoteDiscussionCard: View {
             RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: toggleExpansion)
+        .discussionCardTap(toggleExpansion)
     }
 
     private var header: some View {
@@ -426,6 +428,7 @@ private struct RemoteDiscussionCard: View {
                 }
             }
             ThreadPublicationMenu(preference: preference, onSelect: select)
+                .discussionControl()
         }
     }
 
@@ -433,9 +436,11 @@ private struct RemoteDiscussionCard: View {
         Button(action: toggleExpansion) {
             Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0))
                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.top, 4)
+        .discussionControl()
         .accessibilityLabel(Text(.RemoteDetail.remoteDetailToggleThread))
         .accessibilityValue(Text(expanded ? .RemoteDetail.remoteDetailShowLess : .RemoteDetail.remoteDetailShowMore))
     }
@@ -477,6 +482,7 @@ private struct RemoteDiscussionCard: View {
         if let url = safeLink(note.url, to: mergeRequestURL) {
             Link(destination: url) { Label(.RemoteDetail.remoteDetailOpenComment, systemImage: "arrow.up.right.square") }
                 .font(.caption).frame(minHeight: 44)
+                .discussionControl()
         }
     }
 
@@ -487,7 +493,8 @@ private struct RemoteDiscussionCard: View {
                 ? { choice in
                     if let change = RemoteCommentOriginRequest.set(choice, notes: [note], in: thread.id) { onCommentOrigin?(change) }
                 } : nil
-            CommentAuthorshipControl(selection: note.displayOrigin, isManual: note.originManual == true,
+            CommentAuthorshipControl(selection: note.displayOrigin,
+                automatic: note.automaticOrigin, isManual: note.originManual == true,
                 appGenerated: note.appGenerated == true, onSelect: onSelect)
         }
     }
@@ -584,6 +591,7 @@ private struct RemoteDiscussionLocationLabel: View {
                 .lineLimit(1).truncationMode(.middle)
         }
         .buttonStyle(.plain)
+        .discussionControl()
         .accessibilityHint(Text(.RemoteDetail.remoteDetailShowFullPath))
         .popover(isPresented: $showingFullPath) {
             Text(verbatim: full).font(.callout.monospaced()).textSelection(.enabled)

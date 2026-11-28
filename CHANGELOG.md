@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Use a system **Written with AI?** menu on Mac, iPhone and iPad. Its options always appear as **❓ Uncertain**, **✅ Yes** and **❌ No**. The automatic result is labeled **(Auto)** and selected by default.
+
 - Improve scrolling through threads with long comments in Mac merge request Details.
 
-- Enable **Auto-publishing** and **Written with AI?** on iPhone and iPad by loading the current discussion automatically when you open merge request Details.
+- Change **Auto-publishing** and **Written with AI?** as soon as comments are visible on a connected iPhone or iPad. Use the refresh button in merge request Details to reconnect if the connection drops.
+
+- Tap a discussion card to expand or collapse it on iPhone and iPad. Controls on the card handle their own taps, including when they are disabled. Keep comment controls available after a successful change and show blocked actions beside the discussion or at the top of Details.
 
 - Show merge request counts on a separate line in the iPhone board switcher to keep the buttons steady when switching lanes.
 

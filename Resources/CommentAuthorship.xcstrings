@@ -1,11 +1,25 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "commentAuthorship.autoResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%@ (Auto)" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "%@ (Auto)" } }
+      }
+    },
     "commentAuthorship.automatic": {
       "extractionState": "manual",
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Use automatic assessment" } },
         "pl": { "stringUnit": { "state": "translated", "value": "Użyj automatycznej oceny" } }
+      }
+    },
+    "commentAuthorship.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wybierz" } }
       }
     },
     "commentAuthorship.createdWithMergeTether": {

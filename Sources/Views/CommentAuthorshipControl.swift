@@ -2,10 +2,13 @@ import MergeTetherRemote
 import SwiftUI
 
 struct CommentAuthorshipControl: View {
-    let selection: RemoteDetailNote.Origin?
+    typealias Origin = RemoteDetailNote.Origin
+
+    let selection: Origin?
+    let automatic: Origin?
     var isManual = false
     var appGenerated = false
-    var onSelect: ((RemoteDetailNote.Origin?) -> Void)?
+    var onSelect: ((Origin?) -> Void)?
 
     var body: some View {
         if appGenerated {
@@ -28,60 +31,74 @@ struct CommentAuthorshipControl: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            HStack(spacing: 1) {
-                segment(.ai, title: .CommentAuthorship.commentAuthorshipYes, emoji: "✅")
-                segment(.human, title: .CommentAuthorship.commentAuthorshipNo, emoji: "❌")
-                segment(.uncertain, title: .CommentAuthorship.commentAuthorshipUncertain)
-            }
-            .padding(2)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(onSelect == nil)
+            choiceMenu
             if let onSelect, isManual {
                 Button { onSelect(nil) } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: controlHeight, minHeight: controlHeight)
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #else
+                        .frame(minWidth: 23, minHeight: 23)
+                        #endif
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(Text(.CommentAuthorship.commentAuthorshipAutomatic))
                 .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipAutomatic))
+                #if os(iOS)
+                .discussionControl()
+                #endif
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipQuestion))
     }
 
-    private var controlHeight: CGFloat {
-        #if os(macOS)
-        23
-        #else
-        44
+    private var choiceMenu: some View {
+        let current = selection.map { title(for: $0, isAutomatic: !isManual && $0 == automatic) }
+            ?? Text(.CommentAuthorship.commentAuthorshipChoose)
+        return Menu {
+            ForEach([Origin.uncertain, .ai, .human], id: \.self) { choice in
+                let title = title(for: choice, isAutomatic: choice == automatic)
+                Button { onSelect?(choice) } label: {
+                    if choice == selection {
+                        Label { title } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        title
+                    }
+                }
+                .accessibilityAddTraits(choice == selection ? .isSelected : [])
+            }
+        } label: {
+            #if os(iOS)
+            HStack(spacing: 5) {
+                current
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(.caption)
+            #else
+            current
+            #endif
+        }
+        .menuOrder(.fixed)
+        .controlSize(.small)
+        .fixedSize(horizontal: true, vertical: false)
+        .disabled(onSelect == nil)
+        .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipQuestion))
+        .accessibilityValue(current)
+        #if os(iOS)
+        .discussionControl()
         #endif
     }
 
-    private func segment(_ choice: RemoteDetailNote.Origin, title: LocalizedStringResource, emoji: String? = nil) -> some View {
-        let selected = selection == choice
-        return Button { onSelect?(choice) } label: {
-            HStack(spacing: 4) {
-                if let emoji {
-                    Text(verbatim: emoji)
-                        .opacity(selected ? 1 : 0.4)
-                        .accessibilityHidden(true)
-                }
-                Text(title)
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-            }
-            .font(.caption.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, 9)
-            .frame(minWidth: controlHeight, minHeight: controlHeight)
-            .background(Color.primary.opacity(selected ? 0.15 : 0), in: RoundedRectangle(cornerRadius: 5))
-            .contentShape(Rectangle())
+    private func title(for choice: Origin, isAutomatic: Bool) -> Text {
+        let (emoji, name): (String, LocalizedStringResource) = switch choice {
+        case .ai: ("✅", .CommentAuthorship.commentAuthorshipYes)
+        case .human: ("❌", .CommentAuthorship.commentAuthorshipNo)
+        case .uncertain: ("❓", .CommentAuthorship.commentAuthorshipUncertain)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        let title = "\(emoji) \(String(localized: name))"
+        return isAutomatic ? Text(.CommentAuthorship.commentAuthorshipAutoResult(title)) : Text(verbatim: title)
     }
 }
 

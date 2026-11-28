@@ -60,7 +60,7 @@ import MergeTetherRemote
         guard let base = try? JSONEncoder().encode(envelope).count else { return nil }
         var bytes = base
         for origin in pending.values.sorted(by: { $0.noteID < $1.noteID }) {
-            guard let change = change(for: origin), rendered[origin.noteID]?.note.origin != change.origin else {
+            guard let change = change(for: origin), rendered[origin.noteID]?.note.automaticOrigin != change.origin else {
                 pending.removeValue(forKey: origin.noteID); continue
             }
             guard let cost = try? JSONEncoder().encode(change).count else { pending.removeValue(forKey: origin.noteID); continue }
@@ -100,7 +100,7 @@ import MergeTetherRemote
         for change in update.changes {
             guard let id = Int(change.noteID), rendered[id]?.note.originIdentity(in: change.threadID) == change.identity else { continue }
             if let origin = pending[id], self.change(for: origin) == change { pending.removeValue(forKey: id) }
-            rendered[id]?.note.origin = change.origin
+            rendered[id]?.note.applyAutomaticOrigin(change.origin)
         }
         for change in update.authorKinds ?? [] {
             guard let id = Int(change.noteID), rendered[id]?.note.originIdentity(in: change.threadID) == change.identity else { continue }

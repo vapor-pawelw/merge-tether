@@ -49,11 +49,6 @@ struct RemoteCardDetail: View {
         let shown = model.state.board.flatMap { board in
             model.detailState.displayedDetails(for: current, board: board)
         }
-        let confirmed = model.state.board.flatMap { board in
-            boardCard.flatMap { model.detailState.details(for: $0, board: board) }
-        }
-        let hasConfirmedDiscussions = confirmed?.threads != nil && confirmed?.discussionFingerprint == shown?.discussionFingerprint
-            && confirmed?.originResume == shown?.originResume
         let followUpRecovery = shown?.followUpRecovery
         NavigationStack {
             ScrollViewReader { proxy in
@@ -82,16 +77,9 @@ struct RemoteCardDetail: View {
                         }
                         draftSection(shown).id(RemoteCardCTA.Destination.drafts)
                         // Like the Mac detail, the decision and its controls lead; reference sections follow.
-                        if model.state.result != nil {
-                            Text(model.resultTitle).font(.callout).foregroundStyle(.secondary)
-                            if model.showsAutomaticApprovalOffResult {
-                                Text(.Board.boardApprovalsAutomationOff).font(.callout).foregroundStyle(.secondary)
-                            }
-                            Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
-                        }
                         actionSection(followUpRecovery).id(RemoteCardCTA.Destination.actions)
                         if current.id.hasPrefix("mr:"), let details = shown {
-                            detailContent(details, hasConfirmedDiscussions: hasConfirmedDiscussions)
+                            detailContent(details)
                         }
                     }
                     .scrollTargetLayout()
@@ -128,6 +116,7 @@ struct RemoteCardDetail: View {
                 .toolbar { detailToolbar(proxy) }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
+                if let result = model.state.result { actionResultNotice(result) }
                 if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
                 if model.expiredApprovalCardID == original.id {
                     expiredApprovalNotice
@@ -187,22 +176,55 @@ struct RemoteCardDetail: View {
         }
     }
 
-    private func detailContent(_ details: RemoteMRDetails, hasConfirmedDiscussions: Bool) -> some View {
-        let canEditOrigin = hasConfirmedDiscussions && current.actions.contains { $0.kind == .setCommentOrigin }
-        let onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)?
-        if canEditOrigin {
-            onCommentOrigin = { request in Task { await model.setCommentOrigin(request, card: current) } }
-        } else { onCommentOrigin = nil }
+    private func detailContent(_ details: RemoteMRDetails) -> some View {
+        let card = current
         let onRefreshActivity: (() -> Void)?
         if boardCard != nil, model.supportsDetails {
             onRefreshActivity = { refreshActivity() }
         } else { onRefreshActivity = nil }
-        return RemoteMRDetailContent(details: details, card: current, account: model.state.board?.account ?? "",
-            personalApproval: current.personalApprovalControl(model: model),
-            reviewerEditing: current.reviewerEditing(model: model),
-            onRefreshActivity: onRefreshActivity, activityReadInProgress: activityReadInProgress,
-            canRefreshActivity: !activityReadInProgress && model.state.pending == nil && model.connectionStatus() == .connected,
-            onCommentOrigin: onCommentOrigin)
+        return RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
+            let onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? =
+                model.commentOriginAction(for: card, now: now) == nil ? nil : { request in
+                    Task { await model.setCommentOrigin(request, card: card) }
+                }
+            RemoteMRDetailContent(details: details, card: card, account: model.state.board?.account ?? "",
+                personalApproval: card.personalApprovalControl(model: model),
+                reviewerEditing: card.reviewerEditing(model: model),
+                onRefreshActivity: onRefreshActivity, activityReadInProgress: activityReadInProgress,
+                canRefreshActivity: !activityReadInProgress && model.state.pending == nil && model.connectionStatus(now: now) == .connected,
+                onCommentOrigin: onCommentOrigin,
+                commentEditingNotice: onCommentOrigin == nil ? commentEditingNotice(at: now) : nil)
+        }
+    }
+
+    private func commentEditingNotice(at now: Date) -> LocalizedStringResource? {
+        if model.state.result != nil { return nil }
+        if model.state.pending != nil { return .Remote.remoteRunning }
+        let connection = model.connectionStatus(now: now)
+        if connection != .connected { return connection.help }
+        if model.state.board?.partial == true { return .Remote.remotePartial }
+        if model.state.isRefreshing(now: now) { return .RemoteDetail.remoteDetailLoading }
+        return .RemoteDetail.remoteDetailCommentEditingUnavailable
+    }
+
+    private func actionResultNotice(_ result: RemoteCommandResult) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.resultTitle)
+                if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            if result.status != .running {
+                Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityIdentifier("remote.details.action-result")
     }
 
     @ToolbarContentBuilder
@@ -441,6 +463,8 @@ struct RemoteCardDetail: View {
                     Label(.RemoteDetail.remoteDetailCached, systemImage: "wifi.slash").foregroundStyle(.secondary)
                 } else if !model.supportsDetails {
                     Text(.RemoteDetail.remoteDetailUpdateMac).foregroundStyle(.secondary)
+                } else if model.state.board?.partial == true {
+                    Text(.Remote.remotePartial).foregroundStyle(.orange)
                 } else if loadedDetails == nil {
                     if !model.isSynchronizingDetails, model.detailState.failure != nil || model.detailState.hasTimedOut(now: context.date) {
                         Text(.RemoteDetail.remoteDetailReadFailed)
@@ -468,26 +492,22 @@ struct RemoteCardDetail: View {
 private struct RemoteDetailRefreshButton: View {
     let model: RemotePhoneModel
     let card: RemoteCard?
-    @State private var now = Date()
 
     var body: some View {
-        let loading = model.isManuallyRefreshingContent
-        Button {
-            guard let card else { return }
-            Task { await model.refreshDetailsFromGitLab(card: card) }
-        } label: {
-            Image(systemName: "arrow.clockwise").opacity(loading ? 0 : 1)
-                .overlay { if loading { ProgressView() } }
-        }
-        .accessibilityLabel(Text(.RemoteDetail.remoteDetailRefresh))
-        .accessibilityIdentifier("remote.details.refresh")
-        .disabled(card == nil || !model.supportsDetails || loading || model.state.pending != nil
-            || model.connectionStatus(now: now) != .connected)
-        .task {
-            while !Task.isCancelled {
-                now = Date()
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        RemoteDeadlineTimeline(nextChange: model.nextConnectionChange(after:)) { now in
+            let status = model.connectionStatus(now: now)
+            let canReconnect = status == .offline || status == .failed
+            let canRefresh = status == .connected && card != nil && model.supportsDetails
+            let loading = model.isManuallyRefreshingContent || status == .connecting
+            Button {
+                Task { await model.refreshDetailsFromGitLab(card: card) }
+            } label: {
+                Image(systemName: "arrow.clockwise").opacity(loading ? 0 : 1)
+                    .overlay { if loading { ProgressView() } }
             }
+            .accessibilityLabel(Text(canReconnect ? .Remote.remoteReconnect : .RemoteDetail.remoteDetailRefresh))
+            .accessibilityIdentifier("remote.details.refresh")
+            .disabled(loading || model.state.pending != nil || !(canRefresh || canReconnect))
         }
     }
 }

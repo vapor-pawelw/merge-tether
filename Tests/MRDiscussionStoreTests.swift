@@ -148,7 +148,26 @@ struct MRDiscussionStoreTests {
             bodySHA256: AICommentAssessmentStore.digest(source.body!), classification: .human,
             createdAt: .distantPast, activatesAt: .distantPast), in: directory)
         await store.reloadOrigins(glab: glab())
-        #expect(store.origins[3] == .manual(.human))
+        #expect(store.origins[3] == .manual(.human, automatic: .ai))
+    }
+
+    @Test func manualSelectionPreservesTheCompletedAutomaticAssessment() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = try threads(), source = try #require(notes.first?.notes.first)
+        try save(assessment(note: source, classification: "manual_likely", confidence: "high"), in: directory)
+        let glab = glab()
+        let store = MRDiscussionStore(load: { _ in notes }, assessmentDirectory: directory)
+        defer { store.cancel() }
+        await store.refresh(target: target, glab: glab)
+        #expect(store.origins[3]?.automaticBadge == .human)
+
+        try AICommentOriginOverrideStore.save(.init(version: 1, host: target.host, username: target.username,
+            projectID: 1, iid: 2, noteID: 3, authorID: 7, bodySHA256: AICommentAssessmentStore.digest(source.body!),
+            classification: .ai, createdAt: .distantPast, activatesAt: .distantPast), in: directory)
+        await store.reloadOrigins(glab: glab)
+        #expect(store.origins[3]?.badge == .ai)
+        #expect(store.origins[3]?.automaticBadge == .human)
     }
 
     @Test(arguments: [

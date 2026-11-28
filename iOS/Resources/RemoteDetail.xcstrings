@@ -767,6 +767,13 @@
         }
       }
     },
+    "remoteDetail.commentEditingUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The Mac hasn’t made comment editing available for this merge request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Mac nie udostępnił edycji klasyfikacji komentarzy dla tego merge requestu."}}
+      }
+    },
     "remoteDetail.readFailed": {
       "extractionState": "manual",
       "localizations": {

@@ -429,21 +429,13 @@ private struct MRDiscussionNoteAuthorship: View {
 
     var body: some View {
         if origin != .botAccount {
-            let control = CommentAuthorshipControl(selection: selection, isManual: origin?.isManual == true,
+            let control = CommentAuthorshipControl(selection: origin?.badge.remoteOrigin,
+                automatic: origin?.automaticBadge?.remoteOrigin, isManual: origin?.isManual == true,
                 appGenerated: origin == .appGenerated, onSelect: onSetOrigin.map { action in
                     { choice in action(choice.flatMap { AICommentOriginOverride.Classification(rawValue: $0.rawValue) }) }
                 })
             if let explanation { control.help(explanation) }
             else { control }
-        }
-    }
-
-    private var selection: RemoteDetailNote.Origin? {
-        switch origin?.badge {
-        case .ai: .ai
-        case .human: .human
-        case .uncertain: .uncertain
-        case nil: nil
         }
     }
 

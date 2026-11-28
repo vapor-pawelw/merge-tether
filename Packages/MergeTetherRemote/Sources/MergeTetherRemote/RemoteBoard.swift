@@ -22,6 +22,7 @@ public enum RemoteActionKind: String, Codable, Sendable { case publish, approve,
 }
 
 public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
+    public static let commentOriginID = "commentOrigin"
     public static let reviewSeenID = "reviewSeen"
     public static let restoreHiddenReviewID = "restoreHiddenReview"
     public static let finishedSeenID = "acknowledgeFinished"

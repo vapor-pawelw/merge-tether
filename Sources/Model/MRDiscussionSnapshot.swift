@@ -28,7 +28,7 @@ struct MRDiscussionSnapshot {
         case uncertain(evidence: String)
         case humanLikely(evidence: String)
         /// The user's own verdict for an ordinary comment.
-        case manual(OriginBadge)
+        case manual(OriginBadge, automatic: OriginBadge? = nil)
 
         var isFixed: Bool { self == .appGenerated || self == .botAccount }
 
@@ -39,11 +39,16 @@ struct MRDiscussionSnapshot {
 
         var badge: OriginBadge {
             switch self {
-            case .manual(let badge): badge
+            case .manual(let badge, _): badge
             case .verifiedAssistant, .appGenerated, .botAccount, .assessed: .ai
             case .uncertain: .uncertain
             case .humanLikely: .human
             }
+        }
+
+        var automaticBadge: OriginBadge? {
+            if case .manual(_, let automatic) = self { return automatic }
+            return badge
         }
     }
     enum OriginBadge: Equatable, Sendable { case ai, uncertain, human }

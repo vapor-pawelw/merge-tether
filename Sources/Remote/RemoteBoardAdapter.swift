@@ -731,10 +731,10 @@ import MergeTetherRemote
                                      account: String) -> RemoteAction? {
         guard let request = item.mergeRequest, request.isOpen,
               monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) != nil,
-              let token = try? RemoteDigest.token([account, String(monitor.glab.accountRevision), "commentOrigin",
+              let token = try? RemoteDigest.token([account, String(monitor.glab.accountRevision), RemoteAction.commentOriginID,
                                                    String(request.projectID), String(request.iid)])
         else { return nil }
-        return .init(id: "commentOrigin", kind: .setCommentOrigin, token: token)
+        return .init(id: RemoteAction.commentOriginID, kind: .setCommentOrigin, token: token)
     }
 
     /// Mac-detail controls offered to the phone. Each token binds the MR, its conversation and the

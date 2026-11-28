@@ -325,6 +325,69 @@ import MergeTetherRemote
         #expect(model.detailState.details(for: card, board: board)?.threads == (canEditComments ? details.threads : nil))
     }
 
+    @Test func commentChoicesStayAvailableWhenTheFullDetailsReadFails() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let action = RemoteAction(id: "commentOrigin", kind: .setCommentOrigin, token: "origin-token")
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [action]
+        let card = board.cards[0]
+        model.connect()
+        await model.refresh()
+        await f.reply(board: board, capabilities: [RemoteMessage.detailsCapability, RemoteMessage.detailPreviewCapability])
+        let transport = f.transports[0]
+        await model.requestDetails(card: card)
+        let read = try #require(transport.sent.last?.detailRequest)
+        let note = RemoteDetailNote(id: "7", body: "Review comment", origin: .uncertain, authorID: 12)
+        var thread = RemoteDetailThread(id: "discussion/thread", state: .open, notes: [note])
+        thread.publicationPreference = .default
+        let details = RemoteMRDetails(checkedAt: f.date, threads: [thread])
+        await transport.onMessage?(.init(type: .details,
+            detailResponse: .init(request: read, status: .current, details: details, isPreview: true)))
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: read, status: .unavailable)))
+
+        #expect(model.commentOriginAction(for: card, now: f.date) == action)
+        #expect(model.commentOriginAction(for: card, now: f.date.addingTimeInterval(45)) == nil)
+        let selection = try #require(RemoteCommentOriginRequest.set(.ai, notes: [note], in: thread.id))
+        transport.onCommand = { command in
+            await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: .completed)))
+        }
+        await model.setCommentOrigin(selection, card: card)
+        let sent = try #require(transport.sent.compactMap(\.command).last)
+        #expect(RemoteCommentOriginRequest(argument: sent.argument) == selection)
+        #expect(model.state.result == nil && f.pendingRecovery == nil)
+
+        await f.reply(board: board, capabilities: [RemoteMessage.detailsCapability, RemoteMessage.detailPreviewCapability])
+        let nextSelection = try #require(RemoteCommentOriginRequest.set(.human, notes: [note], in: thread.id))
+        await model.setCommentOrigin(nextSelection, card: card)
+        #expect(transport.sent.compactMap(\.command).compactMap { RemoteCommentOriginRequest(argument: $0.argument) }
+            == [selection, nextSelection])
+    }
+
+    @Test func refreshingOpenDetailsWhileOfflineReconnectsAndRereadsTheDiscussion() async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [.init(id: "commentOrigin", kind: .setCommentOrigin, token: "origin-token")]
+        let card = board.cards[0]
+        let capabilities = [RemoteMessage.detailsCapability, RemoteMessage.cachedDetailsCapability]
+        model.connect()
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+        await model.requestDetails(card: card)
+        let disconnected = f.transports[0]
+        disconnected.onStatus?(false, false)
+
+        await model.refreshDetailsFromGitLab(card: card)
+        #expect(disconnected.stopped)
+        #expect(model.connectionStatus(now: f.date) == .connecting)
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+
+        let read = try #require(f.transports.last?.sent.last?.detailRequest)
+        #expect(read.cardID == card.id && read.cachedOnly != true)
+    }
+
     @Test(arguments: [false, true])
     func stableDetailRequestsAreNegotiatedAndOldHostsKeepTheLegacyDigest(_ supported: Bool) async throws {
         let f = try PhoneFixture(), model = f.model
@@ -383,10 +446,11 @@ import MergeTetherRemote
         #expect(!model.isSynchronizingDetails)
     }
 
-    @Test(arguments: [false, true])
-    func explicitGitLabRefreshUsesOnlyTheRequestedScope(_ details: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func explicitGitLabRefreshUsesOnlyTheSafeScope(_ details: Bool, _ partial: Bool) async throws {
         let f = try PhoneFixture(), model = f.model
         var board = f.board; board.lanes[0].cards[0].id = "mr:1:2"
+        board.partial = partial
         let capabilities = [RemoteMessage.detailsCapability, RemoteMessage.cachedDetailsCapability]
         model.connect(); await model.refresh(); await f.reply(board: board, capabilities: capabilities)
         let transport = f.transports[0], card = board.cards[0]
@@ -400,7 +464,7 @@ import MergeTetherRemote
         while transport.sent.count == count, ContinuousClock.now < deadline { await Task.yield() }
         let sent = try #require(transport.sent.dropFirst(count).first)
         #expect(model.isManuallyRefreshingContent)
-        if details {
+        if details && !partial {
             #expect(sent.type == .detailRequest && sent.refresh == nil)
             #expect(sent.refreshDetailIssues == true)
             let request = try #require(sent.detailRequest)

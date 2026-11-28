@@ -209,6 +209,9 @@ public struct RemoteDetailNote: Codable, Equatable, Identifiable, Sendable {
     public let avatarURL: URL?
     /// `true` when the user set `origin` by hand rather than an assessment.
     public var originManual: Bool?
+    /// The automatic assessment when a manual choice takes precedence.
+    public var originBeforeOverride: Origin?
+    public var automaticOrigin: Origin? { originManual == true ? originBeforeOverride : origin }
     /// App-only Markdown from MergeTether's agent. Additive: older phones ignore it.
     public var extraContext: String?
     /// When true, the Extra context belongs to a proposed solution.
@@ -218,8 +221,9 @@ public struct RemoteDetailNote: Codable, Equatable, Identifiable, Sendable {
     public init(id: String, author: String? = nil, username: String? = nil, body: String, location: String? = nil,
                 createdAt: Date? = nil, url: URL? = nil, origin: Origin? = nil, authorID: Int? = nil,
                 authorKind: AuthorKind? = nil, avatarURL: URL? = nil, originManual: Bool? = nil, extraContext: String? = nil,
-                proposedSolution: Bool? = nil, appGenerated: Bool? = nil) {
+                proposedSolution: Bool? = nil, appGenerated: Bool? = nil, originBeforeOverride: Origin? = nil) {
         self.originManual = originManual
+        self.originBeforeOverride = originBeforeOverride
         self.id = id; self.author = author; self.username = username; self.body = body; self.location = location
         self.createdAt = createdAt; self.url = url; self.origin = origin
         self.authorID = authorID
@@ -228,6 +232,14 @@ public struct RemoteDetailNote: Codable, Equatable, Identifiable, Sendable {
         self.extraContext = extraContext
         self.proposedSolution = proposedSolution
         self.appGenerated = appGenerated
+    }
+
+    public mutating func applyAutomaticOrigin(_ assessment: Origin) {
+        if originManual == true {
+            originBeforeOverride = assessment
+        } else {
+            origin = assessment
+        }
     }
 }
 
@@ -717,7 +729,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         }
         guard !edits.isEmpty || !authorEdits.isEmpty else { return false }
         for edit in edits {
-            details.threads?[edit.thread].notes[edit.note].origin = edit.change.origin
+            details.threads?[edit.thread].notes[edit.note].applyAutomaticOrigin(edit.change.origin)
             originRevisions[edit.change.identity] = edit.change.revision
         }
         for edit in authorEdits {

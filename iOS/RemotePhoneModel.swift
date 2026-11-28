@@ -439,7 +439,17 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         }
     }
 
-    func refreshDetailsFromGitLab(card: RemoteCard) async {
+    func refreshDetailsFromGitLab(card: RemoteCard?) async {
+        let status = connectionStatus(now: now())
+        if status == .offline || status == .failed {
+            if state.pending == nil { reconnect() }
+            return
+        }
+        guard status == .connected, let card else { return }
+        if state.board?.partial == true {
+            await refreshContent(fromGitLab: true)
+            return
+        }
         await refreshManually { model in
             model.detailRecoveryAttempts = 0
             model.issueRefreshCardID = card.id
@@ -482,7 +492,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         }
         if result.status == .completed, let command = recovery?.command, command.id == result.id,
            command.isCompletionAcknowledgement || command.isTodoAcknowledgement || command.isInboxRead
-                || command.actionID == RemoteAction.reviewSeenID {
+                || command.actionID == RemoteAction.reviewSeenID || command.actionID == RemoteAction.commentOriginID {
             state.acknowledgeResult()
         }
         if let command = recovery?.command, command.id == result.id, command.isDraftRegeneration,
@@ -587,9 +597,19 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         cancelApproval()
         await refreshContent()
     }
+
+    func commentOriginAction(for card: RemoteCard, now: Date) -> RemoteAction? {
+        guard !recoveryUnavailable, recovery == nil, state.canAct(now: now), let board = state.board,
+              let action = card.actions.first(where: { $0.kind == .setCommentOrigin }),
+              board.cards.contains(where: { $0.hasSameActionContext(as: card) && $0.actions.contains(action) }),
+              detailState.displayedDetails(for: card, board: board)?.threads?.isEmpty == false else { return nil }
+        // The Mac validates the displayed comment identity or thread preference against GitLab before saving.
+        return action
+    }
+
     /// Sends a comment-origin change, then re-reads the details so the badges and any undo window show.
     func setCommentOrigin(_ request: RemoteCommentOriginRequest, card: RemoteCard) async {
-        guard let action = card.actions.first(where: { $0.kind == .setCommentOrigin }),
+        guard let action = commentOriginAction(for: card, now: now()),
               let argument = request.argument else { return }
         await perform(card: card, action: action, argument: argument)
     }

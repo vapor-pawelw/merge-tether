@@ -139,6 +139,7 @@ struct PersonLabel: View {
                 content(name).foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.borderless)
+            .discussionControl()
             .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
             .accessibilityHint(Text(.Board.boardPersonUsernameHint))
             .popover(isPresented: $showsHandle) {

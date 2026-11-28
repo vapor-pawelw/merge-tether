@@ -19,6 +19,7 @@ struct RemoteExtraContextButton: View {
             .frame(minHeight: 44)
         }
         .buttonStyle(.borderless)
+        .discussionControl()
         .accessibilityHint(Text(.RemoteDetail.remoteDetailExtraContextHelp))
         .sheet(isPresented: $isPresented) {
             NavigationStack {

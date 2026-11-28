@@ -3,6 +3,22 @@ import Testing
 @testable import MergeTetherRemote
 
 @MainActor @Suite struct DetailOriginUpdateTests {
+    @Test func anAutomaticUpdatePreservesAnOpenNotesManualSelection() throws {
+        let board = board(), state = RemoteDetailState()
+        var initial = details()
+        initial.threads?[0].notes[0].origin = .ai
+        initial.threads?[0].notes[0].originManual = true
+        let request = try #require(state.begin(card: board.cards[0], board: board, now: date))
+        state.receive(.init(request: request, status: .current, details: initial), board: board)
+        let assessment = try update(request, details: initial, origin: .human)
+
+        #expect(state.receiveOrigins(assessment, board: board))
+        let selected = try #require(state.response?.details?.threads?[0].notes[0])
+        #expect(selected.displayOrigin == .ai)
+        #expect(selected.originManual == true)
+        #expect(selected.automaticOrigin == .human)
+    }
+
     @Test func authorOnlyCompletionUpdatesAnOpenNoteWithoutChangingOriginDetailsOrLease() throws {
         let board = board(), state = RemoteDetailState()
         var initial = details(); initial.threads?[0].notes[0].origin = .ai

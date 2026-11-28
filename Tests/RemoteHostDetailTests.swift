@@ -615,6 +615,39 @@ import MergeTetherRemote
         #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
+    @Test(arguments: [false, true])
+    func phoneAuthorshipChangesRequireTheExactDisplayedComment(_ edited: Bool) async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let noteID = edited ? 78_471 : 78_470
+        let target = MRAutomationScope.Target.mergeRequest(host: "gitlab.example.test", username: "me", projectID: 1, iid: 2)
+        let key = AICommentOriginOverrideStore.Key(host: target.host, projectID: target.projectID, iid: 2, noteID: noteID)
+        let directory = f.monitor.commentOrigins.directory
+        defer { try? AICommentOriginOverrideStore.remove(key, in: directory) }
+        let previous = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            if call.endpoint.contains("/discussions?") {
+                return InMemoryGitLab.output("""
+                [{"id":"thread","notes":[{"id":\(noteID),"author":{"id":9,"username":"reviewer"},"body":"Check the retry."}]}]
+                """)
+            }
+            if call.endpoint == "/users/9" { return InMemoryGitLab.output(#"{"id":9,"bot":false}"#) }
+            return try await previous(call)
+        }
+        let board = try await f.board(commentOrigins: true)
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.actions.first { $0.kind == .setCommentOrigin })
+        let note = RemoteDetailNote(id: String(noteID), body: edited ? "Check the original." : "Check the retry.", authorID: 9)
+        let selection = try #require(RemoteCommentOriginRequest.set(.ai, notes: [note], in: "discussion/thread"))
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+            actionID: action.id, token: action.token, argument: selection.argument)
+
+        await f.transport.onMessage?(.init(type: .command, command: command))
+
+        #expect(f.transport.messages.last(where: { $0.type == .result })?.result?.status == (edited ? .changed : .completed))
+        #expect(AICommentOriginOverrideStore.stored(key, in: directory)?.classification == (edited ? nil : .ai))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test(arguments: ["server", "local"], ["ai", "human", "uncertain", "automatic"])
     func knownBotAuthorsRejectManualOriginChangesWithoutWritingOverrides(_ identity: String, _ choice: String) async throws {
         let f = try Fixture(); defer { f.clean() }

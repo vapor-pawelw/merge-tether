@@ -257,33 +257,35 @@ final class MRDiscussionStore {
             var origins: [Int: MRDiscussionSnapshot.Origin] = [:]
             for thread in result {
                 for note in thread.notes where note.system != true {
-                    let isGenerated = generated?.contains(note, discussionID: thread.id) == true
-                    if let id = note.id, isGenerated {
+                    guard let id = note.id else { continue }
+                    if generated?.contains(note, discussionID: thread.id) == true {
                         origins[id] = .appGenerated
                         continue
                     }
-                    if let id = note.id { contexts.removeNote(id) }
-                    if let id = note.id, let override = AICommentOriginOverrideStore.override(for: note, host: target.host,
-                        projectID: target.projectID, iid: target.iid, username: target.username, userID: userID,
-                        legacyUsernames: legacyUsernames, in: directory) {
-                        origins[id] = .manual(override.badge)
-                        continue
-                    }
+                    contexts.removeNote(id)
+                    let automatic: MRDiscussionSnapshot.Origin?
                     if let declared = AICommentOriginAssessor.declaredAttribution(for: note) {
-                        origins[declared.noteID] = .assessed(evidence: declared.evidence)
-                        continue
-                    }
-                    if let id = note.id, id > 0, let record = AICommentAssessmentStore.completedResult(for: note,
+                        automatic = .assessed(evidence: declared.evidence)
+                    } else if id > 0, let record = AICommentAssessmentStore.completedResult(for: note,
                         host: target.host, projectID: target.projectID, iid: target.iid,
                         username: target.username, userID: userID, legacyUsernames: legacyUsernames,
                         criteriaOverride: criteriaOverride, in: directory, legacyDirectory: legacyDirectory,
                         displayDirectory: displayDirectory ?? AICommentAssessmentStore.displayDirectory(for: directory)) {
                         if record.qualifiesAsAI {
-                            origins[id] = .assessed(evidence: record.evidence)
+                            automatic = .assessed(evidence: record.evidence)
                         } else {
-                            origins[id] = record.classification == "manual_likely" && record.confidence != "uncertain"
+                            automatic = record.classification == "manual_likely" && record.confidence != "uncertain"
                                 ? .humanLikely(evidence: record.evidence) : .uncertain(evidence: record.evidence)
                         }
+                    } else {
+                        automatic = nil
+                    }
+                    if let override = AICommentOriginOverrideStore.override(for: note, host: target.host,
+                        projectID: target.projectID, iid: target.iid, username: target.username, userID: userID,
+                        legacyUsernames: legacyUsernames, in: directory) {
+                        origins[id] = .manual(override.badge, automatic: automatic?.badge)
+                    } else {
+                        origins[id] = automatic
                     }
                 }
             }

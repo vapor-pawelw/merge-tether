@@ -85,6 +85,20 @@ import MergeTetherRemote
         #expect(decoded.authorKind == .automation && decoded.origin == .human)
         let legacy = try JSONDecoder().decode(RemoteDetailNote.self, from: Data(#"{"id":"1","body":"Earlier client","origin":"ai"}"#.utf8))
         #expect(legacy.authorKind == nil && legacy.origin == .ai)
+        #expect(legacy.automaticOrigin == .ai)
+    }
+
+    @Test func phoneReceivesBothTheManualSelectionAndTheAutomaticAssessment() throws {
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(raw.utf8))
+        let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
+            from: Data(#"[{"id":"thread","notes":[{"id":1,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Review feedback"}]}]"#.utf8))
+        let details = RemoteMRDetailLoader.project(request: request, progress: nil, rules: nil, reviewers: nil,
+            discussions: discussions, origins: [1: .manual(.ai, automatic: .human)], drafts: [], username: "owner")
+        let note = try #require(details.threads?.first?.notes.first)
+        let decoded = try JSONDecoder().decode(RemoteDetailNote.self, from: JSONEncoder().encode(note))
+        #expect(decoded.displayOrigin == .ai)
+        #expect(decoded.originManual == true)
+        #expect(decoded.automaticOrigin == .human)
     }
 
     @Test(arguments: ["unknown", "uncertain", "human", "manualHuman"])

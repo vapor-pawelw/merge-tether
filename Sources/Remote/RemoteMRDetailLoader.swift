@@ -1,6 +1,16 @@
 import Foundation
 import MergeTetherRemote
 
+extension MRDiscussionSnapshot.OriginBadge {
+    var remoteOrigin: RemoteDetailNote.Origin {
+        switch self {
+        case .ai: .ai
+        case .human: .human
+        case .uncertain: .uncertain
+        }
+    }
+}
+
 /// Reads one displayed MR. This path never grants action authority or renews the board lease.
 @MainActor enum RemoteMRDetailLoader {
     enum ReadError: Error { case changed }
@@ -84,23 +94,14 @@ import MergeTetherRemote
                 return RemoteDetailThread(id: thread.id, state: .init(rawValue: String(describing: thread.state)) ?? .general,
                     location: thread.location, notes: thread.notes.enumerated().map { index, note in
                         let sourceOrigin = note.id.flatMap { thread.origins[$0] }
-                        let origin: RemoteDetailNote.Origin? = sourceOrigin.map {
-                            switch $0 {
-                            case .appGenerated, .verifiedAssistant, .botAccount, .assessed: .ai
-                            case .uncertain: .uncertain
-                            case .humanLikely: .human
-                            case .manual(.ai): .ai
-                            case .manual(.uncertain): .uncertain
-                            case .manual(.human): .human
-                            }
-                        }
+                        let isManual = sourceOrigin?.isManual == true
                         var components = URLComponents(url: request.webURL, resolvingAgainstBaseURL: false)
                         components?.fragment = note.id.map { "note_\($0)" }
                         let extraContext = extraContexts.forNote(note.id)
                         return RemoteDetailNote(id: note.id.map(String.init) ?? "unidentified/\(index)",
                             author: note.author?.person.displayName, username: note.author?.username, body: note.body ?? "",
                             location: MRDiscussionLocation(position: note.position)?.full,
-                            createdAt: MergeRequestReviewHistory.date(note.createdAt), url: components?.url, origin: origin,
+                            createdAt: MergeRequestReviewHistory.date(note.createdAt), url: components?.url, origin: sourceOrigin?.badge.remoteOrigin,
                             authorID: note.author?.id, authorKind: (note.author?.id).flatMap { id in
                                 switch authorKinds[id] {
                                 case .regular: .regular
@@ -108,10 +109,11 @@ import MergeTetherRemote
                                 case .unknown, nil: nil
                                 }
                             }, avatarURL: note.author?.avatarURL,
-                            originManual: sourceOrigin?.isManual == true ? true : nil,
+                            originManual: isManual ? true : nil,
                             extraContext: extraContext?.markdown,
                             proposedSolution: extraContext?.proposedSolution == true ? true : nil,
-                            appGenerated: sourceOrigin == .appGenerated ? true : nil)
+                            appGenerated: sourceOrigin == .appGenerated ? true : nil,
+                            originBeforeOverride: isManual ? sourceOrigin?.automaticBadge?.remoteOrigin : nil)
                     }, reply: .init(rawValue: String(describing: summary.publishedReply)) ?? .unavailable,
                     draftCount: summary.draftCount, draftIDs: thread.drafts.compactMap(\.id))
             }

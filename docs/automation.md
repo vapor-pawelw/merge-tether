@@ -532,7 +532,7 @@ These results supply card metadata and confer no merge or publication permission
 
 ## Message authorship in Details
 
-**Written with AI?** appears below ordinary comments and offers **Yes**, **No** and **Uncertain**. The control starts without a selection when no assessment is available. **Use automatic assessment** restores the automatic result. Published comments whose current text matches MergeTether's saved authorship record show the **Created with MergeTether** badge. Editing the text returns the comment to ordinary assessment and manual classification.
+**Written with AI?** appears below ordinary comments on Mac, iPhone and iPad. The menu always lists **❓ Uncertain**, **✅ Yes** and **❌ No** in that order. A completed automatic assessment appears with **(Auto)** and is selected by default. The arrow next to a manual choice restores **Use automatic assessment**. Published comments whose current text matches MergeTether's saved authorship record show the **Created with MergeTether** badge. Editing the text returns the comment to ordinary assessment and manual classification.
 
 The **Auto-publishing** menu in the thread header shows the saved choice for the signed-in account and the GitLab discussion. When publication requires AI, **Default** uses the assessments of the incoming comments, **On** satisfies the origin condition and **Off** treats the thread as human. **Publish all**, Manual and policies that use other filters continue to follow their configured rules. Repository scope, eligible authors, draft verification and GitLab write checks still apply. The thread choice leaves individual comment assessments and author trust history intact.
 
