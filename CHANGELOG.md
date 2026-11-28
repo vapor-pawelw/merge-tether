@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Keep comment authorship menus available on iPhone and iPad while another classification saves. Show each choice immediately, send changes in order, and report failed saves in Discussions.
+
 - Configure default auto-publishing with separate rules for replies to AI and bots. A discussion override takes priority over the merge request and global rules. When automation is paused globally, automatic publication, approval and merge controls show Off until it resumes.
 
-- Show comment authorship choices immediately on Mac and restore the previous choice if saving fails. Reuse GitLab account-kind information during the current login. Give thread auto-publishing its own row on iPhone and iPad.
+- Show comment authorship choices immediately on Mac and restore the previous choice if saving fails. Reuse GitLab account-kind information during the current login. Place thread auto-publishing on a compact row directly below the tags on iPhone and iPad.
 
 - Check the previous iPhone action on launch and show its result inline. Show when the Mac is refreshing the board and restore remote actions as soon as a complete snapshot is available. Enlarge the coding provider icon on large action buttons in merge request Details.
 

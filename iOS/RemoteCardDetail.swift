@@ -46,9 +46,7 @@ struct RemoteCardDetail: View {
               supportsDetails: model.supportsDetails)
     }
     var body: some View {
-        let shown = model.state.board.flatMap { board in
-            model.detailState.displayedDetails(for: current, board: board)
-        }
+        let shown = model.displayedDetails(for: current)
         let followUpRecovery = shown?.followUpRecovery
         NavigationStack {
             ScrollViewReader { proxy in
@@ -183,17 +181,19 @@ struct RemoteCardDetail: View {
             onRefreshActivity = { refreshActivity() }
         } else { onRefreshActivity = nil }
         return RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
-            let onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? =
-                model.commentOriginAction(for: card, now: now) == nil ? nil : { request in
-                    Task { await model.setCommentOrigin(request, card: card) }
-                }
+            let sendCommentChange: (RemoteCommentOriginRequest) -> Void = { request in
+                Task { await model.setCommentOrigin(request, card: card) }
+            }
+            let canChooseOrigin = model.canChooseCommentOrigin(for: card, now: now)
+            let onCommentOrigin = model.commentOriginAction(for: card, now: now) == nil ? nil : sendCommentChange
             RemoteMRDetailContent(details: details, card: card, account: model.state.board?.account ?? "",
                 personalApproval: card.personalApprovalControl(model: model),
                 reviewerEditing: card.reviewerEditing(model: model),
                 onRefreshActivity: onRefreshActivity, activityReadInProgress: activityReadInProgress,
                 canRefreshActivity: !activityReadInProgress && model.state.pending == nil && model.connectionStatus(now: now) == .connected,
-                onCommentOrigin: onCommentOrigin,
-                commentEditingNotice: onCommentOrigin == nil ? commentEditingNotice(at: now) : nil)
+                onCommentOrigin: onCommentOrigin, onChooseCommentOrigin: canChooseOrigin ? sendCommentChange : nil,
+                commentEditingNotice: canChooseOrigin ? nil : commentEditingNotice(at: now),
+                commentEditingFailure: model.commentOriginFailure(for: card)?.title)
         }
     }
 

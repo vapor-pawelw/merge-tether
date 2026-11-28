@@ -753,7 +753,8 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         return response.details
     }
 
-    public func displayedDetails(for card: RemoteCard, board: RemoteBoard) -> RemoteMRDetails? {
+    public func displayedDetails(for card: RemoteCard, board: RemoteBoard,
+                                 previewing choices: [RemoteCommentOriginRequest] = []) -> RemoteMRDetails? {
         guard let cached = displayCache[card.id], cached.response.request.hostSession == board.hostSession,
               cached.response.request.account == board.account, var details = cached.response.details else { return nil }
         if !cached.response.request.matches(board) {
@@ -769,6 +770,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
            commentChoice.command.hostSession == board.hostSession, commentChoice.command.account == board.account {
             _ = apply(commentChoice.choice, to: &details)
         }
+        for choice in choices { _ = apply(choice, to: &details) }
         return details
     }
 

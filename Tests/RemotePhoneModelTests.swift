@@ -364,6 +364,58 @@ import MergeTetherRemote
             == [selection, nextSelection])
     }
 
+    @Test(arguments: [false, true], [RemoteCommandResult.Status.completed, .failed])
+    func classificationChoicesEnteredDuringASaveAreSentWithoutWaitingForTheBoard(
+        _ sameNote: Bool, _ firstOutcome: RemoteCommandResult.Status
+    ) async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [.init(id: RemoteAction.commentOriginID, kind: .setCommentOrigin, token: "origin-token")]
+        let card = board.cards[0]
+        model.connect(); await model.refresh(); await f.reply(board: board, capabilities: [RemoteMessage.detailsCapability])
+        let transport = f.transports[0]
+        await model.requestDetails(card: card)
+        let read = try #require(transport.sent.last?.detailRequest)
+        let firstNote = RemoteDetailNote(id: "7", body: "First comment", origin: .human, authorID: 12)
+        let secondNote = RemoteDetailNote(id: "8", body: "Second comment", origin: .ai, authorID: 13)
+        let thread = RemoteDetailThread(id: "discussion/thread", state: .open, notes: [firstNote, secondNote])
+        let details = RemoteMRDetails(checkedAt: f.date, threads: [thread])
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: read, status: .current, details: details)))
+        let first = try #require(RemoteCommentOriginRequest.set(.ai, notes: [firstNote], in: thread.id))
+        let second = try #require(RemoteCommentOriginRequest.set(.uncertain, notes: [sameNote ? firstNote : secondNote], in: thread.id))
+        let apply = Task { await model.setCommentOrigin(first, card: card) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.compactMap(\.command).isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        let sentFirst = try #require(transport.sent.compactMap(\.command).first)
+        #expect(model.displayedDetails(for: card)?.threads?.first?.notes.first?.displayOrigin == .ai)
+        await transport.onMessage?(.init(type: .accepted, result: .init(id: sentFirst.id, status: .running)))
+        #expect(model.canChooseCommentOrigin(for: card, now: f.date))
+        await model.setCommentOrigin(second, card: card)
+        let changedNote = sameNote ? firstNote.id : secondNote.id
+        #expect(model.displayedDetails(for: card)?.threads?.first?.notes.first(where: { $0.id == changedNote })?.displayOrigin == .uncertain)
+        await transport.onMessage?(.init(type: .result, result: .init(id: sentFirst.id, status: firstOutcome)))
+
+        let secondDeadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.compactMap(\.command).count == 1, ContinuousClock.now < secondDeadline { await Task.yield() }
+        let commands = transport.sent.compactMap(\.command)
+        if let last = commands.last, last.id != sentFirst.id {
+            await transport.onMessage?(.init(type: .accepted, result: .init(id: last.id, status: .running)))
+            await transport.onMessage?(.init(type: .result, result: .init(id: last.id, status: .completed)))
+        }
+        await apply.value
+        #expect(commands.compactMap { RemoteCommentOriginRequest(argument: $0.argument) } == [first, second])
+        #expect(transport.sent.filter { $0.type == .hello }.count == 1)
+        #expect(model.state.result == nil)
+        #expect(model.commentOriginFailure(for: card) == (firstOutcome == .failed ? .failed : nil))
+        #expect(model.canChooseCommentOrigin(for: card, now: f.date))
+        let displayedNotes = model.displayedDetails(for: card)?.threads?.first?.notes
+        #expect(displayedNotes?.first(where: { $0.id == changedNote })?.displayOrigin == .uncertain)
+        if !sameNote {
+            #expect(displayedNotes?.first?.displayOrigin == (firstOutcome == .failed ? .human : .ai))
+        }
+    }
+
     @Test(arguments: [false, true], [RemoteCommandResult.Status.completed, .failed, .changed, .uncertain])
     func acceptedCommentChoicesUpdateImmediatelyAndReconcileWithTheResult(_ threadChoice: Bool,
                                                                             _ status: RemoteCommandResult.Status) async throws {
@@ -403,9 +455,11 @@ import MergeTetherRemote
         await model.setCommentOrigin(choice, card: card)
 
         expectDisplayedChoice(status == .completed)
-        #expect(model.state.result?.status == (status == .completed ? nil : status))
+        let errorIsInline = !threadChoice && (status == .failed || status == .changed)
+        #expect(model.state.result?.status == (status == .completed || errorIsInline ? nil : status))
+        #expect(model.commentOriginFailure(for: card) == (errorIsInline ? status : nil))
         if status == .completed {
-            await f.reply(board: board, capabilities: capabilities)
+            if threadChoice { await f.reply(board: board, capabilities: capabilities) }
             let refresh = try #require(transport.sent.last?.detailRequest)
             await transport.onMessage?(.init(type: .details,
                 detailResponse: .init(request: refresh, status: .current, details: details, isPreview: true)))

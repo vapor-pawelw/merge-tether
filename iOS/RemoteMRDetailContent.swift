@@ -12,7 +12,9 @@ struct RemoteMRDetailContent: View {
     var canRefreshActivity = false
     /// Present when the Mac accepts comment-origin changes from this phone.
     var onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
+    var onChooseCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
     var commentEditingNotice: LocalizedStringResource? = nil
+    var commentEditingFailure: LocalizedStringResource? = nil
     @Environment(\.colorScheme) private var colorScheme
     @State private var showingApprovals = false
     @State private var reviewerEditor = ReviewerEditorState()
@@ -65,6 +67,9 @@ struct RemoteMRDetailContent: View {
                 if let resume = details.originResume, let onCommentOrigin {
                     RemoteOriginResumeBanner(resume: resume, onCommentOrigin: onCommentOrigin)
                 }
+                if let commentEditingFailure {
+                    Text(commentEditingFailure).font(.footnote).foregroundStyle(.orange)
+                }
                 if let threads = details.threads {
                     let proposalIDs = Set(details.proposedSolutionDraftIDs ?? [])
                     if threads.isEmpty {
@@ -79,7 +84,8 @@ struct RemoteMRDetailContent: View {
                             RemoteDiscussionCard(thread: thread, mergeRequestURL: card.url,
                                 drafts: card.drafts.filter { thread.draftIDs?.contains($0.id) == true },
                                 draftContexts: details.draftContexts ?? [:], proposalIDs: proposalIDs,
-                                publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin)
+                                publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin,
+                                onChooseCommentOrigin: onChooseCommentOrigin)
                         }
                     }
                 } else { unavailable }
@@ -334,8 +340,10 @@ private struct RemoteDiscussionCard: View {
     var proposalIDs: Set<Int> = []
     var publicationPaused = false
     var onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
+    var onChooseCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
     var initiallyExpanded = false
     @State private var expansion: Bool?
+    private let expandButtonSize: CGFloat = 44
     private var expanded: Bool { expansion ?? initiallyExpanded }
     private var color: Color {
         switch thread.state { case .open: .orange; case .resolved: .green; case .general: .secondary }
@@ -384,11 +392,12 @@ private struct RemoteDiscussionCard: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 threadStatus
-                expandButton
+                    .padding(.trailing, expandButtonSize + 8)
+                    .overlay(alignment: .trailing) { expandButton }
+                threadPublicationMenu
             }
-            threadPublicationMenu
             if let location = thread.location { RemoteDiscussionLocationLabel(full: location) }
             if let first = thread.notes.first {
                 noteHeader(first)
@@ -438,7 +447,7 @@ private struct RemoteDiscussionCard: View {
         Button(action: toggleExpansion) {
             Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0))
                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(width: expandButtonSize, height: expandButtonSize, alignment: .trailing)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -491,9 +500,9 @@ private struct RemoteDiscussionCard: View {
     @ViewBuilder private func noteAuthorship(_ note: RemoteDetailNote) -> some View {
         if note.authorKind != .automation, !note.body.isEmpty {
             let onSelect: ((RemoteDetailNote.Origin?) -> Void)? =
-                onCommentOrigin != nil && !note.isOriginFixed && (Int(note.id) ?? 0) > 0 && (note.authorID ?? 0) > 0
+                onChooseCommentOrigin != nil && !note.isOriginFixed && (Int(note.id) ?? 0) > 0 && (note.authorID ?? 0) > 0
                 ? { choice in
-                    if let change = RemoteCommentOriginRequest.set(choice, notes: [note], in: thread.id) { onCommentOrigin?(change) }
+                    if let change = RemoteCommentOriginRequest.set(choice, notes: [note], in: thread.id) { onChooseCommentOrigin?(change) }
                 } : nil
             CommentAuthorshipControl(selection: note.displayOrigin,
                 automatic: note.automaticOrigin, isManual: note.originManual == true,
