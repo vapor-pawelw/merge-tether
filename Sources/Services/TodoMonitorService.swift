@@ -1689,7 +1689,7 @@ final class TodoMonitorService {
             })
     }
 
-    func confirmAssignedOwnership(of expected: GitLabMergeRequest) async -> Bool {
+    func confirmAssignedOwnership(of expected: GitLabMergeRequest, refresh: MRActionRefresh = .beforeReturning) async -> Bool {
         guard let target = scopeTarget(projectID: expected.projectID, iid: expected.iid, url: expected.webURL),
               let iid = target.iid else { return false }
         let revision = glab.accountRevision
@@ -1700,14 +1700,18 @@ final class TodoMonitorService {
               live.author.id != user.id, settings.owns(live, userID: user.id),
               settings.confirmAssignedOwnership(live, target: target) else { return false }
         boardAttentionPresenter.updateAttention(pendingUserAttention)
-        authoredMergeRequests.refreshIfNeeded()
-        if settings.automaticWritesAllowed, !settings.ignoredMergeRequests.contains(target),
-           settings.effectiveAutomationScope.permits(live, host: target.host, username: target.username),
-           AuthorFeedbackCoordinator.permitsBackgroundCheck(for: live, configuration: settings.automation,
-               host: target.host, username: target.username, mergeOptedIn: settings.autoMergePreference(for: target) == .on) {
-            await refreshFeedbackDecisions(for: target, revision: revision)
+        await refresh.perform { [weak self] in
+            guard let self, self.glab.accountRevision == revision else { return }
+            self.authoredMergeRequests.refreshIfNeeded()
+            let settings = self.settings
+            if settings.automaticWritesAllowed, !settings.ignoredMergeRequests.contains(target),
+               settings.effectiveAutomationScope.permits(live, host: target.host, username: target.username),
+               AuthorFeedbackCoordinator.permitsBackgroundCheck(for: live, configuration: settings.automation,
+                   host: target.host, username: target.username, mergeOptedIn: settings.autoMergePreference(for: target) == .on) {
+                await self.refreshFeedbackDecisions(for: target, revision: revision)
+            }
+            await self.routeMRTodos(host: target.host, username: target.username)
         }
-        await routeMRTodos(host: target.host, username: target.username)
         return true
     }
 

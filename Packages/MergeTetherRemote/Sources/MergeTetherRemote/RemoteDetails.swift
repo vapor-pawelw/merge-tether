@@ -636,7 +636,9 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
     private struct CachedDisplay {
         let response: RemoteDetailResponse
         let threadsRequest: RemoteDetailRequest?
+        var confirmedCommentChoice = false
     }
+    private var commentChoice: (command: RemoteCommand, choice: RemoteCommentOriginRequest)?
     public private(set) var pending: RemoteDetailRequest?
     public private(set) var openRequest: RemoteDetailRequest?
     public private(set) var response: RemoteDetailResponse?
@@ -694,7 +696,10 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
             }
         }
     }
-    public func disconnect() { pending = nil; openRequest = nil; originRevisions = [:]; authorKindRevisions = [:] }
+    public func disconnect() {
+        pending = nil; openRequest = nil; originRevisions = [:]; authorKindRevisions = [:]
+        commentChoice = nil
+    }
     public func prepareToReload() { disconnect(); failure = nil }
     public func reset() { prepareToReload(); response = nil; displayCache.removeAll() }
 
@@ -760,7 +765,60 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         } else if cached.threadsRequest?.matches(board) != true {
             for index in details.activity.indices { details.activity[index].note?.threadID = nil }
         }
+        if let commentChoice, commentChoice.command.cardID == card.id,
+           commentChoice.command.hostSession == board.hostSession, commentChoice.command.account == board.account {
+            _ = apply(commentChoice.choice, to: &details)
+        }
         return details
+    }
+
+    public func previewCommentChoice(_ command: RemoteCommand) {
+        guard command.actionID == RemoteAction.commentOriginID, let choice = RemoteCommentOriginRequest(argument: command.argument),
+              choice.operation == .set || choice.operation == .setThreadPublication else { return }
+        commentChoice = (command, choice)
+    }
+
+    public func finishCommentChoice(_ result: RemoteCommandResult) {
+        guard let commentChoice, commentChoice.command.id == result.id else { return }
+        self.commentChoice = nil
+        let command = commentChoice.command
+        guard result.status == .completed, let cached = displayCache[command.cardID],
+              cached.response.request.hostSession == command.hostSession, cached.response.request.account == command.account,
+              var details = cached.response.details, apply(commentChoice.choice, to: &details) else { return }
+        var response = cached.response
+        response.details = details
+        displayCache[command.cardID] = .init(response: response, threadsRequest: cached.threadsRequest, confirmedCommentChoice: true)
+    }
+
+    private func apply(_ choice: RemoteCommentOriginRequest, to details: inout RemoteMRDetails) -> Bool {
+        guard var threads = details.threads else { return false }
+        switch choice.operation {
+        case .set:
+            var updated = false
+            for selected in choice.notes {
+                guard let thread = threads.firstIndex(where: { $0.id == selected.threadID }),
+                      let index = threads[thread].notes.firstIndex(where: { $0.id == selected.noteID }),
+                      !threads[thread].notes[index].isOriginFixed,
+                      threads[thread].notes[index].originIdentity(in: selected.threadID) == selected.identity else { continue }
+                var note = threads[thread].notes[index]
+                let automatic = note.automaticOrigin
+                note.origin = choice.origin ?? automatic
+                note.originManual = choice.origin == nil ? nil : true
+                note.originBeforeOverride = choice.origin == nil ? nil : automatic
+                threads[thread].notes[index] = note
+                updated = true
+            }
+            guard updated else { return false }
+        case .setThreadPublication:
+            guard let change = choice.threadPublication,
+                  let thread = threads.firstIndex(where: { $0.gitLabDiscussionID == change.discussionID }),
+                  threads[thread].publicationPreference == change.expected else { return false }
+            threads[thread].publicationPreference = change.preference
+        case .undo, .continueNow:
+            return false
+        }
+        details.threads = threads
+        return true
     }
 
     private func invalidateActivityNavigation(cardID: String) {
@@ -769,13 +827,14 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         for index in details.activity.indices { details.activity[index].note = nil }
         var response = cached.response
         response.details = details
-        displayCache[cardID] = .init(response: response, threadsRequest: nil)
+        displayCache[cardID] = .init(response: response, threadsRequest: nil, confirmedCommentChoice: cached.confirmedCommentChoice)
     }
 
     private func cacheForDisplay(_ value: RemoteDetailResponse) {
         guard var details = value.details else { return }
         let id = value.request.cardID
         var threadsRequest = details.threads == nil ? nil : value.request
+        var confirmedCommentChoice = false
         if let snapshot = displayCache[id], let previous = snapshot.response.details,
            snapshot.response.request.hostSession == value.request.hostSession,
            snapshot.response.request.account == value.request.account {
@@ -786,7 +845,8 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
             if value.isDisplayOnly, !cached.isDisplayOnly, sameContent, details.checkedAt <= previous.checkedAt {
                 return
             }
-            if details.threads == nil {
+            if details.threads == nil || (snapshot.confirmedCommentChoice && value.isDisplayOnly) {
+                confirmedCommentChoice = snapshot.confirmedCommentChoice
                 details.threads = previous.threads
                 threadsRequest = snapshot.threadsRequest
                 details.discussionFingerprint = previous.discussionFingerprint
@@ -805,7 +865,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         }
         var cached = value
         cached.details = details
-        displayCache[id] = .init(response: cached, threadsRequest: threadsRequest)
+        displayCache[id] = .init(response: cached, threadsRequest: threadsRequest, confirmedCommentChoice: confirmedCommentChoice)
         guard displayCache.count > 16 else { return }
         let olderIDs = displayCache.keys.filter { $0 != id }
         let oldest = olderIDs.min { lhs, rhs in

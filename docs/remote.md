@@ -49,7 +49,7 @@ during an in-flight refresh; remote writes still require an unexpired snapshot.
 These periodic and connection hellos are answered from the Mac's current board without
 a GitLab read; the Mac waits at most a few seconds for a refresh already in progress and
 starts a background refresh only when its data is older than two minutes. Commands still
-refresh GitLab and re-check their token before any write.
+re-check their token and the evidence required for the specific action before any write.
 
 After trusting a pairing, the pairing form closes as soon as it is saved, independently
 of the first Mac response. The phone shows **Connecting to Mac…** for at most 45 seconds,
@@ -188,7 +188,10 @@ still use the Mac's existing guards and required saved receipts. The notice neve
 grants action permission; both native clients must support protocol v2.
 
 Commands bind a host session, authenticated account, card, action and content token.
-Most commands refresh GitLab before the Mac checks the token. **Seen** in Inbox
+Most commands refresh GitLab before the Mac checks the token. Changing comment
+authorship or thread auto-publishing and claiming an assigned MR use live reads
+for just that MR. Stopping an agent run, acknowledging a finished MR and opening an
+assistant use the Mac's current board and local action checks. **Seen** in Inbox
 checks and acknowledges the Mac's saved completion receipt. Approval pins the displayed commit.
 Publication checks the live commit and exact remaining draft content before each
 individual checked draft ID. It rejects GitLab slash commands and discussion
@@ -304,7 +307,7 @@ An outdated Details response reconciles with the board on the Mac and retries th
 
 Hosts advertising `detail-cache-v1` can answer a cached Details request from the Mac's catalog and recent discussions. For a live read, `detail-preview-v1` lets the Mac send available details while it waits for GitLab. When the current board offers **Auto-publishing** and **Written with AI?**, the phone requests a live read and also lets you use the controls on visible comments from the same Mac session. The Mac checks the exact comment text and author or the expected thread preference before saving. The Details refresh button reconnects to the Mac when the phone is offline. The one-second read limit applies to live GitLab reads.
 
-Tap the discussion card or its chevron to expand or collapse it. Links, menus and other controls handle their own taps. After the Mac confirms a comment authorship or thread auto-publishing change, the phone acknowledges the successful result and refreshes the details so you can make another change.
+Tap the discussion card or its chevron to expand or collapse it. Links, menus and other controls handle their own taps. Once the Mac acknowledges receipt, the phone shows your selected comment authorship, thread auto-publishing, pin or automation preference while the action runs. A failed or uncertain result restores the previous display and shows the result. Successful actions reconcile with the Mac's refreshed data. Comment changes report the saved choice before the Mac refreshes its automation evidence. The authorship undo window still applies when the choice qualifies a draft for automatic publication.
 
 Hosts advertising `detail-context-v1` accept an additive `contentDigest` on detail requests. It binds the card's content, action evidence, drafts, source and context revision while excluding presentation labels, attention decoration and CTA placement. The full `cardDigest` remains for older hosts; phones send the additive digest only after negotiation. This affects read-only display matching, not command authorization. Command confirmations still bind the displayed identity, title, source, MR context, drafts and exact advertised action token. After acceptance, unrelated cards or presentation changes cannot invalidate that action; account, session, partial-data and target-action checks remain mandatory.
 

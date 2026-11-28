@@ -10,6 +10,7 @@ import Observation
     private var expected: UUID?
     private var pendingUntil: Date = .distantPast
     private var acceptedDraftSave: UUID?
+    @ObservationIgnored private var commandResult: AsyncStream<RemoteCommandResult>.Continuation?
     private var challengeUntil: Date = .distantPast
     private var validUntil: Date = .distantPast
     private var connectedUntil: Date = .distantPast
@@ -29,6 +30,24 @@ import Observation
     }
     public func checkCommandTimeout(now: Date = Date()) {
         if pending != nil && now >= pendingUntil { disconnected() }
+    }
+    public func observeCommandResult(_ id: UUID, now: @escaping @MainActor () -> Date) -> AsyncStream<RemoteCommandResult> {
+        let (stream, continuation) = AsyncStream<RemoteCommandResult>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        guard pending?.id == id else {
+            continuation.finish()
+            return stream
+        }
+        commandResult = continuation
+        let timeout = Task { [weak self] in
+            while let self, self.pending?.id == id {
+                let delay = max(0, self.pendingUntil.timeIntervalSince(now()))
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard self.pending?.id == id else { return }
+                self.checkCommandTimeout(now: now())
+            }
+        }
+        continuation.onTermination = { _ in timeout.cancel() }
+        return stream
     }
     public func challenge(now: Date = Date()) -> UUID {
         let keepConnectionVisible = expected == nil && isConnected(now: now)
@@ -104,6 +123,9 @@ import Observation
     private func clearPending() {
         pending = nil
         acceptedDraftSave = nil
+        if let result { commandResult?.yield(result) }
+        commandResult?.finish()
+        commandResult = nil
     }
     public func acknowledgeResult() {
         guard let result else { return }

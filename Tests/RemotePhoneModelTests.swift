@@ -364,6 +364,86 @@ import MergeTetherRemote
             == [selection, nextSelection])
     }
 
+    @Test(arguments: [false, true], [RemoteCommandResult.Status.completed, .failed, .changed, .uncertain])
+    func acceptedCommentChoicesUpdateImmediatelyAndReconcileWithTheResult(_ threadChoice: Bool,
+                                                                            _ status: RemoteCommandResult.Status) async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [.init(id: RemoteAction.commentOriginID, kind: .setCommentOrigin, token: "origin-token")]
+        let card = board.cards[0]
+        let capabilities = [RemoteMessage.detailsCapability, RemoteMessage.detailPreviewCapability]
+        model.connect(); await model.refresh(); await f.reply(board: board, capabilities: capabilities)
+        let transport = f.transports[0]
+        await model.requestDetails(card: card)
+        let read = try #require(transport.sent.last?.detailRequest)
+        let note = RemoteDetailNote(id: "7", body: "Review comment", origin: .human, authorID: 12)
+        var thread = RemoteDetailThread(id: "discussion/thread", state: .open, notes: [note])
+        thread.publicationPreference = .default
+        let details = RemoteMRDetails(checkedAt: f.date, threads: [thread])
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: read, status: .current, details: details)))
+        let choice = threadChoice ? RemoteCommentOriginRequest(operation: .setThreadPublication,
+            threadPublication: .init(discussionID: "thread", expected: .default, preference: .on))
+            : try #require(RemoteCommentOriginRequest.set(.ai, notes: [note], in: thread.id))
+        func expectDisplayedChoice(_ updated: Bool) {
+            let displayed = model.detailState.displayedDetails(for: card, board: board)?.threads?.first
+            #expect(displayed?.publicationPreference == (updated && threadChoice ? .on : .default))
+            #expect(displayed?.notes.first?.displayOrigin == (updated && !threadChoice ? .ai : .human))
+            #expect(displayed?.notes.first?.automaticOrigin == .human)
+        }
+        transport.onCommand = { command in
+            expectDisplayedChoice(false)
+            await transport.onMessage?(.init(type: .accepted, result: .init(id: command.id, status: .running)))
+            expectDisplayedChoice(true)
+            #expect(model.detailState.details(for: card, board: board)?.threads == details.threads)
+            #expect(model.commentOriginAction(for: card, now: f.date) == nil)
+            await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
+        }
+
+        await model.setCommentOrigin(choice, card: card)
+
+        expectDisplayedChoice(status == .completed)
+        #expect(model.state.result?.status == (status == .completed ? nil : status))
+        if status == .completed {
+            await f.reply(board: board, capabilities: capabilities)
+            let refresh = try #require(transport.sent.last?.detailRequest)
+            await transport.onMessage?(.init(type: .details,
+                detailResponse: .init(request: refresh, status: .current, details: details, isPreview: true)))
+            expectDisplayedChoice(true)
+            await transport.onMessage?(.init(type: .details,
+                detailResponse: .init(request: refresh, status: .current, details: details)))
+            expectDisplayedChoice(false)
+        }
+    }
+
+    @Test(arguments: [RemoteCommandResult.Status.completed, .failed])
+    func cardActionSheetReturnsAsSoonAsTheMacSendsItsResult(_ outcome: RemoteCommandResult.Status) async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].pinned = false
+        board.lanes[0].cards[0].actions = [.init(id: RemoteCardChange.actionID, kind: .editCard, token: "card-token")]
+        let card = board.cards[0]
+        model.connect(); await model.refresh(); await f.reply(board: board)
+        let transport = f.transports[0]
+        var status: RemoteCommandResult.Status?
+        let task = Task { status = await model.changeCard(.pin(true), card: card, inSheet: true) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.last?.command == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let command = try #require(transport.sent.last?.command)
+        #expect(model.displayedCardChange(for: card) == nil)
+        await transport.onMessage?(.init(type: .accepted, result: .init(id: command.id, status: .running)))
+        #expect(model.displayedCardChange(for: card) == .pin(true))
+        #expect(model.state.board?.cards.first?.pinned == false)
+        await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: outcome)))
+        let resultDeadline = ContinuousClock.now + .milliseconds(300)
+        while status == nil, ContinuousClock.now < resultDeadline { await Task.yield() }
+        #expect(status == outcome)
+        await task.value
+        #expect(model.displayedCardChange(for: card) == (outcome == .completed ? .pin(true) : nil))
+        await f.reply(board: board)
+        #expect(model.displayedCardChange(for: card) == nil)
+    }
+
     @Test func refreshingOpenDetailsWhileOfflineReconnectsAndRereadsTheDiscussion() async throws {
         let f = try PhoneFixture(), model = f.model
         var board = f.board

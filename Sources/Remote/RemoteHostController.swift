@@ -337,9 +337,7 @@ extension RemoteConnection: RemoteHostTransport {}
                 monitor.markBoardIssueRefresh()
                 fresh = await refreshSource(deadline: .now + .seconds(35))
             } else {
-                let settled = await RemoteRefreshBarrier.refresh(deadline: .now + .seconds(4), isRefreshing: {
-                    self.monitor.isLoading || self.monitor.attention.isLoading || self.monitor.authoredMergeRequests.isLoading
-                }, refresh: {}, validate: { true })
+                let settled = await waitForSource(deadline: .now + .seconds(4))
                 fresh = settled && monitor.lastRefresh != nil
             }
             guard connection === active else { return }
@@ -401,14 +399,23 @@ extension RemoteConnection: RemoteHostTransport {}
             default: false
             }
             let handlesReviewAssignment = command.actionID == RemoteAction.reviewSeenID || command.actionID == RemoteAction.restoreHiddenReviewID
-            let fresh = if handlesReviewAssignment { monitor.lastRefresh != nil }
-            else if handlesInboxUpdate || command.isFeedbackSuggestionDecision || command.isDraftRegeneration || refreshesItself { true } else {
-                await refreshSource(deadline: .now + .seconds(35))
+            let deadline = ContinuousClock.now + .seconds(35)
+            let fresh: Bool
+            if handlesReviewAssignment {
+                fresh = monitor.lastRefresh != nil
+            } else if handlesInboxUpdate || command.isFeedbackSuggestionDecision || command.isDraftRegeneration || refreshesItself {
+                fresh = true
+            } else if Self.validatesTargetWithoutRefreshingBoard(command, cardChange: cardChange) {
+                let settled = await waitForSource(deadline: deadline)
+                fresh = settled && monitor.lastRefresh != nil
+            } else {
+                fresh = await refreshSource(deadline: deadline)
             }
             var board = snapshot()
             if !fresh { board.partial = true }
             guard connection === active else { return }
             var acceptanceSent = false
+            var refreshAfterResult: (@MainActor () async -> Void)?
             let result = await gate.execute(command, board: board, pairingSession: pairing.sessionID, accepted: {
                 do {
                     try await active.send(.init(type: .accepted, result: .init(id: command.id, status: .running)))
@@ -418,9 +425,7 @@ extension RemoteConnection: RemoteHostTransport {}
                 guard let self else { return .uncertain }
                 // Main-actor state may change during an awaited acceptance send.
                 guard acceptanceSent, self.connection === active else { return .changed }
-                let settled = await RemoteRefreshBarrier.refresh(deadline: .now + .seconds(35), isRefreshing: {
-                    self.monitor.isLoading || self.monitor.attention.isLoading || self.monitor.authoredMergeRequests.isLoading
-                }, refresh: {}, validate: { true })
+                let settled = await self.waitForSource(deadline: .now + .seconds(35))
                 let current = self.snapshot()
                 guard settled, self.connection === active, !current.partial,
                       current.hostSession == board.hostSession, current.account == board.account,
@@ -444,10 +449,25 @@ extension RemoteConnection: RemoteHostTransport {}
                     return await RemoteInboxReadSelection.acknowledgeTodo(card: card, action: action,
                         account: account, monitor: self.monitor, isCurrent: isCurrent)
                 }
-                return await self.execute(card, action: action, argument: command.argument)
+                return await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
+                    refreshAfterResult = $0
+                })
             }
             try? await active.send(.init(type: .result, result: result))
+            if let refreshAfterResult { Task { await refreshAfterResult() } }
         default: break
+        }
+    }
+
+    private static func validatesTargetWithoutRefreshingBoard(_ command: RemoteCommand, cardChange: RemoteCardChange?) -> Bool {
+        if command.actionID == RemoteAction.commentOriginID, let request = RemoteCommentOriginRequest(argument: command.argument) {
+            return request.operation == .set || request.operation == .setThreadPublication
+        }
+        if command.actionID == RemoteActionKind.claimAssignment.rawValue || command.actionID == RemoteAction.finishedSeenID
+            || command.actionID.hasPrefix("stopJob:") { return true }
+        switch cardChange {
+        case .acknowledge, .openAssistant: return true
+        default: return false
         }
     }
 
@@ -733,12 +753,19 @@ extension RemoteConnection: RemoteHostTransport {}
         }
     }
     private func refreshSource(deadline: ContinuousClock.Instant) async -> Bool {
-        await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: {
-            self.monitor.isLoading || self.monitor.attention.isLoading || self.monitor.authoredMergeRequests.isLoading
-        }, refresh: { await self.monitor.refreshNow() }, validate: {
+        await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: { self.sourceIsRefreshing },
+            refresh: { await self.monitor.refreshNow() }, validate: {
             await self.monitor.attention.refreshPendingDrafts()
             return self.monitor.lastError == nil && !self.monitor.attention.hasError && !self.monitor.authoredMergeRequests.hasError
         })
+    }
+
+    private func waitForSource(deadline: ContinuousClock.Instant) async -> Bool {
+        await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: { self.sourceIsRefreshing }, refresh: {}, validate: { true })
+    }
+
+    private var sourceIsRefreshing: Bool {
+        monitor.isLoading || monitor.attention.isLoading || monitor.authoredMergeRequests.isLoading
     }
 
     private func snapshot() -> RemoteBoard {
@@ -870,7 +897,7 @@ extension RemoteConnection: RemoteHostTransport {}
         }
     }
 
-    private func execute(_ card: RemoteCard, action: RemoteAction, argument: String? = nil) async -> RemoteCommandResult.Status {
+    private func execute(_ card: RemoteCard, action: RemoteAction, argument: String?, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
         if action.id == RemoteAction.reviewSeenID || action.id == RemoteAction.restoreHiddenReviewID {
             guard phoneSupportsReviewBoard, action.kind == .markDone, argument == nil else { return .changed }
             if action.id == RemoteAction.reviewSeenID {
@@ -923,7 +950,7 @@ extension RemoteConnection: RemoteHostTransport {}
             guard phoneSupportsMRBoardActions, argument == nil,
                   RemoteBoardAdapter.assignmentClaim(for: row, monitor: monitor, account: account) == action,
                   let request = row.displayRequest else { return .changed }
-            return await monitor.confirmAssignedOwnership(of: request) ? .completed : .changed
+            return await monitor.confirmAssignedOwnership(of: request, refresh: refresh) ? .completed : .changed
         }
         guard RemoteBoardAdapter.card(row.item, account: account).drafts == card.drafts,
               row.item.mergeRequest?.sha == card.head else { return .changed }
@@ -934,7 +961,9 @@ extension RemoteConnection: RemoteHostTransport {}
         }
         if action.kind == .setCommentOrigin {
             guard phoneSupportsCommentOrigins, let request = RemoteCommentOriginRequest(argument: argument) else { return .changed }
-            return await executeCommentOrigin(request, item: item)
+            let result = await executeCommentOrigin(request, item: item, refresh: refresh)
+            if result == .completed { recentDetails[card.id] = nil }
+            return result
         }
         if RemoteActionKind.mrControls.contains(action.kind) {
             guard phoneSupportsMRControls else { return .changed }
@@ -1049,8 +1078,9 @@ extension RemoteConnection: RemoteHostTransport {}
 
     /// Applies the phone's origin verdict only to comments that still match what the phone displayed.
     private func executeCommentOrigin(_ request: RemoteCommentOriginRequest,
-                                      item: MergeRequestAttentionMonitor.Item) async -> RemoteCommandResult.Status {
-        guard let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return .changed }
+                                      item: MergeRequestAttentionMonitor.Item, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
+        guard let expected = item.mergeRequest,
+              let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return .changed }
         let center = monitor.commentOrigins
         switch request.operation {
         case .undo, .continueNow:
@@ -1064,26 +1094,35 @@ extension RemoteConnection: RemoteHostTransport {}
             return .completed
         case .set:
             guard !request.notes.isEmpty else { return .changed }
+            let revision = monitor.glab.accountRevision
             do {
-                let discussions = try await monitor.glab.fetchMergeRequestDiscussions(
+                async let current = monitor.glab.fetchMergeRequest(projectID: item.id.projectID, iid: item.id.iid, host: target.host)
+                async let threads = monitor.glab.fetchMergeRequestDiscussions(
                     projectID: item.id.projectID, iid: item.id.iid, host: target.host)
-                guard let notes = RemoteCommentOriginMatcher.notes(request.notes, in: discussions) else { return .changed }
+                let (live, discussions) = try await (current, threads)
+                guard revision == monitor.glab.accountRevision, live.isOpen, live.webURL == expected.webURL,
+                      live.projectID == item.id.projectID, live.iid == item.id.iid,
+                      MRAttentionRecord.sameContext(expected, live),
+                      let notes = RemoteCommentOriginMatcher.notes(request.notes, in: discussions) else { return .changed }
                 let classification: AICommentOriginOverride.Classification? = switch request.origin {
                 case .ai: .ai
                 case .uncertain: .uncertain
                 case .human: .human
                 case nil: nil
                 }
-                try await monitor.setCommentOrigin(classification, notes: notes, in: discussions, for: target)
+                try await monitor.setCommentOrigin(classification, notes: notes, in: discussions, for: target, refresh: refresh)
                 return .completed
-            } catch is CommentOriginOverrideCenter.ChangeError { return .changed }
+            } catch CommentOriginOverrideCenter.ChangeError.storage { return .failed }
+            catch is CancellationError { return .changed }
+            catch is CommentOriginOverrideCenter.ChangeError { return .changed }
             catch { return .failed }
         case .setThreadPublication:
             guard let change = request.threadPublication, !change.discussionID.isEmpty,
-                  let expected = MRAutomationPreference(rawValue: change.expected.rawValue),
+                  let previous = MRAutomationPreference(rawValue: change.expected.rawValue),
                   let preference = MRAutomationPreference(rawValue: change.preference.rawValue) else { return .changed }
             do {
-                try await monitor.setThreadPublication(preference, replacing: expected, discussionID: change.discussionID, for: target)
+                try await monitor.setThreadPublication(preference, replacing: previous, discussionID: change.discussionID,
+                    for: target, expectedRequest: expected, refresh: refresh)
                 return .completed
             } catch CommentOriginOverrideCenter.ChangeError.storage { return .failed }
             catch is CommentOriginOverrideCenter.ChangeError { return .changed }

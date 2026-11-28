@@ -24,7 +24,7 @@ struct RemoteCardCornerActions: View {
     }
 
     private var url: URL? { card.gitLabActionURL }
-    private var pinned: Bool { card.pinned ?? card.orderGroup?.pinned ?? false }
+    private var pinned: Bool { card.displayedPin(model: model) }
     private var canEdit: Bool {
         model?.state.canAct() == true && card.actions.contains { $0.kind == .editCard }
     }
@@ -186,7 +186,7 @@ struct RemoteCardPinButton: View {
     let card: RemoteCard
     let model: RemotePhoneModel?
 
-    private var pinned: Bool { card.pinned ?? card.orderGroup?.pinned ?? false }
+    private var pinned: Bool { card.displayedPin(model: model) }
 
     var body: some View {
         Button {
@@ -308,7 +308,8 @@ private struct RemoteCardAutomationPanel: View {
 
     private func preference(_ title: LocalizedStringResource, selection: RemoteCardAutomation.Preference,
                             field: PreferenceField) -> some View {
-        Picker(selection: Binding(get: { selection }, set: { choice in
+        let displayed = displayedPreference(selection, for: field)
+        return Picker(selection: Binding(get: { displayed }, set: { choice in
             switch field {
             case .mergeRequest: stage(.automation(choice))
             case .rule(let kind): stage(.rule(kind, choice))
@@ -319,6 +320,16 @@ private struct RemoteCardAutomationPanel: View {
                 Text(option.title).tag(option)
             }
         } label: { Text(title) }
+    }
+
+    private func displayedPreference(_ stored: RemoteCardAutomation.Preference,
+                                     for field: PreferenceField) -> RemoteCardAutomation.Preference {
+        guard let current, let change = model.displayedCardChange(for: current) else { return stored }
+        switch (field, change) {
+        case (.mergeRequest, .automation(let choice)), (.repository, .repository(let choice)): return choice
+        case (.rule(let fieldRule), .rule(let editedRule, let choice)) where fieldRule == editedRule: return choice
+        default: return stored
+        }
     }
 
     private func stage(_ change: RemoteCardChange) {
@@ -335,6 +346,13 @@ private struct RemoteCardAutomationPanel: View {
             if status != .completed { failure = status }
             changing = false
         }
+    }
+}
+
+private extension RemoteCard {
+    @MainActor func displayedPin(model: RemotePhoneModel?) -> Bool {
+        if case .pin(let pinned) = model?.displayedCardChange(for: self) { return pinned }
+        return pinned ?? orderGroup?.pinned ?? false
     }
 }
 

@@ -3510,6 +3510,27 @@ import MergeTetherRemote
         #expect(harness.log("selected.log").contains("/draft_notes/12/publish"))
     }
 
+    @Test func aNewPrivateReplyCountsTowardTheAuthorshipUndoWindowBeforeTheNextPoll() async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        harness.settings.automation.publicationMode = .aiReplies
+        let discussionJSON = duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer")
+        try harness.write("discussions.json", discussionJSON)
+        try harness.write("duo.json", #"{"id":8,"username":"reviewer","bot":false}"#)
+        try harness.write("drafts.json", "[]")
+        try harness.recordVerdict("objections", head: head)
+        try await harness.poll()
+        let id = MergeRequestAttentionMonitor.Item.ID(projectID: 1, iid: 2)
+        #expect(harness.monitor.currentOpenItems.first(where: { $0.id == id })?.drafts.isEmpty == true)
+        let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(discussionJSON.utf8))
+
+        try harness.write("drafts.json", draftJSON)
+
+        let count = try await harness.monitor.automaticPublicationGain(for: id, discussions: discussions, becomingAI: [40])
+        #expect(count == 1)
+        #expect(harness.log("selected.log").isEmpty)
+    }
+
     @Test(arguments: [MRAutomationPreference.on, .off])
     func threadPreferenceChangesWhichRepliesTheLiveAIPolicyPublishes(_ preference: MRAutomationPreference) async throws {
         let harness = try makeHarness(assistantWorked: true)

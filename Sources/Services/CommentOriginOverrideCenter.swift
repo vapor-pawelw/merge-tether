@@ -1,6 +1,18 @@
 import Foundation
 import Observation
 
+@MainActor enum MRActionRefresh {
+    case beforeReturning
+    case afterResult(@MainActor (@escaping @MainActor () async -> Void) -> Void)
+
+    func perform(_ refresh: @escaping @MainActor () async -> Void) async {
+        switch self {
+        case .beforeReturning: await refresh()
+        case .afterResult(let schedule): schedule(refresh)
+        }
+    }
+}
+
 /// Applies the user's comment-origin verdicts. A verdict that would let automation publish
 /// drafts waits a short grace period first, so the user can undo it before anything happens.
 @MainActor @Observable
@@ -8,7 +20,7 @@ final class CommentOriginOverrideCenter {
     typealias Note = GitLabMergeRequestDiscussion.Note
     typealias Classification = AICommentOriginOverride.Classification
     /// Drafts automation would newly publish if these note IDs counted as AI.
-    typealias Gain = @MainActor (MRAutomationScope.Target, [GitLabMergeRequestDiscussion], Set<Int>) async -> Int
+    typealias Gain = @MainActor (MRAutomationScope.Target, [GitLabMergeRequestDiscussion], Set<Int>) async throws -> Int
     /// Re-evaluates automation for the MR after a change takes effect.
     typealias Resume = @MainActor (MRAutomationScope.Target) async -> Void
     typealias Activate = @MainActor ([Note]) -> Bool
@@ -66,13 +78,14 @@ final class CommentOriginOverrideCenter {
     @discardableResult
     func apply(_ classification: Classification?, to notes: [Note], in discussions: [GitLabMergeRequestDiscussion],
                target: MRAutomationScope.Target, userID: Int? = nil, legacyUsernames: Set<String>? = nil,
+               refresh: MRActionRefresh = .beforeReturning,
                activate: @escaping Activate = { _ in true }) async throws -> Change {
         let selected = try validated(notes, in: discussions, target: target, userID: userID)
         let becomingAI = Set(selected.compactMap(\.id))
-        let drafts = classification == .ai ? await gain(target, discussions, becomingAI) : 0
+        let drafts = classification == .ai ? try await gain(target, discussions, becomingAI) : 0
         let change = try store(classification, notes: selected, target: target, userID: userID,
             legacyUsernames: legacyUsernames ?? [target.username], drafts: drafts, activate: activate)
-        if drafts == 0 { await resume(target) }
+        if drafts == 0 { await refresh.perform { [resume] in await resume(target) } }
         return change
     }
 

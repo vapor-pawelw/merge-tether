@@ -2890,17 +2890,24 @@ final class MergeRequestAttentionMonitor {
     /// How many current drafts automation would newly publish if `becomingAI` counted as AI comments.
     /// Zero when this MR is not published automatically under the current settings.
     func automaticPublicationGain(for id: Item.ID, discussions: [GitLabMergeRequestDiscussion],
-                                  becomingAI: Set<Int>) async -> Int {
+                                  becomingAI: Set<Int>) async throws -> Int {
+        let revision = glab.accountRevision
         guard !becomingAI.isEmpty, let settings, let account, isCurrent(account), let user,
-              settings.automaticPublicWritesAllowed,
-              let item = items.first(where: { $0.id == id }), !item.drafts.isEmpty, let request = item.mergeRequest,
+              settings.automaticPublicWritesAllowed, attentionRecordsRevision == revision,
+              let record = attentionRecords[id], let request = record.catalog?.request ?? record.evidence.mergeRequest,
               permitsAutomaticPublication(of: request, account: account) else { return 0 }
-        let policy = settings.publicationPolicy(for: commentReviewTarget(id, account: account))
+        let target = commentReviewTarget(id, account: account)
+        let policy = settings.publicationPolicy(for: target)
         guard policy.mode != .manual, policy.requiresAI else { return 0 }
-        let current = await publicationNoteEvidence(in: discussions, for: item.drafts, policy: policy, host: account.host,
+        // A private reply created since the last board refresh still needs the undo window.
+        let drafts = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
+        let current = await publicationNoteEvidence(in: discussions, for: drafts, policy: policy, host: account.host,
             projectID: id.projectID, iid: id.iid, user: user)
+        guard !Task.isCancelled, isCurrent(account, revision: revision), settings.publicationPolicy(for: target) == policy else {
+            throw CancellationError()
+        }
         let widened = current.ai.union(becomingAI)
-        return item.drafts.filter { draft in
+        return drafts.filter { draft in
             !policy.allows(draft, request: request, discussions: discussions, userID: user.id, host: account.host, aiNoteIDs: current.ai, botNoteIDs: current.bots)
                 && policy.allows(draft, request: request, discussions: discussions, userID: user.id, host: account.host, aiNoteIDs: widened, botNoteIDs: current.bots)
         }.count

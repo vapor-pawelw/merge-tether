@@ -148,6 +148,12 @@ import MergeTetherRemote
                 of: #""assignees":[{"id":3,"username":"me","name":"Me"}]"#,
                 with: #""assignees":[{"id":4,"username":"other","name":"Other"}]"#))
         }
+        let requestCount = f.gitlab.requests.count
+        f.transport.beforeSend = { message in
+            if message.type == .accepted {
+                #expect(!f.gitlab.requests.dropFirst(requestCount).contains { $0.arguments.contains(where: { $0.hasPrefix("/todos?") }) })
+            }
+        }
 
         await f.transport.onMessage?(.init(type: .command, command: .init(hostSession: displayed.hostSession,
             account: displayed.account, cardID: card.id, actionID: action.id, token: action.token)))
@@ -613,6 +619,47 @@ import MergeTetherRemote
         }
         #expect(f.monitor.settings.threadPublicationPermissions(for: target) == ["thread": .off])
         #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: [false, true])
+    func phoneCommentChoicesReturnBeforeRefreshingTheWholeBoard(_ threadChoice: Bool) async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let board = try await f.board(commentOrigins: true)
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.actions.first { $0.kind == .setCommentOrigin })
+        let previous = try #require(f.gitlab.handler)
+        let noteID = 78_490
+        defer {
+            let key = AICommentOriginOverrideStore.Key(host: "gitlab.example.test", projectID: 1, iid: 2, noteID: noteID)
+            try? AICommentOriginOverrideStore.remove(key, in: f.monitor.commentOrigins.directory)
+            var accountKey = key; accountKey.userID = 3
+            try? AICommentOriginOverrideStore.remove(accountKey, in: f.monitor.commentOrigins.directory)
+        }
+        f.gitlab.handler = { call in
+            if call.endpoint.contains("/discussions?") {
+                return InMemoryGitLab.output("""
+                [{"id":"thread","notes":[{"id":\(noteID),"author":{"id":9,"username":"reviewer"},"body":"Review comment"}]}]
+                """)
+            }
+            if call.endpoint == "/users/9" { return InMemoryGitLab.output(#"{"id":9,"bot":false}"#) }
+            return try await previous(call)
+        }
+        let note = RemoteDetailNote(id: String(noteID), body: "Review comment", authorID: 9)
+        let selection = threadChoice ? RemoteCommentOriginRequest(operation: .setThreadPublication,
+            threadPublication: .init(discussionID: "thread", expected: .default, preference: .off))
+            : try #require(RemoteCommentOriginRequest.set(.human, notes: [note], in: "discussion/thread"))
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+            actionID: action.id, token: action.token, argument: selection.argument)
+        let firstRequest = f.gitlab.requests.count
+        f.transport.beforeSend = { message in
+            guard message.type == .accepted || message.type == .result else { return }
+            #expect(!f.gitlab.requests.dropFirst(firstRequest).contains { $0.arguments.contains(where: { $0.hasPrefix("/todos?") }) })
+        }
+
+        await f.transport.onMessage?(.init(type: .command, command: command))
+
+        #expect(f.transport.messages.last(where: { $0.type == .result })?.result?.status == .completed)
+        #expect(f.gitlab.requests.dropFirst(firstRequest).contains { $0.endpoint.contains("/discussions?") })
     }
 
     @Test(arguments: [false, true])

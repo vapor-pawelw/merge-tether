@@ -54,10 +54,16 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     private var pendingReviewSeenScope: (session: UUID, account: String)?
     private var issueRefreshCardID: String?
     private var pendingActionPresentation: (id: UUID, card: RemoteCard)?
+    private var acceptedCardChange: (command: RemoteCommand, choice: RemoteCardChange)?
     var pendingActionCard: RemoteCard? {
         guard let pending = state.pending, pendingActionPresentation?.id == pending.id,
               state.board?.account == pending.account, state.board?.hostSession == pending.hostSession else { return nil }
         return pendingActionPresentation?.card
+    }
+    func displayedCardChange(for card: RemoteCard) -> RemoteCardChange? {
+        guard let edit = acceptedCardChange, edit.command.cardID == card.id,
+              state.board?.account == edit.command.account, state.board?.hostSession == edit.command.hostSession else { return nil }
+        return edit.choice
     }
     private var needsDetailReload = false
     private var needsLiveDetailReload = false
@@ -207,6 +213,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                 guard let self, let connection, self.connection === connection else { return }
                 if !connected {
                     self.avatarSnapshotChallenge = nil
+                    self.acceptedCardChange = nil
                     self.connectionRevision = UUID(); self.cancelApproval(); self.state.disconnected()
                     self.detailState.disconnect(); self.supportsDetails = false; self.supportsOriginUpdates = false
                     self.supportsDetailContext = false; self.supportsDetailPreviews = false; self.supportsCachedDetails = false
@@ -307,6 +314,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                 let previousBoard = self.state.board
                 let accepted = self.state.receive(message, now: self.now())
                 if accepted, message.type == .snapshot {
+                    if let edit = self.acceptedCardChange, let board = self.state.board,
+                       board.account != edit.command.account || board.hostSession != edit.command.hostSession
+                        || (!board.partial && self.state.pending?.id != edit.command.id) {
+                        self.acceptedCardChange = nil
+                    }
                     if let applied = message.boardOrderApplied {
                         self.boardOrderMoveRejected = !applied
                     } else if self.state.board?.hostSession != previousBoard?.hostSession ||
@@ -348,9 +360,17 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                 if accepted, message.type == .result, let result = message.result, result.status != .running {
                     await self.finishAction(result)
                 }
-                if accepted, message.type == .accepted, let command = self.state.pending,
-                   command.isDraftRegeneration, command.actionID == RemoteDraftRegenerationControl.applyID {
-                    await self.refresh(fromGitLab: false)
+                if accepted, message.type == .accepted, message.result?.status == .running, let command = self.state.pending {
+                    self.detailState.previewCommentChoice(command)
+                    if command.isCardChange, let choice = RemoteCardChange(argument: command.argument) {
+                        switch choice {
+                        case .pin, .automation, .rule, .repository: self.acceptedCardChange = (command, choice)
+                        default: break
+                        }
+                    }
+                    if command.isDraftRegeneration, command.actionID == RemoteDraftRegenerationControl.applyID {
+                        await self.refresh(fromGitLab: false)
+                    }
                 }
             }
             self.connection = connection; connection.start()
@@ -359,6 +379,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     func disconnect() {
         let old = connection; connection = nil; connectionRevision = UUID()
         old?.stop(); cancelApproval(); state.disconnected(); connectingUntil = .distantPast
+        acceptedCardChange = nil
         avatarSnapshotChallenge = nil
         boardOrderMoveRejected = false
         detailState.disconnect(); supportsDetails = false; supportsOriginUpdates = false
@@ -486,6 +507,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
 
     private func finishAction(_ result: RemoteCommandResult) async {
         shouldRecoverCommand = false
+        reconcileDisplayedAction(result)
         if let command = recovery?.command, command.id == result.id,
            let kind = RemoteActionKind(rawValue: command.actionID), kind.isPersonalApproval {
             lastPersonalApproval = (result.id, kind)
@@ -502,6 +524,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         }
         prepareDetailsReload()
         await refresh(force: true)
+    }
+
+    private func reconcileDisplayedAction(_ result: RemoteCommandResult) {
+        detailState.finishCommentChoice(result)
+        if acceptedCardChange?.command.id == result.id, result.status != .completed { acceptedCardChange = nil }
     }
 
     private func refreshViewedDetails() async {
@@ -645,6 +672,9 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             return result
         }
         pendingActionPresentation = (command.id, card)
+        var results = requestState.observeCommandResult(command.id, now: { [weak self] in
+            self?.now() ?? Date()
+        }).makeAsyncIterator()
         defer {
             if pendingActionPresentation?.id == command.id, state.pending?.id != command.id {
                 pendingActionPresentation = nil
@@ -655,14 +685,14 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         } catch {
             guard self.connection === connection, state === requestState, connectionRevision == revision else { return nil }
             requestState.disconnected(); shouldRecoverCommand = true
+            if let result = requestState.result { reconcileDisplayedAction(result) }
             return requestState.result
         }
-        while state === requestState && requestState.pending?.id == command.id {
-            do { try await Task.sleep(for: .seconds(1)) } catch { return nil }
-            requestState.checkCommandTimeout(now: now())
+        guard let result = await results.next(), state === requestState, result.id == command.id else { return nil }
+        if result.status == .uncertain {
+            shouldRecoverCommand = true
+            reconcileDisplayedAction(result)
         }
-        guard state === requestState, let result = requestState.result, result.id == command.id else { return nil }
-        if result.status == .uncertain { shouldRecoverCommand = true }
         return result
     }
     func searchReviewers(card: RemoteCard, action: RemoteAction, query: String) async throws -> [ReviewerCandidate] {
