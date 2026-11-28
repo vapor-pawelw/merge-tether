@@ -1232,7 +1232,8 @@ private struct CommandCenterMRDetailContent: View {
             onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
             onRegenerate: regenerateDraft, aiReplyControls: aiReplyControls,
             title: .DraftPublication.draftPublicationThreads, codeContext: discussionCodeContext, onSetOrigin: originAction,
-            threadPublicationPreferences: threadPublicationPreferences, onSetThreadPublication: threadPublicationAction,
+            threadPublicationPreferences: threadPublicationPreferences,
+            threadPublicationPaused: !monitor.settings.automationGloballyEnabled, onSetThreadPublication: threadPublicationAction,
             extraContexts: current ? discussionStore.extraContexts : .empty,
             currentUserIdentity: current ? discussionStore.currentUser : nil, replyRecipients: item.replyRecipients,
             navigation: discussionNavigation,
@@ -1287,11 +1288,19 @@ private struct CommandCenterMRDetailContent: View {
               discussionStore.hasCurrentTarget(discussionTarget, accountRevision: monitor.glab.accountRevision),
               discussionStore.hasLoaded, !discussionStore.hasError else { return nil }
         let discussions = discussionStore.discussions
+        let revision = monitor.glab.accountRevision
         return { classification, notes in
+            guard monitor.glab.accountRevision == revision,
+                  let token = discussionStore.beginOriginChange(classification, notes: notes) else { return }
             Task {
+                defer { discussionStore.endOriginChange(token) }
                 do {
-                    try await monitor.setCommentOrigin(classification, notes: notes, in: discussions, for: target)
-                } catch { originChangeFailed = true }
+                    try await monitor.setCommentOrigin(classification, notes: notes, in: discussions, for: target,
+                        refresh: .afterResult { refresh in Task { await refresh() } })
+                    await discussionStore.reloadOrigins(glab: monitor.glab)
+                } catch {
+                    if monitor.glab.accountRevision == revision { originChangeFailed = true }
+                }
             }
         }
     }
@@ -1324,7 +1333,8 @@ private struct CommandCenterMRDetailContent: View {
             hasError: current && discussionStore.hasError, hasLoaded: current && discussionStore.hasLoaded,
             isManuallyRefreshing: isManuallyRefreshingDiscussions,
             codeContext: discussionCodeContext, onSetOrigin: originAction,
-            threadPublicationPreferences: threadPublicationPreferences, onSetThreadPublication: threadPublicationAction,
+            threadPublicationPreferences: threadPublicationPreferences,
+            threadPublicationPaused: !monitor.settings.automationGloballyEnabled, onSetThreadPublication: threadPublicationAction,
             extraContexts: current ? discussionStore.extraContexts : .empty,
                 currentUserIdentity: current ? discussionStore.currentUser : nil, replyRecipients: item.replyRecipients,
                 navigation: discussionNavigation, expansion: $commentsExpanded,

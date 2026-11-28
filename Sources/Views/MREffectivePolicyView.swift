@@ -142,7 +142,7 @@ extension MREffectivePolicyPresentation.Clause {
             case .all: .EffectivePolicy.policyPublicationAll
             case .aiReplies: .EffectivePolicy.policyPublicationAi
             case .filtered: .EffectivePolicy.policyPublicationFiltered
-            case .manual: .EffectivePolicy.policyPublicationManual
+            case .manual: .EffectivePolicy.policyPublicationThreads
             }
         case .publicationManual: .EffectivePolicy.policyPublicationManual
         case .mergeManual: .EffectivePolicy.policyMergeManual

@@ -235,6 +235,8 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     }
     /// Explicit modes distinguish unconditional publication from legacy filtered flags.
     private var publicationPolicyMode: AutomationPublicationMode?
+    // Old saved rules remain gated by the public-actions setting until explicitly edited or reset.
+    private(set) var hasIndependentPublicationRules = false
 
     var publicationMode: AutomationPublicationMode {
         get {
@@ -266,7 +268,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     /// Whether any of these drafts could be published without the user's confirmation.
     /// The AI-feedback rule only ever covers replies in existing threads.
     func publishesAutomatically(any drafts: [GitLabDraftNote]) -> Bool {
-        guard hasAutomaticPublicActionConsent else { return false }
+        guard hasGlobalPublicationConsent else { return false }
         return switch publicationMode {
         case .all: true
         case .filtered:
@@ -351,6 +353,13 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     }
     var allowAutomaticPublicActions = true
     var hasAutomaticPublicActionConsent: Bool { hasAutomaticActionConsent && allowAutomaticPublicActions }
+    var hasGlobalPublicationConsent: Bool {
+        hasAutomaticActionConsent && (allowAutomaticPublicActions || hasIndependentPublicationRules)
+    }
+
+    mutating func configurePublicationRulesIndependently() {
+        if !allowAutomaticPublicActions { hasIndependentPublicationRules = true }
+    }
     var workflowRules = MergeWorkflowRules()
     var scope = MRAutomationScope()
     private var assistantDefaultsVersion = 1
@@ -477,6 +486,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         }
         projectPermissionsVersion = 1
         publicationPolicyMode = try values.decodeIfPresent(AutomationPublicationMode.self, forKey: .publicationPolicyMode)
+        hasIndependentPublicationRules = try values.decodeIfPresent(Bool.self, forKey: .hasIndependentPublicationRules) ?? false
         if publicationPolicyMode == nil, publicationMode == .filtered {
             // Removing a legacy condition must not revive the old publish-all flag.
             publicationPolicyMode = .filtered
@@ -555,6 +565,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         try values.encodeIfPresent(autoResolveAcceptedFeedback, forKey: .autoResolveAcceptedFeedback)
         try values.encodeIfPresent(publicationRestrictions, forKey: .publicationRestrictions)
         try values.encodeIfPresent(publicationPolicyMode, forKey: .publicationPolicyMode)
+        if hasIndependentPublicationRules { try values.encode(true, forKey: .hasIndependentPublicationRules) }
         try values.encode(publishOtherReviewThreadReplies, forKey: .publishOtherReviewThreadReplies)
         try values.encodeIfPresent(baselinePreset, forKey: .baselinePreset)
         try values.encodeIfPresent(projectPermissionsVersion, forKey: .projectPermissionsVersion)
@@ -574,7 +585,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         case codexReviewModel, codexReviewThinking, claudeCodingModel, claudeCodingThinking, assistantDefaultsVersion, scope
         case workerExecutionTimeout
         case autoVerifyReReview, codexVerificationModel, claudeVerificationModel, verificationThinking, aiCommentCriteria
-        case autoResolveAcceptedFeedback, publicationRestrictions, publicationPolicyMode, baselinePreset, projectPermissionsVersion, autoClaimPipelineFailures, startNewReviewsAutomatically, selectedPreset
+        case autoResolveAcceptedFeedback, publicationRestrictions, publicationPolicyMode, hasIndependentPublicationRules, baselinePreset, projectPermissionsVersion, autoClaimPipelineFailures, startNewReviewsAutomatically, selectedPreset
         case publishOtherReviewThreadReplies
     }
 
@@ -619,6 +630,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
                 workflowRules[trigger].mode = passive ? .notify : .assistant
             }
         }
+        hasIndependentPublicationRules = false
         publicationMode = preset.defaultPublicationMode
         publishOtherReviewThreadReplies = preset.defaultPublishOtherReviewThreadReplies
         baselinePreset = preset

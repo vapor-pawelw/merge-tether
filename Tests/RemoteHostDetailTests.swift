@@ -728,6 +728,28 @@ import MergeTetherRemote
         #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
+    @Test func commentOriginReusesAccountKindReadsWithinTheSameLogin() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let glab = f.monitor.glab
+        let host = "gitlab.example.test"
+        let previous = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            if call.endpoint == "/users/7" { return InMemoryGitLab.output(#"{"id":7,"bot":false}"#) }
+            return try await previous(call)
+        }
+
+        async let first = glab.feedbackAccountKindForLocalUse(userID: 7, host: host)
+        async let second = glab.feedbackAccountKindForLocalUse(userID: 7, host: host)
+        let kinds = try await [first, second]
+        #expect(kinds == [.regular, .regular])
+        #expect(f.gitlab.requests.filter { $0.endpoint == "/users/7" }.count == 1)
+
+        glab.currentUsername = "other"
+        glab.currentUsername = "me"
+        _ = try await glab.feedbackAccountKindForLocalUse(userID: 7, host: host)
+        #expect(f.gitlab.requests.filter { $0.endpoint == "/users/7" }.count == 2)
+    }
+
     @Test(arguments: ["regular", "unknown", "accountRoundtrip"])
     func originChangesRemainAvailableForNonbotsButCannotSurviveAnAccountRoundtrip(_ identity: String) async throws {
         let f = try Fixture(); defer { f.clean() }

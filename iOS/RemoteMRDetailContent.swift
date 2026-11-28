@@ -79,7 +79,7 @@ struct RemoteMRDetailContent: View {
                             RemoteDiscussionCard(thread: thread, mergeRequestURL: card.url,
                                 drafts: card.drafts.filter { thread.draftIDs?.contains($0.id) == true },
                                 draftContexts: details.draftContexts ?? [:], proposalIDs: proposalIDs,
-                                onCommentOrigin: onCommentOrigin)
+                                publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin)
                         }
                     }
                 } else { unavailable }
@@ -183,7 +183,8 @@ struct RemoteMRDetailContent: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
-                    RemoteDiscussionCard(thread: thread, mergeRequestURL: card.url, initiallyExpanded: true)
+                    RemoteDiscussionCard(thread: thread, mergeRequestURL: card.url,
+                        publicationPaused: card.automation?.globallySuspended == true, initiallyExpanded: true)
                         .padding(16)
                 }
                 .task { proxy.scrollTo(String(note.id), anchor: .top) }
@@ -331,6 +332,7 @@ private struct RemoteDiscussionCard: View {
     var drafts: [RemoteDraft] = []
     var draftContexts: [String: String] = [:]
     var proposalIDs: Set<Int> = []
+    var publicationPaused = false
     var onCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
     var initiallyExpanded = false
     @State private var expansion: Bool?
@@ -384,9 +386,9 @@ private struct RemoteDiscussionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
                 threadStatus
-                threadPublicationMenu
                 expandButton
             }
+            threadPublicationMenu
             if let location = thread.location { RemoteDiscussionLocationLabel(full: location) }
             if let first = thread.notes.first {
                 noteHeader(first)
@@ -427,7 +429,7 @@ private struct RemoteDiscussionCard: View {
                         threadPublication: .init(discussionID: discussionID, expected: preference, preference: choice)))
                 }
             }
-            ThreadPublicationMenu(preference: preference, onSelect: select)
+            ThreadPublicationMenu(preference: preference, globallyPaused: publicationPaused, onSelect: select)
                 .discussionControl()
         }
     }

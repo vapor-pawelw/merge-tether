@@ -323,19 +323,22 @@ struct MREffectivePolicyPresentationTests {
     @Test(arguments: [AutomationPublicationMode.all, .filtered, .aiReplies, .manual])
     func renderingExplicitPublicationFiltersPreservesDormantValuesAndMakesNoRequests(_ mode: AutomationPublicationMode) throws {
         try fixture { settings, _, _ in
-            var restrictions = AutomaticPublicationRestrictions(repositories: [
+            var draft = settings.automation
+            draft.applyPreset(.full, for: .codex)
+            draft.publicationRestrictions = .init(repositories: [
                 .init(host: target.host, entityID: 1, label: "Custom repository")
             ], requireAI: false)
-            let before = restrictions
+            draft.publicationMode = mode
+            let before = draft
             let gitlab = InMemoryGitLab()
             defer { gitlab.close() }
             let glab = gitlab.service(host: target.host, username: target.username)
             let view = NSHostingView(rootView: Form {
-                PublicationRestrictionsSettingsView(restrictions: Binding(get: { restrictions }, set: { restrictions = $0 }),
-                    mode: mode, glab: glab, settings: settings, preset: .full)
+                PublicationRestrictionsSettingsView(automation: Binding(get: { draft }, set: { draft = $0 }),
+                    globallyPaused: false, glab: glab, settings: settings)
             }.frame(width: 650))
             #expect(view.fittingSize.height > 0)
-            #expect(restrictions == before && gitlab.requests.isEmpty)
+            #expect(draft == before && gitlab.requests.isEmpty)
         }
     }
 

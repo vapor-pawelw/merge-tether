@@ -27,7 +27,7 @@ extension TodoMonitorService {
                 host: target.host, username: target.username, userID: authorID) {
                 throw CommentOriginOverrideCenter.ChangeError.automatedAuthor
             }
-            let kind = try await glab.feedbackAccountKind(userID: authorID, host: target.host)
+            let kind = try await glab.feedbackAccountKindForLocalUse(userID: authorID, host: target.host)
             guard isCurrentAccount(target), glab.accountRevision == revision else {
                 throw CommentOriginOverrideCenter.ChangeError.invalidTarget
             }
@@ -37,7 +37,13 @@ extension TodoMonitorService {
                 throw CommentOriginOverrideCenter.ChangeError.automatedAuthor
             }
         }
-        let account = try await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username)
+        let account: GitLabAuthenticatedUser
+        if let userID = glab.authenticatedUserID,
+           settings.authenticatedAccountID(host: target.host, username: target.username) == userID {
+            account = .init(id: userID, username: target.username)
+        } else {
+            account = try await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username)
+        }
         guard isCurrentAccount(target), glab.accountRevision == revision else {
             throw CommentOriginOverrideCenter.ChangeError.invalidTarget
         }
@@ -53,7 +59,7 @@ extension TodoMonitorService {
                               discussionID: String, for target: MRAutomationScope.Target,
                               expectedRequest: GitLabMergeRequest? = nil,
                               refresh: MRActionRefresh = .beforeReturning) async throws {
-        guard isCurrentAccount(target), let iid = target.iid, !discussionID.isEmpty,
+        guard settings.automationGloballyEnabled, isCurrentAccount(target), let iid = target.iid, !discussionID.isEmpty,
               let userID = settings.authenticatedAccountID(host: target.host, username: target.username),
               target.userID == nil || target.userID == userID else {
             throw CommentOriginOverrideCenter.ChangeError.invalidTarget
@@ -63,7 +69,7 @@ extension TodoMonitorService {
         async let discussions = glab.fetchMergeRequestDiscussions(projectID: target.projectID, iid: iid, host: target.host)
         async let authenticated = glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username, expectedUserID: userID)
         let (live, threads, _) = try await (request, discussions, authenticated)
-        guard isCurrentAccount(target), glab.accountRevision == revision,
+        guard settings.automationGloballyEnabled, isCurrentAccount(target), glab.accountRevision == revision,
               settings.authenticatedAccountID(host: target.host, username: target.username) == userID,
               live.isOpen, live.projectID == target.projectID, live.iid == iid,
               live.webURL.isGitLabMergeRequest(host: target.host, iid: iid),

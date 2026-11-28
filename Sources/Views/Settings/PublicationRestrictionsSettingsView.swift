@@ -2,65 +2,58 @@ import SwiftUI
 
 /// Draft settings only. Applying the enclosing Settings form persists the change.
 struct PublicationRestrictionsSettingsView: View {
-    @Binding var restrictions: AutomaticPublicationRestrictions
-    let mode: AutomationPublicationMode
+    @Binding var automation: AutomationSettings
+    let globallyPaused: Bool
     let glab: GlabService
     let settings: SettingsManager
-    let preset: AutomationPreset?
 
-    private var filtersActive: Bool { mode == .filtered || mode == .aiReplies }
-    private var requiresAI: Bool { mode == .aiReplies || restrictions.requireAI }
+    private var filtersActive: Bool { !globallyPaused && !automation.publishesAllComments }
+    private var requiresAI: Bool { automation.automaticAIReplies }
+    private var restrictions: AutomaticPublicationRestrictions { automation.publicationRestrictions }
+
+    private var filters: Binding<AutomaticPublicationRestrictions> {
+        Binding(get: { restrictions }, set: {
+            automation.publicationRestrictions = $0
+            automation.publicationFiltersChanged()
+        })
+    }
 
     var body: some View {
         Section {
-            if !filtersActive {
-                Text(mode == .all ? .PublicationPolicy.publicationFiltersIgnored : .PublicationPolicy.publicationFiltersManual)
-                    .font(.caption).foregroundStyle(.secondary)
-            } else if mode == .filtered && !restrictions.hasConditions {
-                Text(.PublicationPolicy.publicationNoConditions).font(.caption).foregroundStyle(.secondary)
+            if automation.publishesAllComments && !globallyPaused {
+                Text(.PublicationPolicy.publicationFiltersIgnored).font(.caption).foregroundStyle(.secondary)
+            } else if automation.publicationMode == .manual && !globallyPaused {
+                Text(.PublicationPolicy.publicationFiltersManual).font(.caption).foregroundStyle(.secondary)
             }
-            Toggle(isOn: $restrictions.allowBotReplies) {
-                Text(.PublicationPolicy.publicationAllowBotReplies)
+            Group {
+                Toggle(isOn: Binding(get: { !globallyPaused && requiresAI },
+                    set: { automation.setAutomaticAIReplies($0) })) {
+                    Text(.PublicationPolicy.publicationRequireAI)
+                }
+                .toggleStyle(.checkbox)
+                Text(.PublicationPolicy.publicationAiRepliesHelp).font(.caption).foregroundStyle(.secondary)
+                Toggle(isOn: Binding(get: { !globallyPaused && restrictions.allowBotReplies },
+                    set: { filters.wrappedValue.allowBotReplies = $0 })) {
+                    Text(.PublicationPolicy.publicationAllowBotReplies)
+                }
+                .toggleStyle(.checkbox)
+                Text(.PublicationPolicy.publicationBotRepliesHelp).font(.caption).foregroundStyle(.secondary)
             }
-            .toggleStyle(.checkbox)
             .disabled(!filtersActive)
-            Text(.PublicationPolicy.publicationBotRepliesHelp).font(.caption).foregroundStyle(.secondary)
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top) {
-                            Toggle(isOn: Binding(get: { requiresAI }, set: { restrictions.requireAI = $0 })) {
-                                Text(.PublicationPolicy.publicationRequireAI)
-                            }
-                                .toggleStyle(.checkbox)
-                                .disabled(mode == .aiReplies)
-                            Spacer(minLength: 8)
-                            Button { restrictions.requireAI = defaults.requireAI } label: {
-                                Image(systemName: "arrow.counterclockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(mode == .aiReplies || restrictions.requireAI == defaults.requireAI)
-                            .accessibilityLabel(Text(.PublicationPolicy.publicationReset))
-                            .help(Text(.PublicationPolicy.publicationResetFilterHelp))
-                        }
-                        Text(.PublicationPolicy.publicationAiRepliesHelp).font(.caption).foregroundStyle(.secondary)
-                        if mode == .aiReplies {
-                            Text(.PublicationPolicy.publicationAiRequiredByMode).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Divider()
-                    PublicationIdentityFilterEditor(identities: $restrictions.repositories,
+                    PublicationIdentityFilterEditor(identities: filters.repositories,
                         title: .PublicationPolicy.publicationRepositories, kind: .repository, glab: glab)
-                    PublicationIdentityFilterEditor(identities: $restrictions.mergeRequestAuthors,
+                    PublicationIdentityFilterEditor(identities: filters.mergeRequestAuthors,
                         title: .PublicationPolicy.publicationMrAuthors, kind: .user, glab: glab)
-                    PublicationIdentityFilterEditor(identities: $restrictions.sourceCommentAuthors,
+                    PublicationIdentityFilterEditor(identities: filters.sourceCommentAuthors,
                         title: .PublicationPolicy.publicationCommentAuthors, kind: .user, glab: glab)
                     Text(.PublicationPolicy.publicationSourceHelp).font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button {
-                            restrictions = defaults
+                            automation.resetPublicationRestrictions()
                         } label: { Text(.PublicationPolicy.publicationResetFilters) }
-                            .disabled(restrictions == defaults)
+                            .disabled(restrictions == defaults && requiresAI == defaults.requireAI)
                         Spacer(minLength: 0)
                     }
                     Text(.PublicationPolicy.publicationAdvancedHelp).font(.caption).foregroundStyle(.secondary)
@@ -80,10 +73,10 @@ struct PublicationRestrictionsSettingsView: View {
                 AIReplyTrustSettings(glab: glab, settings: settings)
             }
             Text(.PublicationPolicy.publicationAutomationOnlyHelp).font(.caption).foregroundStyle(.secondary)
-        }
+        } header: { Text(.PublicationPolicy.publicationReplyRules) }
     }
 
-    private var defaults: AutomaticPublicationRestrictions { .defaults(for: preset) }
+    private var defaults: AutomaticPublicationRestrictions { .defaults(for: automation.baselinePreset) }
 
     private var summary: String {
         if !filtersActive { return String(localized: .PublicationPolicy.publicationFiltersInactive) }

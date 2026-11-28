@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Configure default auto-publishing with separate rules for replies to AI and bots. A discussion override takes priority over the merge request and global rules. When automation is paused globally, automatic publication, approval and merge controls show Off until it resumes.
+
+- Show comment authorship choices immediately on Mac and restore the previous choice if saving fails. Reuse GitLab account-kind information during the current login. Give thread auto-publishing its own row on iPhone and iPad.
+
 - Check the previous iPhone action on launch and show its result inline. Show when the Mac is refreshing the board and restore remote actions as soon as a complete snapshot is available. Enlarge the coding provider icon on large action buttons in merge request Details.
 
 - See manual comment authorship, thread auto-publishing, pin and automation choices immediately on iPhone and iPad after the Mac accepts the action. Failed actions restore the previous choice and show the result. Assigned-MR claims, comment changes and several local actions avoid a whole-board GitLab refresh before execution.

@@ -68,7 +68,7 @@ struct MREffectivePolicyPresentation {
             draftPaused = scope?.source == .draft
             let publication = target.map { settings.publicationPolicy(for: $0) } ?? automation.automaticPublicationPolicy
             publicationMode = publication.mode
-            publicationAllowed = (publication.mode != .filtered || publication.restrictions.hasConditions) && bound.flatMap { request in
+            publicationAllowed = bound.flatMap { request in
                 target.map { settings.permitsAutomaticAction(.commentPublication, for: request, target: $0, ignoringGlobalSuspension: true) }
             } == true
             mergeAllowed = bound.flatMap { request in
@@ -113,7 +113,7 @@ struct MREffectivePolicyPresentation {
         }
         if !input.assistantReady { clauses = [.assistantUnavailable]; return }
         if input.readState == .unavailable { clauses = [.requiresVerification]; return }
-        if !input.publicActionsAllowed { clauses = [.privateWork]; return }
+        if !input.publicActionsAllowed && !input.publicationAllowed { clauses = [.privateWork]; return }
         let publication: Clause = input.publicationAllowed ? .publicationAfterChecks(input.publicationMode) : .publicationManual
         let completion: Clause
         if input.commentReview { completion = .finishCommentReview }

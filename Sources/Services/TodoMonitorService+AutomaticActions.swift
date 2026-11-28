@@ -26,11 +26,19 @@ extension TodoMonitorService {
     @discardableResult
     func setAutomaticActionPreference(_ preference: MRAutomationPreference, for action: MRAutomaticAction,
                                       target: MRAutomationScope.Target) async -> Bool {
-        guard target.iid != nil else { return false }
-        guard settings.storedActionPreference(action, for: target) != preference else { return true }
+        guard target.iid != nil, settings.automationGloballyEnabled else { return false }
+        let previous = settings.storedActionPreference(action, for: target)
+        guard previous != preference else { return true }
+        let previousIndependentApproval = settings.independentApprovalPreferences[target]
         settings.setActionPreference(preference, for: action, target: target)
-        guard settings.save() else { return false }
-        guard preference != .off, settings.automaticPublicWritesAllowed,
+        guard settings.save() else {
+            settings.setActionPreference(previous, for: action, target: target)
+            if action == .approval { settings.independentApprovalPreferences[target] = previousIndependentApproval }
+            _ = settings.save()
+            return false
+        }
+        guard preference != .off,
+              (action == .commentPublication || settings.automaticPublicWritesAllowed),
               glab.resolvedHost == target.host, glab.currentUsername == target.username else { return true }
         if action == .merge { await authoredMergeRequests.resumeAutomaticMerge(for: target) }
         else { await attention.resumeAutomaticAction(action, for: target) }

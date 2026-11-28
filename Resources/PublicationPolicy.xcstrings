@@ -2,6 +2,10 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "publication.savedRulesInactive": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved rules are currently inactive. Editing a rule enables these publication settings."}}, "pl": {"stringUnit": {"state": "translated", "value": "Zapisane reguły są teraz nieaktywne. Zmiana reguły włącza te ustawienia publikacji."}}}},
+    "publication.replyRules": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Automatic reply rules"}}, "pl": {"stringUnit": {"state": "translated", "value": "Reguły autopublikacji odpowiedzi"}}}},
+    "publication.publishAll": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish all comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj wszystkie komentarze"}}}},
+    "publication.defaultSettings": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default auto-publishing"}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślna autopublikacja"}}}},
     "publication.otherReviewThreadReplies": {
       "extractionState": "manual",
       "localizations": {
@@ -206,16 +210,8 @@
         }
       }
     },
-    "publication.filtersManual": {
-      "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Automatic publication is off. Saved filters are inactive and will be available when you choose a filtered mode." } },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczna publikacja jest wyłączona. Zapisane filtry są nieaktywne i będą dostępne po wybraniu trybu z filtrowaniem."}} }
-    },
-    "publication.requireAI": {
-      "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Require AI-assisted source comments" } },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wymagaj, aby komentarze źródłowe były wspomagane przez AI"}} }
-    },
+    "publication.filtersManual": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "With no rules selected, you publish drafts yourself."}}, "pl": {"stringUnit": {"state": "translated", "value": "Gdy nie wybrano żadnej reguły, szkice publikujesz ręcznie."}}}},
+    "publication.requireAI": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish replies to AI-written comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj odpowiedzi na komentarze napisane z AI"}}}},
     "publication.aiCommentCriteria": {
       "extractionState": "manual",
       "localizations": { "en": { "stringUnit": { "state": "translated", "value": "AI comment assessment prompt" } },
@@ -522,30 +518,8 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie publikuj wszystkie komentarze"}}
       }
     },
-    "publication.automaticAllHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Publish every eligible checked comment without confirmation, regardless of the filters below."
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Publikuj każdy kwalifikujący się sprawdzony komentarz bez potwierdzenia, niezależnie od poniższych filtrów."}}
-      }
-    },
-    "publication.filtersIgnored": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All eligible checked comments can publish automatically. Saved filters are inactive in this mode."
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wszystkie kwalifikujące się sprawdzone komentarze mogą zostać opublikowane automatycznie. Zapisane filtry są w tym trybie nieaktywne."}}
-      }
-    },
+    "publication.automaticAllHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "An explicit thread setting takes priority, followed by the merge request setting. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Jawne ustawienie wątku ma pierwszeństwo, po nim obowiązuje ustawienie MR. Szkice nadal przechodzą weryfikację."}}}},
+    "publication.filtersIgnored": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publishing all comments is on. The individual rules below do not apply."}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikacja wszystkich komentarzy jest włączona. Poszczególne reguły poniżej nie obowiązują."}}}},
     "publication.automationOnlyHelp": {
       "extractionState": "manual",
       "localizations": {
@@ -594,7 +568,7 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Nieaktywne"}}
       }
     },
-    "publication.allowBotReplies": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Allow replies to bot accounts"}}, "pl": {"stringUnit": {"state": "translated", "value": "Zezwól na odpowiedzi na komentarze kont botów"}}}},
+    "publication.allowBotReplies": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish replies to bots"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj odpowiedzi na komentarze botów"}}}},
     "publication.botRepliesHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "In conditional modes, accounts confirmed as bots by GitLab metadata or your local bot list can qualify through this separate permission. Their comments stay classified as Bot; no distinction between scripts and AI is needed. Repository and author filters still apply. Each incoming comment must qualify; a human follow-up can keep the reply private. All eligible comments already includes bot replies."}}, "pl": {"stringUnit": {"state": "translated", "value": "W trybach warunkowych konta potwierdzone jako boty przez metadane GitLaba lub lokalną listę botów mogą kwalifikować się dzięki temu odrębnemu uprawnieniu. Ich komentarze zachowują klasyfikację „Bot” niezależnie od udziału skryptów lub AI. Nadal obowiązują filtry repozytoriów i autorów. Każdy przychodzący komentarz musi się kwalifikować. Późniejszy komentarz człowieka może sprawić, że odpowiedź pozostanie prywatna. Tryb wszystkich kwalifikujących się komentarzy już obejmuje odpowiedzi do botów."}}}},
     "publication.botRepliesShort": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bot replies"}}, "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi do botów"}}}}
   }

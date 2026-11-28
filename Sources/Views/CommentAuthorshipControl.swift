@@ -105,11 +105,13 @@ struct CommentAuthorshipControl: View {
 struct ThreadPublicationMenu: View {
     typealias Preference = RemoteCardAutomation.Preference
     let preference: Preference
+    var globallyPaused = false
     var onSelect: ((Preference) -> Void)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Menu {
+        let displayed = globallyPaused ? Preference.off : preference
+        return Menu {
             ForEach(Preference.allCases, id: \.self) { choice in
                 Button {
                     if choice != preference { onSelect?(choice) }
@@ -126,7 +128,7 @@ struct ThreadPublicationMenu: View {
                     Text(.CommentAuthorship.commentAuthorshipThreadPublication)
                     Text(verbatim: "·")
                 }
-                Text(title(for: preference))
+                Text(title(for: displayed))
                     .fontWeight(.medium)
                 Image(systemName: "chevron.down")
                     .imageScale(.small)
@@ -145,10 +147,11 @@ struct ThreadPublicationMenu: View {
         #endif
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .disabled(onSelect == nil)
-        .help(Text(.CommentAuthorship.commentAuthorshipThreadPublicationHelp))
+        .disabled(globallyPaused || onSelect == nil)
+        .help(Text(globallyPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
+            : .CommentAuthorship.commentAuthorshipThreadPublicationHelp))
         .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipThreadPublication))
-        .accessibilityValue(Text(title(for: preference)))
+        .accessibilityValue(Text(title(for: displayed)))
         .accessibilityHint(Text(.CommentAuthorship.commentAuthorshipThreadPublicationHelp))
     }
 

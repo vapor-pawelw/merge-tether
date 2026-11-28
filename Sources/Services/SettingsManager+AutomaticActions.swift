@@ -206,10 +206,10 @@ extension SettingsManager {
     }
 
     func publicationPolicy(for target: MRAutomationScope.Target) -> AutomaticPublicationPolicy {
-        let mode = automation.publicationMode
-        let effectiveMode: AutomationPublicationMode = switch actionPreference(.commentPublication, for: target) {
-        case .default: mode
-        case .on: mode == .manual ? .aiReplies : mode
+        let preference = actionPreference(.commentPublication, for: target)
+        let effectiveMode: AutomationPublicationMode = switch preference {
+        case .default: configuredAutomation.hasGlobalPublicationConsent ? automation.publicationMode : .manual
+        case .on: .all
         case .off: .manual
         }
         return .init(mode: effectiveMode, restrictions: automation.publicationRestrictions,
@@ -244,15 +244,17 @@ extension SettingsManager {
     func permitsAutomaticAction(_ action: MRAutomaticAction, for request: GitLabMergeRequest,
                                 target: MRAutomationScope.Target, ignoringGlobalSuspension: Bool = false) -> Bool {
         let automation = ignoringGlobalSuspension ? configuredAutomation : automation
-        guard automaticActionsAllowed, ignoringGlobalSuspension || accountReadyForWrites, automation.hasAutomaticPublicActionConsent,
+        guard automaticActionsAllowed, ignoringGlobalSuspension || accountReadyForWrites,
+              automation.hasAutomaticActionConsent,
+              action == .commentPublication || automation.hasAutomaticPublicActionConsent,
               effectiveAutomationScope[target] != .paused else { return false }
         if action != .commentPublication, pendingCommentReviews.contains(target) { return false }
         guard request.projectID == target.projectID, request.iid == target.iid,
               request.webURL.isGitLabMergeRequest(host: target.host, iid: request.iid),
-              actionIsAutomatic(action, for: target),
+              action == .commentPublication || actionIsAutomatic(action, for: target),
               automation.scope.permits(request, host: target.host, username: target.username) else { return false }
         return switch action {
-        case .commentPublication: publicationPolicy(for: target).mode != .manual
+        case .commentPublication: publicationPolicy(for: target).hasAutomaticPublication
         case .merge:
             owns(request, username: target.username) && request.draft == false
                 && request.detailedMergeStatus != .draftStatus

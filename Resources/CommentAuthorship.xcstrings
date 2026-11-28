@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "commentAuthorship.automationPaused": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "All automation is switched off. Your saved choices will apply when you turn it back on."}}, "pl": {"stringUnit": {"state": "translated", "value": "Cała automatyzacja jest wyłączona. Zapisane wybory wrócą po jej włączeniu."}}}},
     "commentAuthorship.autoResult": {
       "extractionState": "manual",
       "localizations": {
@@ -57,13 +58,7 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Autopublikacja" } }
       }
     },
-    "commentAuthorship.threadPublicationHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "When publication requires AI, Default checks each source comment, On treats the thread as AI, and Off treats it as human. The MR and global publication rules still apply." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Gdy publikacja wymaga AI, opcja Domyślnie sprawdza poszczególne komentarze, Wł. traktuje wątek jako AI, a Wył. jako napisany ręcznie. Nadal obowiązują reguły publikacji dla MR i całej aplikacji." } }
-      }
-    },
+    "commentAuthorship.threadPublicationHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default follows the merge request and global rules. On and Off override both for this thread. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślnie obowiązują reguły MR i aplikacji. Wł. i Wył. nadpisują obie reguły dla tego wątku. Szkice nadal przechodzą weryfikację."}}}},
     "commentAuthorship.threadDefault": {
       "extractionState": "manual",
       "localizations": {

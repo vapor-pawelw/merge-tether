@@ -3,7 +3,7 @@ import Testing
 @testable import MergeTether
 
 struct AutomaticPublicationPolicyTests {
-    @Test func threadPermissionSatisfiesOnlyTheAIConditionForThatThread() throws {
+    @Test func threadOnOverridesInheritedPublicationConditionsForThatThread() throws {
         let request = try request()
         let reply = try draft(authorID: request.author.id)
         let incoming = [GitLabMergeRequestDiscussion(id: "thread", notes: [note(40, author: 8)])]
@@ -17,24 +17,42 @@ struct AutomaticPublicationPolicyTests {
         #expect(!policy.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
         let excluded = AutomaticPublicationPolicy(mode: .aiReplies, restrictions: .init(sourceCommentAuthors: [identity(9)]),
             threadPreferences: ["thread": .on])
-        #expect(!excluded.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
+        #expect(excluded.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
         let manual = AutomaticPublicationPolicy(mode: .manual, restrictions: .init(), threadPreferences: ["thread": .on])
-        #expect(!manual.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
+        #expect(manual.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
         let botOnly = AutomaticPublicationPolicy(mode: .filtered, restrictions: .init(allowBotReplies: true),
             threadPreferences: ["thread": .on])
-        #expect(!botOnly.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
+        #expect(botOnly.allows(reply, request: request, discussions: incoming, userID: request.author.id, host: host, aiNoteIDs: []))
     }
 
-    @Test func threadOffOverridesTheOriginAssessmentButPublishAllStillTakesPriority() throws {
+    @Test func threadOffTakesPriorityEvenOverPublishAll() throws {
         let request = try request()
         let reply = try draft(authorID: request.author.id)
         let discussions = [GitLabMergeRequestDiscussion(id: "thread", notes: [note(40, author: 8)])]
         for mode in [AutomationPublicationMode.aiReplies, .all] {
             let policy = AutomaticPublicationPolicy(mode: mode, restrictions: .init(allowBotReplies: true),
                 threadPreferences: ["thread": .off])
-            #expect(policy.allows(reply, request: request, discussions: discussions, userID: request.author.id,
-                host: host, aiNoteIDs: [40], botNoteIDs: [40]) == (mode == .all))
+            #expect(!policy.allows(reply, request: request, discussions: discussions, userID: request.author.id,
+                host: host, aiNoteIDs: [40], botNoteIDs: [40]))
         }
+    }
+
+    @Test func botAndAIReplyRulesCanBeToggledIndependentlyAndSurvivePublishAll() {
+        var automation = AutomationSettings()
+        automation.applyPreset(.safe, for: .codex)
+        automation.publicationRestrictions.allowBotReplies = true
+        automation.publicationFiltersChanged()
+        #expect(automation.publicationMode == .filtered && !automation.automaticAIReplies)
+        automation.setAutomaticAIReplies(true)
+        #expect(automation.publicationMode == .aiReplies && automation.publicationRestrictions.allowBotReplies)
+        automation.setPublishAllComments(true)
+        #expect(automation.publishesAllComments)
+        automation.setPublishAllComments(false)
+        #expect(automation.automaticAIReplies && automation.publicationRestrictions.allowBotReplies)
+        automation.setAutomaticAIReplies(false)
+        automation.publicationRestrictions.allowBotReplies = false
+        automation.publicationFiltersChanged()
+        #expect(automation.publicationMode == .manual)
     }
 
     @MainActor @Test func savedThreadPermissionRemainsScopedAcrossRestartAndAccountChanges() throws {

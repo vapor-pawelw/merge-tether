@@ -23,6 +23,7 @@ struct MRAutomationScopeEditor {
     var isAvailable: Bool {
         let automation = settings.configuredAutomation
         return hasIndependentApprovalPreference || automation.hasEnabledAutomation
+            || monitor.settings.publicationPolicy(for: target).hasAutomaticPublication
             || (automation.hasAutomaticPublicActionConsent && request != nil)
     }
 
@@ -56,10 +57,11 @@ struct MRAutomationScopeEditor {
     var hasActionExceptions: Bool { (choice == .on && hasSavedActionOverrides) || hasIndependentApprovalPreference }
 
     func canChoose(_ action: MRAutomaticAction) -> Bool {
-        choice == .on || (choice == .default && action == .approval && hasIndependentApprovalPreference)
+        !globallySuspended && (choice == .on || (choice == .default && action == .approval && hasIndependentApprovalPreference))
     }
 
     func displayedPreference(for action: MRAutomaticAction) -> MRAutomationPreference {
+        guard !globallySuspended else { return .off }
         switch choice {
         case .on: return settings.storedActionPreference(action, for: target)
         case .off: return .off
@@ -67,7 +69,7 @@ struct MRAutomationScopeEditor {
             if action == .approval, let preference = settings.independentApprovalPreferences[target] { return preference }
             guard action == .commentPublication else { return .default }
             let automation = settings.configuredAutomation
-            guard summary.active, automation.hasAutomaticPublicActionConsent else { return .off }
+            guard summary.active, automation.hasGlobalPublicationConsent else { return .off }
             let enabled = automation.publicationMode != .manual
                 && (automation.publicationMode != .filtered || automation.publicationRestrictions.hasConditions)
             return enabled ? .on : .off
@@ -272,6 +274,7 @@ struct MRAutomationPopover: View {
                 ForEach(editor.applicableActions, id: \.self) { action in
                     GridRow {
                         Text(action.title)
+                            .help(Text(editor.globallySuspended ? .CommentAuthorship.commentAuthorshipAutomationPaused : action.help))
                         MRAutomaticActionControl(action: action, editor: editor)
                     }
                 }
@@ -384,7 +387,7 @@ private struct MRAutomaticActionControl: View {
             Task { await editor.choose(preference, for: action) }
         }))
         .disabled(!editor.canChoose(action))
-        .help(Text(action.help))
+        .help(Text(editor.globallySuspended ? .CommentAuthorship.commentAuthorshipAutomationPaused : action.help))
     }
 }
 

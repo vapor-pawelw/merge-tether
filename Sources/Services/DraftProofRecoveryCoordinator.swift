@@ -189,7 +189,7 @@ final class DraftProofRecoveryCoordinator {
               let workRevision = FollowUpVerificationStore.recoveryWorkRevision(work: work, username: username, settings: settings) else { return false }
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
         return configuration == settings.automation && configuration.allowFollowUpPush
-            && (settings.publicationPolicy(for: target).mode != .manual
+            && (settings.publicationPolicy(for: target).hasAutomaticPublication
                 || DraftReplyRepair.preparationAllowed(request, configuration: configuration))
             && context == presentationContext(request: request, fingerprint: fingerprint, configuration: configuration, workRevision: workRevision)
     }
@@ -628,7 +628,7 @@ final class DraftProofRecoveryCoordinator {
             && configuration.preservingScope(from: settings.automation) == settings.automation
             && settings.automation.hasAutomaticActionConsent
             && settings.automation.allowFollowUpPush
-            && (settings.publicationPolicy(for: target).mode != .manual
+            && (settings.publicationPolicy(for: target).hasAutomaticPublication
                 || DraftReplyRepair.preparationAllowed(snapshot.request, configuration: settings.automation))
             && settings.automation.scope.permits(snapshot.request, host: snapshot.host, username: snapshot.user.username)
             && !settings.ignoredMergeRequests.contains(target)

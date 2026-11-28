@@ -34,9 +34,10 @@ final class GlabService {
     @ObservationIgnored var unambiguousAccountUsernames: ((GitLabAccountIdentity) -> Set<String>)?
     @ObservationIgnored private var feedbackAccountObservers: [UUID: @MainActor (FeedbackAccountKindUpdate) -> Void] = [:]
     @ObservationIgnored private var feedbackAccountRevision: UInt64 = 0
-    // This bounded cache only restores display after removing a local designation; policy reads remain fresh.
+    // Account-kind evidence for the current login session. Public actions use fresh GitLab reads.
     @ObservationIgnored private var feedbackAccountCacheKey: GitLabAccountSession?
     @ObservationIgnored private var feedbackAccountCache: [Int: AuthorFeedbackPolicy.AccountKind] = [:]
+    @ObservationIgnored private var localFeedbackAccountReads: [Int: Task<AuthorFeedbackPolicy.AccountKind, Error>] = [:]
     @ObservationIgnored private var localAutomationAuthors: [GitLabAccountIdentity: Set<Int>] = [:]
     @ObservationIgnored private var recentDiscussions: [GitLabMergeRequestID: (readAt: Date, discussions: [GitLabMergeRequestDiscussion])] = [:]
     @ObservationIgnored var reviewerActivity: [Int: (host: String, expiresAt: Date, ranks: Task<[Int: Int], Never>)] = [:]
@@ -74,11 +75,28 @@ final class GlabService {
         guard resolvedHost == host, currentUsername == username else { return }
         let session = GitLabAccountSession(host: host, username: username, revision: accountRevision)
         for id in previous.symmetricDifference(current).sorted() {
-            let cached = feedbackAccountCacheKey == session
-                ? feedbackAccountCache[id] ?? .unknown : .unknown
+            let cached = cachedFeedbackAccountKind(userID: id, in: session) ?? .unknown
             publishFeedbackAccountKind(userID: id, kind: current.contains(id) ? .automation : cached,
                 host: host, username: username, accountRevision: accountRevision)
         }
+    }
+
+    private func cachedFeedbackAccountKind(userID: Int, in session: GitLabAccountSession) -> AuthorFeedbackPolicy.AccountKind? {
+        guard resolvedHost == session.host, currentUsername == session.username, accountRevision == session.revision,
+              feedbackAccountCacheKey == session else { return nil }
+        return feedbackAccountCache[userID]
+    }
+
+    func feedbackAccountKindForLocalUse(userID: Int, host: String) async throws -> AuthorFeedbackPolicy.AccountKind {
+        guard resolvedHost == host, let username = currentUsername else { throw GlabError.notAuthenticated }
+        let session = GitLabAccountSession(host: host, username: username, revision: accountRevision)
+        if let kind = cachedFeedbackAccountKind(userID: userID, in: session) { return kind }
+        if let read = localFeedbackAccountReads[userID] { return try await read.value }
+
+        let read = Task { try await feedbackAccountKind(userID: userID, host: host) }
+        localFeedbackAccountReads[userID] = read
+        defer { if accountRevision == session.revision { localFeedbackAccountReads[userID] = nil } }
+        return try await read.value
     }
 
     func feedbackDisplayAccountKind(userID: Int, kind: AuthorFeedbackPolicy.AccountKind,
@@ -169,6 +187,10 @@ final class GlabService {
 
     func resetAccountIdentity() {
         authenticatedUserID = nil
+        feedbackAccountCacheKey = nil
+        feedbackAccountCache.removeAll()
+        for read in localFeedbackAccountReads.values { read.cancel() }
+        localFeedbackAccountReads.removeAll()
         accountRevision &+= 1
         clearAuthenticatedAccount?()
     }

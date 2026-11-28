@@ -154,6 +154,21 @@ struct MRAutomaticActionPolicyTests {
         }
     }
 
+    @Test func safeCanEnablePublicationRulesWithoutUnlockingOtherPublicActions() async throws {
+        try await fixture { settings, defaults in
+            settings.automation.applyPreset(.safe, for: .codex)
+            let reviewed = try request()
+            #expect(!settings.permitsAutomaticAction(.commentPublication, for: reviewed, target: target))
+            settings.automation.setAutomaticAIReplies(true)
+            #expect(settings.save())
+            let reopened = SettingsManager(defaults: defaults)
+            #expect(reopened.publicationPolicy(for: target).mode == .aiReplies)
+            #expect(reopened.permitsAutomaticAction(.commentPublication, for: reviewed, target: target))
+            #expect(!reopened.automaticPublicWritesAllowed)
+            #expect(!reopened.permitsAutomaticAction(.approval, for: reviewed, target: target))
+        }
+    }
+
     @Test func publicationAndApprovalOnOverrideGlobalDefaultsOnlyForThatMR() async throws {
         try await fixture { settings, defaults in
             settings.automation.applyPreset(.full, for: .codex)
@@ -170,7 +185,7 @@ struct MRAutomaticActionPolicyTests {
             #expect(restored.permitsAutomaticAction(.approval, for: reviewed, target: target))
             #expect(restored.permitsAutomaticAction(.commentPublication, for: reviewed, target: target))
             #expect(restored.publicationPolicy(for: target) == .init(
-                mode: .aiReplies, restrictions: restrictions, allowsOtherReviewThreadReplies: true))
+                mode: .all, restrictions: restrictions, allowsOtherReviewThreadReplies: true))
             let other = MRAutomationScope.Target(host: target.host, username: target.username, projectID: 1, iid: 3)
             #expect(restored.actionPreference(.approval, for: other) == .default)
             #expect(restored.publicationPolicy(for: other).mode == .manual)
@@ -178,6 +193,8 @@ struct MRAutomaticActionPolicyTests {
 
             restored.automation.allowAutomaticPublicActions = false
             #expect(!restored.permitsAutomaticAction(.approval, for: reviewed, target: target))
+            #expect(restored.permitsAutomaticAction(.commentPublication, for: reviewed, target: target))
+            restored.setActionPreference(.off, for: .commentPublication, target: target)
             #expect(!restored.permitsAutomaticAction(.commentPublication, for: reviewed, target: target))
         }
     }

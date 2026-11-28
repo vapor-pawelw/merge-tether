@@ -85,36 +85,40 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
                     && DuplicateReplyDrafts.normalized(note.body) == body
             }) { return false }
         }
-        guard requiresSources || ownsRequest else { return true }
+        let threadPreference = threadPublicationPreference(for: draft)
+        guard requiresSources || threadPreference == .on || ownsRequest else { return true }
         guard let sources = Self.sourceNotes(for: draft, discussions: discussions, userID: userID),
               !sources.isEmpty else { return false }
-        if mode == .all { return true }
-        let threadPreference = threadOriginPreference(for: draft)
-        guard threadPreference != .off else { return false }
+        if threadPreference == .on || mode == .all { return true }
         return sources.allSatisfy { note in
             guard let authorID = note.author?.id, let noteID = note.id else { return false }
             return matches(restrictions.sourceCommentAuthors, host: host, id: authorID)
-                && (threadPreference == .on || !(requiresAI || allowsBotReplies)
+                && (!(requiresAI || allowsBotReplies)
                     || (requiresAI && aiNoteIDs.contains(noteID))
                     || (allowsBotReplies && botNoteIDs.contains(noteID)))
         }
     }
 
-    /// Thread preferences replace source-origin assessments only when the current policy checks for AI.
-    func threadOriginPreference(for draft: GitLabDraftNote) -> MRAutomationPreference {
-        guard requiresAI, let id = draft.discussionID else { return .default }
+    var hasAutomaticPublication: Bool {
+        (mode != .manual && (mode != .filtered || restrictions.hasConditions)) || threadPreferences.values.contains(.on)
+    }
+
+    func threadPublicationPreference(for draft: GitLabDraftNote) -> MRAutomationPreference {
+        guard let id = draft.discussionID, !id.isEmpty else { return .default }
         return threadPreferences[id] ?? .default
     }
 
     /// A cheap necessary-condition check for proof warnings. It can prove that
     /// a draft is excluded without guessing missing discussion/AI evidence.
     func couldAllow(_ draft: GitLabDraftNote, request: GitLabMergeRequest, userID: Int, host: String) -> Bool {
-        guard mode != .manual, userID > 0, (draft.id ?? 0) > 0, draft.authorID == userID,
+        let preference = threadPublicationPreference(for: draft)
+        guard preference != .off, userID > 0, (draft.id ?? 0) > 0, draft.authorID == userID,
               Self.safeForAutomaticPublication(draft), request.projectID > 0, request.iid > 0,
               request.author.id > 0, request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) else { return false }
         // A standalone status report becomes an unresolved self-discussion in GitLab.
         let owned = request.isOwned(by: userID, includingAssignee: treatAssignedMergeRequestsAsOwn)
         if (owned || request.author.id == userID), draft.discussionID?.isEmpty != false { return false }
+        if preference == .on { return true }
         return covers(request, host: host) && (!requiresSources || draft.discussionID.map { !$0.isEmpty } == true)
     }
 
@@ -184,7 +188,7 @@ extension AutomationSettings {
     }
 
     var canConfigureOtherReviewThreadPublication: Bool {
-        hasAutomaticPublicActionConsent && publicationMode != .manual
+        hasGlobalPublicationConsent && publicationMode != .manual
             && (publicationMode != .filtered || publicationRestrictions.hasConditions)
     }
 
@@ -199,6 +203,7 @@ extension AutomationSettings {
     }
 
     mutating func setPublishAllComments(_ enabled: Bool) {
+        configurePublicationRulesIndependently()
         if enabled {
             publicationRestrictions.requireAI = automaticAIReplies
             publicationMode = .all
@@ -206,6 +211,7 @@ extension AutomationSettings {
     }
 
     mutating func setAutomaticAIReplies(_ enabled: Bool) {
+        configurePublicationRulesIndependently()
         let wasAll = publishesAllComments
         publicationRestrictions.requireAI = enabled
         if wasAll { publicationMode = .all }
@@ -213,6 +219,7 @@ extension AutomationSettings {
     }
 
     mutating func publicationFiltersChanged() {
+        configurePublicationRulesIndependently()
         if !publishesAllComments { setConditionalPublication(aiReplies: automaticAIReplies) }
     }
 
@@ -222,11 +229,13 @@ extension AutomationSettings {
     }
 
     mutating func resetPublication(to preset: AutomationPreset) {
+        configurePublicationRulesIndependently()
         if preset == .checkpoints { setPublishAllComments(false) }
         else { publicationMode = preset.defaultPublicationMode }
     }
 
     mutating func resetPublicationRestrictions() {
+        configurePublicationRulesIndependently()
         let wasAll = publishesAllComments
         publicationRestrictions = .defaults(for: baselinePreset)
         if wasAll { publicationMode = .all }

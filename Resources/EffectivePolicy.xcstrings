@@ -77,6 +77,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Komentarze pasujące do filtrów mogą zostać opublikowane po sprawdzeniu"}}
       }
     },
+    "policy.publicationThreads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Auto-publish only in discussions explicitly set to On"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj tylko w wątkach z jawnym ustawieniem Wł."}}
+      }
+    },
     "policy.publicationManual": {
       "extractionState": "manual",
       "localizations": {

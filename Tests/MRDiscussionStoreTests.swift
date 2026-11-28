@@ -4,6 +4,27 @@ import Testing
 
 @MainActor
 struct MRDiscussionStoreTests {
+    @Test func pendingOriginIsShownImmediatelyAndRolledBackToTheLatestLocalEvidence() async throws {
+        let notes = try threads()
+        let source = try #require(notes.first?.notes.first)
+        let glab = glab()
+        let store = MRDiscussionStore(load: { _ in notes }, verifyAuthorKind: { _, _ in .regular },
+            loadOrigins: { _, _ in ([3: .humanLikely(evidence: "Original assessment")], .empty) })
+        defer { store.cancel() }
+        await store.refresh(target: target, glab: glab)
+        func displayedOrigin() -> MRDiscussionSnapshot.Origin? {
+            store.presentationSnapshot(target: target, accountRevision: glab.accountRevision, drafts: [],
+                assessment: nil, authorID: nil).threads.first?.origins[3]
+        }
+        let token = try #require(store.beginOriginChange(.ai, notes: [source]))
+        #expect(displayedOrigin() == .manual(.ai, automatic: .human))
+        #expect(store.beginOriginChange(.human, notes: [source]) == nil)
+        await store.reloadOrigins(glab: glab)
+        #expect(displayedOrigin() == .manual(.ai, automatic: .human))
+        store.endOriginChange(token)
+        #expect(displayedOrigin() == .humanLikely(evidence: "Original assessment"))
+    }
+
     @Test(arguments: ["missing", "uncertain", "human", "staleHuman"])
     func verifiedBotDefaultsToMachineWithoutWritingAIAuthorshipEvidence(_ variant: String) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

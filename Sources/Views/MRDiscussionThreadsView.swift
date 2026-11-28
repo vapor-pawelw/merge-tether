@@ -28,6 +28,7 @@ struct MRDiscussionThreadsView: View {
     /// Present when the user may change comment origins; `nil` classification returns to automatic assessment.
     var onSetOrigin: MRDiscussionOriginAction? = nil
     var threadPublicationPreferences: [String: MRAutomationPreference] = [:]
+    var threadPublicationPaused = false
     var onSetThreadPublication: MRThreadPublicationAction? = nil
     var extraContexts: AICommentProvenanceStore.ExtraContexts = .empty
     var currentUserIdentity: PersonIdentity? = nil
@@ -140,7 +141,7 @@ struct MRDiscussionThreadsView: View {
                                onDelete: onDelete, onRegenerate: onRegenerate, aiReplyControls: aiReplyControls,
                                onSetOrigin: onSetOrigin,
                                publicationPreference: thread.discussionID.flatMap { threadPublicationPreferences[$0] } ?? .default,
-                               onSetThreadPublication: onSetThreadPublication,
+                               threadPublicationPaused: threadPublicationPaused, onSetThreadPublication: onSetThreadPublication,
                                navigation: expansion)
             .id(anchor)
     }
@@ -174,6 +175,7 @@ private struct MRDiscussionThreadView: View {
     var aiReplyControls: AIReplyControls? = nil
     var onSetOrigin: MRDiscussionOriginAction? = nil
     var publicationPreference: MRAutomationPreference = .default
+    var threadPublicationPaused = false
     var onSetThreadPublication: MRThreadPublicationAction? = nil
     let navigation: MRDiscussionNavigation?
     @State private var isExpanded = false
@@ -266,7 +268,8 @@ private struct MRDiscussionThreadView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let id = thread.discussionID, !id.isEmpty, let onSetThreadPublication {
-                    ThreadPublicationMenu(preference: .init(rawValue: publicationPreference.rawValue) ?? .default) { choice in
+                    ThreadPublicationMenu(preference: .init(rawValue: publicationPreference.rawValue) ?? .default,
+                                          globallyPaused: threadPublicationPaused) { choice in
                         guard let preference = MRAutomationPreference(rawValue: choice.rawValue) else { return }
                         onSetThreadPublication(id, publicationPreference, preference)
                     }

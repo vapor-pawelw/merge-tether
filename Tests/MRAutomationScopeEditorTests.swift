@@ -187,6 +187,27 @@ struct MRAutomationScopeEditorTests {
         #expect(!editor.repositoryDefaultActive && !editor.repositoryHasOverride)
     }
 
+    @Test func globalPauseShowsOffAndPreservesAutomaticActionPreferences() async throws {
+        let (_, settings, monitor) = try makeMonitor()
+        defer { monitor.stopTimer() }
+        settings.automation.scope.setManualChoice(.forceOn, for: target)
+        for action in MRAutomaticAction.allCases { settings.setActionPreference(.on, for: action, target: target) }
+        let editor = MRAutomationScopeEditor(monitor: monitor, target: target)
+
+        #expect(settings.setAutomationGloballyEnabled(false))
+        for action in MRAutomaticAction.allCases {
+            #expect(editor.displayedPreference(for: action) == .off)
+            #expect(!editor.canChoose(action))
+            #expect(await !editor.choose(.off, for: action))
+        }
+
+        #expect(settings.setAutomationGloballyEnabled(true))
+        for action in MRAutomaticAction.allCases {
+            #expect(editor.displayedPreference(for: action) == .on)
+            #expect(editor.canChoose(action))
+        }
+    }
+
     @Test func globalSwitchOffStillShowsAndEditsSavedChoice() async throws {
         // given
         let (_, settings, monitor) = try makeMonitor()

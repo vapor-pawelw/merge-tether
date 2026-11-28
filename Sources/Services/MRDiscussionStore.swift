@@ -71,6 +71,14 @@ final class MRDiscussionStore {
     var activeDiscussionFingerprint: String? { discussionContent?.activeFingerprint }
     @ObservationIgnored private let presentation = MRDiscussionPresentation()
     private(set) var origins: [Int: MRDiscussionSnapshot.Origin] = [:]
+    private struct PendingOrigin {
+        let token: UUID
+        let authorID: Int
+        let body: String
+        let classification: AICommentOriginOverride.Classification?
+    }
+    private var pendingOrigins: [Int: PendingOrigin] = [:]
+
     /// App-only agent explanations for drafts and published notes; never part of a GitLab write.
     private(set) var extraContexts: AICommentProvenanceStore.ExtraContexts = .empty
     private(set) var authorKinds: [Int: AuthorFeedbackPolicy.AccountKind] = [:]
@@ -378,7 +386,52 @@ final class MRDiscussionStore {
                                 glab: GlabService, revision: UInt64) async -> AuthorFeedbackPolicy.AccountKind {
         guard isCurrent(current, target: target, glab: glab, revision: revision) else { return .unknown }
         if let verifyAuthorKind { return (try? await verifyAuthorKind(id, target.host)) ?? .unknown }
-        return (try? await glab.feedbackAccountKind(userID: id, host: target.host)) ?? .unknown
+        return (try? await glab.feedbackAccountKindForLocalUse(userID: id, host: target.host)) ?? .unknown
+    }
+
+    func beginOriginChange(_ classification: AICommentOriginOverride.Classification?,
+                           notes: [GitLabMergeRequestDiscussion.Note]) -> UUID? {
+        let token = UUID()
+        var changes: [Int: PendingOrigin] = [:]
+        for note in notes {
+            guard let id = note.id, let authorID = note.author?.id, let body = note.body,
+                  pendingOrigins[id] == nil else { return nil }
+            changes[id] = .init(token: token, authorID: authorID, body: body, classification: classification)
+        }
+        guard !changes.isEmpty else { return nil }
+        pendingOrigins.merge(changes) { _, new in new }
+        return token
+    }
+
+    func endOriginChange(_ token: UUID) {
+        pendingOrigins = pendingOrigins.filter { $0.value.token != token }
+    }
+
+    private var displayedOrigins: [Int: MRDiscussionSnapshot.Origin] {
+        guard !pendingOrigins.isEmpty else { return origins }
+        var displayed = origins
+        for note in discussions.flatMap(\.notes) {
+            guard let id = note.id, let pending = pendingOrigins[id],
+                  note.author?.id == pending.authorID, note.body == pending.body,
+                  origins[id]?.isFixed != true else { continue }
+            let automatic = origins[id]?.automaticBadge
+            if let classification = pending.classification {
+                let badge: MRDiscussionSnapshot.OriginBadge = switch classification {
+                case .ai: .ai
+                case .human: .human
+                case .uncertain: .uncertain
+                }
+                displayed[id] = .manual(badge, automatic: automatic)
+            } else if origins[id]?.isManual == true {
+                displayed[id] = switch automatic {
+                case .ai: .assessed(evidence: "")
+                case .human: .humanLikely(evidence: "")
+                case .uncertain: .uncertain(evidence: "")
+                case nil: nil
+                }
+            }
+        }
+        return displayed
     }
 
     func clear() {
@@ -389,6 +442,7 @@ final class MRDiscussionStore {
         loadedRevision = nil
         discussionContent = nil
         origins = [:]
+        pendingOrigins = [:]
         extraContexts = .empty
         authorKinds = [:]
         authorKindVersions = [:]
@@ -417,7 +471,7 @@ final class MRDiscussionStore {
             assessment: assessment, authorID: authorID) {
             let current = hasCurrentTarget(requested, accountRevision: accountRevision)
             return MRDiscussionSnapshot(discussions: current ? discussions : [], drafts: drafts,
-                origins: current ? origins : [:], assessment: current ? assessment : nil, authorID: authorID,
+                origins: current ? displayedOrigins : [:], assessment: current ? assessment : nil, authorID: authorID,
                 authorKinds: current ? authorKinds : [:])
         }
     }

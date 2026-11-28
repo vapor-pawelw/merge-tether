@@ -121,7 +121,8 @@ final class MergeRequestAttentionMonitor {
                                           assistantPreparing: Bool, publicationAutomatic: Bool = true,
                                           publicationPolicy: AutomaticPublicationPolicy? = nil) -> Set<Int> {
             let policy = publicationPolicy ?? automation.automaticPublicationPolicy
-            guard automation.hasAutomaticPublicActionConsent, publicationAutomatic, assistantPreparing, policy.mode != .manual,
+            guard automation.hasAutomaticActionConsent, publicationPolicy != nil || automation.hasGlobalPublicationConsent,
+                  publicationAutomatic, assistantPreparing, policy.hasAutomaticPublication,
                   let request = mergeRequest, automaticPublicationPolicy == policy,
                   automation.scope.permits(request, host: target.host, username: target.username),
                   !isAuthored || automation.allowFollowUpPush else { return [] }
@@ -1599,10 +1600,10 @@ final class MergeRequestAttentionMonitor {
                     item.automaticPublicationPolicy = nil
                     if success, let settings, let request = item.mergeRequest,
                        (agentWorks.contains(work) || !verifiedReplyIDs.isEmpty),
-                       settings.automation.scope.permits(request, host: host, username: user.username),
+                       permitsAutomaticPublication(of: request, account: account),
                        item.isAuthored || (!item.awaitingRemoteVerification && !item.requiresDiscussionRecheck) {
                         let policy = settings.publicationPolicy(for: lifecycleTarget)
-                        if policy.mode != .manual {
+                        if policy.hasAutomaticPublication {
                             let evidence = await publicationNoteEvidence(in: discussions ?? [], for: item.drafts, policy: policy, host: host,
                                                        projectID: item.id.projectID, iid: item.id.iid, user: user)
                             item.automaticPublicationPolicy = policy
@@ -2723,7 +2724,7 @@ final class MergeRequestAttentionMonitor {
                 return
             }
             let policy = settings.publicationPolicy(for: reviewTarget)
-            guard policy.mode == .all || policy.mode == .filtered else { return }
+            guard policy.hasAutomaticPublication else { return }
             // Live evidence may narrow this frozen preview, never add an ID.
             for draft in current where draft.id.map(checkedDraftIDs.contains) == true {
                 let origin = await captureGeneratedPublication([draft], id: id, account: account, user: user, automatic: true)
@@ -2800,7 +2801,7 @@ final class MergeRequestAttentionMonitor {
         let admitted: @MainActor @Sendable () -> Bool = {
             !Task.isCancelled && generation == self.accountGeneration
                 && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
-                && self.isCurrent(account) && settings.automaticPublicWritesAllowed
+                && self.isCurrent(account) && self.permitsAutomaticPublication(of: request, account: account)
                 && settings.automation == configuration
                 && settings.publicationPolicy(for: target) == policy
                 && self.openItems.first(where: { $0.id == id })?.observedEvidenceContext
@@ -2893,7 +2894,7 @@ final class MergeRequestAttentionMonitor {
                                   becomingAI: Set<Int>) async throws -> Int {
         let revision = glab.accountRevision
         guard !becomingAI.isEmpty, let settings, let account, isCurrent(account), let user,
-              settings.automaticPublicWritesAllowed, attentionRecordsRevision == revision,
+              attentionRecordsRevision == revision,
               let record = attentionRecords[id], let request = record.catalog?.request ?? record.evidence.mergeRequest,
               permitsAutomaticPublication(of: request, account: account) else { return 0 }
         let target = commentReviewTarget(id, account: account)
@@ -2926,7 +2927,7 @@ final class MergeRequestAttentionMonitor {
                                          policy: AutomaticPublicationPolicy, host: String, projectID: Int, iid: Int,
                                          user: GitLabAuthenticatedUser) async -> PublicationNoteEvidence {
         guard policy.requiresAI || policy.allowsBotReplies else { return .init() }
-        let notes = drafts.filter { policy.threadOriginPreference(for: $0) == .default }
+        let notes = drafts.filter { policy.threadPublicationPreference(for: $0) == .default }
             .flatMap { AutomaticPublicationPolicy.sourceNotes(for: $0, discussions: discussions, userID: user.id) ?? [] }
         let authors = Dictionary(grouping: notes.compactMap(\.author), by: \.id)
         var verifiedAutomation: Set<Int> = []
@@ -3011,7 +3012,7 @@ final class MergeRequestAttentionMonitor {
               configuration.hasAutomaticActionConsent, policy.mode != .manual, policy.requiresAI,
               configuration.scope.permits(request, host: account.host, username: account.username) else { return }
         var sources: [Int: GitLabMergeRequestDiscussion.Note] = [:]
-        for draft in drafts where policy.threadOriginPreference(for: draft) == .default
+        for draft in drafts where policy.threadPublicationPreference(for: draft) == .default
             && policy.couldAllow(draft, request: request, userID: user.id, host: account.host) {
             guard let notes = AutomaticPublicationPolicy.sourceNotes(for: draft, discussions: discussions, userID: user.id),
                   notes.allSatisfy({ note in

@@ -210,7 +210,8 @@ enum AssistantJobExecutor {
         let boundAssessmentTarget = assessmentTarget.forAccount(decidingAccount)
         let legacyUsernames = settings.unambiguousLegacyUsernames(for: decidingAccount)
         let assessmentPolicy = settings.publicationPolicy(for: assessmentTarget)
-        let mayAssess = settings.automaticPublicWritesAllowed && assessmentPolicy.requiresAI
+        let mayAssess = settings.permitsAutomaticAction(.commentPublication, for: request, target: assessmentTarget)
+            && assessmentPolicy.requiresAI
             && assessmentPolicy.covers(request, host: assessmentTarget.host)
             && (handoff.workflow != .followUp || handoff.followUpPushAllowed == true)
             && !AICommentOriginCoordinator.isEvaluating(assessmentTarget)
@@ -594,7 +595,7 @@ enum AssistantJobExecutor {
             let drafts = try await glab.fetchOwnDraftNotes(projectID: work.projectID, iid: work.iid, host: work.host, userID: user.id)
             guard current() else { return }
             if let assessmentPolicy, let classifications = result.sourceAssessments, !classifications.isEmpty,
-               settings.automaticPublicWritesAllowed, settings.publicationPolicy(for: handoff.key.automationTarget) == assessmentPolicy,
+               settings.publicationPolicy(for: handoff.key.automationTarget) == assessmentPolicy,
                let discussions = try? await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host),
                await AssistantJobJournal.loadKey(), current(),
                settings.permitsAutomaticAction(.commentPublication, for: live, target: handoff.key.automationTarget),

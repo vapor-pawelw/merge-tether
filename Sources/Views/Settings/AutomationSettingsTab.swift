@@ -296,16 +296,19 @@ struct AutomationSettingsTab: View {
             Group {
                 HStack {
                     automaticActionPicker($editor.draft.autoApproveMode, .Settings.settingsAutomationCheckpointAutoApprove)
-                        .help(Text(.Settings.settingsAutomationCheckpointAutoApproveHelp))
+                        .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
+                            : .Settings.settingsAutomationCheckpointAutoApproveHelp))
                     AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) {
                         editor.draft.resetCheckpoint(.approval, to: $0)
                     }
                 }
-                if editor.draft.autoApproveMode == .prompt {
+                if !automationPaused && editor.draft.autoApproveMode == .prompt {
                     actionPromptEditor($editor.draft.autoApprovePrompt.criteria, .Settings.settingsAutomationApprovalPrompt)
                 }
             }
-            .disabled(!editor.draft.hasAutomaticActionConsent)
+            .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
+            .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
+                : .Settings.settingsAutomationCheckpointAutoApproveHelp))
             Picker(selection: $editor.draft.autoApprovalThreshold) {
                 Text(.Settings.settingsAutomationApprovalNoMajorIssues).tag(AutoApprovalThreshold.noMajorIssues)
                 Text(.Settings.settingsAutomationApprovalNoCodeIssues).tag(AutoApprovalThreshold.noCodeIssues)
@@ -313,8 +316,9 @@ struct AutomationSettingsTab: View {
             } label: {
                 Text(.Settings.settingsAutomationApprovalThreshold)
             }
-            .help(Text(.Settings.settingsAutomationApprovalThresholdHelp))
-            .disabled(!editor.draft.hasAutomaticActionConsent)
+            .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
+                : .Settings.settingsAutomationApprovalThresholdHelp))
+            .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
             checkpointToggle($editor.draft.autoResolveOwnReviewThreads, .Settings.settingsAutomationResolveOwnReviewThreads,
                              help: .Settings.settingsAutomationResolveOwnReviewThreadsHelp, reset: .ownThreadResolution)
             if settings.automaticActionsAllowed, editor.draft.permitsOwnThreadResolution(manual: true),
@@ -373,23 +377,21 @@ struct AutomationSettingsTab: View {
     private var publicationFields: some View {
         Group {
             Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .top) {
-                        Picker(selection: $editor.draft.publicationMode) {
-                            ForEach(AutomationPublicationMode.allCases, id: \.self) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        } label: { Text(.Settings.settingsAutomationPublicationTitle) }
-                        Spacer()
-                        AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
+                HStack {
+                    Toggle(isOn: Binding(get: { !automationPaused && editor.draft.publishesAllComments },
+                        set: { editor.draft.setPublishAllComments($0) })) {
+                        Text(.PublicationPolicy.publicationPublishAll)
                     }
-                    Text(editor.draft.publicationMode == .all ? .PublicationPolicy.publicationAutomaticAllHelp : editor.draft.publicationMode.explanation)
-                        .font(.caption).foregroundStyle(.secondary)
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                    AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
                 }
+                Text(.PublicationPolicy.publicationAutomaticAllHelp).font(.caption).foregroundStyle(.secondary)
                 if editor.draft.canConfigureOtherReviewThreadPublication {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Toggle(isOn: $editor.draft.publishOtherReviewThreadReplies) {
+                            Toggle(isOn: Binding(get: { !automationPaused && editor.draft.publishOtherReviewThreadReplies },
+                                set: { editor.draft.publishOtherReviewThreadReplies = $0 })) {
                                 Text(.PublicationPolicy.publicationOtherReviewThreadReplies)
                             }
                             .toggleStyle(.checkbox)
@@ -401,15 +403,23 @@ struct AutomationSettingsTab: View {
                         Text(.PublicationPolicy.publicationOtherReviewThreadRepliesHelp)
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    .disabled(automaticWriteBlock != nil)
                 }
-            } header: { Text(.Settings.settingsAutomationPublicationTitle) }
-            footer: { automaticWriteNote }
-            PublicationRestrictionsSettingsView(restrictions: $editor.draft.publicationRestrictions,
-                mode: editor.draft.publicationMode, glab: monitor.glab, settings: monitor.settings, preset: editor.draft.baselinePreset)
+            } header: { Text(.PublicationPolicy.publicationDefaultSettings) }
+            footer: {
+                if automaticWriteBlock != .privateMode { automaticWriteNote }
+                else if !editor.draft.hasIndependentPublicationRules && editor.draft.publicationMode != .manual {
+                    Text(.PublicationPolicy.publicationSavedRulesInactive).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
+                glab: monitor.glab, settings: monitor.settings)
         }
-        .disabled(!editor.draft.hasAutomaticActionConsent)
+        .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
+        .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
+            : .PublicationPolicy.publicationAutomaticAllHelp))
     }
+
+    private var automationPaused: Bool { !settings.automationGloballyEnabled }
 
     private var conflictFields: some View {
         Section {
@@ -458,7 +468,7 @@ struct AutomationSettingsTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 automaticActionPicker($editor.draft.autoMergeMode, .Settings.settingsAutomationAutoMergeToggle)
 
-                if editor.draft.autoMergeMode == .prompt {
+                if !automationPaused && editor.draft.autoMergeMode == .prompt {
                     actionPromptEditor($editor.draft.autoMergePrompt.criteria, .Settings.settingsAutomationMergePrompt)
                 }
                 Toggle(isOn: $editor.draft.autoMergeAuthorOnly) {
@@ -491,11 +501,14 @@ struct AutomationSettingsTab: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
-        .disabled(!editor.draft.hasAutomaticActionConsent)
+        .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
+        .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused : .Settings.settingsAutomationAutoMergeHelp))
     }
 
     private func automaticActionPicker(_ mode: Binding<AutomaticActionMode>, _ title: LocalizedStringResource) -> some View {
-        Picker(selection: mode) {
+        Picker(selection: Binding(get: { automationPaused ? .off : mode.wrappedValue }, set: {
+            if !automationPaused { mode.wrappedValue = $0 }
+        })) {
             Text(.Settings.settingsAutomationActionOff).tag(AutomaticActionMode.off)
             Text(.Settings.settingsAutomationActionOn).tag(AutomaticActionMode.on)
             Text(.Settings.settingsAutomationActionByPrompt).tag(AutomaticActionMode.prompt)

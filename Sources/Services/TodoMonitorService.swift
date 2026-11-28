@@ -643,7 +643,7 @@ final class TodoMonitorService {
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
             if trackedReviewTarget(target) { input.trackedReviewedTargets.insert(target) }
             let publication = settings.publicationPolicy(for: target)
-            if publication.mode != .manual { input.publicationPolicies[target] = publication }
+            if publication.hasAutomaticPublication { input.publicationPolicies[target] = publication }
             requestFacts.insert(request) {
                 let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: request.projectID, iid: request.iid)
                 input.feedbackDecisionRevisions[.init(projectID: request.projectID, iid: request.iid)] =

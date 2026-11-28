@@ -255,7 +255,7 @@ private struct RemoteCardAutomationPanel: View {
                             selection: automation.preference, field: .mergeRequest)
                         ForEach(automation.rules) { rule in
                             preference(rule.id.title, selection: rule.preference, field: .rule(rule.id))
-                                .disabled(!rule.editable)
+                                .disabled(automation.globallySuspended || !rule.editable)
                         }
                     } header: {
                         Text(.RemoteCardActions.remoteCardActionsThisMR)
@@ -324,6 +324,7 @@ private struct RemoteCardAutomationPanel: View {
 
     private func displayedPreference(_ stored: RemoteCardAutomation.Preference,
                                      for field: PreferenceField) -> RemoteCardAutomation.Preference {
+        if case .rule = field, (current?.automation ?? original.automation)?.globallySuspended == true { return .off }
         guard let current, let change = model.displayedCardChange(for: current) else { return stored }
         switch (field, change) {
         case (.mergeRequest, .automation(let choice)), (.repository, .repository(let choice)): return choice

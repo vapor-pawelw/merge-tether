@@ -3531,10 +3531,12 @@ import MergeTetherRemote
         #expect(harness.log("selected.log").isEmpty)
     }
 
-    @Test(arguments: [MRAutomationPreference.on, .off])
-    func threadPreferenceChangesWhichRepliesTheLiveAIPolicyPublishes(_ preference: MRAutomationPreference) async throws {
+    @Test(arguments: [MRAutomationPreference.on, .off], [AutomationPublicationMode.aiReplies, .manual, .all])
+    func threadPreferenceChangesWhichRepliesTheLivePolicyPublishes(_ preference: MRAutomationPreference,
+                                                                   _ mode: AutomationPublicationMode) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
+        harness.settings.automation.publicationMode = mode
         let isEnabled = preference == .on
         let discussion = isEnabled ? duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer") : duoDiscussion
         try harness.write("drafts.json", draftJSON)
@@ -3543,13 +3545,18 @@ import MergeTetherRemote
         try harness.recordVerdict("objections", head: head)
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
         try #require(harness.settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
+        if mode != .aiReplies {
+            harness.settings.setActionPreference(isEnabled ? .off : .on, for: .commentPublication, target: target)
+        }
         try #require(harness.settings.setThreadPublication(preference, discussionID: "abc", for: target))
 
         try await harness.poll()
         try await harness.poll()
 
         #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == isEnabled)
-        #expect(!harness.log("selected.log").contains("/draft_notes/11/publish"))
+        if mode == .aiReplies || isEnabled {
+            #expect(!harness.log("selected.log").contains("/draft_notes/11/publish"))
+        }
     }
 
     @Test(arguments: [0, 1, 2], [0, 1, 2])
@@ -5652,7 +5659,7 @@ import MergeTetherRemote
     }
 
     @Test(arguments: [false, true], [false, true])
-    func enablingAutomaticPublicationResumesOnlyEligibleAIRepliesWithoutAnotherPoll(overrideGlobal: Bool, otherThreadPermission: Bool) async throws {
+    func enablingAutomaticPublicationResumesUsingTheEffectiveMRPolicy(overrideGlobal: Bool, otherThreadPermission: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 2)
@@ -5670,10 +5677,12 @@ import MergeTetherRemote
         harness.settings.setActionPreference(overrideGlobal ? .on : .default, for: .commentPublication, target: target)
         harness.settings.save()
         await harness.monitor.resumeAutomaticAction(.commentPublication, for: target)
-        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == otherThreadPermission)
-        #expect(!harness.log("selected.log").contains("/draft_notes/11/publish"))
+        let sent = harness.log("selected.log")
+        #expect(sent.contains("/draft_notes/11/publish") == overrideGlobal)
+        #expect(sent.contains("/draft_notes/12/publish") == otherThreadPermission)
         #expect(harness.log("publish.log").isEmpty)
-        #expect(harness.monitor.currentItems.first?.drafts.map(\.id) == (otherThreadPermission ? [11] : [11, 12]))
+        let expectedRemaining = [11, 12].filter { !sent.contains("/draft_notes/\($0)/publish") }
+        #expect((harness.monitor.currentItems.first?.drafts.compactMap(\.id) ?? []) == expectedRemaining)
     }
 
     @Test(arguments: [false, true])
