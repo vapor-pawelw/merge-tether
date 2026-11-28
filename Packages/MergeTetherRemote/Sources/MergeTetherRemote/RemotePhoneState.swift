@@ -5,6 +5,7 @@ import Observation
     public private(set) var board: RemoteBoard?
     public private(set) var pending: RemoteCommand?
     public private(set) var result: RemoteCommandResult?
+    public private(set) var isRecoveringCommand = false
     @ObservationIgnored public var onResultAcknowledgement: (@MainActor (RemoteCommandResult) throws -> Void)?
     private static let acceptedCommandWindow: TimeInterval = 120
     private var expected: UUID?
@@ -105,7 +106,7 @@ import Observation
         return true
     }
     public func canAct(now: Date = Date()) -> Bool {
-        now < validUntil && board?.partial == false && pending == nil && result == nil
+        now < validUntil && board?.partial == false && pending == nil && result == nil && !isRecoveringCommand
     }
     public func command(card: RemoteCard, action: RemoteAction, argument: String? = nil, now: Date = Date()) -> RemoteCommand? {
         guard canAct(now: now), let board,
@@ -115,9 +116,15 @@ import Observation
         pending = command; pendingUntil = now.addingTimeInterval(45)
         return command
     }
+    public func beginCommandRecovery() {
+        guard pending == nil else { return }
+        isRecoveringCommand = true
+        result = nil
+    }
     public func recoverResult(_ result: RemoteCommandResult) {
         guard pending == nil || pending?.id == result.id else { return }
         self.result = result
+        isRecoveringCommand = false
         if result.status != .running { clearPending() }
     }
     private func clearPending() {

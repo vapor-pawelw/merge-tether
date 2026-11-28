@@ -199,9 +199,11 @@ struct RemoteCardDetail: View {
 
     private func commentEditingNotice(at now: Date) -> LocalizedStringResource? {
         if model.state.result != nil { return nil }
+        if model.state.isRecoveringCommand { return .Remote.remoteCheckingPreviousAction }
         if model.state.pending != nil { return .Remote.remoteRunning }
         let connection = model.connectionStatus(now: now)
         if connection != .connected { return connection.help }
+        if model.state.board?.refreshing == true { return .Remote.remoteBoardRefreshing }
         if model.state.board?.partial == true { return .Remote.remotePartial }
         if model.state.isRefreshing(now: now) { return .RemoteDetail.remoteDetailLoading }
         return .RemoteDetail.remoteDetailCommentEditingUnavailable
@@ -463,6 +465,8 @@ struct RemoteCardDetail: View {
                     Label(.RemoteDetail.remoteDetailCached, systemImage: "wifi.slash").foregroundStyle(.secondary)
                 } else if !model.supportsDetails {
                     Text(.RemoteDetail.remoteDetailUpdateMac).foregroundStyle(.secondary)
+                } else if model.state.board?.refreshing == true {
+                    Text(.Remote.remoteBoardRefreshing).foregroundStyle(.secondary)
                 } else if model.state.board?.partial == true {
                     Text(.Remote.remotePartial).foregroundStyle(.orange)
                 } else if loadedDetails == nil {
@@ -618,7 +622,7 @@ private struct RemoteFollowUpRecoverySection: View {
     private func button(_ action: RemoteAction) -> some View {
         Button { onAction(action) } label: {
             RemoteActionProgressLabel(running: runningActionID == action.id) {
-                RemoteActionLabel(action: action, title: Text(action.label ?? String(localized: action.kind.title)))
+                RemoteActionLabel(action: action, title: Text(action.label ?? String(localized: action.kind.title)), iconSize: 17)
             }
             .frame(maxWidth: .infinity)
         }
@@ -639,7 +643,7 @@ private struct RemoteDetailActionButtons: View {
             ForEach(actions.filter { !Self.secondaryKinds.contains($0.kind) }) { action in
                 Button(role: action.kind == .stopJob ? .destructive : nil) { onAction(action) } label: {
                     RemoteActionProgressLabel(running: runningActionID == action.id) {
-                        RemoteActionLabel(action: action, title: title(action))
+                        RemoteActionLabel(action: action, title: title(action), iconSize: 17)
                     }
                     .frame(maxWidth: .infinity)
                 }

@@ -50,6 +50,9 @@ These periodic and connection hellos are answered from the Mac's current board w
 a GitLab read; the Mac waits at most a few seconds for a refresh already in progress and
 starts a background refresh only when its data is older than two minutes. Commands still
 re-check their token and the evidence required for the specific action before any write.
+If the Mac is still reading after that wait, the phone displays the board as refreshing.
+The Mac signals when the existing read settles so the phone can request a new snapshot
+immediately. Writes require a complete snapshot.
 
 After trusting a pairing, the pairing form closes as soon as it is saved, independently
 of the first Mac response. The phone shows **Connecting to Mac…** for at most 45 seconds,
@@ -217,6 +220,9 @@ pairing keys revokes the old receipt namespace. An already-started write keeps
 the host write lock until it finishes. Prepared thread-resolution IDs require a
 fresh check after reconnect. Durable receipts do not promise exactly-once GitLab
 effects when an external request has an uncertain outcome.
+On launch, the phone checks for the previous action's receipt before showing its
+result inline. If no result arrives within the recovery window, the inline notice
+reports uncertainty and offers acknowledgement.
 
 Phone approval requires an explicit confirmation of the displayed MR, account and
 commit. Its single-use confirmation expires after thirty seconds and is invalid

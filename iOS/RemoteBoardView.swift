@@ -30,7 +30,10 @@ struct RemoteBoardView: View {
                         if board.automationPaused == true {
                             Text(.Remote.remoteAutomationPaused).font(.caption).foregroundStyle(.orange).padding(.horizontal)
                         }
-                        if board.partial { Text(.Remote.remotePartial).font(.caption).foregroundStyle(.orange).padding(.horizontal) }
+                        if board.partial {
+                            Text(board.refreshing == true ? .Remote.remoteBoardRefreshing : .Remote.remotePartial)
+                                .font(.caption).foregroundStyle(board.refreshing == true ? Color.secondary : Color.orange).padding(.horizontal)
+                        }
                         if let batch = model.draftRegenerationBatch {
                             draftRegenerationStatus(batch)
                         }
@@ -73,6 +76,7 @@ struct RemoteBoardView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if model.error && !model.paired { Text(.Remote.remoteError).font(.caption).foregroundStyle(.red).padding() }
+                else { RemoteRestoredActionNotice(model: model) }
             }
             .navigationTitle(Text(.Remote.remoteTitle)).navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -134,8 +138,8 @@ struct RemoteBoardView: View {
                     .presentationDragIndicator(.visible)
             }
             .alert(Text(model.resultTitle), isPresented: Binding(
-                get: { selected == nil && !showingInbox && model.state.result != nil },
-                set: { if !$0, selected == nil, !showingInbox { model.state.acknowledgeResult() } }
+                get: { selected == nil && !showingInbox && model.foregroundActionResult != nil },
+                set: { if !$0, selected == nil, !showingInbox, model.foregroundActionResult != nil { model.state.acknowledgeResult() } }
             )) {
                 Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
             } message: {

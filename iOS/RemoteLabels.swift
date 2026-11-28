@@ -87,17 +87,47 @@ private extension RemoteAction {
 struct RemoteActionLabel: View {
     let action: RemoteAction?
     let title: Text
+    var iconSize: CGFloat = 12
 
     var body: some View {
         if let action, action.usesCodingProvider {
             Label { title } icon: {
-                CodingProviderIcon(provider: action.codingProvider.flatMap(CodingProviderGlyph.init(rawValue:)))
+                CodingProviderIcon(provider: action.codingProvider.flatMap(CodingProviderGlyph.init(rawValue:)), size: iconSize)
             }
         } else {
             title
         }
     }
 }
+
+struct RemoteRestoredActionNotice: View {
+    let model: RemotePhoneModel
+
+    var body: some View {
+        if model.state.isRecoveringCommand || model.restoredActionResult != nil {
+            HStack(spacing: 12) {
+                if model.state.isRecoveringCommand {
+                    ProgressView { Text(.Remote.remoteCheckingPreviousAction) }
+                        .controlSize(.small)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.resultTitle)
+                        if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
+                    }
+                    Spacer(minLength: 0)
+                    Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
+                        .frame(minHeight: 44)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+            .accessibilityIdentifier("remote.restored-action-result")
+        }
+    }
+}
+
 extension RemoteCommandResult.Status {
     var title: LocalizedStringResource {
         switch self {

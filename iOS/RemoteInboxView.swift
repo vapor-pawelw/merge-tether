@@ -89,9 +89,10 @@ struct RemoteInboxView: View {
             }
         }
         .background(.background)
+        .safeAreaInset(edge: .bottom) { RemoteRestoredActionNotice(model: model) }
         .alert(Text(model.resultTitle), isPresented: Binding(
-            get: { model.state.result != nil },
-            set: { if !$0 { model.state.acknowledgeResult() } }
+            get: { model.foregroundActionResult != nil },
+            set: { if !$0, model.foregroundActionResult != nil { model.state.acknowledgeResult() } }
         )) {
             Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
         }

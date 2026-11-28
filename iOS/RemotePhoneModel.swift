@@ -79,6 +79,16 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     private let saveRecovery: (RemoteCommandRecovery) throws -> Void
     private let removeRecovery: () throws -> Void
     private var recovery: RemoteCommandRecovery?
+    private static let restoredCommandWindow: TimeInterval = 45
+    private var restoredCommand: (id: UUID, deadline: Date)?
+    var restoredActionResult: RemoteCommandResult? {
+        guard let result = state.result, restoredCommand?.id == result.id else { return nil }
+        return result
+    }
+    var foregroundActionResult: RemoteCommandResult? {
+        guard let result = state.result, restoredCommand?.id != result.id else { return nil }
+        return result
+    }
     var isInboxReadResult: Bool {
         guard let result = state.result, recovery?.command.id == result.id else { return false }
         return recovery?.command.isInboxRead == true
@@ -141,7 +151,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             pairing = loaded; paired = loaded != nil
             if let loaded, let previous = try loadRecovery(), previous.pairingSession == loaded.sessionID {
                 recovery = previous; shouldRecoverCommand = true
-                state.recoverResult(.init(id: previous.command.id, status: .uncertain))
+                restoredCommand = (previous.command.id, now().addingTimeInterval(Self.restoredCommandWindow))
+                state.beginCommandRecovery()
             }
         } catch { self.error = true; recoveryUnavailable = true }
         bindResultAcknowledgement()
@@ -165,7 +176,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         disconnect(); detailState.reset(); resetDraftRegenerationConnection()
         self.pairing = pairing; state = RemotePhoneState(); paired = true; error = false
         avatarThumbnails.removeAll()
-        recovery = nil; shouldRecoverCommand = false; recoveryUnavailable = false; relayMismatch = false
+        recovery = nil; restoredCommand = nil; shouldRecoverCommand = false; recoveryUnavailable = false; relayMismatch = false
         bindResultAcknowledgement()
         pairingCandidate = nil; pairingRevision = UUID(); connect()
         // Trust was saved even if the transport cannot start yet.
@@ -185,7 +196,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     /// Connecting, or connected while a snapshot is still awaited.
     func isLoadingBoard(now: Date = Date()) -> Bool {
         let status = connectionStatus(now: now)
-        return status == .connecting || (status == .connected && state.isRefreshing(now: now))
+        return status == .connecting || (status == .connected && (state.isRefreshing(now: now) || state.board?.refreshing == true))
     }
     func reconnect() {
         guard paired, connectionStatus(now: now()) != .connecting else { return }
@@ -246,8 +257,13 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                           self.receiptRevision == self.connectionRevision,
                           self.state.board?.account == self.recovery?.command.account else { return }
                     self.receiptChallenge = nil; self.receiptRevision = nil
-                    self.state.recoverResult(result)
                     self.shouldRecoverCommand = result.status == .running
+                    if result.status == .running, self.restoredCommand?.id == result.id {
+                        self.restoredCommand?.deadline = self.now().addingTimeInterval(Self.restoredCommandWindow)
+                        self.state.beginCommandRecovery()
+                        return
+                    }
+                    self.state.recoverResult(result)
                     if result.status != .running {
                         let command = self.recovery?.command
                         await self.finishAction(result)
@@ -392,7 +408,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     }
     func refresh(force: Bool = false, fromGitLab: Bool = false) async {
         let requestState = state
-        guard let connection, let challenge = requestState.beginRefresh(force: force || fromGitLab, now: now()) else { return }
+        let now = now()
+        if let restoredCommand, requestState.isRecoveringCommand, now >= restoredCommand.deadline {
+            requestState.recoverResult(.init(id: restoredCommand.id, status: .uncertain))
+        }
+        guard let connection, let challenge = requestState.beginRefresh(force: force || fromGitLab, now: now) else { return }
         do { try await connection.send(.init(type: .hello, challenge: challenge,
             capabilities: [RemoteMessage.commentReviewCapability, RemoteMessage.mergeActionsCapability, RemoteMessage.detailsCapability,
                            RemoteMessage.detailOriginsCapability, RemoteMessage.mrControlsCapability, RemoteMessage.personalApprovalCapability,
@@ -969,6 +989,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         guard shouldRecoverCommand, let recovery, let pairing, recovery.pairingSession == pairing.sessionID,
               let connection else { return }
         guard state.board?.account == recovery.command.account else {
+            if state.isRecoveringCommand, state.board?.partial == true { return }
             state.recoverResult(.init(id: recovery.command.id, status: .uncertain)); return
         }
         let challenge = UUID(), revision = connectionRevision
@@ -985,7 +1006,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             guard result.status != .running else { throw RemoteProtocolError.invalid }
             do { try self.removeRecovery() }
             catch { self.error = true; throw error }
-            self.recovery = nil; self.shouldRecoverCommand = false
+            self.recovery = nil; self.restoredCommand = nil; self.shouldRecoverCommand = false
         }
     }
 

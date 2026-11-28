@@ -434,9 +434,10 @@ import MergeTetherRemote
         }
         result.updatedAt = monitor.lastRefresh
         result.automationPaused = !monitor.settings.automaticActionsAllowed
-        result.partial = monitor.boardRefreshState != .current || monitor.lastError != nil
-            || monitor.attention.hasError || monitor.authoredMergeRequests.hasError || monitor.isLoading
-            || monitor.attention.isLoading || monitor.authoredMergeRequests.isLoading
+        let refreshing = monitor.isLoading || monitor.attention.isLoading || monitor.authoredMergeRequests.isLoading
+        result.refreshing = refreshing ? true : nil
+        result.partial = refreshing || monitor.boardRefreshState != .current || monitor.lastError != nil
+            || monitor.attention.hasError || monitor.authoredMergeRequests.hasError
         if result.partial {
             for lane in result.lanes.indices {
                 for card in result.lanes[lane].cards.indices { result.lanes[lane].cards[card].removeActions { _ in true } }

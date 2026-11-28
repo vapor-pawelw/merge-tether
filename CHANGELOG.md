@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Check the previous iPhone action on launch and show its result inline. Show when the Mac is refreshing the board and restore remote actions as soon as a complete snapshot is available. Enlarge the coding provider icon on large action buttons in merge request Details.
+
 - See manual comment authorship, thread auto-publishing, pin and automation choices immediately on iPhone and iPad after the Mac accepts the action. Failed actions restore the previous choice and show the result. Assigned-MR claims, comment changes and several local actions avoid a whole-board GitLab refresh before execution.
 
 - Use a system **Written with AI?** menu on Mac, iPhone and iPad. Its options always appear as **❓ Uncertain**, **✅ Yes** and **❌ No**. The automatic result is labeled **(Auto)** and selected by default.

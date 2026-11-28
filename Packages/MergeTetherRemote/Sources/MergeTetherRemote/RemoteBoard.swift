@@ -381,6 +381,8 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
     public var account: String
     public var updatedAt: Date?
     public var partial: Bool
+    /// The Mac is still reading data. Partial snapshots remain read-only.
+    public var refreshing: Bool?
     public var automationPaused: Bool?
     /// Selected coding provider for display. Unknown values can fall back to a generic icon.
     public var codingProvider: String?

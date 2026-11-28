@@ -454,6 +454,43 @@ struct RemoteHostSessionTests {
         #expect(!f.host.connected)
     }
 
+    @Test func aPartialSnapshotIsFollowedByAReadySignalWhenTheExistingRefreshFinishes() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        await f.host.startupLoadTask?.value
+        let initial = try await f.board()
+        let previous = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            if call.command.contains("/todos?") {
+                f.gitlab.write("refresh-entered")
+                try await f.gitlab.waitFor("refresh-release")
+            }
+            return try await previous(call)
+        }
+        let refresh = Task { await f.monitor.refreshNow() }
+        defer { f.gitlab.write("refresh-release"); refresh.cancel() }
+        let startDeadline = ContinuousClock.now + .seconds(2)
+        while !f.gitlab.has("refresh-entered"), ContinuousClock.now < startDeadline { await Task.yield() }
+        try #require(f.gitlab.has("refresh-entered"))
+        let challenge = UUID()
+        await f.transport.onMessage?(.init(type: .hello, challenge: challenge))
+        let partial = try #require(f.transport.messages.last(where: { $0.challenge == challenge })?.board)
+        #expect(partial.partial)
+        #expect(partial.refreshing == true)
+        #expect(partial.cards.map(\.id) == initial.cards.map(\.id))
+        #expect(partial.commandCards.allSatisfy { $0.commandActions.isEmpty })
+        let firstMessage = f.transport.messages.count
+
+        f.gitlab.write("refresh-release")
+        await refresh.value
+
+        let readyDeadline = ContinuousClock.now + .milliseconds(500)
+        while f.transport.messages.count == firstMessage, ContinuousClock.now < readyDeadline { await Task.yield() }
+        #expect(f.transport.messages.dropFirst(firstMessage).map(\.type) == [.hostReady])
+        let current = try await f.board()
+        #expect(current.refreshing == nil)
+        #expect(current.cards.contains { !$0.actions.isEmpty })
+    }
+
     @Test func aBackgroundRefreshDuringAcceptanceSettlesBeforeTheTargetActionIsRechecked() async throws {
         let f = try Fixture(); defer { f.clean() }
         await f.host.startupLoadTask?.value

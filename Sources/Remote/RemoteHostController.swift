@@ -72,7 +72,8 @@ extension RemoteConnection: RemoteHostTransport {}
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
-    private var avatarChallenge: UUID?
+    private var snapshotChallenge: UUID?
+    @ObservationIgnored private var boardReadyTask: Task<Void, Never>?
     private var phoneSupportsDetailAvatars = false
     @ObservationIgnored private(set) var detailAvatarTask: Task<Void, Never>?
     private var detailAvatarRequest: UUID?
@@ -201,7 +202,8 @@ extension RemoteConnection: RemoteHostTransport {}
         else { start(pair) }
     }
     private func resetConnectionSession() {
-        avatarTask?.cancel(); avatarTask = nil; avatarChallenge = nil
+        avatarTask?.cancel(); avatarTask = nil; snapshotChallenge = nil
+        boardReadyTask?.cancel(); boardReadyTask = nil
         cancelDetailAvatars()
         phoneSupportsDetailAvatars = false
         hostSession = UUID()
@@ -313,7 +315,8 @@ extension RemoteConnection: RemoteHostTransport {}
         switch message.type {
         case .hello:
             guard let challenge = message.challenge else { return }
-            avatarTask?.cancel(); avatarTask = nil; avatarChallenge = challenge
+            avatarTask?.cancel(); avatarTask = nil; snapshotChallenge = challenge
+            boardReadyTask?.cancel(); boardReadyTask = nil
             phoneSupportsCommentReview = message.capabilities?.contains(RemoteMessage.commentReviewCapability) == true
             phoneSupportsMergeActions = message.capabilities?.contains(RemoteMessage.mergeActionsCapability) == true
             phoneSupportsDetails = message.capabilities?.contains(RemoteMessage.detailsCapability) == true
@@ -347,10 +350,13 @@ extension RemoteConnection: RemoteHostTransport {}
                 capabilities: Self.boardCapabilities).fittingSnapshotMetadata()
             do { try await active.send(messageToSend) }
             catch { failed = true; try? await active.send(.init(type: .unavailable)); return }
+            guard snapshotChallenge == challenge, connection === active else { return }
+            if board.refreshing == true {
+                notifyWhenBoardSettles(challenge: challenge, session: board.hostSession, over: active)
+            }
             if message.capabilities?.contains(RemoteMessage.boardAvatarsCapability) == true, let delivered = messageToSend.board {
-                guard avatarChallenge == challenge else { return }
                 avatarTask = deliverAvatarThumbnails(delivered.avatarThumbnailURLs, challenge: challenge, session: delivered.hostSession,
-                    excluding: message.cachedAvatarURLs ?? [], over: active) { $0.avatarChallenge == challenge }
+                    excluding: message.cachedAvatarURLs ?? [], over: active) { $0.snapshotChallenge == challenge }
             }
         case .boardOrderRequest:
             guard phoneSupportsBoardOrder, let challenge = message.challenge, let move = message.boardOrderMove else { return }
@@ -762,6 +768,16 @@ extension RemoteConnection: RemoteHostTransport {}
 
     private func waitForSource(deadline: ContinuousClock.Instant) async -> Bool {
         await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: { self.sourceIsRefreshing }, refresh: {}, validate: { true })
+    }
+
+    private func notifyWhenBoardSettles(challenge: UUID, session: UUID, over active: any RemoteHostTransport) {
+        let revision = monitor.glab.accountRevision
+        boardReadyTask = Task { [weak self, weak active] in
+            guard let self, let active, await self.waitForSource(deadline: .now + .seconds(35)),
+                  !Task.isCancelled, self.connection === active, self.hostSession == session,
+                  self.snapshotChallenge == challenge, self.monitor.glab.accountRevision == revision else { return }
+            try? await active.send(.init(type: .hostReady))
+        }
     }
 
     private var sourceIsRefreshing: Bool {

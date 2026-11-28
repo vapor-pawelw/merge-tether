@@ -846,6 +846,20 @@
         }
       }
     },
+    "remote.boardRefreshing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Mac is refreshing board data…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Mac odświeża dane tablicy…" } }
+      }
+    },
+    "remote.checkingPreviousAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking the previous action…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdzanie wyniku poprzedniej akcji…" } }
+      }
+    },
     "remote.partial": {
       "extractionState": "manual",
       "localizations": {

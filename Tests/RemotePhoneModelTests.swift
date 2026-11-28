@@ -1114,15 +1114,22 @@ import MergeTetherRemote
         let command = try #require(fixture.pendingRecovery?.command)
         model.disconnect(); transport.sendBarrier?.resume(); await sending.value
         let restarted = fixture.makeModel()
-        #expect(restarted.state.result?.status == .uncertain)
+        #expect(restarted.state.result == nil)
         restarted.connect(); await restarted.refresh(); await fixture.reply()
         let current = fixture.transports.last!
         #expect(current.sent.map(\.type) == [.hello, .receipt])
         #expect(current.sent.last?.command == command)
         await current.onMessage?(.init(type: .receiptResult, challenge: UUID(), result: .init(id: command.id, status: .completed)))
-        #expect(restarted.state.result?.status == .uncertain)
+        #expect(restarted.state.result == nil)
+        #expect(!restarted.state.canAct(now: fixture.date))
+        await current.onMessage?(.init(type: .receiptResult, challenge: current.sent.last?.challenge, result: .init(id: command.id, status: .running)))
+        #expect(restarted.state.result == nil)
+        #expect(!restarted.state.canAct(now: fixture.date))
+        await restarted.refresh(); await fixture.reply()
         await current.onMessage?(.init(type: .receiptResult, challenge: current.sent.last?.challenge, result: .init(id: command.id, status: .completed)))
         #expect(restarted.state.result?.status == .completed)
+        #expect(restarted.restoredActionResult?.status == .completed)
+        #expect(restarted.foregroundActionResult == nil)
         #expect(fixture.pendingRecovery?.command == command)
         fixture.recoveryFailure = "remove"
         restarted.state.acknowledgeResult()
@@ -1132,6 +1139,34 @@ import MergeTetherRemote
         restarted.state.acknowledgeResult()
         #expect(restarted.state.result == nil)
         #expect(fixture.pendingRecovery == nil)
+    }
+
+    @Test func anUnansweredStartupReceiptEventuallyOffersAnInlineDismissal() async throws {
+        let fixture = try PhoneFixture()
+        let board = fixture.board, card = try #require(board.cards.first)
+        let action = try #require(card.actions.first)
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+            actionID: action.id, token: action.token)
+        fixture.pendingRecovery = .init(pairingSession: fixture.pairing.sessionID, command: command)
+        let model = fixture.model
+        model.connect(); await model.refresh()
+        var partial = board
+        partial.partial = true; partial.refreshing = true; partial.account = "@"
+        await fixture.reply(board: partial)
+        #expect(model.state.result == nil && model.isLoadingBoard(now: fixture.date))
+        #expect(fixture.transports[0].sent.map(\.type) == [.hello])
+
+        fixture.date += 46
+        await model.refresh()
+
+        #expect(model.restoredActionResult == .init(id: command.id, status: .uncertain))
+        #expect(model.foregroundActionResult == nil)
+        #expect(fixture.pendingRecovery?.command == command)
+        await fixture.reply(board: board)
+        #expect(!model.state.canAct(now: fixture.date))
+        model.state.acknowledgeResult()
+        #expect(fixture.pendingRecovery == nil && model.state.canAct(now: fixture.date))
+        #expect(fixture.transports[0].sent.allSatisfy { $0.type != .command })
     }
     @Test(arguments: ["read", "save"])
     func phoneRecoveryStorageFailureNeverAllowsAnUnrecordedCommand(_ failure: String) async throws {
