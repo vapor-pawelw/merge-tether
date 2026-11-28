@@ -27,24 +27,29 @@ struct MRDiscussionPresentationTests {
     }
 
     @Test func scrollingDraftDiscussionsKeepsTheDocumentHeightStable() async throws {
+        let longFeedback = String(repeating: "Check [the example](https://example.test) and **update the tests**.\n\n", count: 80)
         let discussions = (0..<48).map { index in
             GitLabMergeRequestDiscussion(id: "thread-\(index)", notes: [
                 .init(id: index + 1, author: .init(id: 7, username: "reviewer", name: "Reviewer"), system: false,
-                      resolvable: true, resolved: false, resolvedBy: nil, body: "Review feedback \(index)")
+                      resolvable: true, resolved: false, resolvedBy: nil,
+                      body: "Review feedback \(index)\n\n" + (index % 3 == 0 ? longFeedback : ""))
             ])
         }
-        let drafts = discussions.enumerated().map { index, discussion in
-            GitLabDraftNote(id: index + 1, authorID: 9, note: String(repeating: "**Reply** with [details](https://example.test).\n\n",
-                count: index % 9 == 0 ? 24 : 1), discussionID: discussion.id, position: nil)
+        let drafts = discussions.enumerated().compactMap { index, discussion -> GitLabDraftNote? in
+            guard index % 3 != 0 else { return nil }
+            return GitLabDraftNote(id: index + 1, authorID: 9, note: String(repeating: "**Reply** with [details](https://example.test).\n\n",
+                count: index % 9 == 1 ? 24 : 1), discussionID: discussion.id, position: nil)
         }
         let snapshot = MRDiscussionSnapshot(discussions: discussions, drafts: drafts, origins: [:])
         let bounds = CGRect(x: 0, y: 0, width: 410, height: 510)
         let view = NSHostingView(rootView: ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Overview").frame(height: 320)
-                MRDiscussionThreadsView(snapshot: snapshot, mergeRequestURL: target.url, currentUsername: target.username,
+                MRDiscussionThreadsView(snapshot: snapshot.pendingPublication, mergeRequestURL: target.url, currentUsername: target.username,
                     isLoading: false, hasError: false, hasLoaded: true, expandPendingDrafts: true,
                     selection: .constant(.init()), onRefresh: {})
+                MRDiscussionThreadsView(snapshot: snapshot.remainingDiscussions, mergeRequestURL: target.url, currentUsername: target.username,
+                    isLoading: false, hasError: false, hasLoaded: true, onRefresh: {})
                 Text("History")
             }
             .padding(24)
@@ -193,6 +198,33 @@ struct MRDiscussionPresentationTests {
 
 @MainActor
 struct MRDiscussionMarkdownCacheTests {
+    @Test func collapsedPreviewOnlyRendersTheBeginningAndReusesItAfterTailEdits() {
+        var renderedSources: [String] = []
+        let cache = MRDiscussionMarkdownCache(render: { source in
+            renderedSources.append(source)
+            return SafeMarkdown.render(source)
+        })
+        let beginning = "**Feedback**\n\n" + String(repeating: "👩‍💻 ", count: 300)
+        let source = beginning + "\n\nOriginal ending"
+
+        let preview = cache.preview(source)
+        #expect(cache.preview(beginning + "\n\nEdited ending") == preview)
+        #expect(renderedSources == [String(beginning.prefix(512))])
+        #expect(String(preview.characters).hasPrefix("Feedback\n\n👩‍💻 "))
+
+        let expanded = cache.render(source)
+        #expect(expanded.map { String($0.characters).hasSuffix("Original ending") } == true)
+        #expect(renderedSources.last == source)
+    }
+
+    @Test func collapsedPreviewFallsBackToABoundedPlainTextExcerpt() {
+        let cache = MRDiscussionMarkdownCache(render: { _ in nil })
+        let source = String(repeating: "x", count: 600)
+
+        #expect(String(cache.preview(source).characters) == String(source.prefix(512)) + "…")
+        #expect(String(cache.preview("Short text").characters) == "Short text")
+    }
+
     @Test func rendersHeadingsAndParagraphsInCommentBodies() {
         let rendered = MRDiscussionMarkdownCache().render("# Feedback\n\nPlease update **this**.")
 

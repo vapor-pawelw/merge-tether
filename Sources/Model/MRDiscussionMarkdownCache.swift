@@ -4,6 +4,7 @@ import MergeTetherRemote
 @MainActor
 final class MRDiscussionMarkdownCache {
     private struct Entry { let rendered: AttributedString? }
+    private static let previewCharacterLimit = 512
     private let capacity: Int
     private let maximumSourceBytes: Int
     private let renderSource: (String) -> AttributedString?
@@ -16,6 +17,16 @@ final class MRDiscussionMarkdownCache {
         self.capacity = max(0, capacity)
         self.maximumSourceBytes = max(0, maximumSourceBytes)
         renderSource = render
+    }
+
+    func preview(_ source: String) -> AttributedString {
+        // The collapsed header shows two lines, even for comments containing pages of Markdown.
+        let prefix = source.prefix(Self.previewCharacterLimit)
+        let isTruncated = prefix.endIndex != source.endIndex
+        let excerpt = isTruncated ? String(prefix) : source
+        var rendered = render(excerpt) ?? AttributedString(excerpt)
+        if isTruncated { rendered.append(AttributedString("…")) }
+        return rendered
     }
 
     func render(_ source: String) -> AttributedString? {

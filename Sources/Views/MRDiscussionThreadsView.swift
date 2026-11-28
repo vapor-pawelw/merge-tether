@@ -283,7 +283,7 @@ private struct MRDiscussionThreadView: View {
                     extraContext: extraContexts.forNote(firstComment.id))
                     .foregroundStyle(thread.state == .resolved ? Color.secondary : Color.primary)
                 if !isExpanded, let body = firstComment.body {
-                    Text(markdownCache.render(body) ?? AttributedString(body)).font(.callout)
+                    Text(markdownCache.preview(body)).font(.callout)
                         .foregroundStyle(thread.state == .resolved ? Color.secondary : Color.primary).lineLimit(2)
                         .padding(.top, 1)
                     MRDiscussionNoteAuthorship(origin: origin(of: firstComment), onSetOrigin: noteOriginAction(firstComment))
