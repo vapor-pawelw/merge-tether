@@ -364,6 +364,57 @@ import MergeTetherRemote
             == [selection, nextSelection])
     }
 
+    @Test(arguments: [false, true])
+    func openDiscussionAcceptsChoicesDuringBoardRefreshWithoutSendingThemEarly(_ changesHead: Bool) async throws {
+        let f = try PhoneFixture(), model = f.model
+        let capabilities = [RemoteMessage.detailsCapability]
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [.init(id: RemoteAction.commentOriginID, kind: .setCommentOrigin, token: "origin-token")]
+        let card = board.cards[0]
+        model.connect(); await model.refresh(); await f.reply(board: board, capabilities: capabilities)
+        let transport = f.transports[0]
+        await model.requestDetails(card: card)
+        let read = try #require(transport.sent.last?.detailRequest)
+        let note = RemoteDetailNote(id: "7", body: "Review comment", origin: .human, authorID: 12)
+        let thread = RemoteDetailThread(id: "discussion/thread", state: .open, notes: [note])
+        let details = RemoteMRDetails(checkedAt: f.date, threads: [thread])
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: read, status: .current, details: details)))
+
+        await transport.onMessage?(.init(type: .hostReady))
+        #expect(model.canChooseCommentOrigin(for: card, now: f.date))
+        var refreshing = board
+        refreshing.partial = true
+        refreshing.refreshing = true
+        refreshing.lanes[0].cards[0].actions = []
+        await f.reply(board: refreshing, capabilities: capabilities)
+        let readOnly = refreshing.cards[0]
+        #expect(!model.state.canAct(now: f.date))
+        #expect(model.canChooseCommentOrigin(for: readOnly, now: f.date))
+        let choice = try #require(RemoteCommentOriginRequest.set(.ai, notes: [note], in: thread.id))
+        await model.setCommentOrigin(choice, card: readOnly)
+        #expect(model.displayedDetails(for: readOnly)?.threads?.first?.notes.first?.displayOrigin == .ai)
+        #expect(transport.sent.compactMap(\.command).isEmpty)
+
+        await transport.onMessage?(.init(type: .hostReady))
+        if changesHead { board.lanes[0].cards[0].head = "new-head" }
+        await f.reply(board: board, capabilities: capabilities)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.compactMap(\.command).isEmpty && model.commentOriginFailure(for: board.cards[0]) == nil,
+              ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        if changesHead {
+            #expect(transport.sent.compactMap(\.command).isEmpty)
+            #expect(model.commentOriginFailure(for: board.cards[0]) == .changed)
+        } else {
+            let command = try #require(transport.sent.compactMap(\.command).first)
+            #expect(RemoteCommentOriginRequest(argument: command.argument) == choice)
+            await transport.onMessage?(.init(type: .accepted, result: .init(id: command.id, status: .running)))
+            await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: .completed)))
+        }
+    }
+
     @Test(arguments: [false, true], [RemoteCommandResult.Status.completed, .failed])
     func classificationChoicesEnteredDuringASaveAreSentWithoutWaitingForTheBoard(
         _ sameNote: Bool, _ firstOutcome: RemoteCommandResult.Status

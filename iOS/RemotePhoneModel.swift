@@ -54,16 +54,25 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     private var pendingReviewSeenScope: (session: UUID, account: String)?
     private var issueRefreshCardID: String?
     private var pendingActionPresentation: (id: UUID, card: RemoteCard)?
-    private struct CommentOriginEdit {
-        let request: RemoteCommentOriginRequest
+    private struct CommentOriginContext {
         let card: RemoteCard
+        let action: RemoteAction
         let hostSession: UUID
         let account: String
 
-        func belongs(to board: RemoteBoard, cardID: String) -> Bool {
-            card.id == cardID && hostSession == board.hostSession && account == board.account
+        func belongs(to board: RemoteBoard) -> Bool {
+            hostSession == board.hostSession && account == board.account
+        }
+
+        func matches(_ other: RemoteCard) -> Bool {
+            card.id == other.id && card.url == other.url && card.head == other.head
         }
     }
+    private struct CommentOriginEdit {
+        let request: RemoteCommentOriginRequest
+        let context: CommentOriginContext
+    }
+    private var viewedCommentOriginContext: CommentOriginContext?
     private var queuedCommentOrigins: [CommentOriginEdit] = []
     private var activeCommentOrigin: CommentOriginEdit?
     private var commentOriginError: (edit: CommentOriginEdit, status: RemoteCommandResult.Status)?
@@ -240,6 +249,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                     self.avatarSnapshotChallenge = nil
                     self.acceptedCardChange = nil
                     self.queuedCommentOrigins.removeAll()
+                    self.viewedCommentOriginContext = nil
                     self.commentOriginError = nil
                     self.connectionRevision = UUID(); self.cancelApproval(); self.state.disconnected()
                     self.detailState.disconnect(); self.supportsDetails = false; self.supportsOriginUpdates = false
@@ -352,6 +362,15 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                         || (!board.partial && self.state.pending?.id != edit.command.id) {
                         self.acceptedCardChange = nil
                     }
+                    if let board = self.state.board {
+                        self.rememberViewedCommentOriginContext(on: board)
+                        if board.partial, board.refreshing != true {
+                            if let edit = self.queuedCommentOrigins.first, edit.context.belongs(to: board) {
+                                self.commentOriginError = (edit, .changed)
+                            }
+                            self.queuedCommentOrigins.removeAll()
+                        }
+                    }
                     if let applied = message.boardOrderApplied {
                         self.boardOrderMoveRejected = !applied
                     } else if self.state.board?.hostSession != previousBoard?.hostSession ||
@@ -418,6 +437,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         old?.stop(); cancelApproval(); state.disconnected(); connectingUntil = .distantPast
         acceptedCardChange = nil
         queuedCommentOrigins.removeAll()
+        viewedCommentOriginContext = nil
         commentOriginError = nil
         avatarSnapshotChallenge = nil
         boardOrderMoveRejected = false
@@ -599,7 +619,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
 
     func requestDetails(card: RemoteCard, force: Bool = false, fromGitLab: Bool? = nil,
                         acknowledgingReview action: RemoteAction? = nil) async {
-        guard supportsDetails, state.board?.cards.contains(where: { $0.id == card.id }) == true else { return }
+        guard supportsDetails, let board = state.board,
+              board.cards.contains(where: { $0.id == card.id }) else { return }
         let opening = viewedCardID != card.id
         if opening {
             detailRecoveryAttempts = 0
@@ -608,6 +629,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             if issueRefreshCardID != card.id { issueRefreshCardID = nil }
         }
         viewedCardID = card.id
+        rememberViewedCommentOriginContext(on: board)
         // Older Macs only have the original live detail read. Keep it for opening Details.
         let needsCurrentDiscussions = card.actions.contains { $0.kind == .setCommentOrigin }
         let live = needsCurrentDiscussions || (fromGitLab ?? (needsLiveDetailReload || (opening && !supportsCachedDetails)))
@@ -618,16 +640,15 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         guard live || supportsCachedDetails else {
             needsDetailReload = false; isSynchronizingDetails = false; return
         }
-        let board = state.board
         let retriesSeen = needsDetailReload && detailRecoveryAttempts > 0 && pendingReviewSeenScope != nil
-            && pendingReviewSeenScope?.session == board?.hostSession && pendingReviewSeenScope?.account == board?.account
+            && pendingReviewSeenScope?.session == board.hostSession && pendingReviewSeenScope?.account == board.account
         let seenToken: String? = if supportsDetailContext, state.canAct(now: now()), !recoveryUnavailable, recovery == nil,
                                     let seen = card.reviewSeenAction, (opening && seen == action) || retriesSeen {
             seen.token
         } else {
             nil
         }
-        guard state.isConnected(now: now()), let board, let connection,
+        guard state.isConnected(now: now()), let connection,
               force || detailState.openRequest == nil,
               let request = detailState.begin(card: card, board: board, now: now(), force: force,
                   presentationIndependent: supportsDetailContext, cachedOnly: live ? nil : true,
@@ -649,7 +670,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         detailState.disconnect()
         detailAvatarURLs.removeAll()
         pruneAvatarThumbnails()
-        viewedCardID = nil; needsDetailReload = false; needsLiveDetailReload = false
+        viewedCardID = nil; viewedCommentOriginContext = nil; needsDetailReload = false; needsLiveDetailReload = false
         pendingReviewSeenScope = nil
         issueRefreshCardID = nil
         isSynchronizingDetails = false; detailRecoveryAttempts = 0
@@ -679,13 +700,14 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     func displayedDetails(for card: RemoteCard) -> RemoteMRDetails? {
         guard let board = state.board else { return nil }
         let pending = [activeCommentOrigin].compactMap { $0 } + queuedCommentOrigins
-        let choices = pending.filter { $0.belongs(to: board, cardID: card.id) && $0.card.hasSameActionContext(as: card) }
+        let choices = pending.filter { $0.context.belongs(to: board) && $0.context.matches(card) }
             .map(\.request)
         return detailState.displayedDetails(for: card, board: board, previewing: choices)
     }
 
     func commentOriginFailure(for card: RemoteCard) -> RemoteCommandResult.Status? {
-        guard let board = state.board, let error = commentOriginError, error.edit.belongs(to: board, cardID: card.id) else { return nil }
+        guard let board = state.board, let error = commentOriginError,
+              error.edit.context.belongs(to: board), error.edit.context.card.id == card.id else { return nil }
         return error.status
     }
 
@@ -695,12 +717,33 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     }
 
     func canChooseCommentOrigin(for card: RemoteCard, now: Date) -> Bool {
-        if commentOriginAction(for: card, now: now) != nil { return true }
-        guard let edit = activeCommentOrigin, let board = state.board, !board.partial,
-              state.isConnected(now: now), state.result == nil,
-              state.pending?.actionID == RemoteAction.commentOriginID,
-              edit.belongs(to: board, cardID: card.id), edit.card.hasSameActionContext(as: card) else { return false }
-        return boundCommentOriginAction(for: card) != nil
+        commentOriginContext(for: card, now: now) != nil
+    }
+
+    private func rememberViewedCommentOriginContext(on board: RemoteBoard) {
+        guard !board.partial else { return }
+        viewedCommentOriginContext = board.cards.first { $0.id == viewedCardID }.flatMap { card in
+            card.actions.first { $0.kind == .setCommentOrigin }.map {
+                .init(card: card, action: $0, hostSession: board.hostSession, account: board.account)
+            }
+        }
+    }
+
+    private func commentOriginContext(for card: RemoteCard, now: Date) -> CommentOriginContext? {
+        guard let board = state.board else { return nil }
+        if let action = commentOriginAction(for: card, now: now) {
+            return .init(card: card, action: action, hostSession: board.hostSession, account: board.account)
+        }
+        let isSaving = activeCommentOrigin != nil && state.pending?.actionID == RemoteAction.commentOriginID
+        let isRefreshing = board.partial ? board.refreshing == true : state.isRefreshing(now: now)
+        guard !recoveryUnavailable, !state.isRecoveringCommand, state.isConnected(now: now), state.result == nil,
+              isSaving || (isRefreshing && state.pending == nil && recovery == nil),
+              !board.partial || board.refreshing == true,
+              let context = activeCommentOrigin?.context ?? viewedCommentOriginContext,
+              context.belongs(to: board), context.matches(card),
+              detailState.displayedDetails(for: card, board: board)?.threads?.isEmpty == false,
+              board.partial || boundCommentOriginAction(for: card) == context.action else { return nil }
+        return context
     }
 
     private func boundCommentOriginAction(for card: RemoteCard) -> RemoteAction? {
@@ -716,10 +759,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             await perform(card: card, action: action, argument: argument)
             return
         }
-        guard canChooseCommentOrigin(for: card, now: now()), let board = state.board else { return }
+        guard let board = state.board, let context = commentOriginContext(for: card, now: now()) else { return }
         commentOriginError = nil
-        let edit = CommentOriginEdit(request: request, card: card, hostSession: board.hostSession, account: board.account)
-        if let last = queuedCommentOrigins.last, last.belongs(to: board, cardID: card.id), last.request.notes == request.notes {
+        let edit = CommentOriginEdit(request: request, context: context)
+        if let last = queuedCommentOrigins.last, last.context.belongs(to: board),
+           last.context.matches(context.card), last.context.action == context.action, last.request.notes == request.notes {
             queuedCommentOrigins.removeLast()
         }
         queuedCommentOrigins.append(edit)
@@ -730,9 +774,10 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         guard activeCommentOrigin == nil else { return }
         while let edit = queuedCommentOrigins.first, state.canAct(now: now()), !recoveryUnavailable, recovery == nil {
             queuedCommentOrigins.removeFirst()
-            guard let board = state.board, edit.belongs(to: board, cardID: edit.card.id) else { continue }
-            guard let card = board.cards.first(where: { $0.hasSameActionContext(as: edit.card) }),
-                  let action = commentOriginAction(for: card, now: now()), let argument = edit.request.argument else {
+            guard let board = state.board, edit.context.belongs(to: board) else { continue }
+            guard let card = board.cards.first(where: edit.context.matches),
+                  let action = commentOriginAction(for: card, now: now()), action == edit.context.action,
+                  let argument = edit.request.argument else {
                 commentOriginError = (edit, .changed)
                 continue
             }

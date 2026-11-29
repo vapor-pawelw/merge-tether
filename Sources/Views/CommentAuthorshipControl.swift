@@ -32,25 +32,6 @@ struct CommentAuthorshipControl: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             choiceMenu
-            if let onSelect, isManual {
-                Button { onSelect(nil) } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        #else
-                        .frame(minWidth: 23, minHeight: 23)
-                        #endif
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(Text(.CommentAuthorship.commentAuthorshipAutomatic))
-                .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipAutomatic))
-                #if os(iOS)
-                .discussionControl()
-                #endif
-            }
         }
     }
 
