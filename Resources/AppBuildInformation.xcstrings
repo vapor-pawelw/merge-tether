@@ -1,0 +1,41 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "appBuildInformationAbout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "About MergeTether" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Informacje o MergeTether" } }
+      }
+    },
+    "appBuildInformationTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "App information" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Informacje o aplikacji" } }
+      }
+    },
+    "appBuildInformationVersion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Version" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wersja" } }
+      }
+    },
+    "appBuildInformationBuildNumber": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Build number" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Numer buildu" } }
+      }
+    },
+    "appBuildInformationBuiltAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Build date and time" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Data i godzina kompilacji" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

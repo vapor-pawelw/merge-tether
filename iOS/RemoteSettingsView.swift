@@ -28,6 +28,7 @@ struct RemoteSettingsView: View {
                     draftRegenerationSection
                 }
                 CrashReportingSettingsSection()
+                if route == .general { appInformationSection }
             }
             .navigationTitle(Text(.CrashReporting.crashReportingSettings))
             .navigationBarTitleDisplayMode(.inline)
@@ -107,6 +108,30 @@ struct RemoteSettingsView: View {
                 .disabled(!model.draftRegenerationIsAvailable || !model.state.canAct(now: now))
                 .accessibilityIdentifier("draft-regeneration.all")
             }
+        }
+    }
+
+    private var appInformationSection: some View {
+        Section {
+            if let version = AppBuildInformation.version {
+                LabeledContent {
+                    Text(verbatim: version).textSelection(.enabled)
+                } label: { Text(.AppBuildInformation.appBuildInformationVersion) }
+            }
+            if let buildNumber = AppBuildInformation.buildNumber {
+                LabeledContent {
+                    Text(verbatim: buildNumber).textSelection(.enabled)
+                } label: { Text(.AppBuildInformation.appBuildInformationBuildNumber) }
+            }
+            #if DEBUG || MERGETETHER_BUILD_TIME
+            if let builtAt = AppBuildInformation.builtAt {
+                LabeledContent {
+                    Text(builtAt, format: AppBuildInformation.dateFormat).textSelection(.enabled)
+                } label: { Text(.AppBuildInformation.appBuildInformationBuiltAt) }
+            }
+            #endif
+        } header: {
+            Text(.AppBuildInformation.appBuildInformationTitle)
         }
     }
 

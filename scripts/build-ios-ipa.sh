@@ -100,7 +100,8 @@ mac_origin="$(plist Derived/InfoPlists/MergeTether-Info.plist MergeTetherRelayOr
 
 echo "Building MergeTetheriOS (Release, build $build)..."
 symbols_dir="${MERGETETHER_CRASH_SYMBOLS_DIR:-}"
-build_settings=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "CURRENT_PROJECT_VERSION=$build" ARCHS=arm64)
+build_settings=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "CURRENT_PROJECT_VERSION=$build" ARCHS=arm64
+    MERGETETHER_BUILD_TIME_CONDITION=MERGETETHER_BUILD_TIME)
 if [[ -n "$symbols_dir" ]]; then
   [[ "$symbols_dir" == /* ]] || fail "MERGETETHER_CRASH_SYMBOLS_DIR must be an absolute private directory"
   build_settings+=(DEBUG_INFORMATION_FORMAT=dwarf-with-dsym)

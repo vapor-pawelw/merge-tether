@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- See the installed version and build number in the Mac About window and in iPhone and iPad Settings. Development builds also show their build date and time, including seconds.
+
 - Keep the iPhone and iPad authorship menu available during a board refresh. Queue choices until the Mac provides complete board data. Remove the separate reset button from the authorship control and keep the automatic suggestion marked in the menu.
 
 - Keep comment authorship menus available on iPhone and iPad while another classification saves. Show each choice immediately, send changes in order, and report failed saves in Discussions.

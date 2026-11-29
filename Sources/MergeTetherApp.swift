@@ -124,6 +124,11 @@ struct MergeTetherApp: App {
         .defaultSize(width: 1280, height: 820)
         .windowResizability(.contentMinSize)
         .commands {
+            #if DEBUG || MERGETETHER_BUILD_TIME
+            CommandGroup(replacing: .appInfo) {
+                Button(.AppBuildInformation.appBuildInformationAbout) { showAboutPanel() }
+            }
+            #endif
             CommandGroup(after: .appInfo) {
                 if appDelegate.updater.isEnabled {
                     CheckForAppUpdatesButton(updater: appDelegate.updater)
@@ -184,6 +189,21 @@ struct MergeTetherApp: App {
         .windowResizability(.contentSize)
         .commandsRemoved()
     }
+
+    #if DEBUG || MERGETETHER_BUILD_TIME
+    private func showAboutPanel() {
+        guard let builtAt = AppBuildInformation.builtAt else {
+            NSApplication.shared.orderFrontStandardAboutPanel(nil)
+            return
+        }
+        let title = String(localized: .AppBuildInformation.appBuildInformationBuiltAt)
+        let date = builtAt.formatted(AppBuildInformation.dateFormat)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let credits = NSAttributedString(string: title + "\n" + date, attributes: [.paragraphStyle: style])
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+    #endif
 }
 
 private struct WhatsNewButton: View {

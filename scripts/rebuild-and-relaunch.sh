@@ -114,7 +114,7 @@ echo "Building $scheme ($configuration)..."
 xcodebuildmcp macos build --project-path "$project" --scheme "$scheme" \
   --configuration "$configuration" --derived-data-path "$scratch/DerivedData" --prefer-xcodebuild \
   --extra-args "PRODUCT_BUNDLE_IDENTIFIER=$bundle_id" "CODE_SIGN_IDENTITY=$identity" \
-  "DEVELOPMENT_TEAM=$team" CODE_SIGN_STYLE=Manual
+  "DEVELOPMENT_TEAM=$team" CODE_SIGN_STYLE=Manual MERGETETHER_BUILD_TIME_CONDITION=MERGETETHER_BUILD_TIME
 
 built="$scratch/DerivedData/Build/Products/$configuration/$app_name.app"
 built_plist="$built/Contents/Info.plist"

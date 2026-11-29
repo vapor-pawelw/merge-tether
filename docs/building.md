@@ -94,6 +94,8 @@ xcodebuild \
 
 The built `.app` bundle lives under the Xcode DerivedData path printed at the end of the build.
 
+Open **MergeTether → About MergeTether** on macOS or **Settings → App information** on iOS for the installed version and build number. Debug builds and the local rebuild and IPA scripts also embed a timestamp captured during the Xcode build. The app displays it in the device's local time with seconds. Standard Release builds exclude the timestamp resource and its code. Local build scripts opt in with `MERGETETHER_BUILD_TIME_CONDITION=MERGETETHER_BUILD_TIME`.
+
 ## Local installation identity
 
 A development installation may use a separate `PRODUCT_BUNDLE_IDENTIFIER` supplied to the build command. Preserve that identifier on later rebuilds so preferences and permissions stay attached to the same installation. The macOS release uses `com.vaporpw.MergeTether`. The main window replaces the old popover; the menu bar now provides an attention indicator and app actions.

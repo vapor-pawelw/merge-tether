@@ -52,6 +52,13 @@ func crashReportingDSN(_ setting: String) -> String {
     return value
 }
 
+let buildInformationScript: TargetScript = .post(
+    path: "scripts/write-build-information.sh",
+    name: "Write build information",
+    outputPaths: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/MergeTetherBuildInformation.plist"],
+    basedOnDependencyAnalysis: false
+)
+
 let project = Project(
     name: "MergeTether",
     options: .options(
@@ -63,6 +70,7 @@ let project = Project(
             "SWIFT_VERSION": "6.0",
             "MARKETING_VERSION": "2.0.1",
             "CURRENT_PROJECT_VERSION": "1",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) $(MERGETETHER_BUILD_TIME_CONDITION)",
             "LOCALIZATION_PREFERS_STRING_CATALOGS": "YES",
             "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
             "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
@@ -114,7 +122,8 @@ let project = Project(
                       "Sources/Views/MRIssueTag.swift", "Sources/Services/CrashConsent.swift",
                       "Sources/Services/CrashReport.swift", "Sources/Services/CrashReporting.swift",
                       "Sources/Services/CrashUpload.swift",
-                      "Sources/Views/Settings/CrashReportingSettingsSection.swift"],
+                      "Sources/Views/Settings/CrashReportingSettingsSection.swift",
+                      "Sources/Model/AppBuildInformation.swift"],
             resources: ["Resources/MergeActions.xcstrings", "Resources/Remote.xcstrings", "Resources/Board.xcstrings",
                         "Resources/BoardActivity.xcstrings",
                         "Resources/MRHumanAction.xcstrings", "Resources/AuthorFeedback.xcstrings", "Resources/MRDependencies.xcstrings",
@@ -124,8 +133,9 @@ let project = Project(
                         "Resources/AgentExplanation.xcstrings",
                         "Resources/MRFreshness.xcstrings",
                         "Resources/MRIssues.xcstrings", "Resources/ProviderGlyphs.xcassets",
-                        "Resources/CrashReporting.xcstrings", "Resources/PrivacyInfo.xcprivacy",
+                        "Resources/CrashReporting.xcstrings", "Resources/AppBuildInformation.xcstrings", "Resources/PrivacyInfo.xcprivacy",
                         "iOS/Resources/**"],
+            scripts: [buildInformationScript],
             dependencies: [.target(name: "MergeTetherRemote")],
             settings: .settings(base: [
                 "TARGETED_DEVICE_FAMILY": "1,2",
@@ -169,7 +179,7 @@ let project = Project(
                 "Vendor/Sparkle/Sparkle-LICENSE.txt",
                 .folderReference(path: "Helpers/Automation"),
             ],
-            scripts: [.post(path: "scripts/sign-sparkle.sh", name: "Sign Sparkle helpers", basedOnDependencyAnalysis: false)],
+            scripts: [buildInformationScript, .post(path: "scripts/sign-sparkle.sh", name: "Sign Sparkle helpers", basedOnDependencyAnalysis: false)],
             dependencies: [.target(name: "MergeTetherRemote"), .xcframework(path: "Vendor/Sparkle/Sparkle.xcframework")]
         ),
         .target(
