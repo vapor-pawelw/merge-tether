@@ -9,6 +9,7 @@ struct ReviewingActivity: Equatable, Sendable {
     var otherReplyCount = 0
     var isComplete = false
     var otherOpenThreadCount = 0
+    private(set) var hasOwnOpenThread = false
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
     private(set) var otherReplyPeople: [PersonIdentity] = []
@@ -29,6 +30,7 @@ struct ReviewingActivity: Equatable, Sendable {
             if own.contains(where: isOpen) {
                 openThreadCount += 1
                 openThreadAuthors.append(discussion.reviewRoot?.author)
+                if discussion.reviewRoot?.author?.id == reviewerID { hasOwnOpenThread = true }
             } else if notes.contains(where: isOpen) {
                 otherOpenThreadCount += 1
                 otherOpenThreadAuthors.append(discussion.reviewRoot?.author)
@@ -90,6 +92,7 @@ struct ReviewingContext {
     }
     private(set) var nextStep: NextStep = .viewDiscussions
     private(set) var reviewReasons: [ReviewLaunchReason] = []
+    private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
@@ -103,9 +106,17 @@ struct ReviewingContext {
         case .viewRun: .ReviewingContext.reviewingRunNeedsInput
         case .viewDiscussions: .ReviewingContext.reviewingInspectDiscussions
         case .monitoring:
-            if status == .waitingForReady { .ReviewingContext.reviewingWaitingReadyMessage }
-            else if status == .waitingForOtherDiscussions { .ReviewingContext.reviewingWaitingOtherThreads }
-            else if case .openThreads = status { .ReviewingContext.reviewingWaitingAuthor }
+            if let approvalFindingBlock {
+                if let reviewer = approvalFindingBlock.reviewerName { .ReviewingContext.reviewingApprovalBlockedByReviewer(reviewer) }
+                else { .ReviewingContext.reviewingApprovalBlockedByFindings }
+            } else if status == .waitingForReady {
+                .ReviewingContext.reviewingWaitingReadyMessage
+            } else if status == .waitingForOtherDiscussions {
+                .ReviewingContext.reviewingWaitingOtherThreads
+            } else if case .openThreads = status {
+                activity?.hasOwnOpenThread == true
+                    ? .ReviewingContext.reviewingWaitingAuthor : .ReviewingContext.reviewingWatchingOpenDiscussions
+            }
             else if completedReviewApproval == .waitingForViewer { .ReviewingContext.reviewingViewerApprovalPending }
             else if completedReviewApproval == .waitingForRequired { .ReviewingContext.reviewingRequiredApprovalsPending }
             else { .ReviewingContext.reviewingMonitoring }
@@ -114,7 +125,9 @@ struct ReviewingContext {
     var actionLabel: LocalizedStringResource? {
         switch nextStep {
         case .automaticReview, .verifying: nil
-        case .monitoring: status == .waitingForReady || isMonitoringCompletedReview ? nil : .ReviewingContext.reviewingViewDiscussions
+        case .monitoring:
+            status == .waitingForReady || (isMonitoringCompletedReview && approvalFindingBlock == nil)
+                ? nil : .ReviewingContext.reviewingViewDiscussions
         case .viewDiscussions: .ReviewingContext.reviewingViewDiscussions
         case .runReview: .CommandCenter.commandCenterReviewRun
         case .reviewComments: .MRHumanAction.mrHumanActionActionReviewDrafts
@@ -251,6 +264,13 @@ struct ReviewingContext {
         }
 
         if nextStep == .runReview, reviewReasons.isEmpty { reviewReasons = [.noVerifiedReview] }
+
+        if nextStep == .monitoring, row.evidenceMatchesCatalogContext, !item.requiresCommentReview,
+           item.reviewingProgress == .current || item.reviewingProgress == .waitingForOtherDiscussions,
+           let block = item.approvalObservation.findingBlock,
+           block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
+            approvalFindingBlock = block
+        }
 
         if isMonitoringCompletedReview, row.evidenceMatchesCatalogContext {
             let discussionsBlockMerge = row.displayRequest.map {

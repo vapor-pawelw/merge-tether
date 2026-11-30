@@ -6,6 +6,15 @@ struct BoardApprovalProgressBadge: View {
         let change: PersonalMRApproval
         let isBusy: Bool
         let perform: () async -> MergeRequestAttentionMonitor.PersonalApprovalResult
+
+        @MainActor
+        init?(row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService) {
+            guard let request = row.displayRequest, let change = monitor.attention.personalApprovalAction(for: row) else { return nil }
+            let revision = monitor.glab.accountRevision
+            self.change = change
+            isBusy = monitor.attention.confirmationStates[row.id]?.isBusy == true
+            perform = { await monitor.changePersonalApproval(change, for: request, accountRevision: revision) }
+        }
     }
 
     let progress: MergeRequestApprovalProgress?
@@ -24,7 +33,6 @@ struct BoardApprovalProgressBadge: View {
     @State private var peopleHovered = false
     @State private var hoverTask: Task<Void, Never>?
     @State private var pendingAction: Action?
-    @State private var actionError: LocalizedStringResource?
     @State private var reviewerEditor = ReviewerEditorState()
 
     private var assignedReviewers: [ReviewerCandidate] {
@@ -105,9 +113,7 @@ struct BoardApprovalProgressBadge: View {
     }
 
     private var interactiveBadge: some View {
-        let confirmationTitle: LocalizedStringResource = pendingAction?.change == .remove
-            ? .Board.boardApprovalsRemoveWarningTitle : .Board.boardApprovalsApprove
-        return Button {
+        Button {
             hoverTask?.cancel()
             pinned = true
             showingPeople = true
@@ -129,27 +135,7 @@ struct BoardApprovalProgressBadge: View {
         }
         .onDisappear { hoverTask?.cancel(); showingPeople = false; reviewerEditor.finishAdding() }
         .modifier(ReviewerSaveErrorAlert(state: reviewerEditor, editorClosed: !showingPeople))
-        .alert(Text(confirmationTitle), isPresented: Binding(
-            get: { pendingAction != nil }, set: { if !$0 { pendingAction = nil } }
-        ), presenting: pendingAction) { action in
-            Button(role: action.change == .remove ? .destructive : nil) {
-                Task {
-                    switch await action.perform() {
-                    case .completed: break
-                    case .changed: actionError = .Menu.menuConfirmChanged
-                    case .failed, .uncertain: actionError = .Menu.menuConfirmFailed
-                    }
-                }
-            } label: { Text(action.change.title) }
-            Button(role: .cancel) { } label: { Text(.Remote.remoteCancel) }
-        } message: { action in
-            Text(action.change.confirmation)
-        }
-        .alert(Text(actionError ?? .Menu.menuConfirmFailed), isPresented: Binding(
-            get: { actionError != nil }, set: { if !$0 { actionError = nil } }
-        )) {
-            Button(.Remote.remoteClose) { actionError = nil }
-        }
+        .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingAction))
     }
 
     /// Your avatar with a corner glyph, after a divider, so it reads as part of the approvals badge.
@@ -282,6 +268,38 @@ struct BoardApprovalProgressBadge: View {
     }
 }
 
+struct PersonalMRApprovalConfirmation: ViewModifier {
+    @Binding var pendingAction: BoardApprovalProgressBadge.Action?
+    @State private var actionError: LocalizedStringResource?
+
+    func body(content: Content) -> some View {
+        let title: LocalizedStringResource = pendingAction?.change == .remove
+            ? .Board.boardApprovalsRemoveWarningTitle : .Board.boardApprovalsApprove
+        content
+            .alert(Text(title), isPresented: Binding(
+                get: { pendingAction != nil }, set: { if !$0 { pendingAction = nil } }
+            ), presenting: pendingAction) { action in
+                Button(role: action.change == .remove ? .destructive : nil) {
+                    Task {
+                        switch await action.perform() {
+                        case .completed: break
+                        case .changed: actionError = .Menu.menuConfirmChanged
+                        case .failed, .uncertain: actionError = .Menu.menuConfirmFailed
+                        }
+                    }
+                } label: { Text(action.change.title) }
+                Button(.Remote.remoteCancel, role: .cancel) {}
+            } message: { action in
+                Text(action.change.confirmation)
+            }
+            .alert(Text(actionError ?? .Menu.menuConfirmFailed), isPresented: Binding(
+                get: { actionError != nil }, set: { if !$0 { actionError = nil } }
+            )) {
+                Button(.Remote.remoteClose) { actionError = nil }
+            }
+    }
+}
+
 private struct BoardApprovalPersonRow<Name: View, Status: View>: View {
     let reviewer: ReviewerCandidate?
     let editor: ReviewerEditorState
@@ -319,7 +337,7 @@ struct BoardMRApprovalBadge: View {
             showsOpenFindingsApproval: {
                 guard let target, let head = row.displayRequest?.sha else { return false }
                 return monitor.settings.hasAutomaticApprovalWithOpenFindings(for: target, head: head)
-            }, personalAction: action, reviewerEditing: reviewerEditing,
+            }, personalAction: .init(row: row, monitor: monitor), reviewerEditing: reviewerEditing,
             automaticApprovalOff: target.flatMap { monitor.settings.independentApprovalPreferences[$0] } == .off)
     }
 
@@ -333,11 +351,4 @@ struct BoardMRApprovalBadge: View {
         })
     }
 
-    private var action: BoardApprovalProgressBadge.Action? {
-        guard let request = row.displayRequest, let change = monitor.attention.personalApprovalAction(for: row) else { return nil }
-        let revision = monitor.glab.accountRevision
-        return .init(change: change, isBusy: monitor.attention.confirmationStates[row.id]?.isBusy == true) {
-            await monitor.changePersonalApproval(change, for: request, accountRevision: revision)
-        }
-    }
 }

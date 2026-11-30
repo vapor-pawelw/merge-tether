@@ -388,8 +388,13 @@ struct MRCardPresentation {
         return waitingStatus
     }
     var cardNextStep: String? { reviewCompletionInDetailsOnly ? nil : nextStep }
+    var showsManualApprovalShortcut: Bool {
+        allowsRemoval && finishedState == nil && !actionsBlocked && !refreshFailed && humanAction == nil
+            && reviewingContext.approvalFindingBlock != nil
+    }
     var nextStepExplainsReviewStatus: Bool {
         guard !working, !refreshFailed, humanAction == nil, generalNeutralStatus == nil else { return false }
+        if reviewingContext.approvalFindingBlock != nil { return true }
         return switch (reviewingContext.status, reviewingContext.nextStep) {
         case (.reviewNeeded, .runReview), (.openThreads, .monitoring), (.waitingForOtherDiscussions, .monitoring): true
         default: false

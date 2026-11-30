@@ -364,8 +364,13 @@ struct RemoteCardView: View {
                     || (card.id.hasPrefix("todo:") && $0.id == "markDone")))
         }
     }
+    private var inlineApproval: RemoteAction? {
+        guard actionsModel != nil else { return nil }
+        return card.actions.first { $0.kind == .personalApprove && $0.label != nil }
+    }
     private var actionCount: Int {
-        let individualActions = [primaryCTA != nil, secondaryCTA != nil, directAction != nil, gitLabCheckURL != nil]
+        let individualActions = [primaryCTA != nil, secondaryCTA != nil, directAction != nil,
+            inlineApproval != nil, gitLabCheckURL != nil]
         return individualActions.filter { $0 }.count + additionalCTAs.count
     }
     private var activationTitle: LocalizedStringResource {
@@ -415,6 +420,10 @@ struct RemoteCardView: View {
     @ViewBuilder
     private var cardActions: some View {
         if let cta = primaryCTA { boardCTA(cta, prominent: claimIsPrimary) }
+        if let action = inlineApproval, let actionsModel {
+            RemotePersonalApprovalControl(card: card, action: action, model: actionsModel, dismissOnApproval: false)
+                .buttonStyle(.bordered)
+        }
         if let secondary = secondaryCTA {
             if let actionsModel, card.id.hasPrefix("completion:"),
                let action = card.actions.first(where: { $0.id == secondary.actionID && $0.kind == .markDone }) {

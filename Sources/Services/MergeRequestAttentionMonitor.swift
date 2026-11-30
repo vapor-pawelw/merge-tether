@@ -1378,10 +1378,20 @@ final class MergeRequestAttentionMonitor {
                                 && authenticatedVerdict == ReviewVerdictStore.verdict(host: host, projectID: request.projectID,
                                     iid: request.iid, user: user, in: verdictDirectory)
                             let classifiedReviewAllowsApproval = authenticatedVerdict?.verdict == .classifiedFindings && automaticContext
+                            let findingBlock: ApprovalFindingBlock?
+                            if autoApproves, !automaticContext, check.automaticGatePassed, head != failedHead,
+                               updated.approvalProgress?.currentApproverIDs?.contains(user.id) == false,
+                               let verdict = authenticatedVerdict, let discussions = check.discussions {
+                                findingBlock = await Self.approvalFindingBlock(verdict, for: request, head: head,
+                                    discussions: discussions, user: user, threshold: approvalThreshold, in: verdictDirectory)
+                            } else {
+                                findingBlock = nil
+                            }
                             updated.approvalObservation = .checked(
                                 manualVerdictPermitsApproval: (currentVerdict && check.ownReady) || classifiedReviewAllowsApproval,
                                 automaticGatePassed: automatic,
-                                awaitsDiscussionReadiness: (approvalOptedOut || autoApproves) && !automaticContext && !check.discussionsReady)
+                                awaitsDiscussionReadiness: (approvalOptedOut || autoApproves) && !automaticContext && !check.discussionsReady,
+                                findingBlock: findingBlock)
                             if classifiedReviewAllowsApproval, let verdict = authenticatedVerdict, let discussions = check.discussions {
                                 updated.metApprovalThreshold = approvalThreshold
                                 updated.remainingApprovalFindings = await ReviewVerdictStore.remainingFindings(verdict,
@@ -2134,6 +2144,25 @@ final class MergeRequestAttentionMonitor {
         var discussionsReady = false
         /// The deterministic automatic-approval gate passed on a fresh single-MR read.
         var automaticGatePassed = false
+    }
+
+    private static func approvalFindingBlock(
+        _ verdict: ReviewVerdict, for request: GitLabMergeRequest, head: String,
+        discussions: [GitLabMergeRequestDiscussion], user: GitLabAuthenticatedUser,
+        threshold: AutoApprovalThreshold, in directory: URL
+    ) -> ApprovalFindingBlock? {
+        guard verdict.verdict == .classifiedFindings,
+              !verdict.requiresFreshReview(forSemanticContext: request.semanticContextFingerprint),
+              ReviewVerdictStore.contentMatches(verdict, head: head, discussions: discussions, user: user, in: directory),
+              let fingerprint = ReviewVerdict.fingerprint(GitLabMergeRequestDiscussion.activeForReview(discussions)) else { return nil }
+        let blockers = ReviewVerdictStore.remainingFindings(verdict, discussions: discussions, in: directory)
+            .filter { !$0.level.allows(threshold) }
+        guard let first = blockers.first else { return nil }
+        let reviewer: GitLabWorkflowUser? = if blockers.count == 1, let noteID = first.noteID {
+            discussions.lazy.compactMap(\.reviewRoot).first { $0.id == noteID }?.author
+        } else { nil }
+        return .init(reviewerName: reviewer.map { PersonIdentity(name: $0.name, username: $0.username) }?.messageName,
+                     activeDiscussionFingerprint: fingerprint)
     }
 
     private nonisolated static func approvalCheck(

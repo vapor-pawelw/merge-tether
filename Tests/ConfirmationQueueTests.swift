@@ -3190,6 +3190,44 @@ import MergeTetherRemote
             try await harness.poll()
             #expect(harness.log("approve.log").contains("sha=\(head)"))
             #expect(!harness.settings.hasAutomaticApprovalWithOpenFindings(for: target, head: head))
+            #expect(harness.monitor.currentOpenItems.first?.approvalObservation.findingBlock == nil)
+        }
+    }
+
+    @Test(arguments: ["current", "disabled", "edited"])
+    func approvalCardIdentifiesTheOtherReviewersThreadAfterYouReply(_ scenario: String) async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        let thread = #"[{"notes":[{"id":40,"author":{"id":8,"username":"reviewer","name":"Reviewer"},"system":false,"body":"Please check this","resolvable":true,"resolved":false},{"id":41,"author":{"id":3,"username":"me"},"system":false,"body":"This still needs a fix.","resolvable":true,"resolved":false}]}]"#
+        try harness.write("discussions.json", thread)
+        try harness.write("approvals.json", #"{"approvals_required":2,"approvals_left":1,"approved_by":[{"user":{"id":8,"username":"reviewer"}}],"user_can_approve":true}"#)
+        try harness.recordVerdict("classified_findings", head: head, findingLevels: ["40": "major"])
+        if scenario == "disabled" { harness.settings.automation.autoApproveEnabled = false }
+        if scenario == "edited" {
+            try harness.write("discussions.json", thread.replacingOccurrences(of: "Please check this", with: "New information"))
+        }
+        try await harness.poll()
+
+        let observed = try #require(harness.monitor.currentOpenItems.first)
+        let row = MergeRequestBoardSnapshot.Row(item: observed, latestJob: nil, intents: [])
+        let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        #expect(card.showsManualApprovalShortcut == (scenario == "current"))
+        switch scenario {
+        case "current": #expect(card.cardNextStep == "Auto-approval blocked by Reviewer’s finding.")
+        case "disabled": #expect(card.cardNextStep == "Watching for updates to open review discussions.")
+        default: #expect(card.cardNextStep == "Discussion content changed")
+        }
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(observed, account: "me@host"), model: card)
+        #expect(phone.boardNextStep == card.cardNextStep)
+        if scenario != "edited" { #expect(phone.primaryCTA?.destination == .discussions) }
+        #expect(harness.monitor.personalApprovalAction(for: row) == .approve)
+        #expect(harness.log("approve.log").isEmpty)
+        if scenario == "current" {
+            let request = try #require(row.displayRequest)
+            let result = await harness.monitor.changePersonalApproval(.approve, for: request, accountRevision: harness.glab.accountRevision)
+            #expect(result == .completed)
+            #expect(harness.log("approve.log").contains("sha=\(head)"))
         }
     }
 

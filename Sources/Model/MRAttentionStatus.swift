@@ -23,18 +23,29 @@ extension MergeRequestAttentionMonitor {
         }
     }
 
+    struct ApprovalFindingBlock: Equatable, Sendable {
+        let reviewerName: String?
+        let activeDiscussionFingerprint: String
+    }
+
     enum ApprovalObservation: Equatable, Sendable {
         case unchecked
-        case checked(manualVerdictPermitsApproval: Bool, automaticGatePassed: Bool, awaitsDiscussionReadiness: Bool)
+        case checked(manualVerdictPermitsApproval: Bool, automaticGatePassed: Bool, awaitsDiscussionReadiness: Bool,
+                     findingBlock: ApprovalFindingBlock? = nil)
         case manualFallback
+
+        var findingBlock: ApprovalFindingBlock? {
+            guard case .checked(_, _, _, let block) = self else { return nil }
+            return block
+        }
 
         fileprivate var approval: Status.Approval {
             switch self {
             case .unchecked: .unavailable
             case .manualFallback: .manual
-            case .checked(_, true, _): .automatic
-            case .checked(true, false, let awaitsReadiness): awaitsReadiness ? .waitingForReadiness : .manual
-            case .checked(false, false, _): .unavailable
+            case .checked(_, true, _, _): .automatic
+            case .checked(true, false, let awaitsReadiness, _): awaitsReadiness ? .waitingForReadiness : .manual
+            case .checked(false, false, _, _): .unavailable
             }
         }
     }

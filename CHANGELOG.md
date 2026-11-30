@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- See which review finding blocks automatic approval on the merge request card and approve manually from the card when GitLab allows it.
+
 - Ask the agent why a merge request needs manual review. It can use the card's reasons, current automation rules, CLI readiness and saved review status.
 
 - Open or copy a private draft's GitLab link, start a conversation about it, regenerate it, or delete it from the draft's **…** menu in Next Step on Mac.

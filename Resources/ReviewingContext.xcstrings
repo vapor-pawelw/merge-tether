@@ -397,6 +397,27 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Brak działań do wykonania. Oczekiwanie na zmiany w Twoich dyskusjach z przeglądu."}}
       }
     },
+    "reviewing.watchingOpenDiscussions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Watching for updates to open review discussions."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Oczekiwanie na aktualizacje w otwartych dyskusjach z przeglądu."}}
+      }
+    },
+    "reviewing.approvalBlockedByReviewer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Auto-approval blocked by %@’s finding."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczną akceptację wstrzymuje uwaga z przeglądu (%@)."}}
+      }
+    },
+    "reviewing.approvalBlockedByFindings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review findings block automatic approval."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Uwagi z przeglądu wstrzymują automatyczną akceptację."}}
+      }
+    },
     "reviewing.monitoring": {
       "extractionState": "manual",
       "localizations": {

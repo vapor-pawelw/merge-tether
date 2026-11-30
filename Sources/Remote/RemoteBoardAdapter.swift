@@ -351,7 +351,8 @@ import MergeTetherRemote
                     let busy = presentation.actionsBlocked
                     if busy { card.actions = [] }
                     else {
-                        if let action = personalApprovalAction(for: row, monitor: monitor, account: account) {
+                        if let action = personalApprovalAction(for: row, monitor: monitor, account: account,
+                            showsShortcut: presentation.showsManualApprovalShortcut) {
                             card.actions.append(action)
                         }
                         if let request = row.displayRequest, monitor.canEditReviewers(of: request),
@@ -586,13 +587,14 @@ import MergeTetherRemote
     }
 
     static func personalApprovalAction(for row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService,
-                                       account: String) -> RemoteAction? {
+                                       account: String, showsShortcut: Bool = false) -> RemoteAction? {
         guard row.evidenceMatchesCatalogContext, let request = row.displayRequest,
               let change = monitor.attention.personalApprovalAction(for: row),
               let context = contextRevision(request) else { return nil }
         let kind: RemoteActionKind = change == .approve ? .personalApprove : .removeApproval
         guard let token = try? RemoteDigest.token([account, context, kind.rawValue]) else { return nil }
-        return .init(id: kind.rawValue, kind: kind, token: token, confirmationText: String(localized: change.confirmation))
+        let label = showsShortcut && change == .approve ? String(localized: change.title) : nil
+        return .init(id: kind.rawValue, kind: kind, token: token, confirmationText: String(localized: change.confirmation), label: label)
     }
 
     static func mergePresentation(_ original: RemoteCard, item: MergeRequestAttentionMonitor.Item,

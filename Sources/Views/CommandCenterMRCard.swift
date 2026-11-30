@@ -36,6 +36,7 @@ private struct CommandCenterMRCardContent: View {
     let isNewReview: Bool
     @State private var isStarting = false
     @State private var pendingPrimary: (title: LocalizedStringResource, cta: MRActionCTA?)?
+    @State private var pendingApproval: BoardApprovalProgressBadge.Action?
     @State private var finishingCommentReview = false
     @State private var retryError: String?
     @Environment(\.colorScheme) private var colorScheme
@@ -92,6 +93,11 @@ private struct CommandCenterMRCardContent: View {
                         primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
                     } else if presentation.assignmentClaimRequest == nil {
                         primaryAction(hasDirectMergeAction: hasDirectMergeAction)
+                        if presentation.showsManualApprovalShortcut,
+                           let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
+                           approval.change == .approve {
+                            primary(approval.change.title, enabled: !approval.isBusy) { pendingApproval = approval }
+                        }
                     }
                     if showsInlineHide {
                         Button {
@@ -148,6 +154,7 @@ private struct CommandCenterMRCardContent: View {
             background: colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color(white: 0.95),
             backgroundOpacity: contentOpacity, actionLabel: newReviewActionLabel, onActivate: onActivate)
         .contextMenu { menuItems }
+        .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingApproval))
         .environment(\.gitLabPersonSourceURL, row.displayURL)
         .environment(\.gitLabViewerUsername, monitor.glab.currentUsername)
     }

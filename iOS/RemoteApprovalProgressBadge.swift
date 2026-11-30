@@ -148,6 +148,7 @@ struct RemotePersonalApprovalControl: View {
     let card: RemoteCard
     let action: RemoteAction
     let model: RemotePhoneModel
+    var dismissOnApproval = true
     @Environment(\.dismiss) private var dismiss
     @State private var confirmation: Confirmation?
     @State private var needsRefresh = false
@@ -180,7 +181,7 @@ struct RemotePersonalApprovalControl: View {
             Button(role: request.action.kind == .removeApproval ? .destructive : nil) {
                 Task {
                     await model.perform(card: request.card, action: request.action, approvalID: request.id,
-                        onApprovalConfirmed: { dismiss() })
+                        onApprovalConfirmed: { if dismissOnApproval { dismiss() } })
                     if model.expiredApprovalCardID == request.card.id { needsRefresh = true }
                 }
             } label: { Text(request.action.kind.title) }
