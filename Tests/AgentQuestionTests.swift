@@ -161,7 +161,9 @@ extension AgentQuestionTests {
         let defaults = try #require(UserDefaults(suiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let settings = SettingsManager(defaults: defaults)
-        settings.automation.selectedAssistant = .codex
+        settings.automation.applyPreset(.trusted, for: .codex)
+        settings.automation.reviewRequested.projects = "group/other"
+        settings.automation.workflowRules[.reviewUpdate].targetBranches = "release"
         let gitLab = InMemoryGitLab()
         defer { gitLab.close() }
         let publishedText = "Published inline feedback to check the timeout. " + String(repeating: "Long comment. ", count: 40)
@@ -175,7 +177,7 @@ extension AgentQuestionTests {
             case "status": return InMemoryGitLab.output("Logged in to gitlab.example.test as reviewer")
             case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"reviewer"}"#)
             case "/projects/7/merge_requests/42":
-                return InMemoryGitLab.output(#"{"project_id":7,"iid":42,"author":{"id":1,"username":"reviewer","name":"The Reviewer"},"title":"Sample","web_url":"https://gitlab.example.test/group/repo/-/merge_requests/42","state":"opened","source_branch":"feature","target_branch":"main","detailed_merge_status":"mergeable","blocking_discussions_resolved":true,"labels":[]}"#)
+                return InMemoryGitLab.output(#"{"project_id":7,"iid":42,"author":{"id":2,"username":"author","name":"The Author"},"title":"Sample","web_url":"https://gitlab.example.test/group/repo/-/merge_requests/42","state":"opened","draft":false,"source_branch":"feature","target_project_id":7,"target_branch":"main","sha":"2222222222222222222222222222222222222222","diff_refs":{"head_sha":"2222222222222222222222222222222222222222","base_sha":"3333333333333333333333333333333333333333"},"detailed_merge_status":"mergeable","blocking_discussions_resolved":true,"labels":[]}"#)
             case prefix + "discussions?per_page=100":
                 return try InMemoryGitLab.json([["id": "thread", "notes": [
                     ["id": 17, "body": publishedText, "created_at": "2026-11-19T10:01:00Z", "system": false,
@@ -195,13 +197,23 @@ extension AgentQuestionTests {
         settings.glabPath = glab.glabPath
         settings.resolvedHost = glab.resolvedHost
         let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
-            {"project_id":7,"iid":42,"author":{"id":1,"username":"reviewer","name":"The Reviewer"},
+            {"project_id":7,"iid":42,"author":{"id":2,"username":"author","name":"The Author"},
              "title":"Sample","web_url":"https://gitlab.example.test/group/repo/-/merge_requests/42",
              "state":"opened","draft":false,"source_branch":"feature","target_branch":"main","sha":"head","labels":[],
              "detailed_merge_status":"discussions_not_resolved","blocking_discussions_resolved":false}
             """.utf8))
         let target = MRAutomationScope.Target(host: "gitlab.example.test", username: "reviewer", projectID: 7, iid: 42)
         settings.mrLifecycleLedger.record(request, for: target)
+        var review = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: target.host, projectID: target.projectID, iid: 42), username: target.username,
+            workspace: root.path, access: .gitLabRead), title: "Worker review", prompt: "Private task instructions",
+            createdAt: .distantPast, allowsPush: false)
+        review.mergeRequestURL = request.webURL
+        review.workflow = .review
+        review.manual = false
+        review.expectedHeadSHA = String(repeating: "1", count: 40)
+        review.execution = .init(state: .failed, output: "Private worker transcript", error: "CLI stopped")
+        settings.assistantHandoffs.append(review)
         settings.recordAutomationEvent(target: target, action: .publication, origin: .manual, state: .completed,
                                        publishedNoteID: 17)
         let monitor = TodoMonitorService(settings: settings, glab: glab)
@@ -240,7 +252,16 @@ extension AgentQuestionTests {
                 printf '%s' "$input" | /usr/bin/grep -Fq '"evidenceResponse":false' &&
                 printf '%s' "$input" | /usr/bin/grep -Fq '"activityRead":"live"' &&
                 printf '%s' "$input" | /usr/bin/grep -Fq '"gitLabMergeStatus":"mergeable"' &&
-                printf '%s' "$input" | /usr/bin/grep -Fq '"openDiscussionCount":0' || exit 1
+                printf '%s' "$input" | /usr/bin/grep -Fq '"openDiscussionCount":0' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"reviewAutomation":{' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"reviewRequestIncludesProject":false' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"reviewUpdateIncludesMR":false' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"baseSHA":"3333333333333333333333333333333333333333"' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"latestReviewWorker":{' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"currentHead":false' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"matchesLiveReviewContext":false' &&
+                printf '%s' "$input" | /usr/bin/grep -Fq '"state":"failed"' || exit 1
+                if printf '%s' "$input" | /usr/bin/grep -Eq 'Private task instructions|Private worker transcript'; then exit 1; fi
                 printf '%s\\n' '\(try event(answer: "Grounded answer"))'
                 printf '%s\\n' '{"type":"turn.completed"}'
                 exit 0

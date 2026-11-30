@@ -74,10 +74,13 @@ struct AgentQuestionContext: Encodable, Sendable {
             let source: String
             let title: String
             var status: String? = nil
+            var state: String? = nil
             var origin: String? = nil
             var reason: String? = nil
+            var waitReason: String? = nil
             var trigger: String? = nil
             var currentHead: Bool? = nil
+            var matchesLiveDiff: Bool? = nil
             var head: String? = nil
             var actor: String? = nil
             var actorURL: URL? = nil
@@ -114,6 +117,8 @@ struct AgentQuestionContext: Encodable, Sendable {
             let blockingDiscussionsResolved: Bool?
             let state: String
             let pipelineStatus: String?
+            let headSHA: String?
+            let reviewTarget: ReviewTargetBinding?
 
             init(request: GitLabMergeRequest, checkedAt: Date?) {
                 gitLabStatusCheckedAt = checkedAt
@@ -122,7 +127,43 @@ struct AgentQuestionContext: Encodable, Sendable {
                 blockingDiscussionsResolved = request.blockingDiscussionsResolved
                 state = request.state.rawValue
                 pipelineStatus = request.headPipeline?.status.rawValue
+                headSHA = request.sha
+                reviewTarget = ReviewTargetBinding(request)
             }
+        }
+        struct ReviewAutomation: Encodable, Sendable {
+            struct CardObservation: Encodable, Sendable {
+                let nextStep: String
+                let nextStepMessage: String
+                let actionLabel: String?
+                let reviewReasons: [ReviewLaunchReason]
+                let matchesLiveReviewContext: Bool?
+            }
+
+            let card: CardObservation
+            let viewerAssignedAsReviewer: Bool?
+            let reviewStartHeld: Bool
+            let automaticReviewActionsAllowed: Bool
+            let scopeSource: String
+            let reviewRequestScopeAllowsMR: Bool
+            let reviewUpdateScopeAllowsMR: Bool
+            let heldByIncomingReviewFilter: Bool
+            let selectedAssistant: AutomationAssistant?
+            let assistantReady: Bool
+            let assistantChecking: Bool
+            let assistantHold: AssistantCLIHealthIssue.Kind?
+            let reviewRequestEnabled: Bool
+            let reviewRequestRunner: AutomationRunner
+            let reviewRequestConfigured: Bool
+            let reviewRequestIncludesProject: Bool
+            let reviewRequestNeedsConfirmation: Bool
+            let reviewUpdateMode: MergeWorkflowMode
+            let reviewUpdateIncludesMR: Bool
+            let automaticApprovalPolicyAllowsMR: Bool
+            let automaticApprovalThreshold: AutoApprovalThreshold
+            let latestReviewRequest: Event?
+            let latestReviewUpdate: Event?
+            let latestReviewWorker: Event?
         }
         let iid: Int
         let url: URL
@@ -134,6 +175,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         let sourceBranch: String?
         let targetBranch: String?
         let gitLabStatus: GitLabStatus?
+        let reviewAutomation: ReviewAutomation?
         let recordedConflictWarning: Bool
         let assignmentClaimOffered: Bool
         let evidenceMatchesCurrentCatalog: Bool
@@ -244,16 +286,18 @@ struct AgentQuestionContext: Encodable, Sendable {
         guard isCurrent() else { return [] }
         return rows.compactMap {
             agentQuestionDetail($0, bodyBudget: bodyBudget, live: verified == nil ? nil : activity[$0.displayURL],
-                                permitsCachedActivity: verified != nil)
+                                permitsCachedActivity: verified != nil, verifiedUser: verified)
         }
     }
 
     private func agentQuestionDetail(_ row: MergeRequestBoardSnapshot.Row, bodyBudget: Int,
-                                     live: QuestionActivity? = nil, permitsCachedActivity: Bool = true) -> AgentQuestionContext.Detail? {
+                                     live: QuestionActivity? = nil, permitsCachedActivity: Bool = true,
+                                     verifiedUser: GitLabAuthenticatedUser? = nil) -> AgentQuestionContext.Detail? {
         let url = row.displayURL
         guard let target = scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: url),
               url.query == nil, url.fragment == nil else { return nil }
-        let request = live?.request ?? row.displayRequest
+        let liveRequest = live?.request.flatMap { $0.webURL == url ? $0 : nil }
+        let request = liveRequest ?? row.displayRequest
         let policyHold = row.displayRequest.flatMap {
             settings.configuredAutomation.followUpAutomationHold(for: $0, target: target,
                 ignored: settings.ignoredMergeRequests.contains(target),
@@ -311,8 +355,14 @@ struct AgentQuestionContext: Encodable, Sendable {
         }
         let explanation = confirmedHumanAction(for: row)?.explanation
             ?? row.latestJob?.operationalExecution?.attentionExplanation
-        let checkedAt = live?.request == nil ? nil : live?.readStartedAt
+        let checkedAt = liveRequest == nil ? nil : live?.readStartedAt
         let status = request.map { AgentQuestionContext.Detail.GitLabStatus(request: $0, checkedAt: checkedAt) }
+        let review = verifiedUser.flatMap { user in
+            request.flatMap { request in
+                agentQuestionReview(for: row, request: request, liveRequest: liveRequest, discussions: live?.discussions,
+                                    target: target, user: user, history: history)
+            }
+        }
         return .init(iid: row.id.iid, url: url,
             author: request.map { cleanQuestionEvidence($0.author.username) },
             assignees: request?.assignees.map { $0.prefix(20).map { cleanQuestionEvidence($0.username) } },
@@ -321,7 +371,7 @@ struct AgentQuestionContext: Encodable, Sendable {
             visibleReason: explanation.map(cleanQuestionEvidence),
             sourceBranch: request.map { cleanQuestionEvidence($0.sourceBranch) },
             targetBranch: request.map { cleanQuestionEvidence($0.targetBranch) },
-            gitLabStatus: status,
+            gitLabStatus: status, reviewAutomation: review,
             recordedConflictWarning: row.item.hasConflict || row.attentionIntents.contains { $0.kind == .conflict },
             assignmentClaimOffered: row.waitsForAssignmentClaim,
             evidenceMatchesCurrentCatalog: row.evidenceMatchesCatalogContext,
@@ -329,6 +379,85 @@ struct AgentQuestionContext: Encodable, Sendable {
             activityRead: read, missingActivitySources: missing, cachedDiscussionsReadAt: cached?.readAt,
             openDiscussionCount: openNotes?.count, openDiscussions: openDiscussions,
             people: links, eventLog: events, omittedEvents: history.entries.count - events.count)
+    }
+
+    private func agentQuestionReview(for row: MergeRequestBoardSnapshot.Row, request: GitLabMergeRequest,
+                                     liveRequest: GitLabMergeRequest?, discussions: [GitLabMergeRequestDiscussion]?,
+                                     target: MRAutomationScope.Target, user: GitLabAuthenticatedUser,
+                                     history: MRAutomationHistory) -> AgentQuestionContext.Detail.ReviewAutomation? {
+        guard !settings.owns(request, userID: user.id) else { return nil }
+        let configuration = settings.configuredAutomation
+        let reviewRequest = configuration.reviewRequested
+        let reviewUpdate = configuration.workflowRules[.reviewUpdate]
+        let scope = configuration.scope.resolve(target, isDraft: request.isDraft)
+        let reviewing = reviewingContext(for: row)
+        let card = AgentQuestionContext.Detail.ReviewAutomation.CardObservation(
+            nextStep: String(describing: reviewing.nextStep),
+            nextStepMessage: cleanQuestionEvidence(String(localized: reviewing.nextStepMessage)),
+            actionLabel: reviewing.actionLabel.map { String(localized: $0) }, reviewReasons: reviewing.reviewReasons,
+            matchesLiveReviewContext: questionReviewContextMatches(row: row, liveRequest: liveRequest, discussions: discussions))
+
+        let reviewIntent = row.intents.filter {
+            $0.kind == .review && $0.request.webURL == row.displayURL && $0.target.account.matches(user.account(on: target.host))
+        }.max { $0.updatedAt < $1.updatedAt }.map { intent in
+            AgentQuestionContext.Detail.Event(id: "intent/\(intent.id)", date: intent.updatedAt,
+                source: "MergeTether", title: "Review request", state: intent.state.rawValue,
+                reason: intent.error.map(cleanQuestionEvidence), waitReason: intent.isDeferredReview ? "draft" : nil,
+                trigger: ReviewLaunchReason.message(for: intent.reviewLaunchReasons),
+                currentHead: liveRequest?.sha.map { intent.headSHA == $0 }, head: intent.headSHA,
+                jobID: intent.jobID, intentID: intent.id)
+        }
+
+        var latestWorker: AgentQuestionContext.Detail.Event?
+        var latestUpdate: AgentQuestionContext.Detail.Event?
+        for entry in history.entries {
+            var remaining = 0
+            switch entry.source {
+            case .job(let job, _) where latestWorker == nil && job.mergeRequestURL == row.displayURL
+                && (job.accountUserID == nil || job.accountUserID == user.id)
+                && AssistantAutomationRunner.recordsReviewVerdict(for: job, history: settings.assistantHandoffs):
+                var worker = agentQuestionEvent(entry, url: row.displayURL, head: liveRequest?.sha, target: target, remaining: &remaining)
+                if job.operationalExecution?.state == .succeeded, let liveDiff = liveRequest.flatMap(ReviewTargetBinding.init),
+                   let reviewedDiff = AssistantJobJournal.reviewTarget(for: job) {
+                    worker.matchesLiveDiff = reviewedDiff == liveDiff
+                }
+                latestWorker = worker
+            case .workflow(let workflow) where latestUpdate == nil && workflow.event.kind == .reviewUpdate
+                && workflow.user.id == user.id && workflow.event.mergeRequest.webURL == row.displayURL:
+                latestUpdate = agentQuestionEvent(entry, url: row.displayURL, head: liveRequest?.sha, target: target, remaining: &remaining)
+            default: continue
+            }
+            if latestWorker != nil && latestUpdate != nil { break }
+        }
+
+        return .init(card: card, viewerAssignedAsReviewer: request.reviewers.map { $0.contains { $0.id == user.id } },
+            reviewStartHeld: row.waitsForReviewStart, automaticReviewActionsAllowed: settings.automaticWritesAllowed,
+            scopeSource: String(describing: scope.source),
+            reviewRequestScopeAllowsMR: settings.automation.scope.permits(request, host: target.host, username: target.username),
+            reviewUpdateScopeAllowsMR: settings.effectiveAutomationScope.permits(request, host: target.host, username: target.username),
+            heldByIncomingReviewFilter: settings.intakeFilterHolds(target),
+            selectedAssistant: configuration.selectedAssistant, assistantReady: selectedAssistantReady,
+            assistantChecking: checkingSelectedAssistant,
+            assistantHold: configuration.selectedAssistant.flatMap { cliHealth.hold(for: $0)?.issue.kind },
+            reviewRequestEnabled: reviewRequest.isEnabled, reviewRequestRunner: reviewRequest.runner,
+            reviewRequestConfigured: reviewRequest.isConfigured, reviewRequestIncludesProject: reviewRequest.includes(project: request.webURL.gitLabProjectPath),
+            reviewRequestNeedsConfirmation: configuration.requireReviewStartConfirmation,
+            reviewUpdateMode: reviewUpdate.mode, reviewUpdateIncludesMR: reviewUpdate.includes(request),
+            automaticApprovalPolicyAllowsMR: settings.permitsAutomaticAction(.approval, for: request, target: target),
+            automaticApprovalThreshold: configuration.autoApprovalThreshold,
+            latestReviewRequest: reviewIntent, latestReviewUpdate: latestUpdate, latestReviewWorker: latestWorker)
+    }
+
+    private func questionReviewContextMatches(row: MergeRequestBoardSnapshot.Row, liveRequest: GitLabMergeRequest?,
+                                              discussions: [GitLabMergeRequestDiscussion]?) -> Bool? {
+        guard let observed = row.item.mergeRequest, let liveRequest,
+              observed.sha?.isEmpty == false, liveRequest.sha?.isEmpty == false else { return nil }
+        guard row.evidenceMatchesCatalogContext, MRAttentionRecord.sameContext(observed, liveRequest) else { return false }
+        guard let observedTarget = ReviewTargetBinding(observed), let liveTarget = ReviewTargetBinding(liveRequest) else { return nil }
+        guard observedTarget == liveTarget else { return false }
+        guard let observedContent = row.item.observedDiscussionFingerprint,
+              let liveContent = discussions.flatMap({ ReviewVerdict.fingerprint($0) }) else { return nil }
+        return observedContent == liveContent
     }
 
     private func agentQuestionEvent(_ event: MRAutomationHistory.Entry, url: URL, head: String?,
@@ -341,7 +470,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         case .job(let job, _):
             let execution = job.operationalExecution
             detail = .init(id: event.id, date: event.createdAt, source: "agent job", title: cleanQuestionEvidence(job.title),
-                status: execution.map { String(localized: $0.statusTitle) },
+                status: execution.map { String(localized: $0.statusTitle) }, state: execution?.state.rawValue,
                 origin: job.manual == nil && job.pipelineHandoffConfirmation == nil ? nil : (event.isAutomatic ? "automatic" : "manual"),
                 reason: (execution?.attentionExplanation ?? execution?.summary ?? execution?.errorExplanation).map(cleanQuestionEvidence),
                 trigger: ReviewLaunchReason.message(for: job.reviewLaunchReasons ?? []),
@@ -349,10 +478,13 @@ struct AgentQuestionContext: Encodable, Sendable {
                 startedAt: execution?.startedAt, finishedAt: execution?.finishedAt, noteIDs: job.feedbackNoteIDs.map { Array($0.prefix(30)) })
         case .workflow(let workflow):
             detail = .init(id: event.id, date: event.createdAt, source: "workflow", title: String(localized: workflow.event.kind.displayLabel),
-                status: String(describing: workflow.state), origin: "automatic", reason: workflow.summary.map(cleanQuestionEvidence),
+                status: workflow.state.rawValue, origin: "automatic", reason: workflow.summary.map(cleanQuestionEvidence),
                 trigger: cleanQuestionEvidence(workflow.event.context), head: workflow.event.mergeRequest.sha,
                 jobID: workflow.assistantJobID ?? workflow.preparedReviewJobID,
                 pipelineID: workflow.event.pipelineID, noteIDs: Array(workflow.event.noteIDs.prefix(30)))
+            if workflow.waitingForCodingAssistant == true { detail.waitReason = "codingAssistant" }
+            else if workflow.deferredForWorker == true { detail.waitReason = "anotherWorker" }
+            else if workflow.deferredForCapacity == true { detail.waitReason = "workflowQueueCapacity" }
         case .event(let decision):
             let person = PersonIdentity(name: nil, username: target.username)
             detail = .init(id: event.id, date: event.createdAt, source: "MergeTether", title: String(localized: decision.title),

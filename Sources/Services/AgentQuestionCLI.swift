@@ -83,6 +83,16 @@ struct AgentQuestionCLI {
         For "why" questions about a specific MR, a warning, a note or a job, use merge request details,
         especially the visible reason, jobs and Event log. If those details are missing, request
         {"mergeRequestIIDs":[142]}. You may request both kinds of evidence together in one object.
+        For review questions, use reviewAutomation as evidence from the running app. Explain the card's
+        observed action and review reasons. A false or missing matchesLiveReviewContext means the card
+        observation may describe an earlier or incomplete review context. Explain current scope, rules,
+        confirmation requirements and CLI holds separately for a review request and a review update.
+        Use the saved request, workflow and worker records to explain what actually happened. A missing
+        record means the reason was not available. Report an earlier skip only when a saved record supports it.
+        Use currentHead only for source-commit matching. A completed worker or a GitLab comment, including
+        a Duo review, does not establish current MergeTether review coverage or approval. A matching saved
+        diff also requires current discussion and approval checks. Answer from the supplied runtime details
+        when they cover the question. Source files cannot supply missing history for this MR.
         For a specific MR's earlier activity, recent events or comment history, always request its mergeRequestIIDs
         if this turn has not supplied live or partial GitLab activity and evidenceResponse is not true. Use the
         supplied event dates, actors, bodies, source, origin and status to explain the sequence. Distinguish a local
