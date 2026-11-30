@@ -111,6 +111,7 @@ let project = Project(
             ]),
             sources: ["iOS/**/*.swift",
                       "Sources/Views/StatusFlowLayout.swift", "Sources/Views/PersonLabel.swift", "Sources/Views/BoardAssigneesBadge.swift",
+                      "Sources/Views/BoardBadgePopover.swift", "Sources/Views/CopyMergeRequestLinkButton.swift",
                       "Sources/Views/CommentAuthorshipControl.swift",
                       "Sources/Views/CodingProviderIcon.swift",
                       "Sources/Views/ExtraContextMarkdown.swift", "Sources/Views/DraftRegenerationSheet.swift",

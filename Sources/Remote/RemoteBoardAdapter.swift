@@ -241,8 +241,14 @@ import MergeTetherRemote
     }
 
     static func card(_ todo: Todo, account: String) -> RemoteCard {
-        var card = RemoteCard(id: "todo:\(todo.id)", title: todo.displayTitle, project: todo.project.nameWithNamespace,
-            url: todo.targetURL, detail: todo.body)
+        let iid = todo.targetType == .mergeRequest ? todo.target.iid : nil
+        let project = iid == nil ? todo.project.nameWithNamespace : todo.project.pathWithNamespace
+        var card = RemoteCard(id: "todo:\(todo.id)", title: todo.displayTitle, project: project,
+            url: todo.targetURL, detail: todo.body, mergeRequestIID: iid)
+        if iid != nil {
+            let author = todo.target.author ?? todo.author
+            projectInboxMetadata(author: author, isDraft: todo.isDraft, onto: &card)
+        }
         if let token = try? RemoteDigest.token([account, try RemoteDigest.token(todo)]) {
             card.actions = [.init(id: "markDone", kind: .markDone, token: token)]
         }
@@ -855,6 +861,7 @@ import MergeTetherRemote
                 var card = proposal.item.map { self.card($0, account: account) }
                     ?? RemoteCard(id: "mr:\(proposal.target.projectID):\(proposal.target.iid ?? 0)", title: proposal.title,
                         project: proposal.url.gitLabProjectPath, url: proposal.url)
+                card.mergeRequestIID = proposal.target.iid
                 card.actions = []
                 card.detail = String(localized: .Remote.remoteProposal)
                 card = jobProgress(card, job: proposal.latestJob, intents: proposal.intents + intents,
@@ -862,7 +869,7 @@ import MergeTetherRemote
                 let request = board.displayRequest(projectID: proposal.target.projectID, iid: proposal.target.iid ?? 0, url: proposal.url)
                     ?? proposal.item?.mergeRequest
                 if let request, ProposalMRContext.matches(request, proposal: proposal) {
-                    projectAssignedPeople(request, onto: &card)
+                    projectInboxMetadata(request, onto: &card)
                 }
                 return card
             case .todo(let todo):
@@ -870,13 +877,13 @@ import MergeTetherRemote
                 if todo.targetType == .mergeRequest, let iid = todo.target.iid,
                    let url = todo.targetURL.gitLabTodoMergeRequestURL(host: entry.id.host, iid: iid),
                    let request = board.displayRequest(projectID: todo.project.id, iid: iid, url: url) {
-                    projectAssignedPeople(request, onto: &card)
+                    projectInboxMetadata(request, onto: &card)
                 }
                 return card
             case .job(let job):
                 let url = job.mergeRequestURL
                 var card = RemoteCard(id: "job:\(job.id)", title: job.title, project: url?.gitLabProjectPath ?? "", url: url,
-                    detail: String(localized: .Remote.remoteAssistantPending))
+                    detail: String(localized: .Remote.remoteAssistantPending), mergeRequestIID: job.key.work.iid)
                 if MergeRequestBoardSnapshot.Row.jobNeedsAttention(job.execution?.state), job.taskPrompt != nil,
                    let token = try? RemoteDigest.token([account, try RemoteDigest.token(job)]) {
                     card.actions = [.init(id: "job:\(job.id)", kind: .retryJob, token: token,
@@ -897,15 +904,20 @@ import MergeTetherRemote
         return assignees.map(\.remotePerson)
     }
 
-    private static func projectAssignedPeople(_ request: GitLabMergeRequest, onto card: inout RemoteCard) {
-        guard let assignees = displayAssignees(for: request) else { return }
+    private static func projectInboxMetadata(_ request: GitLabMergeRequest, onto card: inout RemoteCard) {
+        projectInboxMetadata(author: request.author, isDraft: request.isOpen && request.draft == true, onto: &card)
+        card.presentation?.assignees = displayAssignees(for: request)
+    }
+
+    private static func projectInboxMetadata(author: Todo.Author, isDraft: Bool, onto card: inout RemoteCard) {
         if card.presentation == nil {
-            card.presentation = .init(repository: request.webURL.gitLabProjectPath.split(separator: "/").last.map(String.init) ?? "")
+            card.presentation = .init(repository: card.project.split(separator: "/").last.map(String.init) ?? "")
         }
-        card.presentation?.author = request.author.person.displayName
-        card.presentation?.authorUsername = request.author.username
-        card.presentation?.authorAvatarURL = request.author.avatarURL
-        card.presentation?.assignees = assignees
+        card.presentation?.author = author.person.displayName
+        card.presentation?.authorUsername = author.username
+        card.presentation?.authorAvatarURL = author.avatarURL
+        card.presentation?.isDraft = isDraft
+        card.presentation?.draftBadge = isDraft ? String(localized: .Menu.menuMrDraftBadge) : nil
     }
 
     private static func jobProgress(_ original: RemoteCard, job: AssistantAutomationRunner.Handoff?,

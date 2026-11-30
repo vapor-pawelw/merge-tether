@@ -5,6 +5,31 @@ Use [the build guide](building.md) for setup and verification, and read
 Keep public examples synthetic; never commit live GitLab payloads, credentials,
 customer screenshots or personal agent configuration.
 
+## Merge request layouts
+
+Use the same reading order for shared MR metadata on Mac, iPhone and iPad.
+Place the author and assignees at the top left and the available header actions
+at the top right. Put the repository and MR number 8 pt below that row, with
+Draft immediately after the number. Put the title 4 pt below the reference and
+left-align the badges beneath the title. Approvals come first, followed by the
+issue tag and any remaining badges. Hidden reviews fit their read-only approvals
+at the trailing end of the reference row. Details follows the header with
+branches, description and the information needed for decisions.
+
+When changing a shared field, check the corresponding views together.
+
+| Surface | macOS | iOS |
+| --- | --- | --- |
+| Board | [MR card](../Sources/Views/CommandCenterMRCard.swift) | [Remote card, compact content](../iOS/RemoteBoardView.swift) |
+| Inbox | [Inbox card dispatch](../Sources/Views/CommandCenterInboxView.swift) | [Inbox, using the compact remote card](../iOS/RemoteInboxView.swift) |
+| Hidden | [Hidden assignment card](../Sources/Views/BoardHiddenReviewCard.swift) | [Hidden review card](../iOS/RemoteHiddenReviewCard.swift) |
+| Details | [MR detail header](../Sources/Views/CommandCenterMRDetail.swift) | [Remote detail](../iOS/RemoteCardDetail.swift) and [remote card, expanded header](../iOS/RemoteBoardView.swift) |
+
+The board, Hidden and Details use the shared
+[MR card metadata layout](../Sources/Views/MRCardMetadataLayout.swift) for
+heading order and spacing. [The shared issue tag](../Sources/Views/MRIssueTag.swift)
+renders the verifier's ranking on both platforms.
+
 ## Why the agent instructions are short
 
 `AGENTS.md` contains compatibility constraints, non-obvious failure modes and

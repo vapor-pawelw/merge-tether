@@ -4,7 +4,7 @@ struct BoardMRCompletionCard: View {
     let completion: MergeRequestLifecycleLedger.CompletionReceipt
     let monitor: TodoMonitorService
     @State private var showingDetails = false
-    private let sectionSpacing: CGFloat = 9
+    private let sectionSpacing: CGFloat = 8
 
     private var state: MergeRequestFinishedState {
         completion.kind == .merged ? .merged : .closed
@@ -28,12 +28,12 @@ struct BoardMRCompletionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: sectionSpacing) {
             metadata
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
+                BoardMRReferenceLine(iid: completion.target.iid, projectID: completion.target.projectID,
+                    repositoryPath: completion.url.gitLabProjectPath)
                 BoardCardButton(gitLabURL: completion.url, onActivate: openDetails) {
                     BoardCardTitle(title: completion.title, repositoryPath: completion.url.gitLabProjectPath)
                 }
-                BoardMRReferenceLine(iid: completion.target.iid, projectID: completion.target.projectID,
-                    repositoryPath: completion.url.gitLabProjectPath)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 VStack(alignment: .leading, spacing: sectionSpacing) {

@@ -1,4 +1,5 @@
 import AppKit
+import MergeTetherRemote
 import SwiftUI
 
 struct BoardMRProposalCard: View {
@@ -68,16 +69,19 @@ struct BoardMRProposalCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             metadataHeader
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
+                BoardMRReferenceLine(iid: proposal.target.iid, projectID: proposal.target.projectID,
+                    repositoryPath: proposal.url.gitLabProjectPath,
+                    draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 BoardCardButton(gitLabURL: proposal.url, onActivate: { showingDetails = true }) {
                     BoardCardTitle(title: proposal.title, repositoryPath: proposal.url.gitLabProjectPath,
                         titleColor: isMuted ? .secondary : .primary)
                 }
-                BoardMRReferenceLine(iid: proposal.target.iid, projectID: proposal.target.projectID,
-                    repositoryPath: proposal.url.gitLabProjectPath,
-                    dependencies: proposal.target.iid == nil ? nil : proposal.item?.dependencies)
+            }
+            if let dependencies = RemoteMRDependencies(summary: proposal.item?.dependencies, projectID: proposal.target.projectID) {
+                MRDependencyBadge(dependencies: dependencies)
             }
             if let finishedItem {
                 FinishedMergeRequestStatus(item: finishedItem, monitor: monitor)
@@ -156,7 +160,8 @@ struct BoardMRProposalCard: View {
                 metadataHeader
                 Text(verbatim: proposal.title).font(.title3).textSelection(.enabled)
                 if let iid = proposal.target.iid {
-                    BoardMRReferenceLine(iid: iid, projectID: proposal.target.projectID, dependencies: proposal.item?.dependencies)
+                    BoardMRReferenceLine(iid: iid, projectID: proposal.target.projectID, dependencies: proposal.item?.dependencies,
+                        draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 }
                 Text(verbatim: proposal.url.gitLabProjectPath).foregroundStyle(.secondary)
                 if let notice = monitor.settings.reviewAssignments.incomingReviewFilter.notice(for: proposal.target) {
@@ -187,7 +192,6 @@ struct BoardMRProposalCard: View {
             if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
             else {
                 BoardStatusChip(title: .Board.boardCompactProposal, symbol: "plus.circle")
-                if isDraft { BoardDraftBadge() }
             }
             HStack(spacing: 0) {
                 if finishedState == nil {

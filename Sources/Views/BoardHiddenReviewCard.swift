@@ -14,11 +14,7 @@ struct BoardHiddenAssignmentCard: View {
         let repositoryPath = review.url.gitLabProjectPath
         let contentOpacity = 0.5
         let shape = RoundedRectangle(cornerRadius: 8)
-        MRCardMetadataLayout(referenceToTitleSpacing: 6, titleToPeopleSpacing: 6, alignsActionsAtTop: true) {
-            BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
-                repositoryPath: repositoryPath, contentOpacity: contentOpacity)
-            BoardCardTitle(title: request?.title ?? review.title, repositoryPath: repositoryPath, titleColor: .secondary)
-                .opacity(contentOpacity)
+        MRCardMetadataLayout(peopleFirst: true) {
             HStack(spacing: 0) {
                 if let request {
                     BoardCardAuthor(author: request.author, assignees: request.displayAssignees, contentOpacity: contentOpacity)
@@ -28,10 +24,6 @@ struct BoardHiddenAssignmentCard: View {
                         .help(Text(.ReviewingContext.reviewingAuthorUnknown))
                         .accessibilityLabel(Text(.ReviewingContext.reviewingAuthorUnknown))
                 }
-                Spacer(minLength: 16)
-                BoardApprovalProgressBadge(progress: approvals, reviewers: request?.reviewers,
-                    viewerUsername: review.target.username, isOwnMergeRequest: false, readOnly: true)
-                    .fixedSize(horizontal: true, vertical: false)
             }
             HStack(spacing: 4) {
                 BoardActionsMenu { menuItems }
@@ -39,6 +31,16 @@ struct BoardHiddenAssignmentCard: View {
                     .buttonStyle(.bordered)
             }
             .fixedSize()
+            HStack(spacing: 8) {
+                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
+                    repositoryPath: repositoryPath, contentOpacity: contentOpacity)
+                Spacer(minLength: 0)
+                BoardApprovalProgressBadge(progress: approvals, reviewers: request?.reviewers,
+                    viewerUsername: review.target.username, isOwnMergeRequest: false, readOnly: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            BoardCardTitle(title: request?.title ?? review.title, repositoryPath: repositoryPath, titleColor: .secondary)
+                .opacity(contentOpacity)
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
         }
         .controlSize(.small)
@@ -116,13 +118,15 @@ struct BoardHiddenReviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Link(destination: review.url) {
-                BoardCardTitle(title: review.title, repositoryPath: review.url.gitLabProjectPath)
+            VStack(alignment: .leading, spacing: 4) {
+                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
+                    repositoryPath: review.url.gitLabProjectPath)
+                Link(destination: review.url) {
+                    BoardCardTitle(title: review.title, repositoryPath: review.url.gitLabProjectPath)
+                }
+                .buttonStyle(.plain)
+                .help(Text(.CommandCenter.commandCenterOpenGitLab))
             }
-            .buttonStyle(.plain)
-            .help(Text(.CommandCenter.commandCenterOpenGitLab))
-            BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
-                repositoryPath: review.url.gitLabProjectPath)
 
             Label(.ReviewIntake.reviewIntakeHiddenByVerifier, systemImage: "eye.slash")
                 .font(.caption)

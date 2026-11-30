@@ -215,7 +215,8 @@ struct CommandCenterBoardView: View {
             }
         }
         return VStack(spacing: 0) {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // A lazy stack can repeatedly place variable-height cards during a layout transaction.
+            VStack(alignment: .leading, spacing: 0) {
                 laneEntries(entries, removable: removable, automationOffExpanded: automationOffExpanded)
             }
             if case let .card(row, _)? = lastBoardEntry, let target = row.manualOrderEntry?.target {

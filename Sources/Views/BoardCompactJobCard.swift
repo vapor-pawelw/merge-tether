@@ -40,13 +40,13 @@ struct BoardCompactJobCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             metadataHeader
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
+                BoardMRReferenceLine(iid: handoff.key.work.iid, projectID: handoff.key.work.projectID,
+                    repositoryPath: repositoryPath, draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 BoardCardTitle(title: handoff.title, repositoryPath: repositoryPath,
                     titleColor: isMuted ? .secondary : .primary)
-                BoardMRReferenceLine(iid: handoff.key.work.iid, projectID: handoff.key.work.projectID,
-                    repositoryPath: repositoryPath)
             }
             if let finishedItem {
                 FinishedMergeRequestStatus(item: finishedItem, monitor: monitor)
@@ -68,7 +68,8 @@ struct BoardCompactJobCard: View {
             BoardItemDetailSheet {
                 metadataHeader
                 Text(verbatim: handoff.title).font(.title3).textSelection(.enabled)
-                BoardMRReferenceLine(iid: handoff.key.work.iid, projectID: handoff.key.work.projectID)
+                BoardMRReferenceLine(iid: handoff.key.work.iid, projectID: handoff.key.work.projectID,
+                    draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 Text(verbatim: repositoryPath).foregroundStyle(.secondary)
                 if let finishedItem { FinishedMergeRequestStatus(item: finishedItem, monitor: monitor) }
                 AssistantJobRow(handoff: handoff, monitor: monitor, readOnly: finishedState != nil)
@@ -101,7 +102,6 @@ struct BoardCompactJobCard: View {
             Text(handoff.createdAt, style: .relative)
             Spacer(minLength: 4)
             if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
-            else if isDraft { BoardDraftBadge() }
             HStack(spacing: 0) {
                 if finishedState == nil {
                     BoardAutomationToggle(monitor: monitor, target: scopeTarget, projectPath: repositoryPath, isDraft: isDraft)

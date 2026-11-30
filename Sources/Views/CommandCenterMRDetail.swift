@@ -405,43 +405,59 @@ private struct CommandCenterMRDetailContent: View {
         }
     }
 
-    private var headerReference: some View {
-        HStack(spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
-                    repositoryPath: presentationRow.displayURL.gitLabProjectPath)
-                let issues = monitor.issueTags(for: presentationRow.displayRequest)
-                if !issues.isEmpty { MRIssueTag(issues: issues, mergeRequestURL: presentationRow.displayURL) }
-                if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
-                else if presentationRow.isDraft { BoardDraftBadge() }
+    private var headerActions: some View {
+        HStack(spacing: 0) {
+            if finishedState == nil, let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) {
+                BoardAutomationToggle(monitor: monitor, target: target, projectPath: item.url.gitLabProjectPath,
+                    isDraft: presentationRow.isDraft, policy: automationPolicy)
             }
-            Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                if finishedState == nil, let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) {
-                    BoardAutomationToggle(monitor: monitor, target: target, projectPath: item.url.gitLabProjectPath,
-                        isDraft: presentationRow.isDraft, policy: automationPolicy)
-                }
-                BoardPinButton(pin: .mergeRequest(host: monitor.glab.resolvedHost,
-                    username: monitor.glab.currentUsername, projectID: item.id.projectID, iid: item.id.iid),
-                    settings: monitor.settings)
-                GitLabRefreshButton(monitor: monitor, itemID: item.id, placement: .header) {
-                    if let target = discussionTarget { await loadDiscussions(target) }
-                }
+            BoardPinButton(pin: .mergeRequest(host: monitor.glab.resolvedHost,
+                username: monitor.glab.currentUsername, projectID: item.id.projectID, iid: item.id.iid),
+                settings: monitor.settings)
+            GitLabRefreshButton(monitor: monitor, itemID: item.id, placement: .header) {
+                if let target = discussionTarget { await loadDiscussions(target) }
+            }
+            .buttonStyle(.plain)
+            .boardHeaderControlHover()
+            .accessibilityLabel(Text(.MRFreshness.mrFreshnessRefresh))
+            CopyMergeRequestLinkButton(url: item.url, placement: .header)
+            Link(destination: item.url) { BoardCardActionIcon(systemName: "arrow.up.right.square") }
                 .buttonStyle(.plain)
                 .boardHeaderControlHover()
-                .accessibilityLabel(Text(.MRFreshness.mrFreshnessRefresh))
-                CopyMergeRequestLinkButton(url: item.url, placement: .header)
-                Link(destination: item.url) { BoardCardActionIcon(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.plain)
-                    .boardHeaderControlHover()
-                    .help(Text(.CommandCenter.commandCenterOpenGitLab))
-                    .accessibilityLabel(Text(.CommandCenter.commandCenterOpenGitLab))
-                headerMenu
-            }
-            .fixedSize()
+                .help(Text(.CommandCenter.commandCenterOpenGitLab))
+                .accessibilityLabel(Text(.CommandCenter.commandCenterOpenGitLab))
+            headerMenu
         }
         .font(.callout).foregroundStyle(.secondary)
+        .fixedSize()
         .zIndex(1)
+    }
+
+    private var headerIdentity: some View {
+        let row = presentationRow
+        let issues = monitor.issueTags(for: row.displayRequest)
+        return MRCardMetadataLayout(peopleFirst: true) {
+            HStack {
+                if let author = ReviewingContext(row: row).author {
+                    BoardCardAuthor(author: author, assignees: row.displayRequest?.displayAssignees ?? [])
+                }
+            }
+            headerActions
+            BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
+                repositoryPath: row.displayURL.gitLabProjectPath, draftTint: row.isDraft && finishedState == nil ? .secondary : nil)
+            Text(verbatim: row.displayTitle).font(.title2.weight(.semibold))
+                .multilineTextAlignment(.leading).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            StatusFlowLayout(spacing: 8, centerRows: true) {
+                if finishedState == nil {
+                    BoardMRApprovalBadge(row: row, monitor: monitor)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                if !issues.isEmpty { MRIssueTag(issues: issues, mergeRequestURL: row.displayURL) }
+                if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
+            }
+            .zIndex(1)
+        }
     }
 
     private var dependencyHoldReason: LocalizedStringResource? {
@@ -464,29 +480,15 @@ private struct CommandCenterMRDetailContent: View {
         let mergeActivity = progress.mergeActivity
         let feedback = showsFeedbackRecheck ? presentationItem.authorFeedbackStatus : nil
         return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                headerReference
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: presentationRow.displayTitle).font(.title2.weight(.semibold))
-                        .lineLimit(3).textSelection(.enabled)
-                    HStack(spacing: 0) {
-                        if let author = ReviewingContext(row: presentationRow).author {
-                            BoardCardAuthor(author: author, assignees: presentationRow.displayRequest?.displayAssignees ?? [])
-                        }
-                        Spacer(minLength: 16)
-                        if finishedState == nil {
-                            BoardMRApprovalBadge(row: presentationRow, monitor: monitor)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
+            VStack(alignment: .leading, spacing: 8) {
+                headerIdentity
+                if let request = presentationRow.displayRequest {
+                    Label { Text(verbatim: request.sourceBranch + " → " + request.targetBranch) } icon: {
+                        Image(systemName: "arrow.triangle.branch")
                     }
-                    if let request = presentationRow.displayRequest {
-                        Label { Text(verbatim: request.sourceBranch + " → " + request.targetBranch) } icon: {
-                            Image(systemName: "arrow.triangle.branch")
-                        }
-                        .font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(Text(.MRDiscussions.mrDiscussionsBranches(request.sourceBranch, request.targetBranch)))
-                    }
+                    .font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(.MRDiscussions.mrDiscussionsBranches(request.sourceBranch, request.targetBranch)))
                 }
             }
             MergeRequestDescription(source: presentationRow.displayRequest?.description,

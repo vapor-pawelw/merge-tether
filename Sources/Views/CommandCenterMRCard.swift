@@ -40,7 +40,7 @@ private struct CommandCenterMRCardContent: View {
     @State private var retryError: String?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
-    private let contentTopInset: CGFloat = 14
+    private let contentTopInset: CGFloat = 12
 
     private var item: MergeRequestAttentionMonitor.Item { row.item }
     private var isDraft: Bool { row.isDraft }
@@ -119,7 +119,7 @@ private struct CommandCenterMRCardContent: View {
                     }
                 }
             } else {
-                MRCardMetadataLayout(keepsBadgesUnderActions: true) {
+                MRCardMetadataLayout(peopleFirst: true) {
                     cardHeading
                     cardStatus.opacity(contentOpacity)
                 }
@@ -154,7 +154,11 @@ private struct CommandCenterMRCardContent: View {
 
     @ViewBuilder private var cardHeading: some View {
         let actionTitle: LocalizedStringResource = isNewReview ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
-        cardReference
+        HStack(spacing: 0) { author }
+        cardActions.zIndex(1)
+        BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
+            repositoryPath: row.displayURL.gitLabProjectPath, contentOpacity: contentOpacity,
+            draftTint: isDraft && finishedState == nil ? draftBadgeTint : nil)
         BoardCardButton(gitLabURL: row.displayURL, onActivate: onActivate) {
             BoardCardTitle(title: row.displayTitle, repositoryPath: row.displayURL.gitLabProjectPath,
                 titleColor: !isDraft && isMuted ? .secondary : .primary)
@@ -163,30 +167,7 @@ private struct CommandCenterMRCardContent: View {
         }
         .help(Text(verbatim: "\(row.displayTitle)\n\(row.displayURL.gitLabProjectPath)\n") + Text(actionTitle))
         .accessibilityHint(Text(actionTitle))
-        HStack(spacing: 0) {
-            author
-            Spacer(minLength: 16)
-            if finishedState == nil {
-                BoardMRApprovalBadge(row: row, monitor: monitor)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        cardActions.zIndex(1)
         statusBadges.zIndex(1)
-    }
-
-    @ViewBuilder private var cardReference: some View {
-        let reference = BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
-            repositoryPath: row.displayURL.gitLabProjectPath, contentOpacity: contentOpacity)
-        let issues = monitor.issueTags(for: row.displayRequest)
-        if issues.isEmpty {
-            reference
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                reference
-                MRIssueTag(issues: issues, mergeRequestURL: row.displayURL)
-            }
-        }
     }
 
     private var cardStatus: some View {
@@ -338,7 +319,16 @@ private struct CommandCenterMRCardContent: View {
     }
 
     private var statusBadges: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let issues = monitor.issueTags(for: row.displayRequest)
+        return StatusFlowLayout(spacing: 8, centerRows: true) {
+            if finishedState == nil {
+                BoardMRApprovalBadge(row: row, monitor: monitor)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            if !issues.isEmpty {
+                MRIssueTag(issues: issues, mergeRequestURL: row.displayURL)
+            }
+            if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
             if let dependencies = RemoteMRDependencies(summary: row.displayItem.dependencies, projectID: item.id.projectID) {
                 MRDependencyBadge(dependencies: dependencies)
             }
@@ -357,10 +347,7 @@ private struct CommandCenterMRCardContent: View {
                 .accessibilityHint(Text(.Board.boardReviewAssignmentSeen))
                 .help(newReviewHelp)
             }
-            if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
-            else if isDraft { BoardDraftBadge(tint: draftBadgeTint) }
         }
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var cardPin: BoardCardPin? {
@@ -637,26 +624,38 @@ struct BoardTodoRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let iid = todo.targetType == .mergeRequest ? todo.target.iid : nil
+        let title = iid.flatMap { _ in displayRequest?.title ?? todo.target.title }.flatMap { $0.isEmpty ? nil : $0 }
+        let repositoryPath = todo.project.pathWithNamespace
+        VStack(alignment: .leading, spacing: iid == nil ? 9 : 8) {
             metadataHeader
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: iid == nil ? 3 : 4) {
+                if let iid {
+                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, repositoryPath: repositoryPath,
+                        draftTint: isDraft ? .secondary : nil)
+                }
                 BoardCardButton(gitLabURL: todo.targetURL, onActivate: { showingDetails = true }) {
-                    ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername,
-                        repositoryPath: todo.project.pathWithNamespace)
-                        .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
-                        .multilineTextAlignment(.leading).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let title {
+                        BoardCardTitle(title: title, repositoryPath: repositoryPath, titleColor: isMuted ? .secondary : .primary)
+                    } else {
+                        ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername,
+                            repositoryPath: iid == nil ? repositoryPath : nil)
+                            .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                            .multilineTextAlignment(.leading).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .help(Text(verbatim: "\(todo.displayTitle)\n\(todo.project.pathWithNamespace)"))
-                if todo.targetType == .mergeRequest, let iid = todo.target.iid {
-                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id)
-                }
             }
-            if let title = todo.target.title ?? (todo.body.isEmpty ? nil : todo.body), !title.isEmpty {
-                Text(verbatim: title).font(.caption).foregroundStyle(.secondary)
+            if title != nil {
+                ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername)
+                    .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    .help(Text(verbatim: title))
+            } else if let fallback = todo.target.title ?? (todo.body.isEmpty ? nil : todo.body), !fallback.isEmpty {
+                Text(verbatim: fallback).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .help(Text(verbatim: fallback))
             }
             HStack {
                 if monitor.isAssessingNotice(todo) {
@@ -686,7 +685,7 @@ struct BoardTodoRow: View {
                     .font(.title3).foregroundStyle(.primary)
                 Text(verbatim: todo.displayTitle).font(.headline).textSelection(.enabled)
                 if todo.targetType == .mergeRequest, let iid = todo.target.iid {
-                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id)
+                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, draftTint: isDraft ? .secondary : nil)
                 }
                 Text(verbatim: todo.project.pathWithNamespace).foregroundStyle(.secondary)
                 Text(todo.createdAt, format: .dateTime)
@@ -708,7 +707,6 @@ struct BoardTodoRow: View {
                 roleLabel: todo.targetType == .mergeRequest && (request != nil || todo.target.author != nil)
                     ? .ReviewingContext.reviewingAuthorLabel : nil)
             Spacer(minLength: 4)
-            if isDraft { BoardDraftBadge() }
             if todo.targetType != .mergeRequest, !todo.relativeIdentifier.isEmpty {
                 Text(verbatim: todo.relativeIdentifier).font(.caption).foregroundStyle(.secondary)
             }

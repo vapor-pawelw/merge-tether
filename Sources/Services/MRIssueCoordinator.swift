@@ -40,7 +40,7 @@ final class MRIssueCoordinator {
         let force: Bool
     }
 
-    private nonisolated static let version = 4
+    private nonisolated static let version = 5
     private static let refreshInterval: TimeInterval = 600
     private static let retryInterval: TimeInterval = 30
     private let file: URL?
@@ -154,7 +154,7 @@ final class MRIssueCoordinator {
             let timestamp = now()
             guard (retryAfter[target] ?? .distantPast) <= timestamp else { return nil }
             if let record = records[target], record.context == current.context,
-               !needsLinkUpgrade(record),
+               !needsLinkUpgrade(record), !needsRankingUpgrade(record),
                timestamp.timeIntervalSince(record.checkedAt) < Self.refreshInterval { return nil }
         }
         return .init(target: target, generation: current.generation, force: force)
@@ -207,7 +207,7 @@ final class MRIssueCoordinator {
                                                                              referencedRequests: references)
                 guard currentRequest(for: work) != nil else { continue }
                 if !work.force, var cached = records[work.target],
-                   cached.context == current.context, cached.evidence == digest {
+                   cached.context == current.context, cached.evidence == digest, !needsRankingUpgrade(cached) {
                     cached.checkedAt = now()
                     updatedRecords.append((work, cached))
                     continue
@@ -238,6 +238,10 @@ final class MRIssueCoordinator {
 
     private func needsLinkUpgrade(_ record: Record) -> Bool {
         resolveLinks != nil && record.linksChecked == nil && record.issues.contains { $0.linkURL == nil }
+    }
+
+    private func needsRankingUpgrade(_ record: Record) -> Bool {
+        record.version < Self.version && record.issues.count > 1
     }
 
     private func resolveRecordLinks(_ updates: [(Work, Record)]) async -> [Record] {
@@ -286,7 +290,7 @@ final class MRIssueCoordinator {
     private nonisolated static func readCache(_ file: URL) async -> [Target: Record] {
         guard let data = try? Data(contentsOf: file), data.count <= 8_000_000,
               let saved = try? JSONDecoder().decode([Record].self, from: data) else { return [:] }
-        return Dictionary(saved.lazy.filter { $0.version == version }.map { ($0.target, $0) },
+        return Dictionary(saved.lazy.filter { (4...version).contains($0.version) }.map { ($0.target, $0) },
                           uniquingKeysWith: { _, latest in latest })
     }
 

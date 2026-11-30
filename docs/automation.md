@@ -494,10 +494,14 @@ default. Turning it off stops issue discovery and hides issue tags on Mac and
 from subsequent iPhone board and detail refreshes. Turning it back on can reuse
 confirmed results.
 
-Mac and iPhone show a tag beside the MR number when a task is in scope. Click a
-linked tag on Mac to open the issue or right-click it to copy the link. Tap a
-linked GitLab issue on iPhone to see the project path and open or copy the link.
-A count opens a list of the tasks and their available links.
+Mac and iPhone show a tag when a task is in scope. Hover over or click an
+actionable tag on Mac, or tap it on iPhone, to see the issue references and
+available titles. Use the issue link or the copy control in its row. Copying
+shows a short confirmation. On iPhone, the list also shows the full path for
+issues in another GitLab project.
+For multiple tasks, the verifier ranks them by relevance to the concrete changes
+in the MR. The tag shows the first issue and the number of additional issues,
+such as `#25 +2`. Open it for the ranked list and available links.
 
 The Mac reads the MR's linked work items, including **Relates to**, from GitLab.
 Hosts without the GraphQL relation field supply candidates through the closing

@@ -35,10 +35,19 @@ struct BoardMRReferenceLine: View {
     var repositoryPath = ""
     var dependencies: MergeRequestDependencySummary?
     var contentOpacity = 1.0
+    var draftTint: Color? = nil
 
-    var body: some View {
-        MRDependencyRow(summary: dependencies, projectID: projectID, iid: iid, repositoryPath: repositoryPath,
+    @ViewBuilder var body: some View {
+        let reference = MRDependencyRow(summary: dependencies, projectID: projectID, iid: iid, repositoryPath: repositoryPath,
             contentOpacity: contentOpacity)
+        if let draftTint {
+            HStack(alignment: .lastTextBaseline, spacing: 6) {
+                reference
+                BoardDraftBadge(tint: draftTint)
+            }
+        } else {
+            reference
+        }
     }
 }
 

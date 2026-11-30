@@ -344,7 +344,9 @@ struct RemoteCardView: View {
         return parts.url == card.url ? url : nil
     }
     private var inboxUpdateDate: Date? { expanded ? nil : card.completionObservedAt }
-    private var showsDraftStyle: Bool { !expanded && card.presentation?.showsDraftStyle == true }
+    private var isMergeRequestCard: Bool { card.mergeRequestIID != nil || card.id.hasPrefix("mr:") }
+    private var isDraft: Bool { card.presentation?.showsDraftStyle == true }
+    private var showsDraftStyle: Bool { !expanded && isDraft }
     static let dimmedOpacity = 0.5
     private var contentOpacity: Double { showsDraftStyle ? Self.dimmedOpacity : 1 }
     private var draftBadgeTint: Color {
@@ -488,65 +490,106 @@ struct RemoteCardView: View {
         Link(destination: url) { Text(.MergeActions.mergeActionsCheckGitLab) }
             .font(.subheadline).buttonStyle(.bordered).controlSize(.large)
     }
-    private var compactContent: some View {
-        MRCardMetadataLayout(referenceToTitleSpacing: 11, titleToPeopleSpacing: 6,
-                             keepsBadgesUnderActions: card.presentation?.draftBadge != nil && !showsDraftStyle,
-                             placesTitleBelowActions: true) {
+    @ViewBuilder private var compactContent: some View {
+        if isMergeRequestCard {
+            mergeRequestIdentity
+        } else {
+            MRCardMetadataLayout(referenceToTitleSpacing: 11, titleToPeopleSpacing: 6,
+                                 keepsBadgesUnderActions: card.presentation?.draftBadge != nil && !showsDraftStyle,
+                                 placesTitleBelowActions: true) {
+                repositoryReference
+                title.opacity(contentOpacity)
+                people
+                cornerActions
+                compactStatusBadges.zIndex(1)
+                compactInformationRows
+            }
+        }
+    }
+
+    private var mergeRequestIdentity: some View {
+        MRCardMetadataLayout(peopleFirst: true) {
+            participants.zIndex(1)
+            if expanded {
+                HStack {
+                    if card.pinned != nil || card.orderGroup?.pinned == true {
+                        RemoteCardPinButton(card: card, model: actionsModel)
+                    }
+                }
+                .fixedSize().zIndex(2)
+            } else {
+                cornerActions
+            }
             repositoryReference
             title.opacity(contentOpacity)
-            people
-            RemoteCardCornerActions(card: card, model: actionsModel, onOpenAction: onOpenCTA, onShowDetails: onOpen)
-                .fixedSize().zIndex(2)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let dependencies = card.dependencies {
-                    MRDependencyBadge(dependencies: dependencies)
-                }
-                draftBadge
-                if card.boardTraits?.isNew == true {
-                    Text(.Board.boardReviewAssignmentNew)
-                        .font(.caption.weight(.semibold)).foregroundStyle(.teal)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(.teal.opacity(0.14), in: Capsule())
-                        .accessibilityIdentifier("remote.review.new.\(card.id)")
-                }
+            metadataBadges
+            if !expanded { compactInformationRows }
+        }
+    }
+
+    private var metadataBadges: some View {
+        StatusFlowLayout(spacing: 8, centerRows: true) {
+            cardApprovalBadge
+            issueBadge
+            if !isDraft { draftBadge }
+            if !expanded {
+                dependencyBadge
+                newReviewBadge
             }
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-            .zIndex(1)
-            informationRows.opacity(contentOpacity)
-            if let date = inboxUpdateDate {
-                InboxUpdateTimestamp(date: date)
-                    .layoutValue(key: MRCardContentSpacing.self, value: 16)
-            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .zIndex(1)
+    }
+
+    private var cornerActions: some View {
+        RemoteCardCornerActions(card: card, model: actionsModel, onOpenAction: onOpenCTA, onShowDetails: onOpen)
+            .fixedSize().zIndex(2)
+    }
+
+    private var compactStatusBadges: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            dependencyBadge
+            draftBadge
+            newReviewBadge
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var dependencyBadge: some View {
+        if let dependencies = card.dependencies {
+            MRDependencyBadge(dependencies: dependencies)
+        }
+    }
+
+    @ViewBuilder private var newReviewBadge: some View {
+        if card.boardTraits?.isNew == true {
+            Text(.Board.boardReviewAssignmentNew)
+                .font(.caption.weight(.semibold)).foregroundStyle(.teal)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.teal.opacity(0.14), in: Capsule())
+                .accessibilityIdentifier("remote.review.new.\(card.id)")
+        }
+    }
+
+    @ViewBuilder private var compactInformationRows: some View {
+        informationRows.opacity(contentOpacity)
+        if let date = inboxUpdateDate {
+            InboxUpdateTimestamp(date: date)
+                .layoutValue(key: MRCardContentSpacing.self, value: 16)
         }
     }
 
     private var expandedHeader: some View {
         VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        repositoryReference
-                        draftBadge
-                    }
-                    Spacer(minLength: 0)
-                    if card.pinned != nil || card.orderGroup?.pinned == true {
-                        RemoteCardPinButton(card: card, model: actionsModel)
-                    }
+            mergeRequestIdentity
+            if let branches {
+                Label { Text(verbatim: branches.source + " → " + branches.target) } icon: {
+                    Image(systemName: "arrow.triangle.branch")
                 }
-                .font(.caption).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    title
-                    people
-                    if let branches {
-                        Label { Text(verbatim: branches.source + " → " + branches.target) } icon: {
-                            Image(systemName: "arrow.triangle.branch")
-                        }
-                        .font(.caption.monospaced()).foregroundStyle(.secondary)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(Text(.RemoteDetail.remoteDetailBranches(branches.source, branches.target)))
-                    }
-                }.opacity(contentOpacity)
+                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text(.RemoteDetail.remoteDetailBranches(branches.source, branches.target)))
             }
             MergeRequestDescription(source: mergeRequestDescription, title: .RemoteDetail.remoteDetailDescription,
                 expandHint: .RemoteDetail.remoteDetailExpandDescription, collapseHint: .RemoteDetail.remoteDetailCollapseDescription)
@@ -559,10 +602,15 @@ struct RemoteCardView: View {
             }
             if let iid = card.mergeRequestIID {
                 Text(verbatim: "!\(iid)").monospacedDigit().fixedSize().opacity(contentOpacity)
-                if let issues = card.issues, !issues.isEmpty { MRIssueTag(issues: issues, mergeRequestURL: card.url) }
             }
+            if (isMergeRequestCard || expanded) && isDraft { draftBadge }
         }
         .font(.caption).foregroundStyle(.secondary)
+    }
+    @ViewBuilder private var issueBadge: some View {
+        if let issues = card.issues, !issues.isEmpty {
+            MRIssueTag(issues: issues, mergeRequestURL: card.url)
+        }
     }
     @ViewBuilder
     private var author: some View {
@@ -573,19 +621,27 @@ struct RemoteCardView: View {
                 .opacity(contentOpacity)
         }
     }
-    @ViewBuilder private var people: some View {
+    private var people: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                author
-                if let assignees = card.presentation?.assignees {
-                    BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: contentOpacity)
-                }
-            }
+            participants
             Spacer(minLength: 16)
-            approvalBadge
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: true, vertical: false)
+            cardApprovalBadge
         }
+    }
+
+    private var participants: some View {
+        HStack(spacing: 6) {
+            author
+            if let assignees = card.presentation?.assignees {
+                BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: contentOpacity)
+            }
+        }
+    }
+
+    private var cardApprovalBadge: some View {
+        approvalBadge
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: true, vertical: false)
     }
     @ViewBuilder
     private var draftBadge: some View {

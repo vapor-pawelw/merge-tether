@@ -113,6 +113,31 @@ struct MRIssueCoordinatorTests {
         #expect(restarted.issues(for: mr, target: target, revision: 1) == [linked])
     }
 
+    @Test func cachedMultipleIssuesStayVisibleUntilTheVerifierSuppliesTheirRank() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "issues.json")
+        let mr = try request("Implements #21, #25 and #28")
+        let oldOrder = ["#21", "#25", "#28"].map { RemoteMRIssue(reference: $0) }
+        let ranked = [oldOrder[1], oldOrder[0], oldOrder[2]]
+        let original = MRIssueCoordinator(file: file, isCurrentAccount: { _, _ in true },
+            readCandidates: { _, _ in [] }, assess: { _ in [target: oldOrder] })
+        original.requestAssessment(for: mr, target: target, revision: 1)
+        try await settle(original)
+        let data = try Data(contentsOf: file)
+        var legacy = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        legacy[0]["version"] = 4
+        try JSONSerialization.data(withJSONObject: legacy).write(to: file)
+
+        let upgraded = MRIssueCoordinator(file: file, isCurrentAccount: { _, _ in true },
+            readCandidates: { _, _ in [] }, assess: { _ in [target: ranked] })
+        try await settle(upgraded)
+        #expect(upgraded.issues(for: mr, target: target, revision: 1) == oldOrder)
+        upgraded.requestAssessment(for: mr, target: target, revision: 1)
+        try await settle(upgraded)
+        #expect(upgraded.issues(for: mr, target: target, revision: 1) == ranked)
+    }
+
     @Test func boardBatchesCandidatesOnceAndAForcedSingleRefreshOnlyAssessesItsMR() async throws {
         let first = try request("Prevents retry duplication")
         let second = try request("Shows the confirmation", iid: 13)
@@ -319,23 +344,25 @@ struct MRIssueCoordinatorTests {
             ]),
             MRIssueAssessor.Input(request: try request("For information only", iid: 13))
         ]
-        let response = MRIssueAssessor.Response(requests: [
-            .init(id: 2, candidateIDs: [], issues: []),
-            .init(id: 1, candidateIDs: [1, 1], issues: [
-                .init(relation: .scope, reference: "#42", title: nil,
-                      url: "https://gitlab.example.test/group/project/-/issues/42#note_8", evidence: scope),
-                .init(relation: .scope, reference: "PAY-73", title: nil, url: nil, evidence: external),
-                .init(relation: .context, reference: "DOC-1", title: nil, url: nil, evidence: background)
-            ])
-        ])
+        let response = try JSONDecoder().decode(MRIssueAssessor.Response.self, from: Data("""
+            {"requests":[
+                {"id":2,"matches":[]},
+                {"id":1,"matches":[
+                    {"candidateID":null,"finding":{"relation":"scope","reference":"PAY-73","evidence":"\(external)"}},
+                    {"candidateID":1,"finding":null},
+                    {"candidateID":null,"finding":{"relation":"scope","reference":"#42","url":"\(issueURL)","evidence":"\(scope)"}},
+                    {"candidateID":null,"finding":{"relation":"context","reference":"DOC-1","evidence":"\(background)"}}
+                ]}
+            ]}
+            """.utf8))
         let results = try MRIssueAssessor.issues(from: response, inputs: inputs)
-        #expect(results == [[candidate, .init(reference: "PAY-73")], []])
+        #expect(results == [[.init(reference: "PAY-73"), candidate], []])
         let invalidCandidate = MRIssueAssessor.Response(requests: [
-            .init(id: 1, candidateIDs: [1], issues: []), .init(id: 2, candidateIDs: [1], issues: [])
+            .init(id: 1, matches: [.init(candidateID: 1)]), .init(id: 2, matches: [.init(candidateID: 1)])
         ])
         #expect(try MRIssueAssessor.issues(from: invalidCandidate, inputs: inputs) == [[candidate], nil])
         #expect(throws: MRIssueAssessor.Failure.invalidEvidence) {
-            try MRIssueAssessor.issues(from: .init(requests: [.init(id: 1, candidateIDs: [1], issues: [])]), inputs: inputs)
+            try MRIssueAssessor.issues(from: .init(requests: [.init(id: 1, matches: [.init(candidateID: 1)])]), inputs: inputs)
         }
     }
 
@@ -344,6 +371,8 @@ struct MRIssueCoordinatorTests {
         let second = RemoteMRIssue(reference: "#42", url: URL(string: "https://gitlab.example.test/b/p/-/issues/42"))
         let alias = RemoteMRIssue(reference: "a/p#42", url: URL(string: "https://gitlab.example.test/a/p/-/work_items/42?view=full"))
         #expect(MRIssueAssessor.uniqueIssues([first, second, alias, .init(reference: "a/p#42"), .init(reference: "#42"), first]) == [first, second])
+        let other = RemoteMRIssue(reference: "#21")
+        #expect(MRIssueAssessor.uniqueIssues([.init(reference: "a/p#42"), other, first]) == [first, other])
     }
 
     @Test func aLinkedGitHubIssueCanUseTheNumberFromItsURL() throws {

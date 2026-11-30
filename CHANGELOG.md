@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- See the author beside the corner actions on merge request cards on Mac, iPhone and iPad, including Inbox and hidden reviews. The repository and merge request number sit above the title, with Draft next to the number. Approvals, issues and dependencies appear together below the title on the board.
+
+- See the same header order in merge request Details on Mac, iPhone and iPad, with approvals and issues below the title.
+
+- See the issue most relevant to a merge request on its badge, followed by the number of additional issues. Open the badge to see the verifier's order.
+
+- Hover over assignees and issues on Mac to see their details. An issue badge opens a preview on Mac, iPhone and iPad when a title or link is available, with a copy button beside each link.
+
+- Avoid a repeated SwiftUI layout pass that could leave the Mac board unresponsive.
+
 - See the installed version and build number in the Mac About window and in iPhone and iPad Settings. Development builds also show their build date and time, including seconds.
 
 - Keep the iPhone and iPad authorship menu available during a board refresh. Queue choices until the Mac provides complete board data. Remove the separate reset button from the authorship control and keep the automatic suggestion marked in the menu.

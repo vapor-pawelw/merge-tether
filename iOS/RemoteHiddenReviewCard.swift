@@ -20,13 +20,19 @@ struct RemoteHiddenReviewCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16)
-        MRCardMetadataLayout(referenceToTitleSpacing: 6, titleToPeopleSpacing: 6, alignsActionsAtTop: true) {
-            reference.opacity(opacity)
+        MRCardMetadataLayout(peopleFirst: true) {
+            people
+            actions.fixedSize()
+            HStack(spacing: 8) {
+                reference.opacity(opacity)
+                Spacer(minLength: 0)
+                RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
+                    readOnly: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             Text(verbatim: card.title)
                 .font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .opacity(opacity)
-            people
-            actions.fixedSize()
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,24 +71,18 @@ struct RemoteHiddenReviewCard: View {
     }
 
     private var people: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if let author = card.presentation, author.author != nil {
-                    PersonLabel(person: .init(name: author.author, username: author.authorUsername, avatarURL: author.authorAvatarURL))
-                        .font(.caption).foregroundStyle(.secondary).opacity(opacity)
-                } else {
-                    PersonAvatar(url: nil, size: 16)
-                        .opacity(opacity)
-                        .accessibilityLabel(Text(.RemoteDetail.remoteDetailUnknownAuthor))
-                }
-                if let assignees = card.presentation?.assignees {
-                    BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: opacity)
-                }
+        HStack(spacing: 6) {
+            if let author = card.presentation, author.author != nil {
+                PersonLabel(person: .init(name: author.author, username: author.authorUsername, avatarURL: author.authorAvatarURL))
+                    .font(.caption).foregroundStyle(.secondary).opacity(opacity)
+            } else {
+                PersonAvatar(url: nil, size: 16)
+                    .opacity(opacity)
+                    .accessibilityLabel(Text(.RemoteDetail.remoteDetailUnknownAuthor))
             }
-            Spacer(minLength: 12)
-            RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
-                readOnly: true)
-                .fixedSize(horizontal: true, vertical: false)
+            if let assignees = card.presentation?.assignees {
+                BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: opacity)
+            }
         }
     }
 

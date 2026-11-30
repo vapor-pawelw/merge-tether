@@ -44,8 +44,11 @@ enum MRIssueAssessor {
     struct Response: Decodable {
         struct Decision: Decodable {
             let id: Int
-            let candidateIDs: [Int]
-            let issues: [Finding]
+            let matches: [Match]
+        }
+        struct Match: Decodable {
+            var candidateID: Int? = nil
+            var finding: Finding? = nil
         }
         struct Finding: Decodable {
             enum Relation: String, Decodable { case scope, context, uncertain }
@@ -64,12 +67,21 @@ enum MRIssueAssessor {
         else { throw Failure.invalidEvidence }
         return response.requests.sorted { $0.id < $1.id }.map { decision in
             let input = inputs[decision.id - 1]
-            guard decision.issues.count <= 20, decision.candidateIDs.count <= 24,
-                  decision.candidateIDs.allSatisfy({ $0 > 0 && $0 <= input.candidates.count })
+            guard decision.matches.count <= 44,
+                  decision.matches.count(where: { $0.finding != nil }) <= 20,
+                  decision.matches.count(where: { $0.candidateID != nil }) <= 24
             else { return nil }
-            let selected = decision.candidateIDs.map { input.candidates[$0 - 1].issue }
-            guard let grounded = try? issues(from: decision.issues, input: input) else { return nil }
-            return uniqueIssues(selected + grounded)
+            let ranked = try? decision.matches.compactMap { match -> RemoteMRIssue? in
+                switch (match.candidateID, match.finding) {
+                case let (id?, nil) where id > 0 && id <= input.candidates.count:
+                    return input.candidates[id - 1].issue
+                case let (nil, finding?):
+                    return try issues(from: [finding], input: input).first
+                default:
+                    throw Failure.invalidEvidence
+                }
+            }
+            return ranked.map(uniqueIssues)
         }
     }
 
@@ -111,19 +123,27 @@ enum MRIssueAssessor {
     }
 
     static func uniqueIssues(_ issues: [RemoteMRIssue]) -> [RemoteMRIssue] {
-        let linkedReferences = Set(issues.filter { $0.linkURL != nil }.flatMap { issue -> [String] in
+        var linkedByReference: [String: [String: RemoteMRIssue]] = [:]
+        for issue in issues {
+            guard let url = issue.linkURL, let key = identity(issue) else { continue }
             var references = [referenceKey(issue.reference)]
-            if let path = issue.linkURL?.path,
-               let match = path.firstMatch(of: /^\/(.+)\/-\/(?:issues|work_items)\/([0-9]+)\/?$/) {
+            let path = url.path
+            if let match = path.firstMatch(of: /^\/(.+)\/-\/(?:issues|work_items)\/([0-9]+)\/?$/) {
                 references += ["#\(match.2)", referenceKey("\(match.1)#\(match.2)")]
             }
-            return references
-        })
+            for reference in references where linkedByReference[reference]?[key] == nil {
+                linkedByReference[reference, default: [:]][key] = issue
+            }
+        }
         var seen: Set<String> = []
-        return issues.filter {
-            guard $0.linkURL != nil || !linkedReferences.contains(referenceKey($0.reference)),
-                  let key = identity($0) else { return false }
-            return seen.insert(key).inserted
+        return issues.compactMap { issue in
+            var resolved = issue
+            if issue.linkURL == nil, let links = linkedByReference[referenceKey(issue.reference)] {
+                guard links.count == 1, let linked = links.values.first else { return nil }
+                resolved = linked
+            }
+            guard let key = identity(resolved), seen.insert(key).inserted else { return nil }
+            return resolved
         }
     }
 
@@ -192,7 +212,12 @@ enum MRIssueAssessor {
         let prompt = """
             For each input GitLab merge request, identify the tasks it implements, fixes or delivers in part.
             Judge each MR independently and return one decision for every input id, including empty decisions.
-            Candidates are numbered from 1 in the supplied order. Return candidateIDs only for candidates in scope.
+            Candidates are numbered from 1 in the supplied order. Return an ordered matches array containing only in-scope tasks.
+            Put the task that best describes the concrete changes in this MR first, then order the remaining tasks by
+            relevance to those changes. Rank linked candidates and tasks found in the MR text together. Prefer the
+            main purpose of the MR over secondary deliverables, even when a secondary task has a stronger link type.
+            For a supplied candidate, set candidateID to its number and finding to null. For a task found only in the
+            MR text, set candidateID to null and provide the finding. Include a task only once.
             A closing relation is strong evidence. A related or mentioned item requires context that connects the MR's
             work to that task. A link type alone does not establish that a related item is implemented.
             Use the supplied MR and candidate titles and descriptions. The branch is supplemental context.
@@ -218,12 +243,13 @@ enum MRIssueAssessor {
             """
         let schema = """
             {"type":"object","additionalProperties":false,"required":["requests"],"properties":{"requests":{"type":"array","items":{
-            "type":"object","additionalProperties":false,"required":["id","candidateIDs","issues"],"properties":{
-            "id":{"type":"integer"},"candidateIDs":{"type":"array","items":{"type":"integer"}},
-            "issues":{"type":"array","maxItems":20,"items":{
-            "type":"object","additionalProperties":false,"required":["relation","reference","title","url","evidence"],"properties":{
+            "type":"object","additionalProperties":false,"required":["id","matches"],"properties":{
+            "id":{"type":"integer"},"matches":{"type":"array","maxItems":44,"items":{
+            "type":"object","additionalProperties":false,"required":["candidateID","finding"],"properties":{
+            "candidateID":{"type":["integer","null"]},"finding":{
+            "type":["object","null"],"additionalProperties":false,"required":["relation","reference","title","url","evidence"],"properties":{
             "relation":{"type":"string","enum":["scope","context","uncertain"]},"reference":{"type":"string"},
-            "title":{"type":["string","null"]},"url":{"type":["string","null"]},"evidence":{"type":"string"}}}}}}}}}
+            "title":{"type":["string","null"]},"url":{"type":["string","null"]},"evidence":{"type":"string"}}}}}}}}}}}
             """
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

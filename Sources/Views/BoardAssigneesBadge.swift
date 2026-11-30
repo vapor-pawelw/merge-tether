@@ -3,11 +3,10 @@ import SwiftUI
 struct BoardAssigneesBadge: View {
     let assignees: [PersonIdentity]
     var contentOpacity = 1.0
-    @State private var isPresented = false
 
     var body: some View {
         if !assignees.isEmpty {
-            Button { isPresented.toggle() } label: {
+            BoardBadgePopover {
                 Label {
                     Text(assignees.count, format: .number).monospacedDigit()
                 } icon: {
@@ -22,8 +21,9 @@ struct BoardAssigneesBadge: View {
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())
                 #endif
+            } popover: {
+                assigneeList
             }
-            .buttonStyle(.plain)
             .fixedSize()
             #if os(macOS)
             .boardHeaderControlHover()
@@ -32,15 +32,6 @@ struct BoardAssigneesBadge: View {
             .accessibilityLabel(Text(.Board.boardAssignees))
             .accessibilityValue(Text(assignees.count, format: .number))
             .help(Text(.Board.boardAssignees))
-            .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                assigneeList
-                    #if os(iOS)
-                    .presentationCompactAdaptation(.popover)
-                    #endif
-            }
-            #if os(macOS)
-            .preference(key: BoardDetailPopoverPresentedKey.self, value: isPresented)
-            #endif
         }
     }
 
