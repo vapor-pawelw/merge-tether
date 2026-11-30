@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - See the same header order in merge request Details on Mac, iPhone and iPad, with approvals and issues below the title.
 
+- Use the top-right Automation button on Mac merge requests to manage automation. Find **Pin to top** and **Hide** in the same group in the card menu.
+
 - See the issue most relevant to a merge request on its badge, followed by the number of additional issues. Open the badge to see the verifier's order.
 
 - Hover over assignees and issues on Mac to see their details. An issue badge opens a preview on Mac, iPhone and iPad when a title or link is available, with a copy button beside each link.

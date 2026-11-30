@@ -88,11 +88,6 @@ struct BoardCompactJobCard: View {
             CopyMergeRequestLinkButton(url: url)
             AssistantContextMenu(mergeRequestURL: url, settings: monitor.settings)
         }
-        if finishedState == nil {
-            Divider()
-            MRAutomationScopeMenu(monitor: monitor, target: scopeTarget,
-                projectPath: repositoryPath, isDraft: isDraft)
-        }
     }
 
     private var metadataHeader: some View {

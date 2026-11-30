@@ -222,11 +222,6 @@ struct BoardMRProposalCard: View {
             await authorLoader.load(proposal, force: true)
         }
         AssistantContextMenu(mergeRequestURL: proposal.url, settings: monitor.settings)
-        if finishedState == nil {
-            Divider()
-            MRAutomationScopeMenu(monitor: monitor, target: proposal.target,
-                projectPath: proposal.url.gitLabProjectPath, isDraft: isDraft)
-        }
     }
 
     @ViewBuilder

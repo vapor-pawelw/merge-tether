@@ -52,6 +52,7 @@ struct MRCommonMenuItems: View {
     private var isFinished: Bool { MergeRequestFinishedState(item.mergeRequest) != nil }
 
     var body: some View {
+        let hide = isFinished ? nil : onRemove
         OpenInGitLabMenuLink(url: boardGitLabURL ?? item.url, showsOptionClick: boardGitLabURL != nil)
         CopyMergeRequestLinkButton(url: item.url)
         GitLabRefreshButton(monitor: monitor, itemID: item.id)
@@ -89,21 +90,17 @@ struct MRCommonMenuItems: View {
             .disabled(startingReview || !monitor.canRunReview(for: item))
         }
         AssistantContextMenu(mergeRequestURL: item.url, settings: monitor.settings)
-        if let boardPin {
+        if boardPin != nil || hide != nil {
             Divider()
+        }
+        if let boardPin {
             BoardPinButton(pin: boardPin, settings: monitor.settings, placement: .menu)
         }
-        if !isFinished,
-           let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) {
-            MRAutomationScopeMenu(monitor: monitor, target: target, projectPath: item.url.gitLabProjectPath,
-                isDraft: item.section == .draftMergeRequests, showsLeadingDivider: boardPin == nil)
-        }
-        if !isFinished, let onRemove {
-            Divider()
+        if let hide {
             Button(role: .destructive) {
                 guard confirmMRAction(id: "hideReviewAssignment", title: .Board.boardReviewAssignmentHide,
                     message: String(localized: .Board.boardReviewAssignmentHideExplanation)) else { return }
-                onRemove()
+                hide()
             } label: {
                 Label { Text(.Board.boardReviewAssignmentHide) } icon: { Image(systemName: "eye.slash") }
             }

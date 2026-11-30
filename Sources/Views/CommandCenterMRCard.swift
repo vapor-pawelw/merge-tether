@@ -743,11 +743,6 @@ struct BoardTodoRow: View {
             CopyMergeRequestLinkButton(url: todo.targetURL)
             AssistantContextMenu(mergeRequestURL: todo.targetURL, settings: monitor.settings)
         }
-        if let scopeTarget {
-            Divider()
-            MRAutomationScopeMenu(monitor: monitor, target: scopeTarget,
-                projectPath: todo.project.pathWithNamespace, isDraft: isDraft)
-        }
     }
 }
 

@@ -318,13 +318,12 @@ struct MRAutomationPopover: View {
     }
 }
 
-/// The same choices in context and action menus, where a popover cannot open.
+/// Scope controls in the managed merge requests list.
 struct MRAutomationScopeMenu: View {
     let monitor: TodoMonitorService
     let target: MRAutomationScope.Target
     var projectPath: String? = nil
     var isDraft = false
-    var showsLeadingDivider = false
 
     private var editor: MRAutomationScopeEditor {
         .init(monitor: monitor, target: target, projectPath: projectPath, isDraft: isDraft)
@@ -332,7 +331,6 @@ struct MRAutomationScopeMenu: View {
 
     var body: some View {
         if editor.isAvailable {
-            if showsLeadingDivider { Divider() }
             let summary = editor.summary
             Menu {
                 if target.iid != nil {
