@@ -1,5 +1,9 @@
 import Foundation
 
+enum MRActionSource {
+    @TaskLocal static var isMobile = false
+}
+
 /// Application decisions that cannot be reconstructed from a worker's persisted execution.
 struct MRAutomationEvent: Codable, Identifiable, Equatable, Sendable {
     enum Action: String, Codable, Sendable {
@@ -44,6 +48,7 @@ struct MRAutomationEvent: Codable, Identifiable, Equatable, Sendable {
     var publishedNoteID: Int? = nil
     var publicationBasedOnAuthorTrust: Bool? = nil
     var publication: Publication? = nil
+    var fromMobile: Bool? = nil
 
     var title: LocalizedStringResource {
         switch action {
@@ -89,6 +94,15 @@ struct MRAutomationHistory {
             case .workflow: true
             case .event(let event): event.origin == .automatic
             case .gitLab(_, let appEvent): appEvent?.origin == .automatic
+            }
+        }
+
+        var isFromMobile: Bool {
+            switch source {
+            case .job(let job, _): job.fromMobile == true
+            case .workflow: false
+            case .event(let event): event.fromMobile == true
+            case .gitLab(_, let appEvent): appEvent?.fromMobile == true
             }
         }
     }
@@ -208,7 +222,7 @@ extension SettingsManager {
             origin: origin, state: state, message: message.map(GlabService.redactWorkflowEvidence),
             intentID: intentID, jobID: jobID, relatedJobID: relatedJobID, approvedHeadSHA: approvedHeadSHA,
             publishedNoteID: publishedNoteID, publicationBasedOnAuthorTrust: publicationBasedOnAuthorTrust,
-            publication: publication)
+            publication: publication, fromMobile: origin == .manual && MRActionSource.isMobile ? true : nil)
         var counts: [MRAutomationScope.Target: Int] = [:]
         automationEvents = ([event] + automationEvents).sorted {
             $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt > $1.createdAt

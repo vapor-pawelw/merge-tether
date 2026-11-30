@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Use the current merge action on iPhone and iPad. Recheck GitLab automatically after a merge action is rejected or its result is uncertain.
+- Label manual actions and runs started from iPhone or iPad as **Mobile** in the merge request event log.
+
 - See the author beside the corner actions on merge request cards on Mac, iPhone and iPad, including Inbox and hidden reviews. The repository and merge request number sit above the title, with Draft next to the number. Approvals, issues and dependencies appear together below the title on the board.
 
 - See the same header order in merge request Details on Mac, iPhone and iPad, with approvals and issues below the title.

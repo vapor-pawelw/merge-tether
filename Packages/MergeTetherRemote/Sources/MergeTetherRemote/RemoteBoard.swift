@@ -466,6 +466,9 @@ public struct RemoteCommand: Codable, Equatable, Sendable {
     }
     public var isDraftRegeneration: Bool { cardID == RemoteDraftRegenerationControl.cardID }
     public var isCardChange: Bool { actionID == RemoteCardChange.actionID }
+    public var isMergeSubmission: Bool {
+        cardID.hasPrefix("mr:") && (actionID == RemoteActionKind.merge.rawValue || actionID == RemoteActionKind.enqueueMerge.rawValue)
+    }
     public var receiptIdentity: Self {
         guard isDraftRegeneration || isCardChange, let argument else { return self }
         if argument.hasPrefix("sha256:"), argument.utf8.count == 71,

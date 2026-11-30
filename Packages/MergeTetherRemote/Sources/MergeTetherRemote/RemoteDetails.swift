@@ -347,10 +347,12 @@ public struct RemoteDetailActivity: Codable, Equatable, Identifiable, Sendable {
     public let createdAt: Date
     public var head: String?
     public var note: Note?
+    public var fromMobile: Bool?
     public init(id: String, title: String, status: String, summary: String? = nil, createdAt: Date,
-                head: String? = nil, note: Note? = nil) {
+                head: String? = nil, note: Note? = nil, fromMobile: Bool? = nil) {
         self.id = id; self.title = title; self.status = status; self.summary = summary; self.createdAt = createdAt; self.head = head
         self.note = note
+        self.fromMobile = fromMobile
     }
 }
 

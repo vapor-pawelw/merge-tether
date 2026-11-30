@@ -3,6 +3,25 @@ import Testing
 import MergeTetherRemote
 
 @MainActor @Suite struct RemotePhoneModelTests {
+    @Test(arguments: [RemoteCommandResult.Status.changed, .uncertain, .queued])
+    func refreshesGitLabAfterAnUnresolvedMergeWithoutRepeatingTheCommand(_ status: RemoteCommandResult.Status) async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        board.lanes[0].cards[0].actions = [.init(id: "enqueueMerge", kind: .enqueueMerge, token: "checked")]
+        model.connect(); await model.refresh(); await f.reply(board: board)
+        let transport = f.transports[0], card = board.cards[0]
+        transport.onCommand = { command in
+            await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
+        }
+
+        await model.perform(card: card, action: card.actions[0])
+
+        #expect(transport.sent.compactMap(\.command).count == 1)
+        #expect(transport.sent.last?.type == .hello && transport.sent.last?.refresh == (status != .queued))
+        #expect(model.state.result?.status == status)
+    }
+
     @Test(arguments: [false, true])
     func tappingANewReviewAcknowledgesBeforeItCanOpenDetails(_ partial: Bool) async throws {
         let f = try PhoneFixture(), model = f.model

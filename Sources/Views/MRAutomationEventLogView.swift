@@ -26,7 +26,8 @@ struct MRAutomationEventLogRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 MREventLogRowHeader(title: Text(title),
                     context: Text(stateLabel).foregroundColor(needsAttention ? .orange : .secondary), createdAt: entry.createdAt,
-                    source: .mergeTether, isAutomatic: entry.isAutomatic, person: publicationAuthor)
+                    source: .mergeTether, isAutomatic: entry.isAutomatic, isFromMobile: entry.isFromMobile,
+                    person: publicationAuthor)
                 if let reason = reviewReason {
                     Text(verbatim: reason).foregroundStyle(.secondary)
                 }

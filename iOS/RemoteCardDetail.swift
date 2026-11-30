@@ -66,7 +66,8 @@ struct RemoteCardDetail: View {
                         .id(RemoteCardCTA.Destination.overview)
                         if current.primaryCTA?.destination == .setup {
                             Text(.Remote.remoteSetupOnMac).foregroundStyle(.secondary).id(RemoteCardCTA.Destination.setup)
-                        } else if !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
+                        } else if !model.isLoadingBoard(),
+                                  !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
                                   current.primaryCTA?.destination == .actions {
                             Text(.Remote.remoteCompleteOnMac).foregroundStyle(.secondary)
                         }

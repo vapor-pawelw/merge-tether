@@ -322,8 +322,16 @@ private struct RemoteActivityRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: activity.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
             Text(verbatim: activity.status).font(.callout).foregroundStyle(.secondary)
-            Text(activity.createdAt, format: .dateTime.year().month().day().hour().minute())
-                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(activity.createdAt, format: .dateTime.year().month().day().hour().minute())
+                    .font(.caption).foregroundStyle(.secondary)
+                if activity.fromMobile == true {
+                    Text(.Remote.remoteMobileSource)
+                        .font(.caption.weight(.medium)).foregroundStyle(.blue)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.blue.opacity(0.12), in: Capsule())
+                }
+            }
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

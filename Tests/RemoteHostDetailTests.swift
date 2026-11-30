@@ -4,6 +4,55 @@ import MergeTetherRemote
 @testable import MergeTether
 
 @MainActor @Suite struct RemoteHostDetailTests {
+    @Test(arguments: [false, true])
+    func mobileMergeRechecksOnlyItsRequestAndRecordsItsSource(_ headChanged: Bool) async throws {
+        let f = try Fixture(); defer { f.clean() }
+        f.gitlab.write("merge-train")
+        f.gitlab.write("request", f.gitlab.text("request").replacingOccurrences(of: #""source_branch":"feature""#,
+            with: #""source_project_id":1,"target_project_id":1,"source_branch":"feature""#)
+            .replacingOccurrences(of: #""can_merge":false"#, with: #""can_merge":true"#))
+        f.monitor.settings.onboardingCompleted = true
+        f.monitor.authoredMergeRequests.setVisible(true)
+        let displayed = try await f.board(mergeActions: true)
+        let checked = try #require(f.monitor.authoredMergeRequests.requests.first)
+        let row = try #require(f.monitor.boardSnapshot.own.first)
+        #expect(!displayed.partial)
+        #expect(checked.action == .enqueue)
+        #expect(checked.blockers.isEmpty)
+        #expect(row.item.manualMergeBlocker(using: checked) == nil)
+        let card = try #require(displayed.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.actions.first { $0.kind == .enqueueMerge })
+        let command = RemoteCommand(hostSession: displayed.hostSession, account: displayed.account, cardID: card.id,
+            actionID: action.id, token: action.token)
+        let raw = f.gitlab.text("request")
+        f.gitlab.write("request", headChanged
+            ? raw.replacingOccurrences(of: String(repeating: "a", count: 40), with: String(repeating: "b", count: 40))
+            : raw.replacingOccurrences(of: #""name":"Me""#, with: #""name":"Me Updated""#))
+        if !headChanged {
+            await f.monitor.refreshNow()
+            let refreshed = try await f.board(mergeActions: true)
+            #expect(refreshed.cards.first { $0.id == card.id }?.actions.first { $0.kind == .enqueueMerge } == action)
+        }
+        let readsBefore = f.gitlab.requests.count
+
+        await f.transport.onMessage?(.init(type: .command, command: command))
+
+        let requests = Array(f.gitlab.requests.dropFirst(readsBefore))
+        #expect(f.transport.messages.last?.result?.status == (headChanged ? .changed : .inTrain))
+        #expect(!requests.contains { $0.endpoint.hasPrefix("/todos?") || $0.endpoint.hasPrefix("/merge_requests?") })
+        #expect(requests.filter { $0.method == "POST" }.count == (headChanged ? 0 : 1))
+        let events = f.monitor.settings.automationEvents.filter { $0.action == .enqueueMerge }
+        #expect(events.count == (headChanged ? 0 : 1))
+        if let event = events.first {
+            #expect(event.origin == .manual)
+            let restored = try JSONDecoder().decode(MRAutomationEvent.self, from: JSONEncoder().encode(event))
+            #expect(restored.fromMobile == true)
+            var details = RemoteMRDetails(checkedAt: Date())
+            RemoteMRDetailSupplement.append(to: &details, row: row, monitor: f.monitor, usage: nil, gitLabHistory: .init())
+            #expect(details.activity.first { $0.id == "event/\(event.id)" }?.fromMobile == true)
+        }
+    }
+
     @Test func inboxReadRejectsAnOlderSelectionWhenANewTodoArrives() async throws {
         let f = try Fixture(); defer { f.clean() }
         f.setInboxTodos([401])
@@ -1103,6 +1152,25 @@ import MergeTetherRemote
                 if call.endpoint == "/user" { return InMemoryGitLab.output(#"{"id":3,"username":"me"}"#) }
                 if call.endpoint.hasSuffix("/approvals") { return InMemoryGitLab.output(#"{"approvals_required":0,"approvals_left":0,"approved_by":[]}"#) }
                 if call.endpoint.hasSuffix("/approval_state") { return InMemoryGitLab.output(#"{"rules":[]}"#) }
+                if gitlab.has("merge-train") {
+                    if call.endpoint == "/version" { return InMemoryGitLab.output(#"{"version":"19.5.3-ee"}"#) }
+                    if call.endpoint == "/projects/1" {
+                        return InMemoryGitLab.output(#"{"default_branch":"main","merge_trains_enabled":true,"only_allow_merge_if_all_discussions_are_resolved":true}"#)
+                    }
+                    if call.endpoint.hasPrefix("/projects/1/merge_requests?state=opened") {
+                        return InMemoryGitLab.output("[" + gitlab.text("request") + "]")
+                    }
+                    if call.endpoint == "/projects/1/merge_trains/merge_requests/2", call.method == "POST" {
+                        gitlab.write("in-train")
+                        return InMemoryGitLab.output("{}")
+                    }
+                    if call.endpoint.contains("/merge_trains?"), gitlab.has("in-train") {
+                        return InMemoryGitLab.output(#"[{"merge_request":{"project_id":1,"iid":2}}]"#)
+                    }
+                    if call.endpoint == "/projects/1/repository/branches/main" || call.endpoint == "/projects/1/repository/branches/feature" {
+                        return try InMemoryGitLab.json(["commit": ["id": String(repeating: call.endpoint.hasSuffix("main") ? "b" : "a", count: 40)]])
+                    }
+                }
                 if call.endpoint == "/projects/1/merge_requests/2" { return try gitlab.response("request") }
                 if call.endpoint.contains("/merge_requests?scope=created_by_me") { return InMemoryGitLab.output("[" + gitlab.text("request") + "]") }
                 return InMemoryGitLab.output("[]")
@@ -1123,7 +1191,7 @@ import MergeTetherRemote
         }
         func board(originUpdates: Bool = false, markReady: Bool = false, detailPreviews: Bool = false,
                    detailAvatars: Bool = false, cardActions: Bool = false, mrBoardActions: Bool = false,
-                   commentOrigins: Bool = false) async throws -> RemoteBoard {
+                   commentOrigins: Bool = false, mergeActions: Bool = false) async throws -> RemoteBoard {
             await host.startupLoadTask?.value
             if monitor.lastRefresh == nil { await monitor.refreshNow() }
             var capabilities = [RemoteMessage.detailsCapability]
@@ -1134,6 +1202,7 @@ import MergeTetherRemote
                 + (cardActions ? ["card-actions-v1"] : [])
                 + (mrBoardActions ? [RemoteMessage.mrBoardActionsCapability] : [])
             if commentOrigins { capabilities.append(RemoteMessage.commentOriginCapability) }
+            if mergeActions { capabilities.append(RemoteMessage.mergeActionsCapability) }
             await transport.onMessage?(.init(type: .hello, challenge: UUID(), capabilities: capabilities))
             // Both background dependency reads can change the card digest after the catalog is idle.
             let deadline = ContinuousClock.now + .seconds(3)

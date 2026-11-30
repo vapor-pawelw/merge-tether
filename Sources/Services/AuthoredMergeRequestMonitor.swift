@@ -460,6 +460,7 @@ final class AuthoredMergeRequestMonitor {
     /// switches still apply exclusively to background execution.
     func mergeManually(_ expected: GitLabMergeRequest, action: MergeSubmissionAction,
                        verificationAssistant: AutomationAssistant? = nil,
+                       expectedDiscussionFingerprint: String? = nil,
                        onAssistantRequired: (() -> Void)? = nil) async -> MergeSubmissionState {
         guard let host = glab.resolvedHost, let username = glab.currentUsername,
               verificationAssistant == nil || verificationAssistant == settings.automation.selectedAssistant,
@@ -491,7 +492,8 @@ final class AuthoredMergeRequestMonitor {
             guard status.mayMergeManually, status.action == action, let policy else { return .changed }
             let outcome = try await performSubmission(status.request, account: account, user: user,
                 revision: revision, configuration: configuration, policy: policy, automatic: false,
-                trainRecovery: trainRecovery, verificationAssistant: verificationAssistant)
+                trainRecovery: trainRecovery, verificationAssistant: verificationAssistant,
+                expectedDiscussionFingerprint: expectedDiscussionFingerprint)
             if outcome == .merged { requests.removeAll { $0.id == status.id } }
             else if let index = requests.firstIndex(where: { $0.id == status.id }) { requests[index].submissionState = outcome }
             return outcome
@@ -519,7 +521,8 @@ final class AuthoredMergeRequestMonitor {
                                    revision: UInt64, configuration: AutomationSettings,
                                    policy: GitLabMergeActionPolicy, automatic: Bool,
                                    trainRecovery: FailedTrainRecovery?,
-                                   verificationAssistant: AutomationAssistant? = nil) async throws -> MergeSubmissionState {
+                                   verificationAssistant: AutomationAssistant? = nil,
+                                   expectedDiscussionFingerprint: String? = nil) async throws -> MergeSubmissionState {
         let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: request.projectID, iid: request.iid)
         let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: user.username,
             projectID: request.projectID, iid: request.iid)
@@ -548,7 +551,8 @@ final class AuthoredMergeRequestMonitor {
         mergingRequests[id] = .init(account: account, revision: revision, headSHA: sha)
         defer { mergingRequests.removeValue(forKey: id) }
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: account.host)
-        guard let fingerprint = ReviewVerdict.fingerprint(discussions), permits(),
+        guard let fingerprint = ReviewVerdict.fingerprint(discussions),
+              expectedDiscussionFingerprint.map({ $0 == fingerprint }) != false, permits(),
               !hasUnfinishedAssistantWork(on: work, username: user.username, currentRequest: request, discussions: discussions) else { throw CancellationError() }
         let hasFeedback = GitLabMergeRequestDiscussion.activeForReview(discussions)
             .flatMap(\.notes).contains { $0.system != true && $0.author?.id != user.id }

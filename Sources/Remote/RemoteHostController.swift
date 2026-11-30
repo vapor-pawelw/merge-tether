@@ -455,9 +455,11 @@ extension RemoteConnection: RemoteHostTransport {}
                     return await RemoteInboxReadSelection.acknowledgeTodo(card: card, action: action,
                         account: account, monitor: self.monitor, isCurrent: isCurrent)
                 }
-                return await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
-                    refreshAfterResult = $0
-                })
+                return await MRActionSource.$isMobile.withValue(true) {
+                    await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
+                        refreshAfterResult = $0
+                    })
+                }
             }
             try? await active.send(.init(type: .result, result: result))
             if let refreshAfterResult { Task { await refreshAfterResult() } }
@@ -466,6 +468,8 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private static func validatesTargetWithoutRefreshingBoard(_ command: RemoteCommand, cardChange: RemoteCardChange?) -> Bool {
+        // Merge submission rechecks ownership, readiness and the selected mode against GitLab.
+        if command.isMergeSubmission { return true }
         if command.actionID == RemoteAction.commentOriginID, let request = RemoteCommentOriginRequest(argument: command.argument) {
             return request.operation == .set || request.operation == .setThreadPublication
         }
@@ -1009,10 +1013,11 @@ extension RemoteConnection: RemoteHostTransport {}
             catch GlabError.notAuthenticated { return .changed }
             catch { return .uncertain }
         case .merge, .enqueueMerge:
-            guard phoneSupportsMergeActions, let request = item.authoredRequest else { return .changed }
+            guard phoneSupportsMergeActions, argument == nil, let request = item.authoredRequest else { return .changed }
             let mode: MergeSubmissionAction = action.kind == .merge ? .mergeNow : .enqueue
             let outcome = await monitor.authoredMergeRequests.mergeManually(request,
-                action: mode, verificationAssistant: monitor.settings.automation.assistant)
+                action: mode, verificationAssistant: monitor.settings.automation.assistant,
+                expectedDiscussionFingerprint: item.observedDiscussionFingerprint)
             switch outcome {
             case .merged: return .completed
             case .queued: return .queued

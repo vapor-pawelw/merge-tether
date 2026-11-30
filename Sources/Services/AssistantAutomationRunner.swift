@@ -211,6 +211,7 @@ enum AssistantAutomationRunner {
         var blockerDiagnosis: MergeBlockerDiagnosis? = nil
         var accountUserID: Int? = nil
         var estimatedRepositoryBytes: Int64? = nil
+        var fromMobile: Bool? = nil
         // Keep the stored field for handoffs created by earlier versions.
         var requiresSoleAssignment: Bool? = nil
         var dependsOnAssignment: Bool { requiresSoleAssignment == true }
@@ -680,7 +681,8 @@ enum AssistantAutomationRunner {
             readOnlyReview: usesReadOnlyReview ? true : nil,
             blockerDiagnosis: blockerDiagnosis,
             accountUserID: reviewer?.id ?? settings.authenticatedAccountID(host: work.host, username: username),
-            estimatedRepositoryBytes: estimatedRepositoryBytes, requiresSoleAssignment: dependsOnAssignment ? true : nil
+            estimatedRepositoryBytes: estimatedRepositoryBytes, fromMobile: manual && MRActionSource.isMobile ? true : nil,
+            requiresSoleAssignment: dependsOnAssignment ? true : nil
         )
         for (noteID, revision) in verifiedFeedbackNotes ?? [:] {
             settings.authorFeedbackAttempts.insert(.init(target: target, noteID: noteID, revision: revision,

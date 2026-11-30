@@ -715,8 +715,8 @@ import MergeTetherRemote
         var card = original
         guard item.isAuthored, let request = item.mergeRequest, let username = monitor.glab.currentUsername,
               monitor.settings.owns(request, username: username),
-              request.isOpen,
-              let token = try? RemoteDigest.token([account, try RemoteDigest.token(request),
+              request.isOpen, let context = contextRevision(request),
+              let token = try? RemoteDigest.token([account, context, try RemoteDigest.token(request.diffRefs),
                   item.observedDiscussionFingerprint ?? "", try MergeSubmissionFingerprint.configuration(monitor.settings)]) else { return card }
         if let action = controls.action {
             let kind: RemoteActionKind = action == .mergeNow ? .merge : .enqueueMerge
@@ -1109,6 +1109,9 @@ import MergeTetherRemote
     }
 
     static func projectBoardActions(_ card: inout RemoteCard, humanAction: MRHumanAction.Action?) {
+        if humanAction == .reviewMerge, card.primaryCTA?.actionID == nil, card.primaryCTA?.destination == .actions {
+            card.primaryCTA = nil
+        }
         if let action = card.actions.first(where: { $0.kind == .claimAssignment })
             ?? card.actions.first(where: { $0.kind == .stopJob }), let title = action.label {
             card.primaryCTA = .init(title: title, destination: .actions, actionID: action.id)
@@ -1119,7 +1122,7 @@ import MergeTetherRemote
             switch action.kind {
             case .merge, .enqueueMerge:
                 let replacesMergeReview = card.primaryCTA?.actionID == nil
-                    && (humanAction == .reviewMerge || humanAction == .reviewDecision)
+                    && humanAction == .reviewDecision
                 if card.primaryCTA == nil || card.primaryCTA?.duplicatesCardTap == true || replacesMergeReview {
                     card.primaryCTA = cta
                 } else { addBoardCTA(cta, to: &card) }

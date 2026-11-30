@@ -1,6 +1,20 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "remote.mergeConditionsChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The merge conditions changed. Check the updated action on the card." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Warunki scalenia się zmieniły. Sprawdź aktualną akcję na karcie." } }
+      }
+    },
+    "remote.mobileSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Mobile" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Mobilnie" } }
+      }
+    },
     "remote.claimAssignmentHelp": {
       "extractionState": "manual",
       "localizations": {

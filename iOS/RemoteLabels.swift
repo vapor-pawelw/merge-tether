@@ -147,6 +147,7 @@ extension RemoteCommandResult.Status {
 
 extension RemotePhoneModel {
     var resultTitle: LocalizedStringResource {
+        if isMergeSubmissionResult, state.result?.status == .changed { return .Remote.remoteMergeConditionsChanged }
         if isInboxReadResult {
             switch state.result?.status {
             case .partial: return .Board.boardInboxReadPartial

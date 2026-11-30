@@ -160,13 +160,14 @@ import MergeTetherRemote
                 return .init(id: entry.id, title: String(localized: .AutomationHistory.automationHistoryRun(attempt)) + " · " + job.title,
                     status: String(localized: job.execution?.statusTitle ?? .AssistantJobs.assistantJobsStatusUnavailable),
                     summary: (job.execution?.attentionExplanation ?? job.execution?.summary ?? job.execution?.errorExplanation).map(GlabService.redactWorkflowEvidence),
-                    createdAt: entry.createdAt, head: job.expectedHeadSHA)
+                    createdAt: entry.createdAt, head: job.expectedHeadSHA, fromMobile: job.fromMobile)
             case .workflow(let workflow):
                 return .init(id: entry.id, title: String(localized: workflow.event.kind.displayLabel),
                     status: workflowStatus(workflow.state), summary: workflow.summary.map { GlabService.redactWorkflowEvidence(AssistantJobExecutor.ExecutionError.displayMessage(for: $0)) }, createdAt: entry.createdAt)
             case .event(let event):
                 return .init(id: entry.id, title: String(localized: event.title),
-                    status: eventStatus(event.state), summary: event.message.map { GlabService.redactWorkflowEvidence(AssistantJobExecutor.ExecutionError.displayMessage(for: $0)) }, createdAt: entry.createdAt)
+                    status: eventStatus(event.state), summary: event.message.map { GlabService.redactWorkflowEvidence(AssistantJobExecutor.ExecutionError.displayMessage(for: $0)) },
+                    createdAt: entry.createdAt, fromMobile: event.fromMobile)
             case .gitLab(let event, let appEvent):
                 let source: LocalizedStringResource = appEvent == nil
                     ? .AutomationHistory.automationHistorySourceGitLab : .AutomationHistory.automationHistorySourceMergeTether
@@ -182,7 +183,7 @@ import MergeTetherRemote
                 }
                 return .init(id: entry.id, title: GlabService.redactWorkflowEvidence(headline ?? String(localized: title)),
                     status: GlabService.redactWorkflowEvidence(status), summary: event.body.map(GlabService.redactWorkflowEvidence),
-                    createdAt: entry.createdAt, note: note)
+                    createdAt: entry.createdAt, note: note, fromMobile: appEvent?.fromMobile)
             }
         }
         details.activityPartial = gitLabHistory.isPartial

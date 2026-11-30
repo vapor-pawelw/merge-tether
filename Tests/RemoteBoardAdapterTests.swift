@@ -74,6 +74,18 @@ import MergeTetherRemote
         #expect(card.primaryCTA == nil && card.presentation?.secondaryCTA == nil && card.presentation?.additionalCTAs == nil)
     }
 
+    @Test(arguments: [false, true])
+    func phoneUsesTheExecutableMergeActionOrLeavesTheCardAsTheEntryPoint(_ canEnqueue: Bool) {
+        let merge = RemoteAction(id: "enqueueMerge", kind: .enqueueMerge, token: "enqueue", label: "Set to auto-merge")
+        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "repo", url: nil,
+            actions: canEnqueue ? [merge] : [], primaryCTA: .init(title: "Review merge…", destination: .actions))
+
+        RemoteBoardAdapter.projectBoardActions(&card, humanAction: .reviewMerge)
+
+        #expect(card.primaryCTA?.title == (canEnqueue ? merge.label : nil))
+        #expect(card.primaryCTA?.actionID == (canEnqueue ? merge.id : nil))
+    }
+
     @Test func phoneKeepsRefreshFailureVisibleBesidePreservedAttention() throws {
         var evidence = try item()
         evidence.isAuthored = true

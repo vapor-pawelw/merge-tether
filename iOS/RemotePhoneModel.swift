@@ -116,6 +116,10 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         guard let result = state.result, recovery?.command.id == result.id else { return false }
         return recovery?.command.isInboxRead == true
     }
+    var isMergeSubmissionResult: Bool {
+        guard let result = state.result, recovery?.command.id == result.id else { return false }
+        return recovery?.command.isMergeSubmission == true
+    }
     private var recoveryUnavailable = false
     private var shouldRecoverCommand = false
     private var receiptChallenge: UUID?
@@ -594,7 +598,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
             return
         }
         prepareDetailsReload()
-        await refresh(force: true)
+        let recheckMerge = isMergeSubmissionResult && (result.status == .changed || result.status == .uncertain)
+        await refresh(force: true, fromGitLab: recheckMerge)
     }
 
     private func reconcileDisplayedAction(_ result: RemoteCommandResult) {

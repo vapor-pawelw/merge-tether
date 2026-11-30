@@ -53,6 +53,7 @@ struct MREventLogGitLabRow: View {
         } label: {
             MREventLogRowHeader(title: title, context: context, createdAt: event.createdAt,
                 source: appEvent == nil ? .gitLab : .mergeTether, isAutomatic: appEvent?.origin == .automatic,
+                isFromMobile: appEvent?.fromMobile == true,
                 person: event.person, personFirst: event.systemHeadline != nil)
         }
         .environment(\.gitLabPersonSourceURL, mergeRequestURL)
@@ -96,6 +97,7 @@ struct MREventLogRowHeader: View {
     let createdAt: Date
     let source: Source
     let isAutomatic: Bool
+    let isFromMobile: Bool
     var person: PersonIdentity? = nil
     var personFirst = false
 
@@ -115,6 +117,9 @@ struct MREventLogRowHeader: View {
                 : .AutomationHistory.automationHistorySourceMergeTether, color: source == .gitLab ? .secondary : .blue)
             if isAutomatic {
                 badge(.AutomationHistory.automationHistoryAutomated, color: .purple)
+            }
+            if isFromMobile {
+                badge(.Remote.remoteMobileSource, color: .blue)
             }
             Text(createdAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .foregroundStyle(.secondary).monospacedDigit().fixedSize()
