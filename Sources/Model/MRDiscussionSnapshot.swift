@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 struct MRDiscussionTarget: Hashable, Sendable {
@@ -282,10 +281,10 @@ struct MRDiscussionCodeAnchor: Hashable {
 
     static func changesURL(for position: GitLabDraftNote.Position, mergeRequestURL: URL) -> URL {
         let changes = mergeRequestURL.appending(path: "diffs")
-        guard let path = position.newPath ?? position.oldPath,
+        guard let fileHash = position.gitLabFileHash,
               var components = URLComponents(url: changes, resolvingAgainstBaseURL: false) else { return changes }
         components.query = nil
-        components.fragment = Insecure.SHA1.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        components.fragment = fileHash
         return components.url ?? changes
     }
 }

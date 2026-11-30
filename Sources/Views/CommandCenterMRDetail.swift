@@ -1231,8 +1231,10 @@ private struct CommandCenterMRDetailContent: View {
             expandPendingDrafts: true, selection: $publicationSession.selection,
             selectionDisabled: discussionTarget == nil || isDecidingAIReply
                 || monitor.attention.confirmationStates[item.id]?.isBusy == true,
-            onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
-            onRegenerate: regenerateDraft, aiReplyControls: aiReplyControls,
+            draftActions: .init(settings: monitor.settings,
+                onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
+                onRegenerate: regenerateDraft),
+            aiReplyControls: aiReplyControls,
             title: .DraftPublication.draftPublicationThreads, codeContext: discussionCodeContext, onSetOrigin: originAction,
             threadPublicationPreferences: threadPublicationPreferences,
             threadPublicationPaused: !monitor.settings.automationGloballyEnabled, onSetThreadPublication: threadPublicationAction,

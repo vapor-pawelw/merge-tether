@@ -3,6 +3,29 @@ import Testing
 @testable import MergeTether
 
 struct MRDiscussionSnapshotTests {
+    @Test func privateDraftLinksUseGitLabsDraftAnchorAndTheAppropriateTab() throws {
+        let request = try #require(URL(string: "https://gitlab.example.org/team/repo/-/merge_requests/7?tab=old#note_11"))
+        let position = GitLabDraftNote.Position(newPath: "Sources/File.swift", newLine: 4, oldPath: nil, oldLine: nil)
+        let general = GitLabDraftNote(id: 11, authorID: 1, note: "General draft", discussionID: nil, position: nil)
+        let line = GitLabDraftNote(id: 12, authorID: 1, note: "Line draft", discussionID: nil, position: position)
+        let reply = GitLabDraftNote(id: 13, authorID: 1, note: "Reply draft", discussionID: "thread", position: nil)
+
+        #expect(general.webURL(in: request)?.absoluteString == "https://gitlab.example.org/team/repo/-/merge_requests/7#draft_11")
+        let changes = "https://gitlab.example.org/team/repo/-/merge_requests/7/diffs"
+            + "?rapid_diffs_disabled=true&file=7fa0cb346a37b07b8a3b503f36683374e3c5fddd"
+        #expect(line.webURL(in: request)?.absoluteString == "\(changes)#draft_12")
+        #expect(reply.webURL(in: request)?.absoluteString == "https://gitlab.example.org/team/repo/-/merge_requests/7#draft_13")
+        #expect(reply.webURL(in: request, threadPosition: position)?.absoluteString ==
+            "\(changes)#draft_13")
+    }
+
+    @Test(arguments: [nil, 0, -1] as [Int?])
+    func privateDraftsWithoutAValidIDHaveNoGitLabLink(_ id: Int?) throws {
+        let request = try #require(URL(string: "https://gitlab.example.org/team/repo/-/merge_requests/7"))
+        let draft = GitLabDraftNote(id: id, authorID: 1, note: "Draft", discussionID: nil, position: nil)
+        #expect(draft.webURL(in: request) == nil)
+    }
+
     @Test(arguments: ["missing", "uncertain", "human", "ai"])
     func knownBotIdentityDefaultsToMachineWhileOtherAccountsKeepContentInference(_ variant: String) throws {
         let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,

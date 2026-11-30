@@ -2,11 +2,18 @@ import AppKit
 import SwiftUI
 
 struct AssistantContextMenu: View {
-    let mergeRequestURL: URL
+    let context: AssistantLaunchContext
     let settings: SettingsManager
     @State private var isOpening = false
 
-    private var context: AssistantLaunchContext { .init(url: mergeRequestURL) }
+    init(context: AssistantLaunchContext, settings: SettingsManager) {
+        self.context = context
+        self.settings = settings
+    }
+
+    init(mergeRequestURL: URL, settings: SettingsManager) {
+        self.init(context: .init(url: mergeRequestURL), settings: settings)
+    }
 
     var body: some View {
         Group {
@@ -62,7 +69,7 @@ struct AssistantContextMenu: View {
             if response == .alertFirstButtonReturn, destinations.indices.contains(picker.indexOfSelectedItem) {
                 open(destinations[picker.indexOfSelectedItem])
             } else if response == .alertThirdButtonReturn {
-                AssistantAutomationRunner.copyPrompt(mergeRequestURL.absoluteString)
+                AssistantAutomationRunner.copyPrompt(context.url.absoluteString)
             }
         }
     }
@@ -92,7 +99,7 @@ struct AssistantContextMenu: View {
         let alert = NSAlert()
         alert.messageText = String(localized: .AssistantContext.assistantContextMessageTitle)
         alert.informativeText = String(localized: .AssistantContext.assistantContextMessageHelp)
-            + "\n\n" + mergeRequestURL.absoluteString
+            + "\n\n" + context.url.absoluteString
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = NSRect(x: 0, y: 0, width: 360, height: 120)
         guard let input = scroll.documentView as? NSTextView else { return nil }

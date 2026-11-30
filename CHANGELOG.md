@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Open or copy a private draft's GitLab link, start a conversation about it, regenerate it, or delete it from the draft's **…** menu in Next Step on Mac.
+- Keep the regeneration icon the same size across presentations of the Mac private draft menu.
+
 - Use the current merge action on iPhone and iPad. Recheck GitLab automatically after a merge action is rejected or its result is uncertain.
 - Label manual actions and runs started from iPhone or iPad as **Mobile** in the merge request event log.
 

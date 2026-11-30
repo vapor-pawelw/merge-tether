@@ -20,8 +20,7 @@ struct MRDiscussionThreadsView: View {
     var expandPendingDrafts = false
     var selection: Binding<DraftPublicationSelection>? = nil
     var selectionDisabled = false
-    var onDelete: ((GitLabDraftNote) -> Void)? = nil
-    var onRegenerate: ((GitLabDraftNote) -> Void)? = nil
+    var draftActions: MRDiscussionDraftActions? = nil
     var aiReplyControls: AIReplyControls? = nil
     var title: LocalizedStringResource = .MRDiscussions.mrDiscussionsTitle
     var codeContext: MRDiscussionCodeContext? = nil
@@ -105,7 +104,8 @@ struct MRDiscussionThreadsView: View {
                         mergeRequestURL: mergeRequestURL, codeContext: codeContext,
                         extraContext: extraContexts.forDraft(draft),
                         selection: selection, selectionDisabled: selectionDisabled,
-                        onDelete: onDelete, onRegenerate: onRegenerate, aiReplyControls: aiReplyControls)
+                        draftActions: draftActions, draftURL: draft.webURL(in: mergeRequestURL),
+                        aiReplyControls: aiReplyControls)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +138,7 @@ struct MRDiscussionThreadsView: View {
                                currentUsername: currentUsername, currentUser: currentUser, markdownCache: markdownCache, initiallyExpanded: expandPendingDrafts && !thread.drafts.isEmpty,
                                selection: selection, selectionDisabled: selectionDisabled,
                                extraContexts: extraContexts, replyTo: replyMessage(thread.id),
-                               onDelete: onDelete, onRegenerate: onRegenerate, aiReplyControls: aiReplyControls,
+                               draftActions: draftActions, aiReplyControls: aiReplyControls,
                                onSetOrigin: onSetOrigin,
                                publicationPreference: thread.discussionID.flatMap { threadPublicationPreferences[$0] } ?? .default,
                                threadPublicationPaused: threadPublicationPaused, onSetThreadPublication: onSetThreadPublication,
@@ -156,6 +156,12 @@ struct AIReplyControls {
     let choose: (MergeRequestAttentionMonitor.AIReplyChoice, MergeRequestAttentionMonitor.AIReplyDecision, GitLabDraftNote) -> Void
 }
 
+struct MRDiscussionDraftActions {
+    let settings: SettingsManager
+    let onDelete: (GitLabDraftNote) -> Void
+    let onRegenerate: ((GitLabDraftNote) -> Void)?
+}
+
 typealias MRDiscussionOriginAction = (AICommentOriginOverride.Classification?, [GitLabMergeRequestDiscussion.Note]) -> Void
 typealias MRThreadPublicationAction = (String, MRAutomationPreference, MRAutomationPreference) -> Void
 
@@ -170,8 +176,7 @@ private struct MRDiscussionThreadView: View {
     let selectionDisabled: Bool
     var extraContexts: AICommentProvenanceStore.ExtraContexts = .empty
     var replyTo: RemotePeopleMessage? = nil
-    var onDelete: ((GitLabDraftNote) -> Void)? = nil
-    var onRegenerate: ((GitLabDraftNote) -> Void)? = nil
+    var draftActions: MRDiscussionDraftActions? = nil
     var aiReplyControls: AIReplyControls? = nil
     var onSetOrigin: MRDiscussionOriginAction? = nil
     var publicationPreference: MRAutomationPreference = .default
@@ -309,12 +314,14 @@ private struct MRDiscussionThreadView: View {
     }
 
     private var draftRows: some View {
-        ForEach(StableRowKey.rows(thread.drafts, id: \.id)) { row in
+        let threadPosition = thread.notes.lazy.compactMap(\.position).first
+        return ForEach(StableRowKey.rows(thread.drafts, id: \.id)) { row in
             let draft = row.element
             MRDiscussionDraftView(draft: draft, author: currentUser, markdownCache: markdownCache,
                                   replyTo: replyTo, threadLocation: thread.location,
                 extraContext: extraContexts.forDraft(draft),
-                selection: selection, selectionDisabled: selectionDisabled, onDelete: onDelete, onRegenerate: onRegenerate, aiReplyControls: aiReplyControls)
+                selection: selection, selectionDisabled: selectionDisabled, draftActions: draftActions,
+                draftURL: draft.webURL(in: mergeRequestURL, threadPosition: threadPosition), aiReplyControls: aiReplyControls)
         }
     }
 }
@@ -465,8 +472,8 @@ private struct MRDiscussionDraftView: View {
     var extraContext: AICommentProvenanceStore.ExtraContexts.Entry? = nil
     var selection: Binding<DraftPublicationSelection>? = nil
     var selectionDisabled = false
-    var onDelete: ((GitLabDraftNote) -> Void)? = nil
-    var onRegenerate: ((GitLabDraftNote) -> Void)? = nil
+    var draftActions: MRDiscussionDraftActions? = nil
+    var draftURL: URL? = nil
     var aiReplyControls: AIReplyControls? = nil
 
     var body: some View {
@@ -481,15 +488,9 @@ private struct MRDiscussionDraftView: View {
                 Text(.MRDiscussions.mrDiscussionsPrivateDraft).font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
                 Spacer(minLength: 4)
                 if let extraContext { ExtraContextButton(context: extraContext) }
-                if let onRegenerate, let id = draft.id, DraftPublicationSelection.canSelect(draft) {
-                    Button { onRegenerate(draft) } label: { CodingProviderIcon() }
-                        .buttonStyle(.borderless).foregroundStyle(Color.accentColor)
-                        .disabled(selectionDisabled)
-                        .help(Text(.DraftRegeneration.draftRegenerationOneAction))
-                        .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationOneAction))
-                        .accessibilityIdentifier("draft-regeneration.draft.\(id)")
+                if let draftActions, let draftURL {
+                    MRDiscussionDraftMenu(draft: draft, url: draftURL, actions: draftActions, disabled: selectionDisabled)
                 }
-                if let onDelete { DraftDeleteButton(draft: draft, disabled: selectionDisabled, onDelete: onDelete) }
             }
             .font(.callout)
             if let replyTo {
@@ -532,6 +533,39 @@ private struct MRDiscussionDraftView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
         .overlay(alignment: .leading) { Rectangle().fill(Color.accentColor.opacity(0.45)).frame(width: 2) }
+    }
+}
+
+private struct MRDiscussionDraftMenu: View {
+    let draft: GitLabDraftNote
+    let url: URL
+    let actions: MRDiscussionDraftActions
+    let disabled: Bool
+    @State private var pendingDeletion: GitLabDraftNote?
+
+    var body: some View {
+        BoardActionsMenu {
+            OpenInGitLabMenuLink(url: url, showsOptionClick: false)
+            CopyMergeRequestLinkButton(url: url)
+            Divider()
+            AssistantContextMenu(context: .init(url: url), settings: actions.settings)
+            if let onRegenerate = actions.onRegenerate, DraftPublicationSelection.canSelect(draft) {
+                Button { onRegenerate(draft) } label: {
+                    Label(.DraftRegeneration.draftRegenerationOneAction, systemImage: "arrow.clockwise")
+                }
+                .disabled(disabled)
+                .accessibilityIdentifier("draft-regeneration.draft.\(draft.id ?? 0)")
+            }
+            Divider()
+            Button(role: .destructive) { pendingDeletion = draft } label: {
+                Label(.CommentReview.commentReviewDelete, systemImage: "trash")
+            }
+            .disabled(disabled)
+            .accessibilityIdentifier("delete-draft-\(draft.id ?? 0)")
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("draft-actions-\(draft.id ?? 0)")
+        .confirmDraftDeletion($pendingDeletion, onDelete: actions.onDelete)
     }
 }
 

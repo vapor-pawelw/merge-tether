@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct MergeRequestApprovalProgress: Equatable, Sendable {
@@ -371,6 +372,11 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
         }
 
         var isAnchored: Bool { newPath != nil || oldPath != nil || newLine != nil || oldLine != nil }
+        var gitLabFileHash: String? {
+            guard let path = newPath ?? oldPath, !path.isEmpty else { return nil }
+            return Insecure.SHA1.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+
         var location: String? {
             guard let path = newPath ?? oldPath else { return nil }
             return (newLine ?? oldLine).map { "\(path):\($0)" } ?? path
@@ -392,6 +398,21 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
     var kind: Kind {
         if let location = position?.location { return .line(location) }
         return discussionID == nil ? .general : .reply
+    }
+
+    func webURL(in mergeRequestURL: URL, threadPosition: Position? = nil) -> URL? {
+        guard let id, id > 0,
+              var components = URLComponents(url: mergeRequestURL, resolvingAgainstBaseURL: false) else { return nil }
+        components.query = nil
+        if let anchor = [position, threadPosition].compactMap({ $0 }).first(where: \.isAnchored) {
+            components.percentEncodedPath += "/diffs"
+            // GitLab's legacy diff viewer renders draft IDs as anchors. Load the file with the draft first.
+            var queryItems = [URLQueryItem(name: "rapid_diffs_disabled", value: "true")]
+            if let hash = anchor.gitLabFileHash { queryItems.append(.init(name: "file", value: hash)) }
+            components.queryItems = queryItems
+        }
+        components.fragment = "draft_\(id)"
+        return components.url
     }
 
     func replacingBody(_ body: String) -> Self {

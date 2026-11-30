@@ -91,10 +91,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy MR link"
+            "value": "Copy link"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kopiuj link do MR"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Kopiuj link"}}
       }
     },
     "assistant.context.failed": {
@@ -127,10 +127,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open a separate conversation with this MR’s link. Hold Option to choose another app."
+            "value": "Start a separate conversation with this GitLab link. Hold Option to choose another app."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz osobną rozmowę z linkiem do tego MR. Przytrzymaj Option, aby wybrać inną aplikację."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Rozpocznij osobną rozmowę z tym linkiem do GitLaba. Przytrzymaj Option, aby wybrać inną aplikację."}}
       }
     },
     "assistant.context.startIn": {
@@ -235,10 +235,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The MR link below is included automatically. Write your message to start the terminal conversation."
+            "value": "The link below is included automatically. Write your message to start the terminal conversation."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Poniższy link do MR zostanie dołączony automatycznie. Napisz wiadomość, aby rozpocząć rozmowę w terminalu."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Poniższy link zostanie dołączony automatycznie. Napisz wiadomość, aby rozpocząć rozmowę w terminalu."}}
       }
     }
   },
