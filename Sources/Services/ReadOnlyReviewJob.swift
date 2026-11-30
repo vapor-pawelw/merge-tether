@@ -11,6 +11,7 @@ struct ReadOnlyReviewJob {
     let executable: URL
     let timeout: TimeInterval
     let expectedAccountRevision: UInt64
+    var ignoredFindingsDirectory: URL = ReviewVerdictStore.directory
 
     static let instructions = """
         Review the assigned merge request using the mergetether tool. Start with ["--help"], then call ["context"].
@@ -51,8 +52,10 @@ struct ReadOnlyReviewJob {
         try AssistantJobJournal.prepare(handoff.id)
         let assistant = handoff.key.assistant
         let model = assistant == .codex ? (handoff.reviewModel ?? handoff.codingModel)?.rawValue : handoff.claudeCodingModel?.rawValue
+        let ignoredFindings = try await IgnoredReviewFindings.loadForReview(for: work, userID: user.id, in: ignoredFindingsDirectory)
         let prompt = Self.instructions + "\n\nExisting private draft bodies to avoid repeating:\n"
             + String(baselineDrafts.compactMap(\.note).joined(separator: "\n").prefix(12_000))
+            + (try ignoredFindings.instructions())
         try Data(ReadOnlyReviewResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
         let args = try Self.arguments(for: assistant, model: model, helper: helper,
             schema: invocation.schemaURL, result: invocation.resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)
@@ -91,7 +94,8 @@ struct ReadOnlyReviewJob {
             blocker: review.blocker ?? session.issue ?? "The review did not confirm all required evidence.")
         if review.status == .succeeded, session.readRequiredEvidence, session.issue == nil {
             do {
-                let saved = try await save(review.drafts, baselineDrafts: baselineDrafts, fingerprint: fingerprint, reader: reader)
+                let saved = try await save(review.drafts, baselineDrafts: baselineDrafts, fingerprint: fingerprint,
+                    reader: reader, ignoredFindings: ignoredFindings)
                 result = .init(status: .succeeded, summary: review.summary, generatedDrafts: saved.compactMap {
                     guard let id = $0.id, let body = $0.note else { return nil }
                     return .init(id: id, bodySHA256: AICommentAssessmentStore.digest(body))
@@ -102,10 +106,14 @@ struct ReadOnlyReviewJob {
         return .init(result: result, output: GlabService.redactWorkflowEvidence(review.summary))
     }
 
-    func save(_ draftProposals: [ReadOnlyReviewResult.Draft], baselineDrafts: [GitLabDraftNote],
-              fingerprint: String, reader: ReviewReadService) async throws -> [GitLabDraftNote] {
+    private func save(_ proposedDrafts: [ReadOnlyReviewResult.Draft], baselineDrafts: [GitLabDraftNote],
+                      fingerprint: String, reader: ReviewReadService,
+                      ignoredFindings: IgnoredReviewFindings) async throws -> [GitLabDraftNote] {
         let work = handoff.key.work
-        guard draftProposals.count <= 20, draftProposals.allSatisfy(\.isValid) else { throw AssistantJobResult.Error.invalidResult }
+        guard proposedDrafts.count <= 20, proposedDrafts.allSatisfy(\.isValid) else { throw AssistantJobResult.Error.invalidResult }
+        let draftProposals = proposedDrafts.filter {
+            $0.discussionID != nil || !ignoredFindings.matches(body: $0.body, path: $0.path)
+        }
         let inline = draftProposals.contains { $0.path != nil }
         let diffs = try await inline ? glab.reviewDiffs(projectID: work.projectID, iid: work.iid, host: work.host) : []
         let refs = try await inline ? glab.reviewDiffRefs(projectID: work.projectID, iid: work.iid, host: work.host) : nil

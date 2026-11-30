@@ -139,6 +139,27 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Komentarz pozostanie nieopublikowany. Usunięcie szkiców nie wznawia procesu. Najpierw zakończ przegląd komentarzy."}}
       }
     },
+    "commentReview.ignore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ignore and delete"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zignoruj i usuń"}}
+      }
+    },
+    "commentReview.ignoreTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ignore this finding and delete its draft?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zignorować tę uwagę i usunąć jej szkic?"}}
+      }
+    },
+    "commentReview.ignoreHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will skip this finding in future reviews of this merge request. After handling the remaining drafts, finish comment review to continue."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether pominie tę uwagę podczas kolejnych przeglądów tego MR-a. Po sprawdzeniu pozostałych szkiców zakończ przegląd komentarzy, aby wznowić proces."}}
+      }
+    },
     "commentReview.finish": {
       "extractionState": "manual",
       "localizations": {

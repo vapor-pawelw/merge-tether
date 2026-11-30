@@ -2348,14 +2348,34 @@ final class MergeRequestAttentionMonitor {
         settings?.pendingCommentReviews.contains(commentReviewTarget(id, account: account)) == true
     }
 
+    func canIgnoreReviewFindings(in item: Item) -> Bool {
+        guard let account, isCurrent(account), let user, let request = item.mergeRequest else { return false }
+        return request.isOpen && request.author.id != user.id && !item.isAuthored
+            && !hasActiveWorker(for: item.id, account: account)
+    }
+
     func deleteDraft(_ expected: GitLabDraftNote, from id: Item.ID) async {
+        await discardDraft(expected, from: id, ignoringFinding: false)
+    }
+
+    func ignoreReviewFinding(_ expected: GitLabDraftNote, from id: Item.ID) async {
+        await discardDraft(expected, from: id, ignoringFinding: true)
+    }
+
+    private func discardDraft(_ expected: GitLabDraftNote, from id: Item.ID, ignoringFinding: Bool) async {
         guard let account, isCurrent(account), let user, let draftID = expected.id, draftID > 0,
               expected.authorID == user.id, !isConfirming(id),
               let displayed = (items + openItems).first(where: { $0.id == id }),
               displayed.drafts.contains(expected) else { return }
+        if ignoringFinding {
+            guard canIgnoreReviewFindings(in: displayed), IgnoredReviewFindings.isFinding(expected) else { return }
+        }
         let generation = accountGeneration, revision = glab.accountRevision
         let current: @MainActor @Sendable () -> Bool = {
             generation == self.accountGeneration && self.isCurrent(account, revision: revision)
+        }
+        let canDiscard: @MainActor @Sendable () -> Bool = {
+            !Task.isCancelled && current() && (!ignoringFinding || !self.hasActiveWorker(for: id, account: account))
         }
         confirmationStates[id] = .deleting
         defer {
@@ -2369,6 +2389,14 @@ final class MergeRequestAttentionMonitor {
             guard authenticated == user else { throw GlabError.notAuthenticated }
             guard request.isOpen, request.projectID == id.projectID, request.iid == id.iid,
                   request.webURL == displayed.url else { confirmationStates[id] = .changed; return }
+            if ignoringFinding {
+                guard request.author.id != user.id, !glab.owns(request, userID: user.id) else {
+                    confirmationStates[id] = .changed
+                    return
+                }
+                guard await AssistantJobJournal.loadKey() else { throw EvidenceSeal.Unavailable() }
+                guard canDiscard() else { return }
+            }
             let drafts = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
             guard current() else { return }
             settings?.beginCommentReview(for: commentReviewTarget(id, account: account))
@@ -2377,7 +2405,13 @@ final class MergeRequestAttentionMonitor {
             guard !matching.isEmpty else { return } // Already handled in GitLab; retain the human checkpoint.
             guard matching == [expected] else { confirmationStates[id] = .changed; return }
             try Task.checkCancellation()
-            try await glab.deleteDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID, host: account.host) { !Task.isCancelled && current() }
+            guard canDiscard() else { return }
+            if ignoringFinding {
+                // Persist first so a successful or ambiguous DELETE cannot lose the user's decision.
+                let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: id.projectID, iid: id.iid)
+                try IgnoredReviewFindings.remember(expected, for: work, userID: user.id, in: verdictDirectory)
+            }
+            try await glab.deleteDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID, host: account.host, shouldProceed: canDiscard)
             guard current() else { return }
             // A poll started before DELETE may still carry this exact snapshot.
             publishedDrafts[id, default: []].append(expected)
@@ -2844,9 +2878,19 @@ final class MergeRequestAttentionMonitor {
                 && (!bindsReviewDraft || self.authenticatedPublicationDrafts(id: id, account: account, user: user).contains(draft))
                 && self.permitsAutomaticPublication(of: request, account: account)
                 && !self.draftRegeneration.isHeldForAutomaticPublication(draft, in: id)
+                && self.ignoredFindingAllowsAutomaticPublication(draft, request: request, host: account.host, user: user)
                 && !self.hasActiveWorker(for: id, account: account)
         }
         return admitted() ? .init(basis: basis, shouldProceed: admitted) : nil
+    }
+
+    private func ignoredFindingAllowsAutomaticPublication(_ draft: GitLabDraftNote, request: GitLabMergeRequest,
+                                                            host: String, user: GitLabAuthenticatedUser) -> Bool {
+        guard IgnoredReviewFindings.isFinding(draft), let body = draft.note,
+              !glab.owns(request, userID: user.id) else { return true }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: request.projectID, iid: request.iid)
+        let findings = try? IgnoredReviewFindings.load(for: work, userID: user.id, in: verdictDirectory)
+        return findings?.matches(body: body, path: draft.position?.newPath ?? draft.position?.oldPath) == false
     }
 
     private func appReplyAdmissionIsCurrent(_ publication: VerifiedReplyPublication?, request: GitLabMergeRequest,

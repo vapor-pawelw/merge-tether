@@ -255,7 +255,10 @@ enum ReviewVerdictStore {
         case .classifiedFindings:
             guard let findings = verdict.findings, findings.general.allows(threshold) else { return false }
             let publishedDraftRoots = Self.publishedDraftRoots(verdict, matching: discussions, in: directory)
-            guard findings.drafts.allSatisfy({ publishedDraftRoots[$0.key] != nil || $0.value.allows(threshold) }) else { return false }
+            let dismissed = dismissedDraftIDs(for: verdict, in: directory)
+            guard findings.drafts.allSatisfy({
+                publishedDraftRoots[$0.key] != nil || dismissed.contains($0.key) || $0.value.allows(threshold)
+            }) else { return false }
             let draftsByRoot = Dictionary(grouping: publishedDraftRoots, by: \.value)
             return active.allSatisfy { thread in
                 guard let root = thread.reviewRoot else { return true }
@@ -281,10 +284,18 @@ enum ReviewVerdictStore {
                     summary: AgentExplanation.summary(note.body.map { String($0.prefix(AgentExplanation.maximumLength)) })))
             }
         }
-        for id in findings.drafts.keys.sorted() where publishedDraftRoots[id] == nil {
+        let dismissed = dismissedDraftIDs(for: verdict, in: directory)
+        for id in findings.drafts.keys.sorted() where publishedDraftRoots[id] == nil && !dismissed.contains(id) {
             if let level = findings.drafts[id], level != .none { remaining.append(.init(level: level)) }
         }
         return remaining
+    }
+
+    private static func dismissedDraftIDs(for verdict: ReviewVerdict, in directory: URL) -> Set<String> {
+        guard let userID = verdict.userID, verdict.draftBodyDigests?.isEmpty == false else { return [] }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: verdict.host, projectID: verdict.projectID, iid: verdict.iid)
+        return (try? IgnoredReviewFindings.load(for: work, userID: userID, in: directory))?
+            .dismissedDraftIDs(for: verdict) ?? []
     }
 
     @MainActor

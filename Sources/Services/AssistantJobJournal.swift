@@ -267,6 +267,7 @@ enum EvidenceSeal {
     }
 
     nonisolated static var isReady: Bool { key.withLock { $0 != nil } }
+    nonisolated static let maximumRecordSize = 1_500_000
 
     struct Unavailable: Error {}
 
@@ -279,7 +280,7 @@ enum EvidenceSeal {
 
     /// The authenticated payload, or nil for a plain, forged, re-contexted or unverifiable record.
     nonisolated static func open(_ data: Data, context: String) -> Data? {
-        guard data.count < 1_500_000, let bytes = key.withLock({ $0 }),
+        guard data.count < maximumRecordSize, let bytes = key.withLock({ $0 }),
               let sealed = try? JSONDecoder().decode(Sealed.self, from: data),
               HMAC<SHA256>.isValidAuthenticationCode(sealed.signature,
                 authenticating: Data((context + "\0").utf8) + sealed.payload, using: SymmetricKey(data: bytes)) else { return nil }

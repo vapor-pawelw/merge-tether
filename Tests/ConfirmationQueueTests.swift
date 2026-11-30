@@ -425,6 +425,7 @@ import MergeTetherRemote
 
         func recordVerdict(_ verdict: String, head: String, authenticated: Bool = true,
                            nonBlockingDuoNotes: [String: String]? = nil, findingLevels: [String: String]? = nil,
+                           draftFindingLevels: [String: String] = [:], generalFindingLevel: String = "none",
                            bindSemanticContext: Bool = true, bindTarget: Bool = true, userID: Int = 3) throws {
             let folder = self.folder.appending(path: "verdicts/gitlab.example.org")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -438,11 +439,15 @@ import MergeTetherRemote
                                       discussionFingerprint: ReviewVerdict.fingerprint(discussions),
                                       username: "me", userID: userID, runID: run.id)
             let encoder = JSONEncoder()
+            let drafts = try JSONDecoder().decode([GitLabDraftNote].self, from: gitlab.data("drafts.json")).filter { $0.authorID == userID }
             var record = try #require(JSONSerialization.jsonObject(with: encoder.encode(base)) as? [String: Any])
             record["nonBlockingDuoNotes"] = nonBlockingDuoNotes
             if let findingLevels {
-                record["findings"] = ["general": "none", "discussions": findingLevels, "drafts": [:]]
-                record["draftBodyDigests"] = [:] as [String: String]
+                record["findings"] = ["general": generalFindingLevel, "discussions": findingLevels, "drafts": draftFindingLevels]
+                record["draftBodyDigests"] = Dictionary(uniqueKeysWithValues: drafts.compactMap { draft -> (String, String)? in
+                    guard let id = draft.id, let body = draft.note, draftFindingLevels[String(id)] != nil else { return nil }
+                    return (String(id), AICommentAssessmentStore.digest(body))
+                })
             }
             if (verdict == "no_objections" && bindSemanticContext) || findingLevels != nil {
                 let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("request.json"))
@@ -452,7 +457,6 @@ import MergeTetherRemote
             try JSONEncoder().encode(value).write(to: folder.appending(path: "1-2.json"))
             if authenticated {
                 settings.assistantHandoffs.append(run)
-                let drafts = try JSONDecoder().decode([GitLabDraftNote].self, from: gitlab.data("drafts.json")).filter { $0.authorID == userID }
                 try AssistantJobJournal.saveWithLoadedKey(.init(result: .init(status: .succeeded, summary: "Reviewed"), output: ""),
                     for: run, reviewVerdict: value, reviewDrafts: drafts,
                     reviewTarget: bindTarget ? ReviewTargetBinding(JSONDecoder().decode(GitLabMergeRequest.self,
@@ -861,6 +865,75 @@ import MergeTetherRemote
         #expect(harness.monitor.currentOpenItems.first?.drafts.map(\.id) == [12, 99])
         #expect(harness.log("publish.log").isEmpty)
         #expect(harness.log("drafts.json").contains("Someone else's draft"))
+    }
+
+    @Test(arguments: ["ignore", "delete", "edited", "otherFinding", "changedDiscussion", "changedTarget"])
+    func onlyTheExplicitlyIgnoredFindingStopsBlockingApproval(scenario: String) async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        harness.settings.automation.publicationMode = .manual
+        harness.settings.automation.autoApprovalThreshold = .noIssues
+        let body = "Is the BotNet report available for this revision?"
+        try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"\#(body)"}]"#)
+        try harness.recordVerdict("classified_findings", head: head, findingLevels: [:],
+            draftFindingLevels: ["11": "major"], generalFindingLevel: scenario == "otherFinding" ? "major" : "none")
+        if scenario == "edited" {
+            try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"Different concern under the same draft ID"}]"#)
+        }
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentItems.first)
+        let draft = try #require(item.drafts.first)
+        if scenario == "delete" {
+            await harness.monitor.deleteDraft(draft, from: item.id)
+        } else {
+            await harness.monitor.ignoreReviewFinding(draft, from: item.id)
+        }
+        try await harness.poll()
+        #expect(harness.monitor.currentOpenItems.first?.drafts.isEmpty == true)
+        #expect(harness.log("delete.log").contains("/draft_notes/11"))
+        #expect(harness.log("approve.log").isEmpty)
+
+        let directory = harness.folder.appending(path: "verdicts")
+        let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 1, iid: 2)
+        let instructions = try IgnoredReviewFindings.load(for: work, userID: 3, in: directory).instructions()
+        #expect(instructions.contains(try #require(draft.note)) == (scenario != "delete"))
+        #expect(try IgnoredReviewFindings.load(for: work, userID: 4, in: directory).instructions().isEmpty)
+        #expect(try IgnoredReviewFindings.load(for: .init(host: host, projectID: 1, iid: 3), userID: 3, in: directory).instructions().isEmpty)
+
+        if scenario == "changedDiscussion" {
+            try harness.write("discussions.json", #"[{"id":"new","notes":[{"id":99,"author":{"id":9},"body":"New concern"}]}]"#)
+        } else if scenario == "changedTarget" {
+            try harness.write("request.json", harness.log("request.json").replacingOccurrences(of: #""target_branch":"main""#,
+                with: #""target_branch":"release""#))
+        }
+        try await harness.poll()
+        #expect(await harness.monitor.finishCommentReview(try #require(harness.monitor.currentOpenItems.first)))
+        try await harness.poll()
+        #expect(harness.log("approve.log").contains("/approve") == (scenario == "ignore"))
+    }
+
+    @Test(arguments: ["authored", "reply", "changedDraft", "failedDelete"])
+    func ignoringRequiresTheCurrentStandaloneDraftOnAnMRUnderReview(scenario: String) async throws {
+        let harness = try makeHarness(assistantWorked: false, authored: scenario == "authored")
+        defer { harness.cleanUp() }
+        try harness.write("drafts.json", scenario == "reply"
+            ? #"[{"id":11,"author_id":3,"note":"Draft finding","discussion_id":"thread"}]"#
+            : #"[{"id":11,"author_id":3,"note":"Draft finding"}]"#)
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentItems.first)
+        let draft = try #require(item.drafts.first)
+        if scenario == "changedDraft" {
+            try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"Changed in GitLab"}]"#)
+        }
+        if scenario == "failedDelete" { try harness.write("fail-delete", "yes") }
+        await harness.monitor.ignoreReviewFinding(draft, from: item.id)
+
+        let instructions = try IgnoredReviewFindings.load(for: .init(host: host, projectID: 1, iid: 2),
+            userID: 3, in: harness.folder.appending(path: "verdicts")).instructions()
+        #expect(instructions.contains("Draft finding") == (scenario == "failedDelete"))
+        #expect(harness.log("delete.log").isEmpty)
+        #expect(harness.monitor.currentOpenItems.first?.draftCount == 1)
+        #expect(harness.log("approve.log").isEmpty)
     }
 
     @Test func deletionSerializesWithPublicationAndOtherDeletionOnTheSameMR() async throws {

@@ -253,6 +253,9 @@ enum AssistantJobExecutor {
         } else {
             assessmentInstructions = "Return an empty sourceAssessments list. MergeTether handles any needed assessment for this run."
         }
+        let ignoredReviewFindings = if AssistantAutomationRunner.recordsReviewVerdict(for: handoff, history: settings.assistantHandoffs) {
+            try await IgnoredReviewFindings.loadForReview(for: handoff.key.work, userID: user.id).instructions()
+        } else { "" }
         let instructions = handoff.prompt + """
 
             This is a headless MergeTether run. Do not open coding-agent desktop apps, create GUI chats, or request interactive input.
@@ -320,7 +323,7 @@ enum AssistantJobExecutor {
             For a blocked result, set blocker to one concise English sentence naming the exact stopped
             step and its actual cause, so the MR card explains why automatic progress stopped.
             Do not use a generic status such as "blocked" as the explanation. For succeeded, set blocker to null.
-            """ + ignoredFeedback.instructions
+            """ + ignoredFeedback.instructions + ignoredReviewFindings
                 + settings.reviewParticipationPreferences.workerInstructions(host: handoff.key.work.host, username: handoff.key.username)
         try AssistantJobJournal.prepare(handoff.id)
         let input = Data(instructions.utf8)

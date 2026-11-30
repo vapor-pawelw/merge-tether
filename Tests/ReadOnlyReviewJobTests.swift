@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct ReadOnlyReviewJobTests {
-    @Test(arguments: AutomationAssistant.allCases, ["inline", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login"])
+    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login"])
     func reviewUsesScopedToolAndOnlyTheAppCanSaveDrafts(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let suite = "ReadOnlyReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -66,6 +66,12 @@ struct ReadOnlyReviewJobTests {
             mergeRequestURL: url, workflow: .review, manual: true, expectedHeadSHA: head, readOnlyReview: true)
         defer { try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: handoff.id)) }
         settings.assistantHandoffs = [handoff]
+        if scenario == "ignored" {
+            try IgnoredReviewFindings.remember(
+                .init(id: 45, authorID: 4, note: "Validate the new input.", discussionID: nil,
+                    position: .init(newPath: "A.swift", newLine: 5, oldPath: nil, oldLine: nil)),
+                for: handoff.key.work, userID: 4, in: folder)
+        }
         let invocation = AssistantJobInvocation(workspace: folder, evidenceRoot: folder)
         try invocation.prepareEvidenceDirectories()
         let cli = folder.appending(path: "fake-review")
@@ -80,7 +86,8 @@ struct ReadOnlyReviewJobTests {
             import json, os, pathlib, shutil, subprocess, sys
             pathlib.Path(\(startedValue)).touch()
             values = sys.argv[1:]
-            sys.stdin.read()
+            prompt = sys.stdin.read()
+            assert ('"comment":"Validate the new input."' in prompt) == ("\(scenario)" == "ignored")
             for args in (["context"], ["diff"], ["discussions"], ["work-item", "show", "15"], ["change", "show", "21"]):
                 reply = subprocess.run([\(helperValue), "--review-cli", *args], capture_output=True, text=True, timeout=10)
                 assert reply.returncode == 0, f"{args}: {reply.stderr}"
@@ -106,7 +113,7 @@ struct ReadOnlyReviewJobTests {
         do {
             outcome = try await ReadOnlyReviewJob(handoff: handoff, settings: settings, glab: glab, target: target,
                 user: user, invocation: invocation, executable: cli, timeout: 45,
-                expectedAccountRevision: glab.accountRevision).run()
+                expectedAccountRevision: glab.accountRevision, ignoredFindingsDirectory: folder).run()
         } catch is CancellationError where scenario == "reassigned-login" {
             #expect(!FileManager.default.fileExists(atPath: started.path))
             #expect(gitlab.requests.last?.endpoint == "/user")
@@ -128,7 +135,7 @@ struct ReadOnlyReviewJobTests {
         #expect(scenario != "reassigned-login")
         let writes = gitlab.requests.filter { $0.method != "GET" }
         #expect(writes.map(\.endpoint) == (scenario == "inline" ? [base + "/draft_notes"] : []))
-        #expect(outcome.result.status == (scenario == "inline" ? .succeeded : .blocked))
+        #expect(outcome.result.status == (["inline", "ignored"].contains(scenario) ? .succeeded : .blocked))
         #expect(!gitlab.requests.contains(where: { $0.endpoint.contains("other") }))
     }
 }

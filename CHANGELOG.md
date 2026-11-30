@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Choose **Ignore and delete** on a private review draft on Mac to dismiss that finding for the merge request. Future reviews skip the same concern, and it no longer counts against automatic approval after you finish reviewing comments.
+
 - See which review finding blocks automatic approval on the merge request card and approve manually from the card when GitLab allows it.
 
 - Ask the agent why a merge request needs manual review. It can use the card's reasons, current automation rules, CLI readiness and saved review status.

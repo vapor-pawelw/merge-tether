@@ -159,6 +159,7 @@ struct AIReplyControls {
 struct MRDiscussionDraftActions {
     let settings: SettingsManager
     let onDelete: (GitLabDraftNote) -> Void
+    let onIgnore: ((GitLabDraftNote) -> Void)?
     let onRegenerate: ((GitLabDraftNote) -> Void)?
 }
 
@@ -541,7 +542,7 @@ private struct MRDiscussionDraftMenu: View {
     let url: URL
     let actions: MRDiscussionDraftActions
     let disabled: Bool
-    @State private var pendingDeletion: GitLabDraftNote?
+    @State private var pendingRemoval: DraftRemoval?
 
     var body: some View {
         BoardActionsMenu {
@@ -557,7 +558,14 @@ private struct MRDiscussionDraftMenu: View {
                 .accessibilityIdentifier("draft-regeneration.draft.\(draft.id ?? 0)")
             }
             Divider()
-            Button(role: .destructive) { pendingDeletion = draft } label: {
+            if actions.onIgnore != nil, IgnoredReviewFindings.isFinding(draft) {
+                Button(role: .destructive) { pendingRemoval = .ignore(draft) } label: {
+                    Label(.CommentReview.commentReviewIgnore, systemImage: "eye.slash")
+                }
+                .disabled(disabled)
+                .accessibilityIdentifier("ignore-draft-\(draft.id ?? 0)")
+            }
+            Button(role: .destructive) { pendingRemoval = .delete(draft) } label: {
                 Label(.CommentReview.commentReviewDelete, systemImage: "trash")
             }
             .disabled(disabled)
@@ -565,7 +573,7 @@ private struct MRDiscussionDraftMenu: View {
         }
         .menuOrder(.fixed)
         .accessibilityIdentifier("draft-actions-\(draft.id ?? 0)")
-        .confirmDraftDeletion($pendingDeletion, onDelete: actions.onDelete)
+        .confirmDraftRemoval($pendingRemoval, onDelete: actions.onDelete, onIgnore: actions.onIgnore)
     }
 }
 

@@ -1233,6 +1233,7 @@ private struct CommandCenterMRDetailContent: View {
                 || monitor.attention.confirmationStates[item.id]?.isBusy == true,
             draftActions: .init(settings: monitor.settings,
                 onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
+                onIgnore: ignoreReviewFinding,
                 onRegenerate: regenerateDraft),
             aiReplyControls: aiReplyControls,
             title: .DraftPublication.draftPublicationThreads, codeContext: discussionCodeContext, onSetOrigin: originAction,
@@ -1242,6 +1243,11 @@ private struct CommandCenterMRDetailContent: View {
             currentUserIdentity: current ? discussionStore.currentUser : nil, replyRecipients: item.replyRecipients,
             navigation: discussionNavigation,
             onRefresh: { refreshDiscussions(visible: true) })
+    }
+
+    private var ignoreReviewFinding: ((GitLabDraftNote) -> Void)? {
+        guard monitor.attention.canIgnoreReviewFindings(in: item) else { return nil }
+        return { draft in Task { await monitor.attention.ignoreReviewFinding(draft, from: item.id) } }
     }
 
     private var aiReplyControls: AIReplyControls {

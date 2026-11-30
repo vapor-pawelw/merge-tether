@@ -4,10 +4,10 @@ struct DraftDeleteButton: View {
     let draft: GitLabDraftNote
     let disabled: Bool
     let onDelete: (GitLabDraftNote) -> Void
-    @State private var pending: GitLabDraftNote?
+    @State private var pending: DraftRemoval?
 
     var body: some View {
-        Button { pending = draft } label: {
+        Button { pending = .delete(draft) } label: {
             Image(systemName: "trash")
         }
         .buttonStyle(.borderless)
@@ -16,22 +16,31 @@ struct DraftDeleteButton: View {
         .help(Text(.CommentReview.commentReviewDelete))
         .accessibilityLabel(Text(.CommentReview.commentReviewDelete))
         .accessibilityIdentifier("delete-draft-\(draft.id ?? 0)")
-        .confirmDraftDeletion($pending, onDelete: onDelete)
+        .confirmDraftRemoval($pending, onDelete: onDelete)
     }
 }
 
+enum DraftRemoval {
+    case delete(GitLabDraftNote)
+    case ignore(GitLabDraftNote)
+}
+
 extension View {
-    func confirmDraftDeletion(_ pending: Binding<GitLabDraftNote?>,
-                              onDelete: @escaping (GitLabDraftNote) -> Void) -> some View {
-        confirmationDialog(Text(.CommentReview.commentReviewDeleteTitle), isPresented: Binding(
+    func confirmDraftRemoval(_ pending: Binding<DraftRemoval?>, onDelete: @escaping (GitLabDraftNote) -> Void,
+                             onIgnore: ((GitLabDraftNote) -> Void)? = nil) -> some View {
+        let ignoresFinding = if case .ignore = pending.wrappedValue { true } else { false }
+        return confirmationDialog(Text(ignoresFinding ? .CommentReview.commentReviewIgnoreTitle : .CommentReview.commentReviewDeleteTitle), isPresented: Binding(
             get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }
         ), titleVisibility: .visible) {
             Button(role: .destructive) {
-                guard let expected = pending.wrappedValue else { return }
+                guard let removal = pending.wrappedValue else { return }
                 pending.wrappedValue = nil
-                onDelete(expected)
-            } label: { Text(.CommentReview.commentReviewDelete) }
+                switch removal {
+                case .delete(let draft): onDelete(draft)
+                case .ignore(let draft): onIgnore?(draft)
+                }
+            } label: { Text(ignoresFinding ? .CommentReview.commentReviewIgnore : .CommentReview.commentReviewDelete) }
             Button(role: .cancel) { pending.wrappedValue = nil } label: { Text(.Menu.menuScopeCancel) }
-        } message: { Text(.CommentReview.commentReviewDeleteHelp) }
+        } message: { Text(ignoresFinding ? .CommentReview.commentReviewIgnoreHelp : .CommentReview.commentReviewDeleteHelp) }
     }
 }

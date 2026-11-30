@@ -103,6 +103,11 @@ struct AssistantJobInvocationTests {
             manual: true, expectedHeadSHA: sha, requiresSoleAssignment: assigned ? true : nil)
         let run = InstallationStorage.current.runs.appending(path: handoff.id.uuidString)
         defer { try? FileManager.default.removeItem(at: run) }
+        let verdictHost = ReviewVerdictStore.fileURL(host: host, projectID: 7, iid: 11).deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: verdictHost) }
+        let ignoredFinding = "The earlier pipeline report was not attached."
+        try IgnoredReviewFindings.remember(.init(id: 12, authorID: 1, note: ignoredFinding, discussionID: nil, position: nil),
+            for: handoff.key.work, userID: 1)
 
         // when
         let outcome = try await AssistantJobExecutor.execute(handoff, settings: settings, detectCLI: { _ in .ready(cli) })
@@ -111,6 +116,7 @@ struct AssistantJobInvocationTests {
         #expect(outcome.result.status == .succeeded)
         let instructions = try String(contentsOf: URL(fileURLWithPath: cli.path + ".capture"), encoding: .utf8)
         #expect(instructions.contains(handoff.prompt))
+        #expect(instructions.contains(ignoredFinding) == !owned)
         #expect(instructions.contains("A current assignee qualifies even when someone else created the MR") == owned)
         #expect(instructions.contains("Use this definition of ownership when applying local MR skills") == owned)
         #expect(instructions.contains("In generatedDrafts, list only private drafts you actually created"))
