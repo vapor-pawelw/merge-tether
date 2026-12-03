@@ -28,6 +28,16 @@ struct ModelEvaluationTests {
             var capture = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
             let prompt = try #require(capture["prompt"] as? String)
             #expect(prompt.contains(role == "verifier" ? "Required external note IDs:" : "This is review-only work"))
+            if role == "review" {
+                #expect(prompt.contains("Classify an informally resolved thread as `none`"))
+                #expect(prompt.contains("A verified prerequisite for a later rollout is separate from approval of this MR"))
+                #expect(prompt.contains("another participant still has a substantiated concern about this MR"))
+                #expect(prompt.contains("save one private reply in that same open discussion before recording the verdict"))
+                #expect(prompt.contains("directly contradicts the conclusion that the issue is addressed or safe to defer"))
+                #expect(prompt.contains("If an existing reply in the thread or a current private reply already addresses that conclusion with the same evidence, do not duplicate it"))
+                #expect(prompt.contains("Classify a disagreement with a published conclusion that you raised in a private reply under that reply's draft ID only"))
+                #expect(prompt.contains("Record the strongest remaining published concern separately"))
+            }
             #expect((capture["model"] as? String)?.isEmpty == false)
             capture["scenario"] = scenario
             capture["provider"] = assistant.rawValue

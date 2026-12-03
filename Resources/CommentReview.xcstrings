@@ -109,10 +109,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete draft"
+            "value": "Delete draft only"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Usuń szkic"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Usuń tylko szkic"}}
       }
     },
     "commentReview.deleteTitle": {
@@ -121,10 +121,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete this draft from GitLab?"
+            "value": "Delete only this draft?"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Usunąć ten szkic z GitLaba?"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Usunąć tylko ten szkic?"}}
       }
     },
     "commentReview.deleteHelp": {
@@ -133,31 +133,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This comment will not be published. Deleting drafts keeps the workflow paused until you finish reviewing comments."
+            "value": "MergeTether will remove the draft from GitLab. The review verdict still applies. Any concern raised in this draft can still block approval or come up again in a later review. When you’re done with the drafts, choose Finish comment review."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Komentarz pozostanie nieopublikowany. Usunięcie szkiców nie wznawia procesu. Najpierw zakończ przegląd komentarzy."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z GitLaba. Zapisana ocena MR-a nadal obowiązuje. Uwaga ze szkicu może dalej blokować zatwierdzenie albo wrócić w kolejnym przeglądzie. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
       }
     },
     "commentReview.ignore": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Ignore and delete"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zignoruj i usuń"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Dismiss finding and delete draft"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odrzuć uwagę i usuń szkic"}}
       }
     },
     "commentReview.ignoreTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Ignore this finding and delete its draft?"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zignorować tę uwagę i usunąć jej szkic?"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Dismiss this finding and delete the draft?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odrzucić tę uwagę i usunąć szkic?"}}
       }
     },
     "commentReview.ignoreHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will skip this finding in future reviews of this merge request. After handling the remaining drafts, finish comment review to continue."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether pominie tę uwagę podczas kolejnych przeglądów tego MR-a. Po sprawdzeniu pozostałych szkiców zakończ przegląd komentarzy, aby wznowić proces."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will remove the draft from GitLab and remember your decision for this merge request. Future reviews will skip this finding when assessing whether the merge request can be approved. When you’re done with the drafts, choose Finish comment review."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z GitLaba i zapamięta Twoją decyzję dla tego MR-a. W kolejnych przeglądach pominie tę uwagę przy ocenie, czy MR można zatwierdzić. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
       }
     },
     "commentReview.finish": {

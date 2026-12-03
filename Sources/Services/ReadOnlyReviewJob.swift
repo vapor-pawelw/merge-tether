@@ -119,7 +119,7 @@ struct ReadOnlyReviewJob {
         let work = handoff.key.work
         guard proposedDrafts.count <= 20, proposedDrafts.allSatisfy(\.isValid) else { throw AssistantJobResult.Error.invalidResult }
         let draftProposals = proposedDrafts.filter {
-            $0.discussionID != nil || !ignoredFindings.matches(body: $0.body, path: $0.path)
+            !ignoredFindings.matches(body: $0.body, path: $0.path, discussionID: $0.discussionID)
         }
         let inline = draftProposals.contains { $0.path != nil }
         let diffs = try await inline ? glab.reviewDiffs(projectID: work.projectID, iid: work.iid, host: work.host) : []

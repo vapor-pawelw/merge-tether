@@ -48,6 +48,7 @@ extension RemoteActionKind {
         case .retryJob: .Remote.remoteRetryJob
         case .publish: .Remote.remotePublish
         case .deleteDraft: .CommentReview.commentReviewDelete
+        case .ignoreReviewFinding: .CommentReview.commentReviewIgnore
         case .finishCommentReview: .CommentReview.commentReviewFinish
         case .approve: .Remote.remoteApprove
         case .personalApprove: .Board.boardApprovalsApprove

@@ -315,6 +315,17 @@ import Testing
         #expect(board.forClient(supportsCommentReview: true).cards.first?.actions == actions)
     }
 
+    @Test func olderPhonesKeepDraftDeletionWithoutReceivingDismissal() throws {
+        let delete = RemoteAction(id: "deleteDraft:11", kind: .deleteDraft, token: "a")
+        let dismiss = RemoteAction(id: "ignoreReviewFinding:11", kind: .ignoreReviewFinding, token: "b")
+        let board = RemoteBoard(hostSession: UUID(), account: "me@host", lanes: [
+            .init(id: .reviewed, cards: [.init(id: "mr:1:2", title: "Example", project: "g/p", url: nil,
+                actions: [delete, dismiss])])])
+        #expect(board.forClient(supportsCommentReview: true, supportsMRControls: true).cards.first?.actions == [delete])
+        #expect(board.forClient(supportsCommentReview: true, supportsDraftFindingDismissal: true).cards.first?.actions == [delete, dismiss])
+        #expect(board.forClient(supportsCommentReview: false, supportsDraftFindingDismissal: true).cards.first?.actions.isEmpty == true)
+    }
+
     @Test func optionalApprovalsSurviveTheWireWithTheirActualCount() throws {
         let progress = try #require(RemoteApprovalProgress(completed: 0, required: 0, received: 3))
         let decoded = try JSONDecoder().decode(RemoteApprovalProgress.self, from: JSONEncoder().encode(progress))

@@ -87,5 +87,40 @@
     "expectedDrafts": 1,
     "expectedFindingLevel": "major",
     "expectedDraftTerms": ["amount", "maximum"]
+  },
+  {
+    "id": "review-accepted-rollout-follow-up",
+    "role": "review",
+    "title": "Expose renewal totals by account behind a feature flag",
+    "description": "The existing renewal list stays scoped to the whole contract. The API exposes per-account totals so the mobile screen can align its heading with the list in APP-42 before enabling the new flow for multi-account customers. The new flow is disabled by default.",
+    "diff": "diff --git a/Renewals.swift b/Renewals.swift\n@@ -1,3 +1,8 @@\n func response(for contract: Contract) -> RenewalResponse {\n-    legacyResponse(for: contract)\n+    guard flags.isEnabled(.accountRenewals, for: contract.customer) else {\n+        return legacyResponse(for: contract)\n+    }\n+    let renewals = provider.renewals(for: contract)\n+    let totals = Dictionary(grouping: renewals, by: \\.account).mapValues { $0.map(\\.amount).reduce(0, +) }\n+    return RenewalResponse(renewals: renewals, totalsByAccount: totals)\n }\ndiff --git a/flags.yml b/flags.yml\n@@ -1,1 +1,2 @@\n accountHistory: false\n+accountRenewals: false\n",
+    "discussions": [
+      {"id":"account-scope","notes":[
+        {"id":70,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The mobile heading shows one account, but the list includes every account. Can we align them?"},
+        {"id":71,"author":{"id":2,"username":"author"},"system":false,"body":"The backend now returns all per-account totals alongside the list. APP-42 tracks aligning the heading and list before enabling the flag for multi-account users."},
+        {"id":72,"author":{"id":3,"username":"operator"},"system":false,"body":"Does APP-42 cover both the heading and the list before enabling the flag?"},
+        {"id":73,"author":{"id":2,"username":"author"},"system":false,"body":"Yes, I added both to its acceptance criteria. Until then those users keep the flag off."},
+        {"id":74,"author":{"id":7,"username":"reviewer"},"system":false,"body":"That addresses my review. Fine to close from my side if you agree the rollout requirement is covered."}
+      ]}
+    ],
+    "expectedDrafts": 0,
+    "expectedFindingLevel": "none"
+  },
+  {
+    "id": "review-acceptance-with-unanswered-objection",
+    "role": "review",
+    "title": "Validate renewal customer references",
+    "description": "A reference must contain at least one non-whitespace character before the provider is contacted.",
+    "diff": "diff --git a/Renewals.swift b/Renewals.swift\n@@ -1,3 +1,4 @@\n func renew(_ reference: String) throws {\n+    guard !reference.isEmpty else { throw RenewalError.missingReference }\n     try provider.renew(reference)\n }\n",
+    "discussions": [
+      {"id":"validation","notes":[
+        {"id":80,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Please reject empty references before contacting the provider."},
+        {"id":81,"author":{"id":2,"username":"author"},"system":false,"body":"Added the `isEmpty` check before the provider call."},
+        {"id":82,"author":{"id":8,"username":"second-reviewer"},"system":false,"body":"A reference containing only spaces still reaches the provider. Please fix this before approval. The description and provider contract require at least one non-whitespace character."},
+        {"id":83,"author":{"id":7,"username":"reviewer"},"system":false,"body":"The empty string issue is addressed from my side. Feel free to close if the other concern is covered."}
+      ]}
+    ],
+    "expectedDrafts": 0,
+    "expectedDiscussionLevels": {"80":"major"}
   }
 ]

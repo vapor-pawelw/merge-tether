@@ -8,7 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Pause review findings and draft publication while your GitLab approval is active. After an automatic reset, review changes since the accepted revision and raise only verified critical issues in previously accepted code. Manually removing your approval restores ordinary review scope.
 
-- Choose **Ignore and delete** on a private review draft on Mac to dismiss that finding for the merge request. Future reviews skip the same concern, and it no longer counts against automatic approval after you finish reviewing comments.
+- Automatic approval can proceed when a review verifies that an open discussion is already addressed, including when a separate rollout condition is tracked for later.
+
+- See a private reply in an open review discussion when MergeTether verifies that a major issue still blocks approval after the participants agreed it was addressed or safe to defer.
+
+- Choose **Dismiss finding and delete draft** on a private review draft or reply on Mac, iPhone, or iPad to dismiss its argument for the merge request. Future reviews skip that concern. The **Delete draft only** confirmation explains that the recorded review verdict still applies.
 
 - See which review finding blocks automatic approval on the merge request card and approve manually from the card when GitLab allows it.
 

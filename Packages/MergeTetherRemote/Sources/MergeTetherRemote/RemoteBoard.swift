@@ -12,6 +12,7 @@ public enum RemoteActionKind: String, Codable, Sendable { case publish, approve,
     case confirmAIReply, markReplyHuman
     case markReady
     case personalApprove, removeApproval
+    case ignoreReviewFinding
     case editReviewers
     case editCard
     case claimAssignment
@@ -506,6 +507,7 @@ public struct RemoteMessage: Codable, Sendable {
     public static let reviewerBatchCapability = "reviewer-batch-v1"
     public static let commentOriginCapability = "comment-origin-v1"
     public static let markReadyCapability = "mark-ready-v1"
+    public static let draftFindingDismissalCapability = "draft-finding-dismissal-v1"
     public static let mrBoardActionsCapability = "mr-board-actions-v1"
     public static let draftRegenerationCapability = "draft-regeneration-v1"
     /// Host accepts `DraftRegenerationStyle` presets and rejects free-form remote instructions.
@@ -638,7 +640,8 @@ extension RemoteBoard {
                           supportsCommentOrigins: Bool = false, supportsMarkReady: Bool = false,
                           supportsDraftRegeneration: Bool = false, supportsPersonalApproval: Bool = false,
                           supportsReviewerEditing: Bool = false, supportsCardActions: Bool = false,
-                          supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false) -> Self {
+                          supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false,
+                          supportsDraftFindingDismissal: Bool = false) -> Self {
         var compatible = self
         if !supportsDraftRegeneration { compatible.draftRegeneration = nil }
         if !supportsCardActions { compatible.cardAssistants = nil }
@@ -669,6 +672,7 @@ extension RemoteBoard {
                     case .editReviewers: !supportsReviewerEditing
                     case .personalApprove, .removeApproval: !supportsPersonalApproval
                     case .markReady: !supportsMarkReady
+                    case .ignoreReviewFinding: !supportsDraftFindingDismissal || !supportsCommentReview
                     case .setCommentOrigin: !supportsCommentOrigins
                     case .publishDraft, .runReview, .stopJob, .ignoreSuggestion, .restoreSuggestion: !supportsMRControls
                     case .merge, .enqueueMerge, .resolveThreads, .checkThreads: !supportsMergeActions

@@ -125,10 +125,11 @@ struct RemoteCardDetail: View {
                 current.repositoryName + " · !\($0)"
             } ?? current.title))
             .navigationBarTitleDisplayMode(.inline)
-            .alert(Text(confirmation?.kind.title ?? .Remote.remoteConfirm), isPresented: Binding(
+            .alert(Text(confirmationTitle), isPresented: Binding(
                 get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
             )) {
-                Button(role: confirmation?.kind == .deleteDraft || confirmation?.kind == .stopJob ? .destructive : nil) {
+                Button(role: confirmation?.kind == .deleteDraft || confirmation?.kind == .ignoreReviewFinding
+                       || confirmation?.kind == .stopJob ? .destructive : nil) {
                     guard let action = confirmation, let card = confirmationCard else { return }
                     let approval = approvalID
                     confirmation = nil; confirmationCard = nil; approvalID = nil
@@ -136,6 +137,7 @@ struct RemoteCardDetail: View {
                 } label: {
                     switch confirmation?.kind {
                     case .deleteDraft: Text(.CommentReview.commentReviewDelete)
+                    case .ignoreReviewFinding: Text(.CommentReview.commentReviewIgnore)
                     case .reReview, .merge, .enqueueMerge, .claimAssignment: Text(confirmation?.kind.title ?? .Remote.remoteConfirm)
                     case .prepare, .retryJob, .verify:
                         if let label = confirmation?.label {
@@ -157,6 +159,7 @@ struct RemoteCardDetail: View {
                         + Text(.RemoteSecurity.remoteSecurityAccount) + Text(verbatim: " " + confirmationAccount)
                 } else if let text = confirmation?.confirmationText { Text(verbatim: text) }
                 else if confirmation?.kind == .reReview { Text(.Remote.remoteReReviewConfirmation) }
+                else if confirmation?.kind == .ignoreReviewFinding { Text(.CommentReview.commentReviewIgnoreHelp) }
                 else { Text(confirmation?.kind == .deleteDraft ? .CommentReview.commentReviewDeleteHelp : .Remote.remoteConfirmHelp) }
             }
             .sheet(item: $workflowConfirmation) { confirmation in
@@ -172,6 +175,14 @@ struct RemoteCardDetail: View {
             }
             .onDisappear { model.cancelApproval(); model.cancelDetails() }
             .environment(\.gitLabPersonSourceURL, current.url)
+        }
+    }
+
+    private var confirmationTitle: LocalizedStringResource {
+        switch confirmation?.kind {
+        case .deleteDraft: .CommentReview.commentReviewDeleteTitle
+        case .ignoreReviewFinding: .CommentReview.commentReviewIgnoreTitle
+        default: confirmation?.kind.title ?? .Remote.remoteConfirm
         }
     }
 
@@ -360,6 +371,7 @@ struct RemoteCardDetail: View {
                 ForEach(drafts) { draft in
                     RemoteDraftCard(draft: draft,
                         deleteAction: actionCard?.actions.first { $0.kind == .deleteDraft && $0.id == "deleteDraft:\(draft.id)" },
+                        ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
                         publishAction: actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" },
                         extraContext: details?.draftContexts?[String(draft.id)],
                         proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
@@ -447,7 +459,7 @@ struct RemoteCardDetail: View {
     /// Draft-level actions live on their draft cards.
     private var buttonActions: [RemoteAction] {
         (actionCard?.actions ?? []).filter {
-            $0.kind != .deleteDraft && $0.kind != .publishDraft && $0.kind != .setCommentOrigin
+            $0.kind != .deleteDraft && $0.kind != .ignoreReviewFinding && $0.kind != .publishDraft && $0.kind != .setCommentOrigin
                 && !$0.kind.isPersonalApproval && $0.kind != .editReviewers && $0.kind != .editCard && !$0.isAuthorFeedbackVerification
         }
     }

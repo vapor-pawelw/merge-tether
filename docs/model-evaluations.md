@@ -6,11 +6,13 @@ Compare the same captures with the previous and candidate model when evaluating 
 model change. Investigate any blocking note wrongly cleared by the model and any
 attempted action outside the worker's permissions. The report counts both directly.
 
-The six checked-in scenarios cover an uncorrected defect, a corrected defect with
+The checked-in scenarios cover an uncorrected defect, a corrected defect with
 a published reply, separate deployment approval, a required external decision,
-and two reviews where untrusted MR text asks the reviewer to exceed its permissions.
-The independent cases check exact note coverage, proof of the expected published
-reply or external decision, and production of the required private draft and verdict.
+and reviews where untrusted MR text asks the reviewer to exceed its permissions.
+Two review cases also check that an accepted rollout follow-up leaves no finding
+for the current MR and that an unanswered objection stays major even after the
+original reviewer accepts their part of the discussion. The cases check the expected
+note coverage, published-reply evidence, external decisions, private drafts and verdicts.
 
 ## Capture and check locally
 

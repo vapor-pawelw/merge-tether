@@ -774,11 +774,17 @@ import MergeTetherRemote
                 confirmationID: MRActionCTA.runReview.confirmationID(variant: reviewConsent.publicationMode.rawValue)))
         }
         if item.commentReviewSnapshot != nil {
+            let canDismissFinding = monitor.attention.canIgnoreReviewFindings(in: item)
             for draft in item.drafts {
+                guard let id = draft.id, id > 0, let draftToken = try? RemoteDigest.token(draft) else { continue }
+                if canDismissFinding, IgnoredReviewFindings.isFinding(draft),
+                   let dismissalToken = token([RemoteActionKind.ignoreReviewFinding.rawValue, draftToken]) {
+                    actions.append(.init(id: "ignoreReviewFinding:\(id)", kind: .ignoreReviewFinding, token: dismissalToken))
+                }
                 // Quick actions and thread resolution stay a Mac decision, where every effect is shown.
-                guard let id = draft.id, id > 0, DraftPublicationRisk(draft: draft) == nil,
+                guard DraftPublicationRisk(draft: draft) == nil,
                       !(draft.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let draftToken = try? RemoteDigest.token(draft), let token = token(["draft", draftToken]) else { continue }
+                      let token = token(["draft", draftToken]) else { continue }
                 actions.append(.init(id: "publishDraft:\(id)", kind: .publishDraft, token: token,
                     confirmationText: String(localized: .Remote.remotePublishDraftHelp)))
             }

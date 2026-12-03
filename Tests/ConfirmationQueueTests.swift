@@ -867,18 +867,26 @@ import MergeTetherRemote
         #expect(harness.log("drafts.json").contains("Someone else's draft"))
     }
 
-    @Test(arguments: ["ignore", "delete", "edited", "otherFinding", "changedDiscussion", "changedTarget"])
-    func onlyTheExplicitlyIgnoredFindingStopsBlockingApproval(scenario: String) async throws {
+    @Test(arguments: ["ignore", "delete", "edited", "otherFinding", "changedDiscussion", "changedTarget"], [false, true])
+    func onlyTheExplicitlyIgnoredFindingStopsBlockingApproval(scenario: String, reply: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         harness.settings.automation.publicationMode = .manual
         harness.settings.automation.autoApprovalThreshold = .noIssues
         let body = "Is the BotNet report available for this revision?"
-        try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"\#(body)"}]"#)
-        try harness.recordVerdict("classified_findings", head: head, findingLevels: [:],
-            draftFindingLevels: ["11": "major"], generalFindingLevel: scenario == "otherFinding" ? "major" : "none")
+        if reply {
+            try harness.write("discussions.json", #"[{"id":"reviewer-thread","notes":[{"id":40,"author":{"id":8},"body":"Resolved from my side. Another concern still needs checking.","resolvable":true,"resolved":false}]}]"#)
+        }
+        func draftJSON(_ text: String) -> String {
+            reply ? #"[{"id":11,"author_id":3,"discussion_id":"reviewer-thread","note":"\#(text)"}]"#
+                : #"[{"id":11,"author_id":3,"note":"\#(text)"}]"#
+        }
+        try harness.write("drafts.json", draftJSON(body))
+        try harness.recordVerdict("classified_findings", head: head,
+            findingLevels: reply ? ["40": scenario == "otherFinding" ? "major" : "none"] : [:],
+            draftFindingLevels: ["11": "major"], generalFindingLevel: !reply && scenario == "otherFinding" ? "major" : "none")
         if scenario == "edited" {
-            try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"Different concern under the same draft ID"}]"#)
+            try harness.write("drafts.json", draftJSON("Different concern under the same draft ID"))
         }
         try await harness.poll()
         let item = try #require(harness.monitor.currentItems.first)
@@ -895,8 +903,15 @@ import MergeTetherRemote
 
         let directory = harness.folder.appending(path: "verdicts")
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 1, iid: 2)
-        let instructions = try IgnoredReviewFindings.load(for: work, userID: 3, in: directory).instructions()
+        let ignored = try IgnoredReviewFindings.load(for: work, userID: 3, in: directory)
+        let instructions = try ignored.instructions()
         #expect(instructions.contains(try #require(draft.note)) == (scenario != "delete"))
+        #expect(instructions.contains("reviewer-thread") == (reply && scenario != "delete"))
+        if reply, let note = draft.note {
+            #expect(ignored.matches(body: note, path: nil, discussionID: "reviewer-thread") == (scenario != "delete"))
+            #expect(!ignored.matches(body: note, path: nil, discussionID: "another-thread"))
+            #expect(!ignored.matches(body: note, path: nil, discussionID: nil))
+        }
         #expect(try IgnoredReviewFindings.load(for: work, userID: 4, in: directory).instructions().isEmpty)
         #expect(try IgnoredReviewFindings.load(for: .init(host: host, projectID: 1, iid: 3), userID: 3, in: directory).instructions().isEmpty)
 
@@ -910,14 +925,19 @@ import MergeTetherRemote
         #expect(await harness.monitor.finishCommentReview(try #require(harness.monitor.currentOpenItems.first)))
         try await harness.poll()
         #expect(harness.log("approve.log").contains("/approve") == (scenario == "ignore"))
+        if reply {
+            let writes = harness.gitlab.requests.filter { $0.method != "GET" }
+            #expect(writes.allSatisfy { !$0.endpoint.contains("/discussions") })
+            #expect(harness.log("publish.log").isEmpty)
+        }
     }
 
-    @Test(arguments: ["authored", "reply", "changedDraft", "failedDelete"])
-    func ignoringRequiresTheCurrentStandaloneDraftOnAnMRUnderReview(scenario: String) async throws {
+    @Test(arguments: ["authored", "resolvingReply", "changedDraft", "failedDelete"])
+    func ignoringRequiresTheCurrentDraftOnAnMRUnderReview(scenario: String) async throws {
         let harness = try makeHarness(assistantWorked: false, authored: scenario == "authored")
         defer { harness.cleanUp() }
-        try harness.write("drafts.json", scenario == "reply"
-            ? #"[{"id":11,"author_id":3,"note":"Draft finding","discussion_id":"thread"}]"#
+        try harness.write("drafts.json", scenario == "resolvingReply"
+            ? #"[{"id":11,"author_id":3,"note":"Draft finding","discussion_id":"thread","resolve_discussion":true}]"#
             : #"[{"id":11,"author_id":3,"note":"Draft finding"}]"#)
         try await harness.poll()
         let item = try #require(harness.monitor.currentItems.first)

@@ -57,6 +57,7 @@ extension RemoteConnection: RemoteHostTransport {}
     @ObservationIgnored private var reviewerSearchTask: Task<Void, Never>?
     private var phoneSupportsCommentOrigins = false
     private var phoneSupportsMarkReady = false
+    private var phoneSupportsDraftFindingDismissal = false
     private var phoneSupportsMRBoardActions = false
     private var phoneSupportsDraftRegeneration = false
     private var phoneSupportsBoardOrder = false
@@ -68,7 +69,8 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.detailPreviewCapability, RemoteMessage.cachedDetailsCapability, RemoteMessage.draftRegenerationCapability,
         RemoteMessage.boardOrderCapability, RemoteMessage.personalApprovalCapability, RemoteMessage.reviewerEditingCapability,
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
-        RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability
+        RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
+        RemoteMessage.draftFindingDismissalCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -221,6 +223,7 @@ extension RemoteConnection: RemoteHostTransport {}
         reviewerSearchTask?.cancel(); reviewerSearchTask = nil
         phoneSupportsCommentOrigins = false
         phoneSupportsMarkReady = false
+        phoneSupportsDraftFindingDismissal = false
         phoneSupportsMRBoardActions = false
         phoneSupportsDraftRegeneration = false
         phoneSupportsBoardOrder = false
@@ -327,6 +330,7 @@ extension RemoteConnection: RemoteHostTransport {}
             phoneSupportsReviewerEditing = message.capabilities?.contains(RemoteMessage.reviewerEditingCapability) == true
             phoneSupportsReviewerBatches = message.capabilities?.contains(RemoteMessage.reviewerBatchCapability) == true
             phoneSupportsMarkReady = message.capabilities?.contains(RemoteMessage.markReadyCapability) == true
+            phoneSupportsDraftFindingDismissal = message.capabilities?.contains(RemoteMessage.draftFindingDismissalCapability) == true
             phoneSupportsMRBoardActions = message.capabilities?.contains(RemoteMessage.mrBoardActionsCapability) == true
             phoneSupportsDraftRegeneration = message.capabilities?.contains(RemoteMessage.draftRegenerationCapability) == true
             phoneSupportsBoardOrder = message.capabilities?.contains(RemoteMessage.boardOrderCapability) == true
@@ -826,7 +830,7 @@ extension RemoteConnection: RemoteHostTransport {}
             supportsMarkReady: phoneSupportsMarkReady, supportsDraftRegeneration: phoneSupportsDraftRegeneration,
             supportsPersonalApproval: phoneSupportsPersonalApproval, supportsReviewerEditing: phoneSupportsReviewerEditing,
             supportsCardActions: phoneSupportsCardActions, supportsReviewBoard: phoneSupportsReviewBoard,
-            supportsMRBoardActions: phoneSupportsMRBoardActions)
+            supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal)
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {
@@ -1042,10 +1046,18 @@ extension RemoteConnection: RemoteHostTransport {}
         case .finishCommentReview:
             return await monitor.attention.finishCommentReview(item) ? .completed
                 : (monitor.attention.confirmationStates[item.id] == .failed ? .failed : .changed)
-        case .deleteDraft:
-            guard action.id.hasPrefix("deleteDraft:"), let id = Int(action.id.dropFirst("deleteDraft:".count)),
+        case .deleteDraft, .ignoreReviewFinding:
+            let prefix = action.kind.rawValue + ":"
+            guard action.id.hasPrefix(prefix), let id = Int(action.id.dropFirst(prefix.count)),
                   let draft = item.drafts.first(where: { $0.id == id }) else { return .changed }
-            await monitor.attention.deleteDraft(draft, from: item.id)
+            if action.kind == .ignoreReviewFinding {
+                guard phoneSupportsDraftFindingDismissal, argument == nil,
+                      monitor.attention.canIgnoreReviewFindings(in: item), IgnoredReviewFindings.isFinding(draft) else { return .changed }
+                await monitor.attention.ignoreReviewFinding(draft, from: item.id)
+                if monitor.attention.confirmationStates[item.id] == .changed { return .changed }
+            } else {
+                await monitor.attention.deleteDraft(draft, from: item.id)
+            }
             if monitor.attention.confirmationStates[item.id] == .failed { return .uncertain }
             return monitor.attention.currentOpenItems.first(where: { $0.id == item.id })?.drafts.contains(draft) == false
                 ? .completed : .changed

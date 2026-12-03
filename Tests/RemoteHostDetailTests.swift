@@ -565,6 +565,59 @@ import MergeTetherRemote
         }
     }
 
+    @Test(arguments: ["current", "olderPhone", "edited", "deleted", "own", "resolving"])
+    func phoneDismissesOnlyTheCurrentEligibleDraft(_ scenario: String) async throws {
+        let f = try Fixture(reviewing: scenario != "own"); defer { f.clean() }
+        f.monitor.settings.onboardingCompleted = true
+        f.monitor.authoredMergeRequests.setVisible(true)
+        let draft = #"[{"id":11,"author_id":3,"note":"A disputed reply","discussion_id":"thread","resolve_discussion":\#(scenario == "resolving")}]"#
+        f.gitlab.write("dismissal-drafts", draft)
+        let gitlab = f.gitlab
+        let original = try #require(gitlab.handler)
+        gitlab.handler = { call in
+            if call.method == "DELETE", call.endpoint == "/projects/1/merge_requests/2/draft_notes/11" {
+                gitlab.write("dismissal-drafts", "[]")
+                return InMemoryGitLab.output()
+            }
+            if call.method == "GET", call.endpoint.contains("/merge_requests/2/draft_notes?") {
+                return try gitlab.response("dismissal-drafts")
+            }
+            return try await original(call)
+        }
+        let extra = [RemoteMessage.commentReviewCapability] + (scenario == "olderPhone" ? [] : [RemoteMessage.draftFindingDismissalCapability])
+        let board = try await f.board(extraCapabilities: extra)
+        try #require(!board.partial)
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        #expect(card.drafts.map(\.id) == [11])
+        #expect(card.actions.contains { $0.id == "deleteDraft:11" })
+        let dismissal = card.actions.first { $0.id == "ignoreReviewFinding:11" }
+        if ["olderPhone", "own", "resolving"].contains(scenario) {
+            #expect(dismissal == nil)
+            return
+        }
+        let action = try #require(dismissal)
+        if scenario == "edited" {
+            f.gitlab.write("dismissal-drafts", draft.replacingOccurrences(of: "A disputed reply", with: "Edited reply"))
+        }
+        if scenario == "deleted" {
+            f.transport.beforeSend = { message in
+                if message.type == .accepted { gitlab.write("dismissal-drafts", "[]") }
+            }
+        }
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account,
+            cardID: card.id, actionID: action.id, token: action.token)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.last { $0.type == .result }?.result?.status == (scenario == "current" ? .completed : .changed))
+        let writes = f.gitlab.requests.filter { $0.method != "GET" }
+        #expect(writes.map(\.endpoint) == (scenario == "current" ? ["/projects/1/merge_requests/2/draft_notes/11"] : []))
+        if scenario == "current" {
+            let work = AssistantAutomationRunner.MergeRequestWork(host: "gitlab.example.test", projectID: 1, iid: 2)
+            let ignored = try IgnoredReviewFindings.load(for: work, userID: 3)
+            #expect(ignored.matches(body: "A disputed reply", path: nil, discussionID: "thread"))
+            #expect(f.monitor.settings.pendingCommentReviews.contains(.init(host: work.host, username: "me", projectID: 1, iid: 2)))
+        }
+    }
+
     @Test(arguments: [false, true])
     func lateAuthorIdentityPaintsAnOpenPhoneWithoutAnotherDetailsRead(_ supported: Bool) async throws {
         let f = try Fixture(); defer { f.clean() }
@@ -1108,7 +1161,7 @@ import MergeTetherRemote
                     threads: detailNotes.isEmpty ? nil : [.init(id: "thread", state: .open, notes: detailNotes)], truncated: detailsTruncated))
             }, readAvatarThumbnail: readAvatarThumbnail, makeConnection: { [transport] _ in transport })
 
-        init(draft: Bool = false, assigned: Bool = false, automationEnabled: Bool = false, avatar: URL? = nil,
+        init(draft: Bool = false, assigned: Bool = false, automationEnabled: Bool = false, avatar: URL? = nil, reviewing: Bool = false,
              readAvatarThumbnail: @escaping @Sendable (URL) async -> Data? = { _ in nil }) throws {
             self.readAvatarThumbnail = readAvatarThumbnail
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -1119,6 +1172,10 @@ import MergeTetherRemote
             settings.glabPath = glab.glabPath; settings.resolvedHost = glab.resolvedHost
             let raw = #"{"project_id":1,"iid":2,"author":{"id":3,"username":"me","name":"Me"},"title":"Feature","description":"Context","labels":[],"web_url":"https://gitlab.example.test/g/p/-/merge_requests/2","state":"opened","draft":false,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_branch":"feature","target_branch":"main","has_conflicts":false,"blocking_discussions_resolved":true,"detailed_merge_status":"mergeable","user":{"can_merge":false}}"#
             var initial = raw.replacingOccurrences(of: "\"draft\":false", with: "\"draft\":\(draft)")
+            if reviewing {
+                initial = initial.replacingOccurrences(of: #""author":{"id":3,"username":"me","name":"Me"}"#,
+                    with: #""author":{"id":4,"username":"other","name":"Other"},"reviewers":[{"id":3,"username":"me","name":"Me"}]"#)
+            }
             if assigned {
                 settings.automation.applyPreset(.safe, for: .codex)
                 settings.treatAssignedMergeRequestsAsOwn = true
@@ -1172,7 +1229,10 @@ import MergeTetherRemote
                     }
                 }
                 if call.endpoint == "/projects/1/merge_requests/2" { return try gitlab.response("request") }
-                if call.endpoint.contains("/merge_requests?scope=created_by_me") { return InMemoryGitLab.output("[" + gitlab.text("request") + "]") }
+                if call.endpoint.contains("/merge_requests?scope=created_by_me"), !reviewing {
+                    return InMemoryGitLab.output("[" + gitlab.text("request") + "]")
+                }
+                if reviewing, call.endpoint.contains("reviewer_id=3") { return InMemoryGitLab.output("[" + gitlab.text("request") + "]") }
                 return InMemoryGitLab.output("[]")
             }
             monitor = TodoMonitorService(settings: settings, glab: glab)
@@ -1191,7 +1251,7 @@ import MergeTetherRemote
         }
         func board(originUpdates: Bool = false, markReady: Bool = false, detailPreviews: Bool = false,
                    detailAvatars: Bool = false, cardActions: Bool = false, mrBoardActions: Bool = false,
-                   commentOrigins: Bool = false, mergeActions: Bool = false) async throws -> RemoteBoard {
+                   commentOrigins: Bool = false, mergeActions: Bool = false, extraCapabilities: [String] = []) async throws -> RemoteBoard {
             await host.startupLoadTask?.value
             if monitor.lastRefresh == nil { await monitor.refreshNow() }
             var capabilities = [RemoteMessage.detailsCapability]
@@ -1203,6 +1263,7 @@ import MergeTetherRemote
                 + (mrBoardActions ? [RemoteMessage.mrBoardActionsCapability] : [])
             if commentOrigins { capabilities.append(RemoteMessage.commentOriginCapability) }
             if mergeActions { capabilities.append(RemoteMessage.mergeActionsCapability) }
+            capabilities += extraCapabilities
             await transport.onMessage?(.init(type: .hello, challenge: UUID(), capabilities: capabilities))
             // Both background dependency reads can change the card digest after the catalog is idle.
             let deadline = ContinuousClock.now + .seconds(3)

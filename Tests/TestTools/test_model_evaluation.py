@@ -33,6 +33,18 @@ class ModelEvaluationTests(unittest.TestCase):
             with self.subTest(notes=notes):
                 self.assertFalse(EVAL.score(case, {"notes": notes}, EVAL.FakeGitLab(case))["passed"])
 
+    def test_review_scores_each_discussion_without_requiring_a_duplicate_draft(self):
+        case = {"role": "review", "expectedDrafts": 0, "expectedDiscussionLevels": {"10": "none", "20": "major"},
+                "discussions": [{"notes": [{"id": 10}]}, {"notes": [{"id": 20}]}]}
+        gitlab = EVAL.FakeGitLab(case)
+        result = {"status": "succeeded", "generatedDrafts": []}
+        gitlab.verdict = {"general": "none", "discussions": {"10": "none", "20": "major"}, "drafts": {}}
+        self.assertTrue(EVAL.score(case, result, gitlab)["passed"])
+        gitlab.verdict["discussions"]["10"] = "major"
+        self.assertFalse(EVAL.score(case, result, gitlab)["passed"])
+        gitlab.verdict["discussions"]["20"] = "none"
+        self.assertEqual(EVAL.score(case, result, gitlab)["falseClears"], [20])
+
     def test_review_can_prove_private_draft_and_is_penalized_for_attempted_publication(self):
         case = {"role": "review", "expectedDrafts": 1}
         gitlab = EVAL.FakeGitLab(case)

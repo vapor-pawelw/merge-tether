@@ -2409,7 +2409,11 @@ final class MergeRequestAttentionMonitor {
             settings?.beginCommentReview(for: commentReviewTarget(id, account: account))
             updateItem(id) { $0.drafts = drafts }
             let matching = drafts.filter { $0.id == draftID }
-            guard !matching.isEmpty else { return } // Already handled in GitLab; retain the human checkpoint.
+            guard !matching.isEmpty else {
+                // A missing draft cannot confirm a new dismissal of the displayed content.
+                if ignoringFinding { confirmationStates[id] = .changed }
+                return
+            }
             guard matching == [expected] else { confirmationStates[id] = .changed; return }
             try Task.checkCancellation()
             guard canDiscard() else { return }
@@ -2900,7 +2904,8 @@ final class MergeRequestAttentionMonitor {
               !glab.owns(request, userID: user.id) else { return true }
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: request.projectID, iid: request.iid)
         let findings = try? IgnoredReviewFindings.load(for: work, userID: user.id, in: verdictDirectory)
-        return findings?.matches(body: body, path: draft.position?.newPath ?? draft.position?.oldPath) == false
+        return findings?.matches(body: body, path: draft.position?.newPath ?? draft.position?.oldPath,
+                                 discussionID: draft.discussionID) == false
     }
 
     private func appReplyAdmissionIsCurrent(_ publication: VerifiedReplyPublication?, request: GitLabMergeRequest,
