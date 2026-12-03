@@ -2518,6 +2518,42 @@ import MergeTetherRemote
         #expect(harness.monitor.currentItems.first?.section == .open)
     }
 
+    @Test func automaticPublicationStopsWhenGitLabRecordsOurApprovalAndResumesAfterReset() async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        harness.settings.automation.publicationMode = .all
+        try harness.write("drafts.json", #"[{"id":11,"author_id":3,"note":"Checked finding"}]"#)
+        try harness.recordVerdict("objections", head: head)
+        try await harness.poll()
+        try harness.write("approvals.json", #"{"approved_by":[{"user":{"id":3}}]}"#)
+        try await harness.poll()
+        #expect(harness.log("selected.log").isEmpty)
+        #expect(harness.monitor.currentItems.first?.drafts.map(\.id) == [11])
+
+        try harness.write("approvals.json", #"{"approved_by":[{"user":{"id":8}}]}"#)
+        try await harness.poll()
+        #expect(harness.log("selected.log").split(separator: "\n").count == 1)
+    }
+
+    @Test(arguments: [false, true])
+    func confirmedPublicationKeepsDraftsPrivateWhileOurApprovalIsActive(remote: Bool) async throws {
+        let harness = try makeHarness(assistantWorked: false)
+        defer { harness.cleanUp() }
+        try harness.write("drafts.json", draftJSON)
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentItems.first)
+        try harness.write("approvals.json", #"{"approved_by":[{"user":{"id":3}}]}"#)
+
+        if remote {
+            _ = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
+        } else {
+            await harness.monitor.publishDrafts(of: item.id)
+        }
+
+        #expect(harness.log("selected.log").isEmpty)
+        #expect(harness.monitor.currentItems.first?.drafts == item.drafts)
+    }
+
     @Test(arguments: [false, true])
     func automaticPublicationRejectsDraftsAfterNewComment(authored: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true, authored: authored)

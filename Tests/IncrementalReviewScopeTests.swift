@@ -50,6 +50,44 @@ struct IncrementalReviewScopeTests {
         #expect(full.contains("Full review from scratch") && !full.contains("Incremental") && !full.contains("Assess only"))
     }
 
+    @Test(arguments: ["reset", "manual", "other-reviewer", "local-manual"])
+    func onlyPersonalManualRemovalDiscardsTheAcceptedRevision(_ scenario: String) async throws {
+        let approved = String(repeating: "a", count: 40)
+        let current = String(repeating: "b", count: 40)
+        let user = GitLabAuthenticatedUser(id: 1, username: "owner")
+        let host = "gitlab.example.test"
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: 7, iid: 13)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: user.username)
+        let action = scenario == "reset" ? "reset approvals from @owner" : "unapproved this merge request"
+        let actor = scenario == "manual" ? 1 : 2
+        let notes = try discussions(#"[{"id":"activity","notes":[{"id":9,"author":{"id":1},"system":true,"body":"approved this merge request","created_at":"2026-11-30T10:00:00Z"},{"id":10,"author":{"id":\#(actor)},"system":true,"body":"\#(action)","created_at":"2026-11-30T10:10:00Z"}]}]"#)
+        gitlab.handler = { call in
+            if call.endpoint.hasPrefix("/projects/7/merge_requests/13/versions?") {
+                return InMemoryGitLab.output(#"[{"head_commit_sha":"\#(current)","created_at":"2026-11-30T10:05:00Z"},{"head_commit_sha":"\#(approved)","created_at":"2026-11-30T09:00:00Z"}]"#)
+            }
+            return try gitlab.unexpected(call)
+        }
+        let local: MRAutomationEvent? = if scenario == "local-manual" {
+            .init(id: UUID(), target: target, createdAt: try #require(MergeRequestReviewHistory.date("2026-11-30T10:15:00Z")),
+                action: .removeApproval, origin: .manual, state: .completed, message: nil)
+        } else { nil }
+        let scope = await IncrementalReviewScope.approvalScope(glab: glab, target: target, userID: user.id,
+            discussions: notes, localDecision: local)
+        if ["manual", "local-manual"].contains(scenario) {
+            #expect(scope.head == nil)
+            #expect(scope.instructions.contains("Discard scope limits inferred solely from that approval"))
+            #expect(scope.instructions.contains("a separate documented review"))
+            #expect(gitlab.requests.isEmpty)
+        } else {
+            #expect(scope.head == approved)
+            #expect(scope.instructions.contains(approved))
+            #expect(!scope.instructions.contains(current))
+            #expect(scope.instructions.contains("critical (P0)"))
+        }
+    }
+
     @Test func repeatedReviewRequestScopesToTheAuthenticatedReviewOfTheSameUser() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -68,6 +68,69 @@ struct IncrementalReviewScope: Equatable, Sendable {
         existing findings, published comments or drafts.
         """
 
+    @MainActor
+    static func localApprovalDecision(for target: MRAutomationScope.Target, user: GitLabAuthenticatedUser,
+                                      settings: SettingsManager) -> MRAutomationEvent? {
+        settings.automationEvents.first {
+            $0.target.projectID == target.projectID && $0.target.iid == target.iid
+                && $0.target.account.matches(user.account(on: target.host)) && $0.state == .completed
+                && ($0.action == .removeApproval || ([.approve, .approval].contains($0.action) && $0.approvedHeadSHA != nil))
+        }
+    }
+
+    struct ApprovalScope: Sendable {
+        var head: String? = nil
+        var date: Date? = nil
+        var instructions = ""
+    }
+
+    private static let withdrawnApprovalScope = ApprovalScope(instructions: """
+
+
+        The reviewer explicitly withdrew their own approval. Discard scope limits inferred solely from that approval,
+        including an earlier head mentioned in this task if approval is its only evidence. In an ordinary re-review,
+        keep the scope of a separate documented review if one exists. Otherwise use the current diff as a first review.
+        Keep the usual duplicate checks for earlier findings and drafts.
+        """)
+
+    @MainActor
+    static func approvalScope(glab: GlabService, target: MRAutomationScope.Target, userID: Int,
+        discussions: [GitLabMergeRequestDiscussion]?, localDecision: MRAutomationEvent?) async -> ApprovalScope {
+        let approval = "approved this merge request", removal = "unapproved this merge request"
+        let latest = discussions?.flatMap(\.notes).filter {
+            $0.system == true && $0.author?.id == userID && ($0.id ?? 0) > 0
+                && ($0.body == approval || $0.body == removal)
+        }.max { ($0.id ?? 0) < ($1.id ?? 0) }
+        let approvalDate = MergeRequestReviewHistory.date(latest?.createdAt)
+        let localHead = localDecision?.approvedHeadSHA.flatMap { GlabService.isFullGitSHA($0) ? $0 : nil }
+        if let localDecision, (latest == nil || approvalDate.map { localDecision.createdAt >= $0 } == true) {
+            if localDecision.action == .removeApproval { return withdrawnApprovalScope }
+            if let localHead {
+                return .init(head: localHead, date: localDecision.createdAt, instructions: approvedRevisionInstructions(head: localHead))
+            }
+        }
+        if latest?.body == removal { return withdrawnApprovalScope }
+        if latest != nil, let iid = target.iid, let approvalDate {
+            let head = try? await glab.fetchReviewHead(projectID: target.projectID, iid: iid, approvedAt: approvalDate, host: target.host)
+            return .init(head: head, date: approvalDate, instructions: approvedRevisionInstructions(head: head))
+        }
+        if latest != nil { return .init(instructions: approvedRevisionInstructions(head: nil)) }
+        if discussions == nil {
+            return .init(instructions: "\n\nRead the reviewer's GitLab approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. Only independently verified critical (P0) findings may be raised against previously accepted code.")
+        }
+        return .init()
+    }
+
+    private static func approvedRevisionInstructions(head: String?) -> String {
+        let baseline = if let head { "The reviewer's latest approval covered MR source revision \(head)." }
+        else { "The reviewer previously approved this MR. If GitLab diff versions cannot establish which revision they approved, raise ordinary new findings only for changes you can prove came afterwards." }
+        return """
+
+
+            \(baseline) This approval scope applies to all new findings, including during a full review or after a change to the MR's target, title, description, or discussions. Compare the approved MR diff version with the current version. An automatic approval reset does not reopen accepted code. Raise ordinary new findings only for problems introduced or made actionable by changes since the approval. You may raise a newly discovered critical (P0) issue in accepted code when independently verified on the current revision with concrete impact. Do not repeat findings or start an audit of accepted code merely to look for exceptions.
+            """
+    }
+
     var reviewedHead: String?
     var currentHead: String?
     /// True when the MR's own changes are identical to the reviewed head's (a rebase or target merge only).

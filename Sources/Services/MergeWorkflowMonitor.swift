@@ -453,6 +453,14 @@ final class MergeWorkflowMonitor {
             let firstObservation = baselines.reviews[key] == nil
             var previous = baselines.reviews[key] ?? ReviewCheckpoint(head: head, hasReviewed: hasReviewEvidence,
                 reportedHeads: [head], seenAuthorReplies: replies)
+            guard let approved = try? await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid,
+                host: account.host, userID: account.userID) else { continue }
+            if approved {
+                previous.hasReviewed = true
+                // Retain the checkpoint so changes observed during approval can be reviewed once it resets.
+                baselines.reviews[key] = previous
+                continue
+            }
             let candidate = ReviewVerdictStore.verdict(host: account.host, projectID: request.projectID,
                 iid: request.iid, user: .init(id: account.userID, username: username), in: verdictDirectory)
             let verdictRun = candidate.flatMap { verdict in

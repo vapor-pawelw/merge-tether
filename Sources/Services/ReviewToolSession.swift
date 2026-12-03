@@ -29,7 +29,10 @@ final class ReviewToolSession {
     private var requiredReads: [ReviewCommand] = []
     private(set) var issue: String?
 
-    var readRequiredEvidence: Bool { [.context, .diff, .discussions].allSatisfy(requiredReads.contains) }
+    var readRequiredEvidence: Bool {
+        [.context, .diff, .discussions].allSatisfy(requiredReads.contains)
+            && (service.approvalScope.head == nil || requiredReads.contains(.approvedDiff))
+    }
 
     init(service: ReviewReadService) throws {
         self.service = service
@@ -90,7 +93,7 @@ final class ReviewToolSession {
         reads += 1
         do {
             let text = try await service.read(command)
-            if command == .context || command == .diff || command == .discussions { requiredReads.append(command) }
+            if [.context, .diff, .approvedDiff, .discussions].contains(command) { requiredReads.append(command) }
             return .init(text: text)
         } catch {
             let message = (error as? ReviewReadService.Error)?.localizedDescription ?? "GitLab could not provide the requested context."

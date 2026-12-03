@@ -5,6 +5,7 @@ import Testing
 struct ReviewCommandTests {
     @Test func acceptsOnlyDocumentedReadOperations() throws {
         #expect(try ReviewCommand(arguments: ["context"]) == .context)
+        #expect(try ReviewCommand(arguments: ["diff", "--approved"]) == .approvedDiff)
         #expect(try ReviewCommand(arguments: ["discussions"]) == .discussions)
         #expect(try ReviewCommand(arguments: ["work-item", "show", "team/service#17"]) == .workItem(project: "team/service", number: 17))
         #expect(try ReviewCommand(arguments: ["change", "show", "21"]) == .change(project: nil, number: 21))

@@ -30,6 +30,7 @@ struct ReviewReadService {
     let user: GitLabAuthenticatedUser
     let relatedProjects: [String: Int]
     let isCurrent: @MainActor @Sendable () -> Bool
+    var approvalScope = IncrementalReviewScope.ApprovalScope()
 
     func currentRequest() async throws -> GitLabMergeRequest {
         guard isCurrent() else { throw Error.changed }
@@ -52,10 +53,17 @@ struct ReviewReadService {
         case .context:
             value = try Self.json(Context(repository: live.webURL.gitLabProjectPath, number: live.iid,
                 head: head, title: live.title, description: live.description,
-                capabilities: ["context", "diff", "discussions", "file show", "work-item show", "change show"]))
+                capabilities: ["context", "diff", "discussions", "file show", "work-item show", "change show"]
+                    + (approvalScope.head == nil ? [] : ["diff --approved"])))
         case .diff:
             let bytes: Data = try await glab.mergeRequestAPI("/projects/\(live.projectID)/merge_requests/\(live.iid)/raw_diffs",
                 host: host, decode: { $0 })
+            value = try Self.text(bytes)
+            _ = try await currentRequest()
+        case .approvedDiff:
+            guard let approvedHead = approvalScope.head, let approvedAt = approvalScope.date else { throw Error.unavailable }
+            let bytes = try await glab.fetchApprovedReviewDiff(projectID: live.projectID, iid: live.iid,
+                approvedAt: approvedAt, head: approvedHead, host: host)
             value = try Self.text(bytes)
             _ = try await currentRequest()
         case .discussions:

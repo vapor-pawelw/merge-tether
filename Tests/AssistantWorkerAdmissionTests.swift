@@ -4,6 +4,19 @@ import Testing
 
 @MainActor
 struct AssistantWorkerAdmissionTests {
+    @Test(arguments: AutomationAssistant.allCases)
+    func reviewWorkerDoesNotStartWhileOurApprovalIsActive(_ assistant: AutomationAssistant) async throws {
+        let fixture = try Fixture(assistant: assistant, scenario: "current")
+        defer { fixture.clean() }
+        fixture.currentApproverID = 1
+
+        await #expect(throws: AssistantJobExecutor.ExecutionError.reviewAlreadyApproved) {
+            try await AssistantJobExecutor.execute(fixture.handoff, settings: fixture.settings, glab: fixture.glab,
+                pipelineWorkDetector: fixture.claims, detectCLI: { _ in .ready(fixture.cli) })
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.cli.path + ".started"))
+    }
+
     @Test(arguments: ["resolved", "late-resolved", "advanced-head", "open", "mixed", "missing", "unavailable"])
     func resumedFollowUpStartsOnlyWhenGitLabCannotConfirmAllThreadsAreResolved(_ evidence: String) async throws {
         let f = try Fixture(assistant: .codex, scenario: "follow-up-\(evidence)")
@@ -290,6 +303,7 @@ struct AssistantWorkerAdmissionTests {
         var pipelineStatus = "failed"
         var pipelineID = 10
         var threadResolved = false
+        var currentApproverID: Int?
 
         init(assistant: AutomationAssistant, scenario: String) throws {
             self.scenario = scenario
@@ -459,6 +473,9 @@ struct AssistantWorkerAdmissionTests {
                 }
                 if call.endpoint == "/projects/7/repository/branches/feature" { return try InMemoryGitLab.json(["commit":["id":head]]) }
                 if call.endpoint.hasSuffix("/approvals") {
+                    if let currentApproverID {
+                        return try InMemoryGitLab.json(["approved_by": [["user": ["id": currentApproverID]]]])
+                    }
                     let auditOutage = ["audit-read-outage", "manual-workspace-loss", "manual-missing-result"]
                         .contains(scenario) && !auditReadRecovered
                     if workerRan && (scenario == "audit-missing-approvals" || auditOutage) {

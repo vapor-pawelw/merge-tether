@@ -12,6 +12,12 @@ extension GlabService {
         try await mergeRequestAPI("/projects/\(projectID)/merge_requests/\(iid)/approvals", host: host, timeout: timeout)
     }
 
+    func hasCurrentApproval(projectID: Int, iid: Int, host: String, userID: Int) async throws -> Bool {
+        let approvals = try await fetchMergeRequestApprovalCounts(projectID: projectID, iid: iid, host: host)
+        guard let approvers = approvals.approverIDs else { throw GlabError.decoding("GitLab did not return the merge request approvers") }
+        return approvers.contains(userID)
+    }
+
     func fetchAuthenticatedUser(host: String, expectedUsername: String, expectedUserID: Int? = nil) async throws -> GitLabAuthenticatedUser {
         let revision = accountRevision
         let isDefaultAccount = resolvedHost == host && currentUsername == expectedUsername
@@ -197,6 +203,43 @@ extension GlabService {
         guard let latest = versions.first, EvidenceContext.sameHead(request.sha, latest.head), latest.base == target.base,
               request.diffRefs?.startSHA.map({ $0 == latest.start }) != false else { return nil }
         return MergeRequestReviewHistory.date(latest.createdAt)
+    }
+
+    private struct ApprovalDiffVersion: Decodable {
+        let id: Int?
+        let head: String
+        let createdAt: String
+        enum CodingKeys: String, CodingKey { case id; case head = "head_commit_sha"; case createdAt = "created_at" }
+    }
+
+    private func approvedDiffVersion(projectID: Int, iid: Int, approvedAt: Date, host: String) async throws -> ApprovalDiffVersion? {
+        let versions: [ApprovalDiffVersion] = try await fetchMergeRequestPages(
+            "/projects/\(projectID)/merge_requests/\(iid)/versions?per_page=100", host: host)
+        let dated = versions.compactMap { version in
+            MergeRequestReviewHistory.date(version.createdAt).map { (version: version, date: $0) }
+        }
+        guard dated.count == versions.count,
+              let newest = dated.lazy.filter({ $0.date <= approvedAt }).map(\.date).max() else { return nil }
+        let matching = dated.filter { $0.date == newest }
+        guard matching.count == 1, let version = matching.first?.version, Self.isFullGitSHA(version.head) else { return nil }
+        return version
+    }
+
+    func fetchReviewHead(projectID: Int, iid: Int, approvedAt: Date, host: String) async throws -> String? {
+        try await approvedDiffVersion(projectID: projectID, iid: iid, approvedAt: approvedAt, host: host)?.head
+    }
+
+    func fetchApprovedReviewDiff(projectID: Int, iid: Int, approvedAt: Date, head: String, host: String) async throws -> Data {
+        guard let version = try await approvedDiffVersion(projectID: projectID, iid: iid, approvedAt: approvedAt, host: host),
+              version.head == head, let id = version.id, id > 0 else { throw ReviewReadService.Error.unavailable }
+        return try await mergeRequestAPI("/projects/\(projectID)/merge_requests/\(iid)/versions/\(id)", host: host) { data in
+            let result = try JSONDecoder().decode(ApprovalDiffVersion.self, from: data)
+            guard result.id == id, result.head == head,
+                  let details = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  details["diffs"] is [[String: Any]] else { throw ReviewReadService.Error.unavailable }
+            let fields: Set<String> = ["head_commit_sha", "base_commit_sha", "start_commit_sha", "diffs", "state", "real_size"]
+            return try JSONSerialization.data(withJSONObject: details.filter { fields.contains($0.key) })
+        }
     }
 
     func fetchClosingIssues(projectID: Int, iid: Int, host: String) async throws -> [RemoteMRIssue] {

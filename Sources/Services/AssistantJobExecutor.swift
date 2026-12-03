@@ -3,7 +3,7 @@ import Foundation
 /// CLI subprocess adapter. Remote effects remain subject to MergeTether's existing evidence gates.
 enum AssistantJobExecutor {
     enum ExecutionError: String, Error, Equatable, CustomStringConvertible {
-        case cliUnavailable, wrongAccount, inactiveMergeRequest, missingResult, disabledPermission, headChanged, contextUnavailable
+        case cliUnavailable, wrongAccount, inactiveMergeRequest, missingResult, disabledPermission, headChanged, contextUnavailable, reviewAlreadyApproved
         case auditUnavailable, unexpectedRemoteEffects, workspaceLost, workerOutputTooLarge, workerOutputUnavailable, workerAuditPending
 
         var description: String {
@@ -15,6 +15,7 @@ enum AssistantJobExecutor {
             case .disabledPermission: .AssistantJobs.assistantJobsErrorDisabledPermission
             case .headChanged: .AssistantJobs.assistantJobsErrorHeadChanged
             case .contextUnavailable: .AssistantJobs.assistantJobsErrorContextUnavailable
+            case .reviewAlreadyApproved: .CommentReview.commentReviewAlreadyApproved
             case .auditUnavailable: .AssistantJobs.assistantJobsErrorAuditUnavailable
             case .unexpectedRemoteEffects: .AssistantJobs.assistantJobsErrorUnexpectedRemoteEffects
             case .workspaceLost: .WorkerFailures.assistantJobsErrorWorkspaceLost
@@ -253,8 +254,15 @@ enum AssistantJobExecutor {
         } else {
             assessmentInstructions = "Return an empty sourceAssessments list. MergeTether handles any needed assessment for this run."
         }
-        let ignoredReviewFindings = if AssistantAutomationRunner.recordsReviewVerdict(for: handoff, history: settings.assistantHandoffs) {
+        let isReview = AssistantAutomationRunner.recordsReviewVerdict(for: handoff, history: settings.assistantHandoffs)
+        let ignoredReviewFindings = if isReview {
             try await IgnoredReviewFindings.loadForReview(for: handoff.key.work, userID: user.id).instructions()
+        } else { "" }
+        let approvedRevisionInstructions = if isReview {
+            await IncrementalReviewScope.approvalScope(glab: glab, target: handoff.key.automationTarget, userID: user.id,
+                discussions: try? await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid,
+                    host: handoff.key.work.host),
+                localDecision: IncrementalReviewScope.localApprovalDecision(for: handoff.key.automationTarget, user: user, settings: settings)).instructions
         } else { "" }
         let instructions = handoff.prompt + """
 
@@ -323,8 +331,15 @@ enum AssistantJobExecutor {
             For a blocked result, set blocker to one concise English sentence naming the exact stopped
             step and its actual cause, so the MR card explains why automatic progress stopped.
             Do not use a generic status such as "blocked" as the explanation. For succeeded, set blocker to null.
-            """ + ignoredFeedback.instructions + ignoredReviewFindings
+            """ + ignoredFeedback.instructions + ignoredReviewFindings + approvedRevisionInstructions
                 + settings.reviewParticipationPreferences.workerInstructions(host: handoff.key.work.host, username: handoff.key.username)
+                + (isReview ? """
+
+                    Before creating or editing any review draft, resolving a review thread, or reporting findings or a verdict,
+                    read the live GitLab /projects/\(request.projectID)/merge_requests/\(request.iid)/approvals endpoint.
+                    If approved_by contains user ID \(user.id), or the approver list is unavailable, stop and report only that
+                    review comments are paused. Leave existing drafts untouched and do not submit findings or record a verdict.
+                    """ : "")
         try AssistantJobJournal.prepare(handoff.id)
         let input = Data(instructions.utf8)
         let instructionsURL = folder.appending(path: "instructions.txt")
@@ -379,6 +394,8 @@ enum AssistantJobExecutor {
             try await stopIfFeedbackResolved(latest)
             _ = try await glab.fetchAuthenticatedUser(host: handoff.key.work.host, expectedUsername: user.username,
                                                       expectedUserID: user.id)
+            if isReview, try await glab.hasCurrentApproval(projectID: latest.projectID, iid: latest.iid,
+                host: handoff.key.work.host, userID: user.id) { throw ExecutionError.reviewAlreadyApproved }
         }
         let authorizeLaunch: @MainActor @Sendable () -> Bool = {
             do {
@@ -472,6 +489,8 @@ enum AssistantJobExecutor {
             }
             throw AssistantJobFailure(error: violation, output: output)
         }
+        if isReview, try await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid,
+            host: handoff.key.work.host, userID: user.id) { throw ExecutionError.reviewAlreadyApproved }
         await recordGeneratedDrafts(result, baseline: generationBaseline, user: user, request: request,
             handoff: handoff, settings: settings, glab: glab, assessmentPolicy: mayAssess ? assessmentPolicy : nil)
         let review = await reviewVerdictForCompletion(result, user: user, handoff: handoff, settings: settings, glab: glab,

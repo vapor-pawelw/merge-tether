@@ -232,6 +232,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Usuwanie szkicu…"}}
       }
     },
+    "commentReview.alreadyApproved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your approval is still active. Review comments are paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoja akceptacja wciąż obowiązuje. Zgłaszanie i publikowanie uwag jest wstrzymane."}}
+      }
+    },
     "commentReview.discussionResolved": {
       "extractionState": "manual",
       "localizations": {

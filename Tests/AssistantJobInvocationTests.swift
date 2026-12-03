@@ -70,6 +70,7 @@ struct AssistantJobInvocationTests {
               'auth status') printf '%s' 'Logged in to \(host) as me' >&2 ;;
               'api /user '*) printf '%s' '{"id":1,"username":"me"}' ;;
               'api /projects/7/merge_requests/11 '*) printf '%s' '{"project_id":7,"iid":11,"author":{"id":\(authored ? 1 : 2),"username":"\(authored ? "me" : "other")","name":"Author"},"assignees":\(assignees),"title":"Fixture","web_url":"https://\(host)/team/repo/-/merge_requests/11","state":"opened","sha":"\(sha)","source_branch":"feature","target_branch":"main","labels":[]}' ;;
+              'api /projects/7/merge_requests/11/approvals '*) printf '%s' '{"approved_by":[]}' ;;
               *) exit 20 ;;
             esac
             """.utf8).write(to: glab)

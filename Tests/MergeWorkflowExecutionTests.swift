@@ -171,6 +171,8 @@ import Testing
                 return InMemoryGitLab.output(request(head))
             case "/projects/7/merge_requests/11/raw_diffs":
                 return InMemoryGitLab.output(head == changed ? diff.replacingOccurrences(of: "2222222", with: "3333333") : diff)
+            case "/projects/7/merge_requests/11/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case "/projects/7": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
             case let path where path.starts(with: "/merge_requests?") || path.starts(with: "/projects/7/merge_requests?"):
                 return InMemoryGitLab.output("[\(request(head))]")

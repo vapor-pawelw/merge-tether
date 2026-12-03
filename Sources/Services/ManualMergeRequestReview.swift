@@ -78,6 +78,11 @@ extension TodoMonitorService {
             guard consent == manualReviewConsent(for: current),
                   confirmed == nil || item.mergeRequest?.sha == request.sha else { throw CancellationError() }
             guard let head = request.sha, !head.isEmpty else { throw AssistantJobExecutor.ExecutionError.headChanged }
+            if try await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid, host: target.host, userID: user.id) {
+                assistantJobActionError = String(localized: .CommentReview.commentReviewAlreadyApproved)
+                return false
+            }
+            guard glab.accountRevision == accountRevision, consent == manualReviewConsent(for: current) else { throw CancellationError() }
             let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: target.projectID, iid: target.iid)
             let task = AssistantAutomationRunner.currentReviewTask(work: work, head: head,
                 semanticContextFingerprint: request.semanticContextFingerprint, user: user, settings: settings,

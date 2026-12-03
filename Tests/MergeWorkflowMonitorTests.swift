@@ -195,6 +195,50 @@ struct MergeWorkflowMonitorTests {
         #expect(events.first?.jobID == 42)
     }
 
+    @Test func currentApprovalDefersReviewUpdatesUntilGitLabResetsIt() async throws {
+        let reviewed = String(repeating: "a", count: 40)
+        let current = String(repeating: "b", count: 40)
+        let suite = "ApprovedReviewUpdate.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let host = "gitlab.example.test"
+        let user = GitLabAuthenticatedUser(id: 1, username: "owner")
+        let glab = gitlab.service(host: host, username: user.username)
+        gitlab.write("request", mergeRequest(13, sha: reviewed, author: 2))
+        gitlab.write("approvals", #"{"approved_by":[{"user":{"id":1}}]}"#)
+        gitlab.write("threads", #"[{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false}]}]"#)
+        gitlab.handler = { call in
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return InMemoryGitLab.output("[\(gitlab.text("request"))]")
+            case let path where path.contains("/reviewers?"): return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)
+            case let path where path.contains("/discussions?"): return try gitlab.response("threads")
+            case "/projects/7/merge_requests/13/approvals": return try gitlab.response("approvals")
+            default: return try gitlab.unexpected(call)
+            }
+        }
+        var events: [MergeWorkflowEvent] = []
+        func poll(_ monitor: MergeWorkflowMonitor) async {
+            await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600) {
+                events.append($0)
+            }
+        }
+        let monitor = MergeWorkflowMonitor(defaults: defaults)
+        await poll(monitor)
+        gitlab.write("threads", #"[{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false},{"id":101,"author":{"id":2},"system":false}]}]"#)
+        gitlab.write("request", mergeRequest(13, sha: current, author: 2))
+        await poll(monitor)
+        #expect(events.isEmpty)
+
+        gitlab.write("approvals", #"{"approved_by":[{"user":{"id":3}}]}"#)
+        let restarted = MergeWorkflowMonitor(defaults: defaults)
+        await poll(restarted)
+        await poll(restarted)
+        #expect(events.map(\.mergeRequest.sha) == [current])
+        #expect(events.first?.reviewUpdateReasons == [.headChanged, .authorReplied])
+    }
+
     @Test func staleCurrentHeadVerdictSchedulesOneReviewPerDiscussionRevision() async throws {
         let fixture = try FreshnessFixture(request: mergeRequest(13, sha: String(repeating: "a", count: 40), author: 2))
         defer { fixture.cleanUp() }
@@ -309,6 +353,8 @@ struct MergeWorkflowMonitorTests {
             switch call.endpoint {
             case let path where path.contains("reviewer_id=1"):
                 return InMemoryGitLab.output("[\(gitlab.text("request"))]")
+            case "/projects/7/merge_requests/13/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"unreviewed"}]"#)
             case let path where path.contains("/discussions?"):
@@ -375,6 +421,8 @@ struct MergeWorkflowMonitorTests {
             switch call.endpoint {
             case let path where path.contains("reviewer_id=1"):
                 return InMemoryGitLab.output("[\(gitlab.text("request"))]")
+            case "/projects/7/merge_requests/13/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"unreviewed"}]"#)
             case let path where path.contains("/discussions?"):
@@ -480,6 +528,8 @@ struct MergeWorkflowMonitorTests {
                     gitlab.remove("advance-during-diff")
                 }
                 return InMemoryGitLab.output(gitlab.text("head") == changed ? changedDiff : reviewedDiff)
+            case "/projects/7/merge_requests/13/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)
             case let path where path.contains("/discussions?"):
@@ -547,6 +597,8 @@ struct MergeWorkflowMonitorTests {
                 return InMemoryGitLab.output(mergeRequest(13, sha: gitlab.text("head"), author: 2))
             case "/projects/7/merge_requests/13/raw_diffs":
                 return InMemoryGitLab.output("diff --git a/A b/A\n@@ -1 +1,2 @@\n context\n+\(gitlab.text("head"))\n")
+            case "/projects/7/merge_requests/13/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)
             case let path where path.contains("/discussions?"):
@@ -771,6 +823,7 @@ struct MergeWorkflowMonitorTests {
                 case "$2" in
                   *scope=all*reviewer_id=1*) printf '['; cat "${0%/*}/request"; printf ']'; exit ;;
                   */reviewers*) printf '%s' '[{"user":{"id":1},"state":"review_started"}]'; exit ;;
+                  */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
                   */discussions*) file=threads ;;
                   */draft_notes*) file=drafts ;;
                   */raw_diffs*) file=diff ;;
@@ -840,6 +893,7 @@ struct MergeWorkflowMonitorTests {
           */11/discussions*) file=discussions ;;
           */11/reviewers*) file=waiting ;;
           */13/reviewers*) file=reviewer ;;
+          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
           */pipelines/310/jobs*) file=jobs ;;
           */merge_trains[?]*) file=train ;;
           */merge_requests/12) file=parent ;;
@@ -965,6 +1019,8 @@ struct MergeWorkflowMonitorTests {
                     return InMemoryGitLab.output(error: "503 Service Unavailable", code: 1)
                 }
                 return try gitlab.response("request")
+            case "/projects/7/merge_requests/13/approvals":
+                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output("[]")
             case let path where path.contains("/discussions?"):
@@ -1024,6 +1080,7 @@ struct MergeWorkflowMonitorTests {
         case "$2" in
           *scope=all*reviewer_id=1*) file=assigned ;;
           */reviewers*) file=reviewer ;;
+          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
           */discussions*) file=threads ;;
           */merge_requests/13) file=request ;;
           *) exit 1 ;;

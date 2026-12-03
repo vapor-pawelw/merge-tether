@@ -2,7 +2,7 @@ import Foundation
 
 /// The worker-facing vocabulary. It contains neither provider credentials nor write operations.
 enum ReviewCommand: Equatable, Sendable {
-    case help, context, diff, discussions
+    case help, context, diff, approvedDiff, discussions
     case file(String)
     case workItem(project: String?, number: Int)
     case change(project: String?, number: Int)
@@ -12,6 +12,7 @@ enum ReviewCommand: Equatable, Sendable {
     static let helpText = """
         mergetether context
         mergetether diff
+        mergetether diff --approved
         mergetether discussions
         mergetether file show <repository-relative path>
         mergetether work-item show <number or project/path#number>
@@ -24,6 +25,7 @@ enum ReviewCommand: Equatable, Sendable {
         case ["--help"], ["help"]: self = .help
         case ["context"]: self = .context
         case ["diff"]: self = .diff
+        case ["diff", "--approved"]: self = .approvedDiff
         case ["discussions"]: self = .discussions
         default:
             guard arguments.count == 3, arguments[1] == "show" else { throw Error.invalidArguments }

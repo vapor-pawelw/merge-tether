@@ -221,12 +221,12 @@ final class MergeRequestAttentionMonitor {
     }
 
     enum ConfirmationState: Equatable, Sendable {
-        case publishing, approving, removingApproval, deleting, finishingCommentReview, failed, changed, discussionResolved
+        case publishing, approving, removingApproval, deleting, finishingCommentReview, failed, changed, discussionResolved, reviewAlreadyApproved
 
         var isBusy: Bool {
             switch self {
             case .publishing, .approving, .removingApproval, .deleting, .finishingCommentReview: true
-            case .failed, .changed, .discussionResolved: false
+            case .failed, .changed, .discussionResolved, .reviewAlreadyApproved: false
             }
         }
 
@@ -235,6 +235,7 @@ final class MergeRequestAttentionMonitor {
             case .failed: .Menu.menuConfirmFailed
             case .changed: .Menu.menuConfirmChanged
             case .discussionResolved: .CommentReview.commentReviewDiscussionResolved
+            case .reviewAlreadyApproved: .CommentReview.commentReviewAlreadyApproved
             case .publishing, .approving, .removingApproval, .deleting, .finishingCommentReview: nil
             }
         }
@@ -1611,6 +1612,7 @@ final class MergeRequestAttentionMonitor {
                     if success, let settings, let request = item.mergeRequest,
                        (agentWorks.contains(work) || !verifiedReplyIDs.isEmpty),
                        permitsAutomaticPublication(of: request, account: account),
+                       item.isAuthored || item.approvalProgress?.currentApproverIDs?.contains(user.id) != true,
                        item.isAuthored || (!item.awaitingRemoteVerification && !item.requiresDiscussionRecheck) {
                         let policy = settings.publicationPolicy(for: lifecycleTarget)
                         if policy.hasAutomaticPublication {
@@ -2137,6 +2139,11 @@ final class MergeRequestAttentionMonitor {
         return settings?.permitsAutomaticAction(.commentPublication, for: request, target: target) == true
     }
 
+    private func reviewAllowsPublication(of request: GitLabMergeRequest, host: String, userID: Int) async throws -> Bool {
+        if glab.owns(request, userID: userID) { return true }
+        return try await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid, host: host, userID: userID) == false
+    }
+
     private struct ApprovalCheck {
         var discussions: [GitLabMergeRequestDiscussion]? = nil
         /// The user is a reviewer, has not approved yet and has no unresolved thread of their own.
@@ -2621,6 +2628,9 @@ final class MergeRequestAttentionMonitor {
                     break
                 }
                 // Read drafts last. New IDs never broaden the explicit selection.
+                let mayPublish = try await reviewAllowsPublication(of: request, host: account.host, userID: user.id)
+                guard currentContext() else { return }
+                guard mayPublish else { confirmationStates[id] = .reviewAlreadyApproved; break }
                 let current = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid,
                     host: account.host, userID: user.id)
                 guard currentContext() else { return }
@@ -3177,7 +3187,8 @@ final class MergeRequestAttentionMonitor {
             }
             // The discussion reads above can outlive the caller's draft snapshot.
             // Recheck the exact body so a concurrent edit cannot smuggle quick actions.
-            guard let latest = try? await glab.fetchOwnDraftNotes(
+            guard (try? await reviewAllowsPublication(of: live, host: account.host, userID: user.id)) == true,
+                  let latest = try? await glab.fetchOwnDraftNotes(
                 projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id
             ), latest.contains(draft), AICommentAssessmentStore.safeForAutomaticPublication(draft),
                   isCurrent(account), settings.publicationPolicy(for: target) == policy,
@@ -3467,6 +3478,12 @@ final class MergeRequestAttentionMonitor {
                 }
                 let replies = DuplicateReplyDrafts.publishedReplies(in: discussions, userID: user.id)
                 // Read the exact bodies last, after identity checks that can suspend.
+                let mayPublish = try await reviewAllowsPublication(of: request, host: account.host, userID: user.id)
+                guard currentContext() else { return published.isEmpty ? .changed : .partial }
+                guard mayPublish else {
+                    confirmationStates[id] = .reviewAlreadyApproved
+                    return published.isEmpty ? .changed : .partial
+                }
                 let drafts = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
                 guard currentContext(), request.isOpen, EvidenceContext.sameHead(head, request.sha),
                       request.projectID == id.projectID, request.iid == id.iid, request.webURL == displayed.url,
@@ -3602,7 +3619,7 @@ final class MergeRequestAttentionMonitor {
                 settings?.recordAutomationEvent(target: commentReviewTarget(id, account: account),
                     action: approvalWithOpenFindingsRunID == nil ? .approve : .approval,
                     origin: automatic ? .automatic : .manual, state: .completed,
-                    jobID: approvalWithOpenFindingsRunID, approvedHeadSHA: approvalWithOpenFindingsRunID == nil ? nil : head)
+                    jobID: approvalWithOpenFindingsRunID, approvedHeadSHA: head)
             }
             approvedHeads[id] = head
             failedApprovalHeads[id] = nil

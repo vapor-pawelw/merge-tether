@@ -40,12 +40,15 @@ struct ReadOnlyReviewJob {
         for repo in scope.repositoryOverrides(host: work.host, username: user.username) where scope.resolve(repo).active {
             if let path = scope.repositoryLabel(for: repo), ReviewCommand.validPath(path) { relatedProjects[path] = repo.projectID }
         }
-        let reader = ReviewReadService(glab: glab, target: target, host: work.host, user: user,
-                                       relatedProjects: relatedProjects, isCurrent: current)
         async let threads = glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
         async let drafts = glab.fetchOwnDraftNotes(projectID: work.projectID, iid: work.iid, host: work.host, userID: user.id)
         let (baselineThreads, baselineDrafts) = try await (threads, drafts)
         guard let fingerprint = ReviewVerdict.fingerprint(baselineThreads), current() else { throw CancellationError() }
+        let approvalScope = await IncrementalReviewScope.approvalScope(glab: glab, target: handoff.key.automationTarget,
+            userID: user.id, discussions: baselineThreads,
+            localDecision: IncrementalReviewScope.localApprovalDecision(for: handoff.key.automationTarget, user: user, settings: settings))
+        let reader = ReviewReadService(glab: glab, target: target, host: work.host, user: user,
+            relatedProjects: relatedProjects, isCurrent: current, approvalScope: approvalScope)
         let session = try ReviewToolSession(service: reader)
         let endpoint = try await session.start()
         defer { session.stop() }
@@ -55,7 +58,8 @@ struct ReadOnlyReviewJob {
         let ignoredFindings = try await IgnoredReviewFindings.loadForReview(for: work, userID: user.id, in: ignoredFindingsDirectory)
         let prompt = Self.instructions + "\n\nExisting private draft bodies to avoid repeating:\n"
             + String(baselineDrafts.compactMap(\.note).joined(separator: "\n").prefix(12_000))
-            + (try ignoredFindings.instructions())
+            + (try ignoredFindings.instructions()) + approvalScope.instructions
+            + (approvalScope.head == nil ? "" : "\nRead `diff --approved` to compare with the current `diff` before reporting findings.")
         try Data(ReadOnlyReviewResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
         let args = try Self.arguments(for: assistant, model: model, helper: helper,
             schema: invocation.schemaURL, result: invocation.resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)
@@ -69,8 +73,10 @@ struct ReadOnlyReviewJob {
                     title: target.title, url: target.webURL.absoluteString)), beforeLaunch: {
                         _ = try await glab.fetchAuthenticatedUser(host: work.host, expectedUsername: user.username,
                                                                   expectedUserID: user.id)
+                        try await requireUnapprovedReview()
                     }, authorizeLaunch: current)
         session.stop()
+        try await requireUnapprovedReview()
         guard output.exitCode == 0 else {
             // Codex event output can contain the full text of files returned by the tool.
             let diagnostics = ProcessRunner.Output(stdout: Data(), stderr: output.stderr, exitCode: output.exitCode)
@@ -101,6 +107,7 @@ struct ReadOnlyReviewJob {
                     return .init(id: id, bodySHA256: AICommentAssessmentStore.digest(body))
                 })
             } catch is CancellationError { throw CancellationError() }
+            catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved { throw AssistantJobExecutor.ExecutionError.reviewAlreadyApproved }
             catch { result.blocker = GlabService.redactWorkflowEvidence(error.localizedDescription) }
         }
         return .init(result: result, output: GlabService.redactWorkflowEvidence(review.summary))
@@ -131,6 +138,7 @@ struct ReadOnlyReviewJob {
         if draftProposals.isEmpty { _ = try await freshContext() }
         for proposal in draftProposals {
             let (request, threads) = try await freshContext()
+            try await requireUnapprovedReview()
             let latest = try await glab.fetchOwnDraftNotes(projectID: work.projectID, iid: work.iid, host: work.host, userID: user.id)
             guard reader.isCurrent(), latest.count == baselineDrafts.count + saved.count,
                   latest.allSatisfy({ baselineDrafts.contains($0) || saved.contains($0) }) else { throw ReviewReadService.Error.changed }
@@ -145,6 +153,13 @@ struct ReadOnlyReviewJob {
             saved.append(draft)
         }
         return saved
+    }
+
+    private func requireUnapprovedReview() async throws {
+        if try await glab.hasCurrentApproval(projectID: target.projectID, iid: target.iid,
+            host: handoff.key.work.host, userID: user.id) {
+            throw AssistantJobExecutor.ExecutionError.reviewAlreadyApproved
+        }
     }
 
     static func environment(endpoint: ReviewToolSession.Endpoint, temporaryDirectory: URL) -> [String: String] {

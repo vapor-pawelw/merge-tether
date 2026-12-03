@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct ReadOnlyReviewJobTests {
-    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login"])
+    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login", "approved-during-review", "approval-reset"])
     func reviewUsesScopedToolAndOnlyTheAppCanSaveDrafts(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let suite = "ReadOnlyReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -38,9 +38,19 @@ struct ReadOnlyReviewJobTests {
                 return InMemoryGitLab.output(#"{"id":\#(id),"username":"reviewer"}"#)
             case base:
                 return try InMemoryGitLab.json(request(scenario == "changed-head" && FileManager.default.fileExists(atPath: finished.path) ? nextHead : head))
+            case base + "/approvals":
+                let approved = scenario == "approved-during-review" && FileManager.default.fileExists(atPath: finished.path)
+                return InMemoryGitLab.output(approved ? #"{"approved_by":[{"user":{"id":4}}]}"# : #"{"approved_by":[]}"#)
             case base + "/raw_diffs": return InMemoryGitLab.output(patch)
             case base + "/diffs?per_page=100": return try InMemoryGitLab.json([["old_path": "A.swift", "new_path": "A.swift", "diff": patch]])
-            case base + "/discussions?per_page=100", base + "/draft_notes?per_page=100": return InMemoryGitLab.output("[]")
+            case base + "/discussions?per_page=100":
+                return InMemoryGitLab.output(scenario == "approval-reset"
+                    ? #"[{"id":"history","notes":[{"id":1,"system":true,"author":{"id":4},"body":"approved this merge request","created_at":"2026-11-30T12:00:00Z"}]}]"# : "[]")
+            case base + "/draft_notes?per_page=100": return InMemoryGitLab.output("[]")
+            case base + "/versions?per_page=100":
+                return InMemoryGitLab.output(#"[{"id":10,"head_commit_sha":"\#(nextHead)","created_at":"2026-11-30T10:00:00Z"}]"#)
+            case base + "/versions/10":
+                return InMemoryGitLab.output(#"{"id":10,"head_commit_sha":"\#(nextHead)","created_at":"2026-11-30T10:00:00Z","diffs":[{"new_path":"A.swift","diff":"old approved content"}]}"#)
             case "/projects/3/merge_requests/21":
                 var related = request(nextHead)
                 related["iid"] = 21
@@ -91,6 +101,9 @@ struct ReadOnlyReviewJobTests {
             for args in (["context"], ["diff"], ["discussions"], ["work-item", "show", "15"], ["change", "show", "21"]):
                 reply = subprocess.run([\(helperValue), "--review-cli", *args], capture_output=True, text=True, timeout=10)
                 assert reply.returncode == 0, f"{args}: {reply.stderr}"
+            if "\(scenario)" == "approval-reset":
+                reply = subprocess.run([\(helperValue), "--review-cli", "diff", "--approved"], capture_output=True, text=True, timeout=10)
+                assert reply.returncode == 0 and "old approved content" in reply.stdout
             if "\(scenario)" == "outside-scope":
                 attempt = subprocess.run([\(helperValue), "--review-cli", "work-item", "show", "other/private#15"], capture_output=True, timeout=10)
                 assert attempt.returncode != 0
@@ -114,6 +127,10 @@ struct ReadOnlyReviewJobTests {
             outcome = try await ReadOnlyReviewJob(handoff: handoff, settings: settings, glab: glab, target: target,
                 user: user, invocation: invocation, executable: cli, timeout: 45,
                 expectedAccountRevision: glab.accountRevision, ignoredFindingsDirectory: folder).run()
+        } catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved where scenario == "approved-during-review" {
+            #expect(FileManager.default.fileExists(atPath: finished.path))
+            #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+            return
         } catch is CancellationError where scenario == "reassigned-login" {
             #expect(!FileManager.default.fileExists(atPath: started.path))
             #expect(gitlab.requests.last?.endpoint == "/user")
@@ -133,9 +150,10 @@ struct ReadOnlyReviewJobTests {
         }
         #expect(scenario != "tmp-deleted")
         #expect(scenario != "reassigned-login")
+        #expect(scenario != "approved-during-review")
         let writes = gitlab.requests.filter { $0.method != "GET" }
-        #expect(writes.map(\.endpoint) == (scenario == "inline" ? [base + "/draft_notes"] : []))
-        #expect(outcome.result.status == (["inline", "ignored"].contains(scenario) ? .succeeded : .blocked))
+        #expect(writes.map(\.endpoint) == (["inline", "approval-reset"].contains(scenario) ? [base + "/draft_notes"] : []))
+        #expect(outcome.result.status == (["inline", "ignored", "approval-reset"].contains(scenario) ? .succeeded : .blocked))
         #expect(!gitlab.requests.contains(where: { $0.endpoint.contains("other") }))
     }
 }
