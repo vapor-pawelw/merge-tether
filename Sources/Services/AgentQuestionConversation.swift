@@ -24,16 +24,30 @@ final class AgentQuestionConversation {
     private struct Transcript: Codable {
         let owner: Owner
         var session: UUID?
+        var privateCodexSession: Bool?
         var messages: [Message] = []
+        var unansweredMessageIDs: [UUID]?
     }
 
     private struct Prompt: Encodable {
-        let question: String
-        let snapshot: AgentQuestionContext?
-        let mergeRequestDetails: [AgentQuestionContext.Detail]
-        let installedHelp: [String]
-        let source: AgentQuestionSource.Evidence?
-        let evidenceResponse: Bool
+        var question: String
+        var earlierQuestions: [String]?
+        var priorConversation: [String]?
+        var snapshot: AgentQuestionContext?
+        var mergeRequestDetails: [AgentQuestionContext.Detail]
+        var installedHelp: [String]
+        var source: AgentQuestionSource.Evidence?
+        var evidenceResponse = false
+
+        var mentionedIIDs: [Int] {
+            ((earlierQuestions ?? []) + [question]).flatMap(AgentQuestionConversation.mentionedIIDs)
+        }
+
+        mutating func useQuestions(_ messages: [Message]) {
+            guard let last = messages.last else { return }
+            question = last.text
+            earlierQuestions = messages.count > 1 ? messages.dropLast().map(\.text) : nil
+        }
     }
 
     enum Failure: String, Equatable {
@@ -60,6 +74,7 @@ final class AgentQuestionConversation {
     }
 
     private static let log = Logger(subsystem: "com.vaporpw.MergeTether", category: "agent-question")
+    private static let messageLimit = 160
     private enum AnswerStage: String { case question, requestedEvidence }
 
     private struct Answer {
@@ -68,26 +83,53 @@ final class AgentQuestionConversation {
         let details: [AgentQuestionContext.Detail]
     }
 
+    private final class SteeringRequest {
+        let transport: AgentQuestionCLI.Transport
+        let revision: UInt64
+        var wire: AgentQuestionProcess?
+        var included = Set<UUID>()
+        var priorReplies: [AgentQuestionCLI.Reply] = []
+
+        init(transport: AgentQuestionCLI.Transport, revision: UInt64) {
+            self.transport = transport
+            self.revision = revision
+        }
+    }
+
     @ObservationIgnored private let root: URL
     @ObservationIgnored private let source: AgentQuestionSource
+    @ObservationIgnored private let codexHome: URL
     @ObservationIgnored private var transcript: Transcript?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var requestID: UUID?
+    @ObservationIgnored private var steering: SteeringRequest?
     private var owner: Owner?
     private(set) var messages: [Message] = []
     private(set) var isRunning = false
     private(set) var failure: Failure?
 
     var unansweredQuestion: String? {
-        guard !isRunning, let last = messages.last, last.role == .user,
-              last.text != "?" else { return nil }
+        guard !isRunning else { return nil }
+        let unanswered = unansweredMessages
+        guard let last = unanswered.last, last.text != "?" || unanswered.count > 1 else { return nil }
         return last.text
     }
 
+    private var unansweredMessages: [Message] {
+        if let ids = transcript?.unansweredMessageIDs {
+            let pending = Set(ids)
+            return messages.filter { $0.role == .user && pending.contains($0.id) }
+        }
+        // Conversations saved before follow-ups only had one unanswered question.
+        guard let last = messages.last, last.role == .user, AgentQuestionInput(last.text) != nil else { return [] }
+        return [last]
+    }
+
     init(root: URL = InstallationStorage.current.root.appending(path: "Agent Questions"),
-         source: AgentQuestionSource = .init()) {
+         source: AgentQuestionSource = .init(), codexHome: URL = AgentQuestionCLI.installedCodexHome) {
         self.root = root
         self.source = source
+        self.codexHome = codexHome
     }
 
     func activate(_ owner: Owner?) {
@@ -118,54 +160,78 @@ final class AgentQuestionConversation {
 
     func submit(_ text: String, owner: Owner, executable: URL,
                 configuration: AgentQuestionCLI.Configuration, monitor: TodoMonitorService) {
-        guard self.owner == owner, monitor.agentQuestionOwner == owner, !isRunning else { return }
+        guard self.owner == owner, monitor.agentQuestionOwner == owner else { return }
         let cleaned = GlabService.redactWorkflowEvidence(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard !cleaned.isEmpty else { return }
-        let original = unansweredQuestion
-        let retry = (cleaned == "?" || cleaned == original) ? original : nil
-        failure = nil
-        if retry == nil { append(.init(role: .user, text: String(cleaned.prefix(AgentQuestionInput.maximumLength)))) }
-        guard let question = AgentQuestionInput(retry ?? cleaned) else {
-            append(.init(role: .refusal, text: ""))
+        guard !cleaned.isEmpty, let questions = recordSubmission(cleaned), let latest = questions.last else { return }
+        let revision = monitor.glab.accountRevision
+        if let steering, steering.revision == revision {
+            steering.wire?.offer(.init(id: latest.id, question: latest.text))
             return
         }
-        let revision = monitor.glab.accountRevision
-        let snapshot = monitor.agentQuestionContext()
-        let iids = Self.mentionedIIDs(in: question.text)
+        let transport = AgentQuestionCLI.Transport.select(owner.assistant, codexHome: codexHome)
+        let steering = transport.map { SteeringRequest(transport: $0, revision: revision) }
+        self.steering = steering
         let directory = root.appending(path: "Workspace", directoryHint: .isDirectory)
         let id = UUID()
+        let previous = pending
         requestID = id
         isRunning = true
-        let session = transcript?.session
+        previous?.cancel()
+        let privateSession = transport?.usesPrivateCodexSession == true
+        let migratingSession = owner.assistant == .codex && (transcript?.privateCodexSession == true) != privateSession
+        let savedSession = migratingSession ? nil : transcript?.session
+        let history = migratingSession && transcript?.session != nil ? migrationHistory() : nil
         pending = Task {
             defer { if requestID == id { cancel() } }
+            await previous?.value
             let started = ContinuousClock.now
             var stage = AnswerStage.question
+            let isCurrent = { self.current(id, owner: owner, revision: revision, monitor: monitor) }
             do {
-                guard current(id, owner: owner, revision: revision, monitor: monitor) else { return }
-                try Self.createPrivateDirectory(directory)
-                let details = await monitor.freshAgentQuestionDetails(for: iids)
-                guard current(id, owner: owner, revision: revision, monitor: monitor) else { return }
-                var helpTopics = [question.text]
-                if details.contains(where: \.assignmentClaimOffered) { helpTopics.append("Claim merge request") }
-                let installedHelp = AgentQuestionSource.installedHelp(for: helpTopics)
-                let initial = Prompt(question: question.text, snapshot: snapshot, mergeRequestDetails: details,
-                                     installedHelp: installedHelp, source: nil, evidenceResponse: false)
-                let first = try await ask(initial, owner: owner, executable: executable, session: session,
-                                          configuration: configuration, directory: directory)
-                guard current(id, owner: owner, revision: revision, monitor: monitor) else { return }
-                if first.reply.requestsEvidence { stage = .requestedEvidence }
-                let response = try await complete(first, question: question, details: details, installedHelp: installedHelp,
-                    owner: owner, executable: executable, configuration: configuration, directory: directory, monitor: monitor,
-                    isCurrent: { self.current(id, owner: owner, revision: revision, monitor: monitor) })
-                guard current(id, owner: owner, revision: revision, monitor: monitor) else { return }
-                guard let answer = response.turn.reply.answer?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else {
-                    throw AgentQuestionCLI.Failure.invalidResponse
+                var batch = questions
+                var session = savedSession
+                var priorConversation = history
+                while let question = batch.last, isCurrent() {
+                    stage = .question
+                    try Self.createPrivateDirectory(directory)
+                    steering?.included = Set(batch.map(\.id))
+                    steering?.priorReplies = []
+                    var initial = Prompt(question: question.text, priorConversation: priorConversation,
+                                         snapshot: monitor.agentQuestionContext(), mergeRequestDetails: [], installedHelp: [])
+                    initial.useQuestions(batch)
+                    initial.mergeRequestDetails = await monitor.freshAgentQuestionDetails(for: initial.mentionedIIDs)
+                    guard isCurrent() else { return }
+                    var helpTopics = batch.reversed().prefix(4).map(\.text)
+                    if initial.mergeRequestDetails.contains(where: \.assignmentClaimOffered) { helpTopics.append("Claim merge request") }
+                    initial.installedHelp = AgentQuestionSource.installedHelp(for: helpTopics)
+                    let request: (Prompt, UUID?) async throws -> AgentQuestionCLI.Turn = { prompt, session in
+                        guard isCurrent() else { throw CancellationError() }
+                        return try await self.ask(prompt, owner: owner, executable: executable, session: session,
+                                                  configuration: configuration, directory: directory, steering: steering)
+                    }
+                    let first = try await request(initial, session)
+                    guard isCurrent() else { return }
+                    if first.reply.requestsEvidence { stage = .requestedEvidence }
+                    let response = try await complete(first, prompt: initial, request: request,
+                        monitor: monitor, steering: steering, isCurrent: isCurrent)
+                    guard isCurrent() else { return }
+                    guard let answer = response.turn.reply.answer else {
+                        throw AgentQuestionCLI.Failure.invalidResponse
+                    }
+                    session = response.turn.session
+                    priorConversation = nil
+                    transcript?.session = session
+                    transcript?.privateCodexSession = privateSession
+                    let answered = steering?.included ?? Set(batch.map(\.id))
+                    transcript?.unansweredMessageIDs?.removeAll(where: answered.contains)
+                    for reply in steering?.priorReplies ?? [] where !reply.requestsEvidence {
+                        if let text = reply.answer { append(answerMessage(text, response: response)) }
+                    }
+                    append(answerMessage(answer, response: response))
+                    batch = unansweredMessages
                 }
-                transcript?.session = response.turn.session
-                append(answerMessage(answer, response: response))
             } catch {
-                guard current(id, owner: owner, revision: revision, monitor: monitor) else { return }
+                guard isCurrent() else { return }
                 let cause = Failure(answerError: error)
                 let seconds = started.duration(to: .now).components.seconds
                 Self.log.warning("Agent question failed provider=\(owner.assistant.rawValue, privacy: .public) model=\(configuration.model, privacy: .public) effort=\(configuration.thinking.rawValue, privacy: .public) stage=\(stage.rawValue, privacy: .public) elapsedSeconds=\(seconds, privacy: .public) reason=\(cause.rawValue, privacy: .public)")
@@ -174,52 +240,92 @@ final class AgentQuestionConversation {
         }
     }
 
-    private func complete(_ first: AgentQuestionCLI.Turn, question: AgentQuestionInput, details: [AgentQuestionContext.Detail],
-                          installedHelp: [String],
-                          owner: Owner, executable: URL,
-                          configuration: AgentQuestionCLI.Configuration, directory: URL,
-                          monitor: TodoMonitorService, isCurrent: () -> Bool)
+    private func recordSubmission(_ text: String) -> [Message]? {
+        failure = nil
+        if let original = unansweredQuestion, text == "?" || text == original {
+            return unansweredMessages
+        }
+        let message = Message(role: .user, text: String(text.prefix(AgentQuestionInput.maximumLength)))
+        guard AgentQuestionInput(text) != nil else {
+            if !isRunning { transcript?.unansweredMessageIDs = [] }
+            append(message)
+            append(.init(role: .refusal, text: ""))
+            return nil
+        }
+        let unanswered = ((isRunning ? unansweredMessages : []) + [message]).suffix(Self.messageLimit)
+        transcript?.unansweredMessageIDs = unanswered.map(\.id)
+        append(message)
+        return Array(unanswered)
+    }
+
+    private func complete(_ first: AgentQuestionCLI.Turn, prompt: Prompt,
+                          request: (Prompt, UUID?) async throws -> AgentQuestionCLI.Turn,
+                          monitor: TodoMonitorService, steering: SteeringRequest?, isCurrent: () -> Bool)
         async throws -> Answer {
-        guard first.reply.requestsEvidence else { return .init(turn: first, details: details) }
+        guard first.reply.requestsEvidence else { return .init(turn: first, details: prompt.mergeRequestDetails) }
         guard isCurrent() else { throw CancellationError() }
 
-        var request = first
-        var help = installedHelp
-        var iids = Self.mentionedIIDs(in: question.text)
-        var history = details
-        let requestedIIDs = (first.reply.mergeRequestIIDs ?? []).filter { !iids.contains($0) }
+        var turn = first
+        var followUp = prompt
+        followUp.snapshot = nil
+        followUp.priorConversation = nil
+        var iids = prompt.mentionedIIDs
+        updateQuestions(in: &followUp, steering: steering)
+        let requestedIIDs = (followUp.mentionedIIDs + (first.reply.mergeRequestIIDs ?? [])).filter { !iids.contains($0) }
         if !requestedIIDs.isEmpty {
             iids += requestedIIDs
-            history = await monitor.freshAgentQuestionDetails(for: iids)
+            followUp.mergeRequestDetails = await monitor.freshAgentQuestionDetails(for: iids)
         }
         guard isCurrent() else { throw CancellationError() }
         let additionalHelp = AgentQuestionSource.installedHelp(for: first.reply.sourceTerms ?? [], matching: .topics)
-            .filter { !installedHelp.contains($0) }
+            .filter { !prompt.installedHelp.contains($0) }
         if !additionalHelp.isEmpty {
-            help += additionalHelp
-            let guide = Prompt(question: question.text, snapshot: nil, mergeRequestDetails: history,
-                               installedHelp: help, source: nil, evidenceResponse: false)
-            request = try await ask(guide, owner: owner, executable: executable, session: request.session,
-                                    configuration: configuration, directory: directory)
+            followUp.installedHelp += additionalHelp
+            turn = try await request(followUp, turn.session)
             guard isCurrent() else { throw CancellationError() }
-            guard request.reply.requestsEvidence else { return .init(turn: request, details: history) }
-            let additionalIIDs = (request.reply.mergeRequestIIDs ?? []).filter { !iids.contains($0) }
+            guard turn.reply.requestsEvidence else { return .init(turn: turn, details: followUp.mergeRequestDetails) }
+            updateQuestions(in: &followUp, steering: steering)
+            let additionalIIDs = (followUp.mentionedIIDs + (turn.reply.mergeRequestIIDs ?? [])).filter { !iids.contains($0) }
             if !additionalIIDs.isEmpty {
                 iids += additionalIIDs
-                history = await monitor.freshAgentQuestionDetails(for: iids)
+                followUp.mergeRequestDetails = await monitor.freshAgentQuestionDetails(for: iids)
             }
         }
 
-        let evidence: AgentQuestionSource.Evidence?
-        if let terms = request.reply.sourceTerms, !terms.isEmpty {
-            evidence = try await source.evidence(for: terms, build: .installed)
-        } else { evidence = nil }
+        if let terms = turn.reply.sourceTerms, !terms.isEmpty {
+            followUp.source = try await source.evidence(for: terms, build: .installed)
+        }
         guard isCurrent() else { throw CancellationError() }
-        let prompt = Prompt(question: question.text, snapshot: nil, mergeRequestDetails: history,
-                            installedHelp: help, source: evidence, evidenceResponse: true)
-        let turn = try await ask(prompt, owner: owner, executable: executable, session: request.session,
-                                 configuration: configuration, directory: directory)
-        return .init(turn: turn, notice: evidence?.notice, details: history)
+        followUp.evidenceResponse = true
+        let includedBeforeEvidence = steering?.included
+        let finished = try await request(followUp, turn.session)
+        if finished.reply.requestsEvidence, includedBeforeEvidence != steering?.included {
+            followUp.evidenceResponse = false
+            followUp.source = nil
+            return try await complete(finished, prompt: followUp, request: request, monitor: monitor,
+                                      steering: steering, isCurrent: isCurrent)
+        }
+        return .init(turn: finished, notice: followUp.source?.notice, details: followUp.mergeRequestDetails)
+    }
+
+    private func updateQuestions(in prompt: inout Prompt, steering: SteeringRequest?) {
+        if let steering {
+            prompt.useQuestions(unansweredMessages.filter { steering.included.contains($0.id) })
+        }
+    }
+
+    private func migrationHistory() -> [String] {
+        let pending = Set(unansweredMessages.map(\.id))
+        let safeIndices = messages.indices.filter { index in
+            let message = messages[index]
+            if message.role == .agent { return true }
+            guard message.role == .user, !pending.contains(message.id), AgentQuestionInput(message.text) != nil else { return false }
+            return messages.dropFirst(index + 1).first?.role != .refusal
+        }
+        return safeIndices.suffix(8).map {
+            let message = messages[$0]
+            return "\(message.role.rawValue): \(String(message.text.prefix(2_000)))"
+        }
     }
 
     private func answerMessage(_ answer: String, response: Answer) -> Message {
@@ -243,12 +349,33 @@ final class AgentQuestionConversation {
     }
 
     private func ask(_ prompt: Prompt, owner: Owner, executable: URL, session: UUID?,
-                     configuration: AgentQuestionCLI.Configuration, directory: URL) async throws -> AgentQuestionCLI.Turn {
+                     configuration: AgentQuestionCLI.Configuration, directory: URL,
+                     steering: SteeringRequest?) async throws -> AgentQuestionCLI.Turn {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.withoutEscapingSlashes]
+        let input = try encoder.encode(prompt)
+        if let steering {
+            let wire = AgentQuestionProcess()
+            steering.wire = wire
+            defer { steering.wire = nil }
+            for message in unansweredMessages where !steering.included.contains(message.id) {
+                wire.offer(.init(id: message.id, question: message.text))
+            }
+            var turn = try await AgentQuestionCLI.runSteerable(steering.transport, wire: wire, executable: executable,
+                session: session, configuration: configuration, directory: directory, input: input)
+            steering.included.formUnion(turn.steeredIDs)
+            steering.priorReplies += turn.priorReplies
+            let evidenceRequests = (turn.priorReplies + [turn.reply]).filter(\.requestsEvidence)
+            if !evidenceRequests.isEmpty {
+                turn = .init(session: turn.session, reply: .init(answer: turn.reply.answer,
+                    sourceTerms: evidenceRequests.flatMap { $0.sourceTerms ?? [] },
+                    mergeRequestIIDs: evidenceRequests.flatMap { $0.mergeRequestIIDs ?? [] }))
+            }
+            return turn
+        }
         return try await AgentQuestionCLI.run(owner.assistant, executable: executable, session: session,
-                                             configuration: configuration, directory: directory, input: encoder.encode(prompt))
+                                             configuration: configuration, directory: directory, input: input)
     }
 
     private func current(_ id: UUID, owner: Owner, revision: UInt64, monitor: TodoMonitorService) -> Bool {
@@ -266,6 +393,7 @@ final class AgentQuestionConversation {
         requestID = nil
         pending?.cancel()
         pending = nil
+        steering = nil
         isRunning = false
     }
 
@@ -274,8 +402,9 @@ final class AgentQuestionConversation {
     private func append(_ message: Message) {
         guard var transcript else { return }
         transcript.messages.append(message)
-        let limit = 160
-        if transcript.messages.count > limit { transcript.messages.removeFirst(transcript.messages.count - limit) }
+        if transcript.messages.count > Self.messageLimit {
+            transcript.messages.removeFirst(transcript.messages.count - Self.messageLimit)
+        }
         self.transcript = transcript
         messages = transcript.messages
         do {

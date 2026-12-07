@@ -377,6 +377,228 @@ extension AgentQuestionTests {
         #expect(clean.messages.isEmpty)
     }
 
+    @MainActor @Test func retriesTheWholeQuestionWhenCodexUsesTheCompatibilityTransport() async throws {
+        let assistant = AutomationAssistant.codex
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaultsName = "AgentQuestionTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.trusted, for: assistant)
+        let gitLab = InMemoryGitLab()
+        defer { gitLab.close() }
+        let monitor = TodoMonitorService(settings: settings,
+            glab: gitLab.service(host: "gitlab.example.test", username: "reviewer"))
+        let owner = try #require(monitor.agentQuestionOwner)
+        let configuration = monitor.agentQuestionConfiguration
+        let executable = root.appending(path: assistant.rawValue)
+        let session = UUID().uuidString.lowercased()
+        let answer = """
+            {"type":"thread.started","thread_id":"\(session)"}
+            {"type":"item.completed","item":{"type":"agent_message","text":"Answer"}}
+            {"type":"turn.completed"}
+            """
+        let fixture = """
+            #!/bin/sh
+            input=$(/bin/cat)
+            case "$input" in
+                *'"question":"What does the board show?"'*) ;;
+                *'"question":"How does review work?"'*)
+                    : > .started
+                    /bin/sleep 30
+                    ;;
+                *'"question":"Focus on replies."'*)
+                    case " $* " in
+                        *" resume \(session) "*) ;;
+                        *) exit 2 ;;
+                    esac
+                    case "$input" in *'How does review work?'*'Use plain language.'*) ;;
+                        *) exit 2 ;;
+                    esac
+                    if [ ! -f .attempted ]; then
+                        : > .attempted
+                        exit 1
+                    fi
+                    ;;
+                *) exit 2 ;;
+            esac
+            printf '%s\\n' '\(answer)'
+            """
+        try Data(fixture.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let storage = root.appending(path: "app")
+        let conversation = AgentQuestionConversation(root: storage)
+        conversation.activate(owner)
+        func send(_ text: String, to conversation: AgentQuestionConversation) {
+            conversation.submit(text, owner: owner, executable: executable, configuration: configuration, monitor: monitor)
+        }
+        send("What does the board show?", to: conversation)
+        try await waitForQuestion(conversation)
+        try #require(conversation.messages.last?.role == .agent)
+
+        send("How does review work?", to: conversation)
+        let marker = storage.appending(path: "Workspace/.started")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: marker.path), .now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path))
+        defer { _ = conversation.prepareForTermination() }
+        send("Use plain language.", to: conversation)
+        send("Focus on replies.", to: conversation)
+        try #require(conversation.messages.suffix(3).map(\.text) == [
+            "How does review work?", "Use plain language.", "Focus on replies."
+        ])
+        try await waitForQuestion(conversation)
+        #expect(conversation.failure == .answer)
+        #expect(FileManager.default.fileExists(atPath: storage.appending(path: "Workspace/.attempted").path))
+
+        let restored = AgentQuestionConversation(root: storage)
+        restored.activate(owner)
+        #expect(restored.unansweredQuestion == "Focus on replies.")
+        send("?", to: restored)
+        try await waitForQuestion(restored)
+        #expect(restored.failure == nil)
+        #expect(restored.unansweredQuestion == nil)
+        #expect(restored.messages.map(\.text) == [
+            "What does the board show?", "Answer", "How does review work?", "Use plain language.", "Focus on replies.", "Answer"
+        ])
+    }
+
+    @MainActor @Test(arguments: [AutomationAssistant.codex, .claude], [false, true])
+    func steersThroughTheLiveProviderProcess(_ assistant: AutomationAssistant, needsNextTurn: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaultsName = "AgentQuestionTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.trusted, for: assistant)
+        let gitLab = InMemoryGitLab()
+        defer { gitLab.close() }
+        let monitor = TodoMonitorService(settings: settings,
+            glab: gitLab.service(host: "gitlab.example.test", username: "reviewer"))
+        let owner = try #require(monitor.agentQuestionOwner)
+        let executable = root.appending(path: assistant.rawValue)
+        let marker = root.appending(path: "started")
+        let session = UUID().uuidString.lowercased()
+        let fixture = """
+            #!/usr/bin/python3
+            import json, os, pathlib, sys
+
+            here = pathlib.Path(__file__).parent
+            session = "\(session)"
+            turn = "turn-1"
+            needs_next_turn = \(needsNextTurn ? "True" : "False")
+            def receive():
+                return json.loads(sys.stdin.readline())
+            def send(payload):
+                print(json.dumps(payload), flush=True)
+            def acknowledge(request, result):
+                send({"id": request["id"], "result": result})
+            def announce_answer(text):
+                send({"method": "item/completed", "params": {"threadId": session, "turnId": turn,
+                      "item": {"type": "agentMessage", "text": json.dumps({"answer": text})}}})
+                send({"method": "turn/completed", "params": {"threadId": session,
+                      "turn": {"id": turn, "status": "completed"}}})
+
+            if "\(assistant.rawValue)" == "codex":
+                assert sys.argv[1] == "app-server"
+                assert 'sandbox_mode="read-only"' in sys.argv and 'approval_policy="never"' in sys.argv
+                codex_home = pathlib.Path(os.environ["CODEX_HOME"])
+                assert codex_home != here / "original-codex"
+                assert not (codex_home / "config.toml").exists()
+                assert (codex_home / "auth.json").resolve() == (here / "original-codex/auth.json").resolve()
+                request = receive()
+                assert request["method"] == "initialize"
+                acknowledge(request, {})
+                assert receive()["method"] == "initialized"
+                request = receive()
+                assert request["method"] == "thread/start"
+                acknowledge(request, {"thread": {"id": session}})
+                request = receive()
+                assert request["method"] == "turn/start"
+                assert json.loads(request["params"]["input"][0]["text"])["question"] == "How does review work?"
+                acknowledge(request, {"turn": {"id": turn, "status": "inProgress"}})
+                (here / "started").touch()
+                for text in ["Use plain language.", "Focus on replies."]:
+                    request = receive()
+                    assert request["method"] == "turn/steer"
+                    assert request["params"]["threadId"] == session
+                    assert request["params"]["expectedTurnId"] == turn
+                    assert json.loads(request["params"]["input"][0]["text"])["question"] == text
+                    acknowledge(request, {"turnId": turn})
+                    if not needs_next_turn:
+                        send({"method": "item/completed", "params": {"threadId": session, "turnId": turn,
+                              "item": {"type": "userMessage", "clientId": request["params"].get("clientUserMessageId")}}})
+                if needs_next_turn:
+                    announce_answer("First answer")
+                    request = receive()
+                    assert request["method"] == "turn/start"
+                    assert request["params"]["threadId"] == session
+                    assert [json.loads(item["text"])["question"] for item in request["params"]["input"]] == [
+                        "Use plain language.", "Focus on replies."
+                    ]
+                    turn = "turn-2"
+                    acknowledge(request, {"turn": {"id": turn, "status": "inProgress"}})
+                announce_answer("Steered answer")
+            else:
+                args = sys.argv
+                assert args[args.index("--input-format") + 1] == "stream-json"
+                assert args[args.index("--output-format") + 1] == "stream-json"
+                assert args[args.index("--tools") + 1] == "" and "--strict-mcp-config" in args
+                first = receive()
+                assert first["type"] == "user"
+                assert json.loads(first["message"]["content"])["question"] == "How does review work?"
+                (here / "started").touch()
+                turns = []
+                for text in ["Use plain language.", "Focus on replies."]:
+                    request = receive()
+                    assert request["type"] == "user"
+                    assert json.loads(request["message"]["content"])["question"] == text
+                    turns.append(request["uuid"])
+                if needs_next_turn:
+                    send({"type": "result", "session_id": session, "is_error": False,
+                          "user_message_uuid": first["uuid"], "structured_output": {"answer": "First answer"}})
+                else:
+                    turns.insert(0, first["uuid"])
+                send({"type": "result", "session_id": session, "is_error": False,
+                      "user_message_uuid": turns[0], "user_message_uuids": turns,
+                      "structured_output": {"answer": "Steered answer"}})
+            sys.stdin.read()
+            """
+        try Data(fixture.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let codexHome = root.appending(path: "original-codex")
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: false)
+        try Data("fixture credential".utf8).write(to: codexHome.appending(path: "auth.json"))
+        try Data("fixture user config".utf8).write(to: codexHome.appending(path: "config.toml"))
+        let conversation = AgentQuestionConversation(root: root.appending(path: "app"), codexHome: codexHome)
+        conversation.activate(owner)
+        defer { _ = conversation.prepareForTermination() }
+        func send(_ text: String) {
+            conversation.submit(text, owner: owner, executable: executable,
+                                configuration: monitor.agentQuestionConfiguration, monitor: monitor)
+        }
+        send("How does review work?")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: marker.path), conversation.isRunning, .now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: marker.path))
+        send("Use plain language.")
+        send("Focus on replies.")
+        try await waitForQuestion(conversation)
+        #expect(conversation.failure == nil)
+        #expect(conversation.unansweredQuestion == nil)
+        #expect(conversation.messages.last?.text == "Steered answer")
+        #expect(conversation.messages.filter { $0.role == .agent }.map(\.text) ==
+            (needsNextTurn ? ["First answer", "Steered answer"] : ["Steered answer"]))
+    }
+
     @MainActor private func waitForQuestion(_ conversation: AgentQuestionConversation) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while conversation.isRunning, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }

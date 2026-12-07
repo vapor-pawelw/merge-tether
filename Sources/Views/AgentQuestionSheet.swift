@@ -12,7 +12,11 @@ struct AgentQuestionSheet: View {
     @FocusState private var inputFocused: Bool
 
     private var canSend: Bool {
-        !conversation.isRunning && !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var sendLabel: LocalizedStringResource {
+        conversation.isRunning ? .AgentQuestion.agentQuestionSendFollowUp : .AgentQuestion.agentQuestionSend
     }
 
     var body: some View {
@@ -75,8 +79,8 @@ struct AgentQuestionSheet: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!canSend)
-                .help(Text(.AgentQuestion.agentQuestionSend))
-                .accessibilityLabel(Text(.AgentQuestion.agentQuestionSend))
+                .help(Text(sendLabel))
+                .accessibilityLabel(Text(sendLabel))
             }
             .padding(12)
         }

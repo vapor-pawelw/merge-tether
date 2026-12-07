@@ -137,6 +137,23 @@
         }
       }
     },
+    "agentQuestionSendFollowUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send follow-up"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wyślij doprecyzowanie"
+          }
+        }
+      }
+    },
     "agentQuestionSourceMain": {
       "extractionState": "manual",
       "localizations": {
