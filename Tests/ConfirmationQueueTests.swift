@@ -1662,7 +1662,50 @@ import MergeTetherRemote
             #expect(harness.log("selected.log").contains("/draft_notes/11/publish"))
             #expect(harness.log("selected.log").contains("/draft_notes/14/publish") == !incoming)
             #expect(harness.log("publish.log").isEmpty)
+            let blocked = harness.settings.automationEvents.first { $0.action == .publication && $0.state == .blocked }
+            #expect((blocked?.message?.isEmpty == false) == incoming)
         }
+    }
+
+    @Test func aFreshDraftPollAllowsTheNextPublicationAfterAnOwnComment() async throws {
+        let harness = try await manualHarness(); defer { harness.cleanUp() }
+        let selected = try manualSelection(harness)
+        try harness.write("published-discussions.json",
+            #"[{"id":"own","notes":[{"id":40,"author":{"id":3},"body":"First selected comment","system":false}]}]"#)
+
+        await harness.monitor.publishDrafts([selected[0]], for: manualTarget)
+        await harness.monitor.refreshPendingDrafts()
+        await harness.monitor.publishDrafts([selected[1]], for: manualTarget)
+
+        #expect(harness.log("selected.log").contains("/draft_notes/11/publish"))
+        #expect(harness.log("selected.log").contains("/draft_notes/14/publish"))
+        #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [12])
+    }
+
+    @Test func anOwnPublicationRefreshesAndContinuesEnabledAutomation() async throws {
+        let harness = try makeHarness(assistantWorked: true); defer { harness.cleanUp() }
+        harness.settings.automation.publicationMode = .manual
+        try harness.write("drafts.json", draftJSON)
+        try harness.write("discussions.json", duoDiscussion)
+        try harness.write("published-discussions.json",
+            String(duoDiscussion.dropLast()) + #",{"id":"own","notes":[{"id":41,"author":{"id":3},"body":"Handle nil here.","system":false}]}]"#)
+        try harness.recordVerdict("objections", head: head)
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let draft = try #require(item.drafts.first { $0.id == 11 })
+        harness.settings.automation.publicationMode = .all
+
+        await harness.monitor.publishDrafts([draft], for: manualTarget)
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while (harness.settings.automationEvents.filter { $0.action == .publication }.count < 2
+                || harness.monitor.isLoading), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let publications = harness.settings.automationEvents.filter { $0.action == .publication }
+        #expect(publications.map(\.origin) == [.automatic, .manual])
+        #expect(harness.log("selected.log").split(separator: "\n").count == 2)
+        #expect(harness.monitor.currentOpenItems.first?.requiresCommentReview == false)
     }
 
     @Test(arguments: ["failure", "ambiguous"], [(false, false), (false, true), (true, false), (true, true)])

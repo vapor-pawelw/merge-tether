@@ -40,10 +40,10 @@ struct CommentReviewSnapshotTests {
         let first = GitLabDraftNote(id: 11, authorID: 3, note: "First", discussionID: nil, position: nil)
         let second = GitLabDraftNote(id: 12, authorID: 3, note: "Second", discussionID: nil, position: nil)
         settings.observeCommentReview([first, second], for: target, revision: 0)
-        settings.recordAutomaticCommentPublication([second], for: target)
+        settings.recordConfirmedCommentPublication([second], for: target)
         let reloaded = SettingsManager(defaults: defaults)
         #expect(!reloaded.canAutomaticallyFinishCommentReview(for: target))
-        reloaded.recordAutomaticCommentPublication([first], for: target)
+        reloaded.recordConfirmedCommentPublication([first], for: target)
         #expect(reloaded.canAutomaticallyFinishCommentReview(for: target))
     }
 

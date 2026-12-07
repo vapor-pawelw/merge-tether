@@ -1,6 +1,55 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "commentReview.publication.workerActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "An agent was still preparing drafts for this merge request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent nadal przygotowywał szkice dla tego merge requesta."}}
+      }
+    },
+    "commentReview.publication.evidenceUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The app did not have a current read of the merge request and its discussion."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Aplikacja nie miała aktualnego odczytu merge requesta i jego dyskusji."}}
+      }
+    },
+    "commentReview.publication.contextChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The merge request context changed during the checks before publication."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Kontekst merge requesta zmienił się podczas sprawdzania przed publikacją."}}
+      }
+    },
+    "commentReview.publication.discussionChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "GitLab returned a discussion that differed from the one reviewed for this selection."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dyskusja odczytana z GitLaba różniła się od sprawdzonej przy wyborze tych szkiców."}}
+      }
+    },
+    "commentReview.publication.draftsChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The selected drafts no longer matched the current drafts."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wybrane szkice nie odpowiadały aktualnym szkicom."}}
+      }
+    },
+    "commentReview.publication.readFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A GitLab read needed to verify publication failed."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udał się odczyt GitLaba potrzebny do sprawdzenia publikacji."}}
+      }
+    },
+    "commentReview.publication.unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "GitLab did not confirm the publication request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie potwierdził żądania publikacji."}}
+      }
+    },
     "commentReview.replyAI": {
       "extractionState": "manual",
       "localizations": {

@@ -549,6 +549,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Opublikowano komentarz"}}
       }
     },
+    "automationHistory.publicationStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Draft publication stopped"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Publikacja szkicu zatrzymana"}}
+      }
+    },
     "automationHistory.action.enqueueMerge": {
       "extractionState": "manual",
       "localizations": {

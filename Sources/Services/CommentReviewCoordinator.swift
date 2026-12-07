@@ -28,13 +28,18 @@ struct CommentReviewCoordinator {
 
     let glab: GlabService
 
+    func readPublicationContext(_ target: MRAutomationScope.Target, iid: Int) async throws
+        -> (user: GitLabAuthenticatedUser, request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion]) {
+        async let user = glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username)
+        async let request = glab.fetchMergeRequest(projectID: target.projectID, iid: iid, host: target.host)
+        async let discussions = glab.fetchMergeRequestDiscussions(projectID: target.projectID, iid: iid, host: target.host)
+        return try await (user, request, discussions)
+    }
+
     func read(_ target: MRAutomationScope.Target, user: GitLabAuthenticatedUser,
               requireUser: Bool = false, isCurrent: () -> Bool) async throws -> Observation? {
         guard let iid = target.iid, isCurrent() else { return nil }
-        async let authenticated = glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username)
-        async let request = glab.fetchMergeRequest(projectID: target.projectID, iid: iid, host: target.host)
-        async let discussions = glab.fetchMergeRequestDiscussions(projectID: target.projectID, iid: iid, host: target.host)
-        let (liveUser, live, threads) = try await (authenticated, request, discussions)
+        let (liveUser, live, threads) = try await readPublicationContext(target, iid: iid)
         guard isCurrent() else { return nil }
         guard liveUser == user else {
             if requireUser { throw GlabError.notAuthenticated }

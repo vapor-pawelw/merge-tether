@@ -23,11 +23,11 @@ struct MRAutomationEvent: Codable, Identifiable, Equatable, Sendable {
         let body: String?
         let bodyTruncated: Bool?
 
-        init(_ draft: GitLabDraftNote) {
+        init(_ draft: GitLabDraftNote, includeBody: Bool = true) {
             draftID = draft.id
             discussionID = draft.discussionID
             location = draft.position?.location
-            let clean = draft.note.map(GlabService.redactWorkflowEvidence)
+            let clean = includeBody ? draft.note.map(GlabService.redactWorkflowEvidence) : nil
             let limit = 32_768
             body = clean.map { String(decoding: $0.utf8.prefix(limit), as: UTF8.self) }
             bodyTruncated = clean.map { $0.utf8.count > limit }
@@ -64,8 +64,10 @@ struct MRAutomationEvent: Codable, Identifiable, Equatable, Sendable {
         case .approval: .AutomationHistory.automationHistoryActionApproval
         case .approve: .AutomationHistory.automationHistoryActionApproved
         case .removeApproval: .Board.boardApprovalsRemoved
-        case .publication: publicationBasedOnAuthorTrust == true
-            ? .AutomationHistory.automationHistoryPublicationAuthorTrust : .AutomationHistory.automationHistoryActionPublication
+        case .publication:
+            if state == .blocked || state == .failed { .AutomationHistory.automationHistoryPublicationStopped }
+            else if publicationBasedOnAuthorTrust == true { .AutomationHistory.automationHistoryPublicationAuthorTrust }
+            else { .AutomationHistory.automationHistoryActionPublication }
         case .merge: .AutomationHistory.automationHistoryMerged
         case .enqueueMerge: .AutomationHistory.automationHistoryActionEnqueueMerge
         case .approvalPrompt: .AutomationHistory.automationHistoryActionApprovalPrompt

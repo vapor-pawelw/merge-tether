@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A prepared reply needs a fresh discussion check before automatic publication."
+            "value": "Automatic publication is waiting for current discussion evidence."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przygotowana odpowiedź wymaga aktualnego sprawdzenia dyskusji przed automatyczną publikacją."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczna publikacja czeka na aktualne sprawdzenie dyskusji."}}
       }
     }
   },

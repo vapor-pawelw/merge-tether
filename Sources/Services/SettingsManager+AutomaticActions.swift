@@ -32,9 +32,14 @@ extension SettingsManager {
         }
 
         var observedDraftIDs: Set<Int> = []
-        var automaticallyPublishedDraftIDs: Set<Int> = []
+        var confirmedPublishedDraftIDs: Set<Int> = []
         var automaticPublication: AutomaticPublication?
         var regeneratedDrafts: Set<RegeneratedDraft>?
+
+        private enum CodingKeys: String, CodingKey {
+            case observedDraftIDs, automaticPublication, regeneratedDrafts
+            case confirmedPublishedDraftIDs = "automaticallyPublishedDraftIDs"
+        }
     }
 
     func holdRegeneratedDraft(_ draft: GitLabDraftNote, for target: MRAutomationScope.Target) -> Bool {
@@ -42,7 +47,7 @@ extension SettingsManager {
         pendingCommentReviews.insert(target)
         var progress = commentReviewProgress[target] ?? .init()
         progress.observedDraftIDs.insert(held.id)
-        progress.automaticallyPublishedDraftIDs.remove(held.id)
+        progress.confirmedPublishedDraftIDs.remove(held.id)
         progress.automaticPublication = nil
         var regenerated = progress.regeneratedDrafts ?? []
         regenerated.insert(held)
@@ -70,7 +75,7 @@ extension SettingsManager {
         if inserted || progress != previous { save() }
     }
 
-    func recordAutomaticCommentPublication(_ drafts: [GitLabDraftNote], for target: MRAutomationScope.Target,
+    func recordConfirmedCommentPublication(_ drafts: [GitLabDraftNote], for target: MRAutomationScope.Target,
                                            revision: UInt64? = nil, evidence: CommentReviewProgress.AutomaticPublication? = nil) {
         guard pendingCommentReviews.contains(target),
               revision == nil || revision == commentReviewRevision(for: target) else { return }
@@ -78,7 +83,7 @@ extension SettingsManager {
         var progress = previous ?? .init()
         if let evidence {
             // Keep the context from before the first successful write, including across batches.
-            if progress.automaticallyPublishedDraftIDs.isEmpty { progress.automaticPublication = evidence }
+            if progress.confirmedPublishedDraftIDs.isEmpty { progress.automaticPublication = evidence }
             if let publication = progress.automaticPublication, publication.userID == evidence.userID,
                publication.evidenceContext.binds(to: evidence.evidenceContext, policy: .recoveryDigest) {
                 for draft in drafts {
@@ -87,7 +92,7 @@ extension SettingsManager {
                 }
             }
         }
-        progress.automaticallyPublishedDraftIDs.formUnion(drafts.compactMap(\.id))
+        progress.confirmedPublishedDraftIDs.formUnion(drafts.compactMap(\.id))
         commentReviewProgress[target] = progress
         if progress != previous { save() }
     }
@@ -108,7 +113,7 @@ extension SettingsManager {
     func canAutomaticallyFinishCommentReview(for target: MRAutomationScope.Target) -> Bool {
         guard pendingCommentReviews.contains(target), let progress = commentReviewProgress[target],
               !progress.observedDraftIDs.isEmpty else { return false }
-        return progress.observedDraftIDs.isSubset(of: progress.automaticallyPublishedDraftIDs)
+        return progress.observedDraftIDs.isSubset(of: progress.confirmedPublishedDraftIDs)
     }
 
     func beginCommentReview(for target: MRAutomationScope.Target) {

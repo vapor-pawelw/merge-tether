@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Continue publishing drafts after your own comment without manually refreshing the merge request. The Mac rechecks remaining drafts under the current automatic publication policy and records why a manual publication stopped in the Event log and Ask the agent.
+
 - Pause review findings and draft publication while your GitLab approval is active. After an automatic reset, review changes since the accepted revision and raise only verified critical issues in previously accepted code. Manually removing your approval restores ordinary review scope.
 
 - Automatic approval can proceed when a review verifies that an open discussion is already addressed, including when a separate rollout condition is tracked for later.

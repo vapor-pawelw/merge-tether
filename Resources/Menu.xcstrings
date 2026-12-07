@@ -1028,10 +1028,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The comments or commits changed since you looked. Check them again."
+            "value": "The merge request changed. Review its current state before trying again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Komentarze lub commity zmieniły się od ostatniego sprawdzenia. Sprawdź je ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Merge request się zmienił. Przed kolejną próbą przejrzyj jego aktualny stan."}}
       }
     },
     "menu.scope.addManaged": {
