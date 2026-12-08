@@ -7,7 +7,6 @@ struct CommandCenterView: View {
     let updates: UpdateService
     let updater: AppUpdater
     let agentQuestion: AgentQuestionConversation
-    @State private var showingAdd = false
     @State private var showingInbox = false
     @State private var showingAgentQuestion = false
     @State private var pendingQuestionLink: URL?
@@ -101,9 +100,6 @@ struct CommandCenterView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 globalAutomationToggle
-                Button { showingAdd = true } label: {
-                    Label { Text(.Board.boardAdd) } icon: { Image(systemName: "plus") }
-                }
                 Button { Task { await monitor.refreshManually() } } label: {
                     Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
                         if monitor.showsGlobalRefreshProgress { ProgressView().controlSize(.small) }
@@ -113,10 +109,16 @@ struct CommandCenterView: View {
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(monitor.showsGlobalRefreshProgress)
             }
+            if AppUpdateControls.showsInToolbar(updater.presentation.phase) {
+                ToolbarItem(placement: .primaryAction) {
+                    AppUpdateControls(updater: updater, inToolbar: true)
+                }
+            }
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                appActionsMenu
                 Button { showingInbox.toggle() } label: {
                     Label {
                         Text(.Board.boardInboxButton)
@@ -148,12 +150,6 @@ struct CommandCenterView: View {
                 Button { openSettings() } label: {
                     Label { Text(.CommandCenter.commandCenterSettings) } icon: { Image(systemName: "gearshape") }
                 }
-                appActionsMenu
-            }
-            if AppUpdateControls.showsInToolbar(updater.presentation.phase) {
-                ToolbarItem(placement: .primaryAction) {
-                    AppUpdateControls(updater: updater, inToolbar: true)
-                }
             }
         }
         .onChange(of: monitor.agentQuestionOwner, initial: true) { _, owner in
@@ -169,7 +165,6 @@ struct CommandCenterView: View {
             questionMergeRequest = pendingQuestionLink
             pendingQuestionLink = nil
         }) { agentQuestionSheet }
-        .sheet(isPresented: $showingAdd) { CommandCenterAddMergeRequestView(monitor: monitor) }
         .sheet(item: $regenerationPresentation) { monitor.draftRegenerationSheet($0) }
         .onChange(of: monitor.glab.accountRevision) { _, _ in regenerationPresentation = nil }
         .alert(Text(.DraftMR.failed), isPresented: Binding(

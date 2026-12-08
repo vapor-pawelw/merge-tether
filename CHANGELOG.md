@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Find **Add merge request** beside the board filters on Mac. **Settings** sits at the far right of the toolbar, beside **Inbox** and **More actions**.
+
 - Continue publishing drafts after your own comment without manually refreshing the merge request. The Mac rechecks remaining drafts under the current automatic publication policy and records why a manual publication stopped in the Event log and Ask the agent.
 
 - Send follow-ups to the running Codex or Claude session in **Ask the agent** while it is answering.

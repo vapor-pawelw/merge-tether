@@ -60,6 +60,7 @@ struct CommandCenterBoardView: View {
         }
     }
     @State private var selected: Selection?
+    @State private var showingAdd = false
     @State private var compactLane: Lane = .own
     @State private var laneFilters: [Lane: MRBoardLaneFilter] = [:]
     @State private var hiddenExpanded = false
@@ -93,6 +94,7 @@ struct CommandCenterBoardView: View {
             }
         }
         .background(Color(white: colorScheme == .dark ? 0.095 : 0.99))
+        .sheet(isPresented: $showingAdd) { CommandCenterAddMergeRequestView(monitor: monitor) }
         .onChange(of: questionMergeRequest) { _, url in
             guard let url else { return }
             questionMergeRequest = nil
@@ -363,7 +365,18 @@ struct CommandCenterBoardView: View {
                             .font(.subheadline.weight(.semibold))
                     }
                     Spacer()
-                    BoardLaneFilterButton(selection: filter, cardChoices: lane.cardFilters)
+                    HStack(spacing: 0) {
+                        BoardLaneFilterButton(selection: filter, cardChoices: lane.cardFilters)
+                        if compact || reviewing {
+                            Button { showingAdd = true } label: {
+                                BoardCardActionIcon(systemName: "plus")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(Text(.Board.boardAdd))
+                            .accessibilityLabel(Text(.Board.boardAdd))
+                        }
+                    }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 10)
                 Divider()
