@@ -210,14 +210,14 @@ enum AssistantJobExecutor {
             intervening changes before drafting. If you cannot verify the chronology or remaining problem, keep the
             uncertainty in the review result.
 
-            During review or re-review, if independently verified evidence directly contradicts the conclusion that the issue is addressed or safe to defer
+            In these threads started by someone else, if independently verified evidence directly contradicts the conclusion that the issue is addressed or safe to defer
             and confirms a major issue that still blocks approval of the current MR, save one private reply in that same open discussion before recording the verdict.
             Cite the decisive evidence on the current head, explain the impact, and state what still needs to change before approval.
             If an existing reply in the thread or a current private reply already addresses that conclusion with the same evidence, do not duplicate it.
 
             Confirmations of fixes, acknowledgements, minor corrections and uncertain disagreements belong in the review
             verdict or run result unless they answer an outstanding request directed at us.
-            This limit applies to human and bot threads and overrides broader reply guidance.
+            This limit applies to human and bot threads started by someone else and overrides broader reply guidance for those threads.
             """
         let assessmentTarget = handoff.key.automationTarget
         let decidingAccount = user.account(on: assessmentTarget.host)

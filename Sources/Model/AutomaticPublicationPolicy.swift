@@ -1,4 +1,5 @@
 import Foundation
+import MergeTetherRemote
 
 /// How one source comment affects automatic publication of a reply in AI-reply modes.
 enum AIReplyTrustLane: Equatable, Sendable {
@@ -136,6 +137,7 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
         guard preference != .off, userID > 0, (draft.id ?? 0) > 0, draft.authorID == userID,
               Self.safeForAutomaticPublication(draft), request.projectID > 0, request.iid > 0,
               request.author.id > 0, request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) else { return false }
+        guard mode == .all || draft.note?.contains(SafeMarkdown.publishAllOnlyMarker) != true else { return false }
         // A standalone status report becomes an unresolved self-discussion in GitLab.
         let owned = request.isOwned(by: userID, includingAssignee: treatAssignedMergeRequestsAsOwn)
         if (owned || request.author.id == userID), draft.discussionID?.isEmpty != false { return false }
@@ -163,7 +165,7 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
     }
 
     static func safeForAutomaticPublication(_ draft: GitLabDraftNote) -> Bool {
-        draft.note?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        draft.note.map(SafeMarkdown.withoutPublicationMarker)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             && !DraftPublicationRisk.hasSideEffects(draft)
     }
 

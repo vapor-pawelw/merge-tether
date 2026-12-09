@@ -37,6 +37,25 @@ struct AutomaticPublicationPolicyTests {
         }
     }
 
+    @Test(arguments: [AutomationPublicationMode.manual, .aiReplies, .filtered, .all])
+    func aMaintainedConcernReplyCanOnlyAutoPublishInPublishAll(_ mode: AutomationPublicationMode) throws {
+        let request = try request()
+        let discussions = [GitLabMergeRequestDiscussion(id: "thread", notes: [note(39, author: 3), note(40, author: 7)])]
+        let policy = AutomaticPublicationPolicy(mode: mode, restrictions: .init(requireAI: true, allowBotReplies: true),
+            threadPreferences: ["thread": .on])
+        let ordinaryReply = try draft()
+        let reviewReply = try draft(body: "Please link the Product Owner's confirmation.\n\n<!-- mergetether:publish-all-only -->")
+
+        #expect(policy.allows(ordinaryReply, request: request, discussions: discussions, userID: 3,
+            host: host, aiNoteIDs: [40], botNoteIDs: [40]))
+        #expect(policy.couldAllow(reviewReply, request: request, userID: 3, host: host) == (mode == .all))
+        #expect(policy.allows(reviewReply, request: request, discussions: discussions, userID: 3,
+            host: host, aiNoteIDs: [40], botNoteIDs: [40]) == (mode == .all))
+        #expect(!DraftPublicationRisk.hasSideEffects(reviewReply))
+        #expect(DraftPublicationSelection(selectingAll: [reviewReply]).selectedDrafts(from: [reviewReply]) == [reviewReply])
+        #expect(DuplicateReplyDrafts.normalized(reviewReply.note) == "Please link the Product Owner's confirmation.")
+    }
+
     @Test func botAndAIReplyRulesCanBeToggledIndependentlyAndSurvivePublishAll() {
         var automation = AutomationSettings()
         automation.applyPreset(.safe, for: .codex)

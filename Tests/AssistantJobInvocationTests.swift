@@ -10,8 +10,21 @@ struct AssistantJobInvocationTests {
 
         #expect(instructions.contains("with no substantive incoming reply, do not create or update a reply draft"))
         #expect(instructions.contains("Record any remaining concern in the review verdict"))
-        #expect(instructions.contains("respond only when it adds useful information"))
         #expect(!instructions.contains("If anything remains wrong or cannot be verified, leave the thread unresolved and save/update"))
+    }
+
+    @Test(arguments: [false, true])
+    func reReviewRequiresAnActionablePrivateReplyWhenAConcernRemains(_ autoResolve: Bool) {
+        let instructions = AssistantAutomationRunner.MRWorkflow.review.instructions(
+            allowFollowUpPush: false, autoResolveOwnReviewThreads: autoResolve)
+
+        #expect(instructions.contains("addressed, maintained, or withdrawn"))
+        #expect(instructions.contains("save a private reply in that same discussion"))
+        #expect(instructions.contains("what you checked, what remains unconfirmed, and the specific evidence or change"))
+        #expect(instructions.contains("why and what the author still needs to provide or change"))
+        #expect(instructions.contains("If withdrawn, explain what changed your assessment"))
+        #expect(instructions.contains("<!-- mergetether:publish-all-only -->"))
+        #expect(instructions.contains("set resolve_discussion to false and leave the thread open"))
     }
 
     @Test

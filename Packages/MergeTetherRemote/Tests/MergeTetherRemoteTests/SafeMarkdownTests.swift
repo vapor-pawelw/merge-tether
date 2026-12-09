@@ -4,6 +4,15 @@ import Testing
 import MergeTetherRemote
 
 @Suite struct SafeMarkdownTests {
+    @Test(arguments: [false, true])
+    func reviewReplyPublicationMetadataIsHiddenInThePreview(_ inline: Bool) throws {
+        let body = "Please link the **Product Owner's confirmation**."
+        let source = body + "\n\n<!-- mergetether:publish-all-only -->"
+        let render = inline ? SafeInlineMarkdown.render : SafeMarkdown.render
+
+        #expect(try #require(render(source)) == #require(render(body)))
+    }
+
     @Test func rendersHeadingsParagraphsAndInlineFormatting() throws {
         let rendered = try #require(SafeMarkdown.render("""
             # Changes

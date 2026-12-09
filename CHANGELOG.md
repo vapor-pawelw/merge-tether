@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Re-review results explain how the author’s reply affected each finding and prepare a private reply with the evidence still needed. These replies can publish automatically in **Auto-publish all comments** mode.
+
 - Review replies in other reviewers’ threads now require a request directed at you or an evidence-backed disagreement about a consequential decision.
 
 - Find **Add merge request** beside the board filters on Mac. **Settings** sits at the far right of the toolbar, beside **Inbox** and **More actions**.

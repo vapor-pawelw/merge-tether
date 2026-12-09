@@ -3,6 +3,14 @@ import SwiftUI
 
 /// Formats GitLab Markdown as native text that can be displayed with a single line limit.
 public enum SafeMarkdown {
+    /// Marks drafts eligible for automatic publication only in publish-all mode.
+    public static let publishAllOnlyMarker = "<!-- mergetether:publish-all-only -->"
+
+    public static func withoutPublicationMarker(_ source: String) -> String {
+        source.replacingOccurrences(of: "\n\n\(publishAllOnlyMarker)", with: "")
+            .replacingOccurrences(of: publishAllOnlyMarker, with: "")
+    }
+
     public static func render(_ source: String) -> AttributedString? {
         guard let parsed = parse(source, syntax: .full) else { return nil }
         var rendered = AttributedString()
@@ -22,7 +30,7 @@ public enum SafeMarkdown {
     static func parse(
         _ source: String, syntax: AttributedString.MarkdownParsingOptions.InterpretedSyntax
     ) -> AttributedString? {
-        guard var text = try? AttributedString(markdown: source,
+        guard var text = try? AttributedString(markdown: withoutPublicationMarker(source),
             options: .init(interpretedSyntax: syntax)) else { return nil }
         let unsafeLinks = text.runs.filter { run in
             guard let link = run.link else { return false }

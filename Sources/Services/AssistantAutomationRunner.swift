@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MergeTetherRemote
 
 @MainActor
 enum AssistantAutomationRunner {
@@ -55,7 +56,16 @@ enum AssistantAutomationRunner {
             let reReview = self == .review ? """
                 Review and re-review fallback, also when no MR skill is installed: on someone else's MR, inspect your active prior findings, new commits and the author's replies against the current remote head. Skip resolved discussions entirely. Never reopen, reply to, or re-verify a resolved discussion. For each active prior finding, verify whether the original concern is fully addressed using current evidence. Record any remaining concern in the review verdict and leave its discussion open.
 
-                In threads you started, check the live GitLab discussion for a substantive published reply from another participant, posted or materially edited since your latest published note in that thread. In a thread with no substantive incoming reply, do not create or update a reply draft, even if an installed skill recommends a reply to an unresolved finding. System notes, simple acknowledgements, new commits, MR description changes and private drafts do not qualify. When a substantive incoming reply exists, respond only when it adds useful information, such as new evidence or a concrete clarification. Avoid repeating the published finding.
+                In threads you started, check the live GitLab discussion for a substantive published reply from another participant, posted or materially edited since your latest published note in that thread. In a thread with no substantive incoming reply, do not create or update a reply draft, even if an installed skill recommends a reply to an unresolved finding. System notes, simple acknowledgements, new commits, MR description changes and private drafts do not qualify. For substantive replies from other participants, respond when you can add useful information.
+
+                For each of your findings rechecked after a substantive MR author reply, link to that reply in the run summary and report one outcome: addressed, maintained, or withdrawn. State the supporting evidence and whether the GitLab discussion was resolved. Apply these outcome and reply requirements even when an installed skill covers the review.
+
+                If maintained, save a private reply in that same discussion before recording the verdict. Briefly state what you checked, what remains unconfirmed, and the specific evidence or change that would address the concern. Check a corrected acceptance criterion in the linked issue separately from any product owner sign-off. Verify whether sign-off is required at this stage and cite its actual status. Treat pending sign-off as unconfirmed.
+
+                Check for an existing published reply or private draft that already explains the remaining concern using the same evidence. Reuse an equivalent reply and preserve user-created drafts. For a new reply, use the verified in_reply_to_discussion_id without a diff position, set resolve_discussion to false and leave the thread open. Append this exact marker on its own line after a blank line: \(SafeMarkdown.publishAllOnlyMarker)
+                Re-fetch and verify the draft's thread, body, marker and resolution flag. It can publish automatically only in Auto-publish all comments mode, subject to the ordinary checks. If no draft was saved for a maintained concern, explain why and what the author still needs to provide or change. Link any equivalent reply or draft. Report a failed draft write or verification as a blocker.
+
+                If withdrawn, explain what changed your assessment and cite the evidence. A verified optional point or a documented deferral can justify withdrawal when the current MR can safely proceed and no explicit current approval or merge requirement remains. Leave resolution of a withdrawn finding for the reviewer. If addressed, cite what satisfied the request and apply the separate resolution permission below.
 
                 Publish replies only through the user's existing publication controls. Never edit or push the other author's code.
                 \(autoResolveOwnReviewThreads

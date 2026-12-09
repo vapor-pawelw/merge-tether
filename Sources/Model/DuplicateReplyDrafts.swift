@@ -1,4 +1,5 @@
 import Foundation
+import MergeTetherRemote
 
 /// Finds private drafts that repeat a reply already in the same thread. Publishing one would
 /// post the same text twice, so it is never published automatically or by "Publish all".
@@ -10,7 +11,7 @@ enum DuplicateReplyDrafts {
 
     /// Whitespace-insensitive, so a reformatted copy still counts as the same reply.
     static func normalized(_ body: String?) -> String {
-        (body ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        SafeMarkdown.withoutPublicationMarker(body ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func publishedReplies(in discussions: [GitLabMergeRequestDiscussion], userID: Int) -> Set<Reply> {
