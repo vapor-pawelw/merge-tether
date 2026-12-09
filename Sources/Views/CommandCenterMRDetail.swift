@@ -715,17 +715,18 @@ private struct CommandCenterMRDetailContent: View {
 
     private func retryStoppedRun(_ job: AssistantAutomationRunner.Handoff, title: LocalizedStringResource) -> some View {
         Button {
-            guard !isRetrying, confirmAssistantRetry(job, for: item, monitor: monitor, title: title) else { return }
+            guard !isRetrying,
+                  let choice = confirmAssistantRetry(job, for: item, monitor: monitor, title: title) else { return }
             isRetrying = true
             retryError = nil
             Task {
                 defer { isRetrying = false }
                 guard monitor.assistantHandoffs.contains(where: { $0.id == job.id }) else { return }
-                await monitor.retryAssistantJob(job.id)
+                await monitor.retryAssistantJob(job.id, recovery: choice.recovery)
                 retryError = monitor.assistantJobActionError
             }
         } label: {
-            MRActionLabel(title: title, cta: .retryRun, working: isRetrying)
+            MRActionLabel(title: monitor.recoverySuggestion(for: job)?.actionTitle ?? title, cta: .retryRun, working: isRetrying)
         }
         .environment(\.codingProviderGlyph, job.key.assistant.glyph)
         .mrActionHelp(.retryRun)

@@ -66,7 +66,8 @@ enum AssistantJobJournal {
         let checkpoint = Checkpoint(runID: handoff.id, key: handoff.key, head: handoff.expectedHeadSHA,
             result: .init(status: outcome.result.status,
                 summary: String(GlabService.redactWorkflowEvidence(outcome.summary).prefix(32_000)),
-                blocker: outcome.result.blocker.map { String(GlabService.redactWorkflowEvidence($0).prefix(300)) }),
+                blocker: outcome.result.blocker.map { String(GlabService.redactWorkflowEvidence($0).prefix(300)) },
+                recovery: outcome.result.blockedRecovery),
             output: String(GlabService.redactWorkflowEvidence(outcome.output).prefix(262_144)), finishedAt: Date(),
             reviewVerdict: reviewVerdict, reviewDrafts: reviewDrafts,
             reviewTarget: reviewVerdict == nil ? nil : reviewTarget,
@@ -166,6 +167,7 @@ enum AssistantJobJournal {
             execution.state = checkpoint.result.status == .succeeded ? .succeeded : .blocked
             execution.summary = checkpoint.result.summary
             execution.blocker = checkpoint.result.blocker
+            execution.recovery = checkpoint.result.blockedRecovery
             execution.output = checkpoint.output
             execution.finishedAt = checkpoint.finishedAt
             execution.error = nil

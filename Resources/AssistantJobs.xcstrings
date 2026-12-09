@@ -1,6 +1,209 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "assistant.jobs.open.with": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open with"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w"}}
+      }
+    },
+    "assistant.jobs.open.finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Finder"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Finder"}}
+      }
+    },
+    "assistant.jobs.open.terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Terminal"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Terminal"}}
+      }
+    },
+    "assistant.jobs.checkout.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No matching local checkout"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak pasującej lokalnej kopii roboczej"}}
+      }
+    },
+    "assistant.jobs.checkout.unavailable.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The checkout may have been cleared or may belong to a previous revision. Open a specific run in History to inspect its retained checkout."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Kopia robocza mogła zostać usunięta lub może dotyczyć wcześniejszej wersji. Otwórz wybrane uruchomienie w historii, aby sprawdzić jego zachowaną kopię."}}
+      }
+    },
+    "assistant.jobs.checkout.open.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Could not open the checkout"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się otworzyć kopii roboczej"}}
+      }
+    },
+    "assistant.jobs.clear.idle.runs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Clear idle run files…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wyczyść pliki nieaktywnych uruchomień…"}}
+      }
+    },
+    "assistant.jobs.clear.mr.runs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Clear run files…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wyczyść pliki uruchomień…"}}
+      }
+    },
+    "assistant.jobs.clear.idle.runs.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove local checkouts and raw logs from idle runs, including runs for open merge requests. Any unpushed work in these checkouts will be lost. Active work, saved results, and GitLab evidence are kept."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi nieaktywnych uruchomień, również dla otwartych merge requestów. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Aktywna praca, zapisane wyniki i dowody GitLab zostaną zachowane."}}
+      }
+    },
+    "assistant.jobs.clear.mr.runs.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove this merge request’s local assistant checkouts and raw logs. Any unpushed work in these checkouts will be lost. Saved results and GitLab evidence are kept."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi asystenta dla tego merge requesta. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Zapisane wyniki i dowody GitLab zostaną zachowane."}}
+      }
+    },
+    "assistant.jobs.clear.run.files.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Clear files"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wyczyść pliki"}}
+      }
+    },
+    "assistant.jobs.no.run.files.cleared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Could not finish clearing run files"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zakończyć czyszczenia plików uruchomień"}}
+      }
+    },
+    "assistant.jobs.some.run.files.cleared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Some run files are still in use or could not be removed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Niektóre pliki uruchomień są nadal używane lub nie można było ich usunąć"}}
+      }
+    },
+    "assistant.jobs.recovery.dynamic.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%@"}}
+      }
+    },
+    "assistant.jobs.recovery.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review suggested fix"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź proponowaną poprawkę"}}
+      }
+    },
+    "assistant.jobs.recovery.manual.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "View recovery steps"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zobacz kroki naprawy"}}
+      }
+    },
+    "assistant.jobs.recovery.skip.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Bypass local hooks"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pomiń lokalne hooki"}}
+      }
+    },
+    "assistant.jobs.recovery.legacy.plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The conflict resolution is already staged. A retry can reuse it after checking that the reported violations were already present on both branches."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Rozwiązanie konfliktu jest już przygotowane do zatwierdzenia. Przy ponowieniu można je wykorzystać po sprawdzeniu, czy zgłoszone naruszenia występowały już w obu gałęziach."}}
+      }
+    },
+    "assistant.jobs.recovery.checkstyle.command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will recheck both branches and the saved resolution. It will run this command for one merge commit.\n%@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether ponownie sprawdzi obie gałęzie i zapisane rozwiązanie. Uruchomi to polecenie dla jednego commita scalającego.\n%@"}}
+      }
+    },
+    "assistant.jobs.recovery.checkstyle.risk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This command skips the local pre-commit and commit-msg hooks. Existing Checkstyle violations may carry over into the merge commit. GitLab CI still runs under the repository’s configuration."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "To polecenie pomija lokalne hooki pre-commit i commit-msg. Istniejące naruszenia Checkstyle mogą pozostać w commicie scalającym. GitLab CI nadal działa zgodnie z konfiguracją repozytorium."}}
+      }
+    },
+    "assistant.jobs.recovery.push.to.branch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "If conflict pushes are permitted, MergeTether will push the verified commit to %@."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Jeśli wypychanie poprawek konfliktów jest dozwolone, MergeTether wypchnie zweryfikowany commit do %@."}}
+      }
+    },
+    "assistant.jobs.recovery.push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "If conflict pushes are permitted, MergeTether will push the verified commit to the merge request’s source branch."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Jeśli wypychanie poprawek konfliktów jest dozwolone, MergeTether wypchnie zweryfikowany commit do gałęzi źródłowej tego merge requesta."}}
+      }
+    },
+    "assistant.jobs.recovery.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The commit stays in the retry’s local working copy."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Commit pozostanie w lokalnej kopii roboczej ponowienia."}}
+      }
+    },
+    "assistant.jobs.recovery.existing.permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The retry uses the task’s existing permissions."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponowienie korzysta z uprawnień tego zadania."}}
+      }
+    },
+    "assistant.jobs.recovery.risk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Risk"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ryzyko"}}
+      }
+    },
+    "assistant.jobs.recovery.skip.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Skip once and retry"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pomiń raz i ponów"}}
+      }
+    },
+    "assistant.jobs.recovery.manual.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Steps completed. Retry"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Kroki wykonane. Ponów"}}
+      }
+    },
+    "assistant.jobs.recovery.accept": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Try suggested fix"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wypróbuj proponowaną poprawkę"}}
+      }
+    },
+    "assistant.jobs.recovery.retry.normally": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Retry normally"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponów standardowo"}}
+      }
+    },
     "assistant.jobs.waiting.for.mac.disk": {
       "extractionState": "manual",
       "localizations": {

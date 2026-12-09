@@ -871,7 +871,8 @@ final class MergeRequestAttentionMonitor {
     private func reclaimConfirmedRuns(_ request: GitLabMergeRequest, target: MRAutomationScope.Target,
                                       user: GitLabAuthenticatedUser, revision: UInt64, readStartedAt: Date) async {
         let account = user.account(on: target.host)
-        guard let settings, settings.automaticActionsAllowed, request.sha.map(GlabService.isFullGitSHA) == true,
+        guard let settings, settings.automaticActionsAllowed, !request.isOpen,
+              request.sha.map(GlabService.isFullGitSHA) == true,
               isCurrent(account, revision: revision), !Task.isCancelled,
               settings.mrLifecycleLedger.accepts(request, for: target, observedAt: readStartedAt),
               latestOpenForRunCleanup[target].map({ $0 <= readStartedAt }) != false,
@@ -880,8 +881,7 @@ final class MergeRequestAttentionMonitor {
         guard !hasPendingRunWork(for: target, jobs: scoped, settings: settings) else { return }
         let candidates = scoped.compactMap { job -> AssistantRunReclamation.Candidate? in
             guard ownsRun(job, user: user, host: target.host),
-                  let candidate = AssistantRunReclamation.candidate(job, storage: runStorage, finishedBy: readStartedAt),
-                  !request.isOpen || candidate.hasExpired(at: readStartedAt) else { return nil }
+                  let candidate = AssistantRunReclamation.candidate(job, storage: runStorage, finishedBy: readStartedAt) else { return nil }
             return candidate
         }
         guard !candidates.isEmpty, runCleanupInProgress.insert(target).inserted else { return }
@@ -892,10 +892,6 @@ final class MergeRequestAttentionMonitor {
         }
         let inspected = await withTaskCancellationHandler { await inspection.value } onCancel: { inspection.cancel() }
         guard !inspected.isEmpty, isCurrent(account, revision: revision), !Task.isCancelled else { return }
-        if request.isOpen {
-            guard (try? await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: user.username)) == user,
-                  isCurrent(account, revision: revision), !Task.isCancelled else { return }
-        }
         runCleanupAttempts[target] = (readStartedAt, request.isOpen)
         await AssistantRunReclamation.reclaimObservedRuns(inspected, request: request, readStartedAt: readStartedAt) { [weak self] candidate in
             guard let self, !Task.isCancelled, isCurrent(account, revision: revision), settings.automaticActionsAllowed,

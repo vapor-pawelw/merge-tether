@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GitLabRefreshButton: View {
     enum Placement { case labeled, header }
@@ -90,6 +91,9 @@ struct MRCommonMenuItems: View {
             .disabled(startingReview || !monitor.canRunReview(for: item))
         }
         AssistantContextMenu(mergeRequestURL: item.url, settings: monitor.settings)
+        if let host = item.url.host {
+            MRRunFileMenuItems(monitor: monitor, work: .init(host: host, projectID: item.id.projectID, iid: item.id.iid))
+        }
         if boardPin != nil || hide != nil {
             Divider()
         }
@@ -109,6 +113,99 @@ struct MRCommonMenuItems: View {
             }
         }
     }
+}
+
+struct MRRunFileMenuItems: View {
+    let monitor: TodoMonitorService
+    let work: AssistantAutomationRunner.MergeRequestWork
+    var runID: UUID? = nil
+
+    var body: some View {
+        if monitor.checkoutJobs(for: work, runID: runID).contains(where: AssistantRunReclamation.hasCheckout) {
+            Menu {
+                Button(.AssistantJobs.assistantJobsOpenFinder) { openCheckout(inTerminal: false) }
+                Button(.AssistantJobs.assistantJobsOpenTerminal) { openCheckout(inTerminal: true) }
+            } label: {
+                Label(.AssistantJobs.assistantJobsOpenWith, systemImage: "folder")
+            }
+        }
+        if runID == nil {
+            ClearAssistantRunFilesMenuItem(monitor: monitor, work: work)
+        }
+    }
+
+    private func openCheckout(inTerminal: Bool) {
+        Task {
+            do {
+                guard let directory = try await monitor.localCheckout(for: work, runID: runID) else {
+                    showRunFilesNotice(.AssistantJobs.assistantJobsCheckoutUnavailable,
+                        message: .AssistantJobs.assistantJobsCheckoutUnavailableHelp)
+                    return
+                }
+                let workspace = NSWorkspace.shared
+                let application = inTerminal
+                    ? workspace.urlForApplication(toOpen: UTType.unixExecutable)
+                        ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+                    : workspace.urlForApplication(withBundleIdentifier: "com.apple.finder")
+                if let application {
+                    _ = try await workspace.open([directory], withApplicationAt: application, configuration: .init())
+                } else if inTerminal || !workspace.open(directory) {
+                    showRunFilesNotice(.AssistantJobs.assistantJobsCheckoutOpenFailed)
+                }
+            } catch {
+                showRunFilesNotice(.AssistantJobs.assistantJobsCheckoutOpenFailed)
+            }
+        }
+    }
+}
+
+struct ClearAssistantRunFilesMenuItem: View {
+    let monitor: TodoMonitorService
+    var work: AssistantAutomationRunner.MergeRequestWork? = nil
+    @State private var clearing = false
+
+    private var title: LocalizedStringResource {
+        work == nil ? .AssistantJobs.assistantJobsClearIdleRuns : .AssistantJobs.assistantJobsClearMrRuns
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: confirmClear) {
+            Label(title, systemImage: "trash")
+        }
+        .disabled(clearing || monitor.clearableRunFiles(for: work).isEmpty)
+    }
+
+    private func confirmClear() {
+        let files = monitor.clearableRunFiles(for: work)
+        guard !clearing, !files.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: title)
+        alert.informativeText = String(localized: work == nil
+            ? .AssistantJobs.assistantJobsClearIdleRunsHelp : .AssistantJobs.assistantJobsClearMrRunsHelp)
+        alert.addButton(withTitle: String(localized: .AssistantJobs.assistantJobsClearRunFilesAccept)).keyEquivalent = ""
+        alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        clearing = true
+        Task {
+            let count = await monitor.clearRunFiles(files)
+            clearing = false
+            if count == 0 {
+                showRunFilesNotice(.AssistantJobs.assistantJobsNoRunFilesCleared)
+            } else if count < files.count {
+                showRunFilesNotice(.AssistantJobs.assistantJobsSomeRunFilesCleared)
+            }
+        }
+    }
+}
+
+@MainActor
+private func showRunFilesNotice(_ title: LocalizedStringResource, message: LocalizedStringResource? = nil) {
+    let alert = NSAlert()
+    alert.messageText = String(localized: title)
+    if let message { alert.informativeText = String(localized: message) }
+    alert.addButton(withTitle: String(localized: .DraftMR.ok))
+    alert.runModal()
 }
 
 struct LeaveReviewButton: View {
@@ -194,15 +291,73 @@ func confirmManualReview(for request: GitLabMergeRequest?, monitor: TodoMonitorS
 }
 
 @MainActor
-func confirmAssistantRetry(_ job: AssistantAutomationRunner.Handoff, for item: MergeRequestAttentionMonitor.Item,
-                           monitor: TodoMonitorService, title: LocalizedStringResource) -> Bool {
-    guard requireCodingAssistant(monitor, for: job.key.assistant) else { return false }
+func confirmAssistantRetry(_ job: AssistantAutomationRunner.Handoff, for item: MergeRequestAttentionMonitor.Item? = nil,
+                           monitor: TodoMonitorService, title: LocalizedStringResource) -> AssistantRetryChoice? {
+    guard requireCodingAssistant(monitor, for: job.key.assistant) else { return nil }
+    if let recovery = monitor.recoverySuggestion(for: job) {
+        switch confirmAssistantRecovery(recovery, job: job, request: item?.mergeRequest ?? monitor.currentRequest(for: job)) {
+        case .alertFirstButtonReturn:
+            if job.workflow == .review,
+               confirmManualReview(for: item?.mergeRequest ?? monitor.currentRequest(for: job), monitor: monitor,
+                    action: .retryRun, title: title, variant: job.retryConfirmationVariant) == nil { return nil }
+            return .suggested(recovery)
+        case .alertThirdButtonReturn: break
+        default: return nil
+        }
+    }
+    guard let item else { return .standard }
     let variant = job.retryConfirmationVariant
     if job.workflow == .review {
         return confirmManualReview(for: item.mergeRequest, monitor: monitor, action: .retryRun,
-            title: title, variant: variant) != nil
+            title: title, variant: variant) != nil ? .standard : nil
     }
-    return confirmMRAction(.retryRun, title: title, variant: variant)
+    return confirmMRAction(.retryRun, title: title, variant: variant) ? .standard : nil
+}
+
+enum AssistantRetryChoice {
+    case standard
+    case suggested(AssistantJobRecovery)
+
+    var recovery: AssistantJobRecovery? {
+        if case .suggested(let recovery) = self { return recovery }
+        return nil
+    }
+}
+
+@MainActor
+private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: AssistantAutomationRunner.Handoff,
+                                      request: GitLabMergeRequest?) -> NSApplication.ModalResponse {
+    let skipsCheckstyle = recovery.action == .skipCheckstyleOnce
+    let alert = NSAlert()
+    alert.alertStyle = skipsCheckstyle || recovery.risk != nil ? .warning : .informational
+    alert.messageText = String(localized: recovery.actionTitle)
+    var paragraphs = [recovery.plan]
+    if skipsCheckstyle {
+        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleCommand(AssistantJobRecovery.checkstyleCommand)))
+        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleRisk))
+        if job.allowsPush, let branch = request?.sourceBranch {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPushToBranch(branch)))
+        } else if job.allowsPush {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPush))
+        } else {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryLocal))
+        }
+    } else {
+        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryExistingPermissions))
+    }
+    if let risk = recovery.risk {
+        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryRisk) + "\n" + risk)
+    }
+    alert.informativeText = paragraphs.joined(separator: "\n\n")
+    let accept: LocalizedStringResource = switch recovery.action {
+    case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipAccept
+    case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualAccept
+    default: .AssistantJobs.assistantJobsRecoveryAccept
+    }
+    alert.addButton(withTitle: String(localized: accept)).keyEquivalent = ""
+    alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
+    alert.addButton(withTitle: String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))
+    return alert.runModal()
 }
 
 @MainActor

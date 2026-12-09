@@ -83,6 +83,7 @@ struct BoardCompactJobCard: View {
         }
         GitLabRefreshButton(monitor: monitor,
             itemID: .init(projectID: handoff.key.work.projectID, iid: handoff.key.work.iid))
+        MRRunFileMenuItems(monitor: monitor, work: handoff.key.work)
         if let url = handoff.mergeRequestURL {
             OpenInGitLabMenuLink(url: url)
             CopyMergeRequestLinkButton(url: url)
@@ -159,13 +160,17 @@ struct BoardJobStatusActions: View {
                 } else {
                     Button {
                         guard !retrying, !AssistantAutomationRunner.isWorking(on: handoff.key.work) else { return }
-                        guard requireCodingAssistant(monitor, for: handoff.key.assistant) else { return }
+                        guard let choice = confirmAssistantRetry(handoff, monitor: monitor,
+                            title: .MRHumanAction.mrHumanActionActionRetryRun) else { return }
                         retrying = true
                         Task {
                             defer { retrying = false }
-                            await monitor.retryAssistantJob(handoff.id)
+                            await monitor.retryAssistantJob(handoff.id, recovery: choice.recovery)
                         }
-                    } label: { MRActionLabel(title: .MRHumanAction.mrHumanActionActionRetryRun, cta: .retryRun) }
+                    } label: {
+                        MRActionLabel(title: monitor.recoverySuggestion(for: handoff)?.actionTitle
+                            ?? .MRHumanAction.mrHumanActionActionRetryRun, cta: .retryRun)
+                    }
                     .environment(\.codingProviderGlyph, handoff.key.assistant.glyph)
                     .buttonStyle(.bordered)
                     .mrActionHelp(.retryRun)

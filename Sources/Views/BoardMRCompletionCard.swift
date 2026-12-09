@@ -115,6 +115,10 @@ struct BoardMRCompletionCard: View {
         OpenInGitLabMenuLink(url: completion.url)
         CopyMergeRequestLinkButton(url: completion.url)
         AssistantContextMenu(mergeRequestURL: completion.url, settings: monitor.settings)
+        if let iid = completion.target.iid {
+            MRRunFileMenuItems(monitor: monitor,
+                work: .init(host: completion.target.host, projectID: completion.target.projectID, iid: iid))
+        }
         Divider()
         Button {
             guard canAcknowledge else { return }

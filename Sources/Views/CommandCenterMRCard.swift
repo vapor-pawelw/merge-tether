@@ -440,15 +440,16 @@ private struct CommandCenterMRCardContent: View {
             primary(action.actionLabel) { openAttention(.assistantRuns) }
         case .retryRun:
             if let job = action.retryJob {
-                primary(action.actionLabel, cta: .retryRun,
+                let title = monitor.recoverySuggestion(for: job)?.actionTitle ?? action.actionLabel
+                primary(title, cta: .retryRun,
                         enabled: job.execution?.state.isActive == false
                             && !AssistantAutomationRunner.isWorking(on: job.key.work)) {
                     guard !isStarting else { return }
-                    guard confirmAssistantRetry(job, for: item, monitor: monitor, title: action.actionLabel) else { return }
+                    guard let choice = confirmAssistantRetry(job, for: item, monitor: monitor, title: action.actionLabel) else { return }
                     retryError = nil
                     start {
                         guard monitor.assistantHandoffs.contains(where: { $0.id == job.id }) else { return }
-                        await monitor.retryAssistantJob(job.id)
+                        await monitor.retryAssistantJob(job.id, recovery: choice.recovery)
                         retryError = monitor.assistantJobActionError
                     }
                 }

@@ -8,18 +8,13 @@ enum AssistantRunReclamation {
         let path: String
         let finishedAt: Date
         let state: AssistantJobExecution.State
-
-        func hasExpired(at date: Date) -> Bool {
-            let lifetime = state == .succeeded ? successfulWorkspaceLifetime : diagnosticWorkspaceLifetime
-            return finishedAt <= date.addingTimeInterval(-lifetime)
-        }
     }
 
-    private static let successfulWorkspaceLifetime: TimeInterval = 24 * 60 * 60
     private static let diagnosticWorkspaceLifetime: TimeInterval = 7 * 24 * 60 * 60
     private static let rawLogLifetime: TimeInterval = 7 * 24 * 60 * 60
     private static let rawLogTailBytes = 128 * 1024
     private static let claims = Claims()
+    @MainActor private static var clearingWork: Set<AssistantAutomationRunner.MergeRequestWork> = []
 
     private actor Claims {
         private var paths: Set<String> = []
@@ -27,23 +22,34 @@ enum AssistantRunReclamation {
         func release(_ path: String) { paths.remove(path) }
     }
 
-    static func candidate(_ job: Handoff, storage: InstallationStorage, finishedBy: Date) -> Candidate? {
+    static func runPath(for job: Handoff, storage: InstallationStorage = .current) -> String? {
+        guard let path = job.execution?.workingDirectory, [storage.runs, storage.legacyRuns].contains(where: {
+            $0.appending(path: job.id.uuidString, directoryHint: .isDirectory).path == path
+        }) else { return nil }
+        return path
+    }
+
+    static func hasCheckout(for job: Handoff) -> Bool {
+        guard let path = runPath(for: job), let run = AssistantRunDirectory.open(path) else { return false }
+        return !discoverRepositories(in: run, limit: 1).isEmpty
+    }
+
+    static func candidate(_ job: Handoff, storage: InstallationStorage, finishedBy: Date,
+                          explicitlySelected: Bool = false) -> Candidate? {
         guard let execution = job.execution, !execution.state.isActive,
               execution.pendingWorkerAudit == nil, let finishedAt = execution.finishedAt, finishedAt <= finishedBy,
-              let path = execution.workingDirectory, [storage.runs, storage.legacyRuns].contains(where: {
-                  $0.appending(path: job.id.uuidString, directoryHint: .isDirectory).path == path
-              }) else { return nil }
+              let path = runPath(for: job, storage: storage) else { return nil }
         let candidate = Candidate(id: job.id, path: path, finishedAt: finishedAt, state: execution.state)
-        return candidate.state == .succeeded || candidate.hasExpired(at: finishedBy) ? candidate : nil
+        let diagnosisExpired = finishedAt <= finishedBy.addingTimeInterval(-diagnosticWorkspaceLifetime)
+        return explicitlySelected || candidate.state == .succeeded || diagnosisExpired ? candidate : nil
     }
 
     /// Avoid GitLab reads for runs whose repository was already reclaimed.
     static func hasFilesToInspect(_ candidate: Candidate, isListedOpen: Bool, at now: Date) -> Bool {
-        guard !isListedOpen || candidate.hasExpired(at: now),
-              let run = AssistantRunDirectory.open(candidate.path) else { return false }
-        if !isListedOpen, candidate.state == .succeeded,
+        guard !isListedOpen, let run = AssistantRunDirectory.open(candidate.path) else { return false }
+        if candidate.state == .succeeded,
            expiredRawLogs(in: run, finishedAt: candidate.finishedAt, now: now) != nil { return true }
-        return !discoverRepositories(in: run).isEmpty
+        return !discoverRepositories(in: run, limit: 1).isEmpty
     }
 
     /// Called by the queue after it persists a successful completion and before it admits more work.
@@ -59,19 +65,123 @@ enum AssistantRunReclamation {
 
     static func reclaimObservedRuns(_ candidates: [Candidate], request: GitLabMergeRequest, readStartedAt: Date,
                                     authorize: @escaping @MainActor @Sendable (Candidate) -> Bool) async {
-        guard [.opened, .closed, .merged].contains(request.state),
+        guard [.closed, .merged].contains(request.state),
               let head = request.sha, GlabService.isFullGitSHA(head) else { return }
         let diff = request.diffRefs.flatMap { $0.headSHA == head ? $0 : nil }
         let anchors = [head, diff?.baseSHA, diff?.startSHA].compactMap { $0 }.filter(GlabService.isFullGitSHA)
         let task = Task.detached(priority: .utility) {
             for candidate in candidates {
                 guard !Task.isCancelled else { return }
-                guard !request.isOpen || candidate.hasExpired(at: readStartedAt) else { continue }
-                let trimLogsAt = !request.isOpen && candidate.state == .succeeded ? readStartedAt : nil
+                let trimLogsAt = candidate.state == .succeeded ? readStartedAt : nil
                 await reclaim(candidate, trimLogsAt: trimLogsAt, anchors: anchors, authorize: { authorize(candidate) })
             }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    @MainActor
+    static func isClearing(_ work: AssistantAutomationRunner.MergeRequestWork) -> Bool {
+        clearingWork.contains(work)
+    }
+
+    @MainActor
+    static func clearableRuns(in jobs: [Handoff], for work: AssistantAutomationRunner.MergeRequestWork? = nil,
+                              storage: InstallationStorage = .current, now: Date = Date()) -> [Candidate] {
+        let busy = Set(jobs.filter { $0.execution?.state.isActive == true || $0.execution?.pendingWorkerAudit != nil }
+            .map(\.key.work))
+        return jobs.compactMap { job in
+            guard work == nil || job.key.work == work, !busy.contains(job.key.work),
+                  !isClearing(job.key.work), !AssistantAutomationRunner.isWorking(on: job.key.work),
+                  let candidate = candidate(job, storage: storage, finishedBy: now, explicitlySelected: true),
+                  let run = AssistantRunDirectory.open(candidate.path),
+                  run.child("cli-output") != nil || !discoverRepositories(in: run, limit: 1).isEmpty else { return nil }
+            return candidate
+        }
+    }
+
+    @MainActor
+    static func clearSelectedRuns(_ selected: [Candidate], storage: InstallationStorage = .current,
+                                  jobs: @escaping @MainActor @Sendable () -> [Handoff]) async -> Int {
+        let snapshot = jobs()
+        let permitted = Set(clearableRuns(in: snapshot, storage: storage).map(\.id))
+        let approved = selected.filter { permitted.contains($0.id) }
+        let workByID = Dictionary(approved.compactMap { candidate in
+            snapshot.first(where: { $0.id == candidate.id && $0.execution?.workingDirectory == candidate.path })
+                .map { (candidate.id, $0.key.work) }
+        }, uniquingKeysWith: { first, _ in first })
+        let reserved = Set(workByID.values)
+        clearingWork.formUnion(reserved)
+        defer { clearingWork.subtract(reserved) }
+        let task = Task.detached(priority: .utility) {
+            var cleared = 0
+            for candidate in approved {
+                guard !Task.isCancelled, let work = workByID[candidate.id] else { continue }
+                if await clearOwnedFiles(candidate, authorize: {
+                    let current = jobs()
+                    guard !AssistantAutomationRunner.isWorking(on: work),
+                          !current.contains(where: {
+                              $0.key.work == work && ($0.execution?.state.isActive == true || $0.execution?.pendingWorkerAudit != nil)
+                          }) else { return false }
+                    let owners = current.filter { $0.id == candidate.id || $0.execution?.workingDirectory == candidate.path }
+                    guard owners.count == 1, let owner = owners.first, owner.key.work == work else { return false }
+                    return Self.candidate(owner, storage: storage, finishedBy: Date(), explicitlySelected: true) == candidate
+                }) { cleared += 1 }
+            }
+            return cleared
+        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    private static func clearOwnedFiles(_ candidate: Candidate,
+                                        authorize: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
+        guard await claims.acquire(candidate.path) else { return false }
+        let cleared = await clearClaimedFiles(candidate, authorize: authorize)
+        await claims.release(candidate.path)
+        return cleared
+    }
+
+    private static func clearClaimedFiles(_ candidate: Candidate,
+                                          authorize: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
+        guard let run = AssistantRunDirectory.open(candidate.path), !hasProcess(in: run.path), await authorize() else { return false }
+        var complete = true
+        for directory in discoverRepositories(in: run) {
+            guard !Task.isCancelled, await authorize(), !hasProcess(in: run.path) else { return false }
+            guard let repository = await AssistantRunRepository.inspect(directory, in: run),
+                  await authorize(), !hasProcess(in: run.path), repository.removeWorkspace() else {
+                complete = false
+                continue
+            }
+        }
+        guard !Task.isCancelled, await authorize(), !hasProcess(in: run.path) else { return false }
+        if let logs = run.child("cli-output") {
+            if logs.removeContents() { logs.removeIfEmpty() }
+            else { complete = false }
+        }
+        if let tmp = run.child("tmp") {
+            reclaimJavaTemporaryFiles(in: tmp)
+            tmp.removeIfEmpty()
+        }
+        return complete
+    }
+
+    /// Resolve at click time because an agent can create or lose its checkout after the menu is drawn.
+    static func checkout(in jobs: [Handoff], at head: String?, includeLocalCommits: Bool = false,
+                         storage: InstallationStorage = .current) async -> URL? {
+        guard head.map(GlabService.isFullGitSHA) ?? includeLocalCommits else { return nil }
+        let task = Task.detached(priority: .utility) { () -> URL? in
+            for job in jobs.sorted(by: { $0.createdAt > $1.createdAt }) {
+                guard !Task.isCancelled, let path = runPath(for: job, storage: storage),
+                      let run = AssistantRunDirectory.open(path) else { continue }
+                for directory in discoverRepositories(in: run) {
+                    if let checkout = await AssistantRunRepository.checkout(in: directory, run: run, at: head,
+                            includeLocalCommits: includeLocalCommits || job.expectedHeadSHA == head) {
+                        return checkout
+                    }
+                }
+            }
+            return nil
+        }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     private static func reclaim(_ candidate: Candidate, trimLogsAt: Date?, anchors: [String],
@@ -163,11 +273,11 @@ enum AssistantRunReclamation {
         return false
     }
 
-    private static func discoverRepositories(in run: AssistantRunDirectory) -> [AssistantRunDirectory] {
+    private static func discoverRepositories(in run: AssistantRunDirectory, limit: Int = .max) -> [AssistantRunDirectory] {
         var pending: [(AssistantRunDirectory, Int)] = [(run, 0)]
         var repositories: [AssistantRunDirectory] = []
         var inspected = 0
-        while let (folder, depth) = pending.popLast(), inspected < 256 {
+        while let (folder, depth) = pending.popLast(), inspected < 256, repositories.count < limit {
             inspected += 1
             if let git = folder.entry(".git") {
                 if folder !== run, git.isDirectory { repositories.append(folder) }

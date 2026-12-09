@@ -463,6 +463,69 @@ import Testing
         #expect(prompt.contains("<gitlab-evidence>\n\(check)\n</gitlab-evidence>"))
     }
 
+    @Test func aSavedCheckstyleBlockOffersRecoveryOnlyForAStagedConflictResolution() throws {
+        var original = job(state: .blocked)
+        original.taskIntent = .conflictResolution
+        original.expectedHeadSHA = String(repeating: "a", count: 40)
+        original.taskPrompt = "Resolve the merge conflict in this GitLab merge request."
+        original.mergeRequestURL = URL(string: "https://gitlab.example.org/g/p/-/merge_requests/2")
+        original.execution?.workingDirectory = "/private/worker-run"
+        original.execution?.summary = "The resolution remains staged."
+        original.execution?.blocker = "The pre-commit hook rejected three existing Checkstyle violations."
+
+        let recovery = try #require(original.recoverySuggestion)
+        #expect(recovery.action == .skipCheckstyleOnce)
+        #expect(recovery.workerInstructions.contains("git commit --no-verify --no-edit"))
+        #expect(recovery.workerInstructions.contains("both branch heads"))
+
+        var unrelated = original
+        unrelated.taskIntent = .pipelineDiagnosis
+        #expect(unrelated.recoverySuggestion == nil)
+        var newViolations = original
+        newViolations.execution?.blocker = "The pre-commit hook rejected new Checkstyle violations."
+        #expect(newViolations.recoverySuggestion == nil)
+        original.retryRecovery = recovery
+        #expect(original.recoverySuggestion == nil)
+    }
+
+    @Test func authenticatedBlockedCompletionRestoresTheRecoverySuggestion() async throws {
+        let original = job(state: .running)
+        let suggestion = AssistantJobRecovery(kind: "manualSteps", title: "Restore Docker",
+            plan: "Start the configured Docker runtime.", risk: "Restarting may interrupt active containers.")
+        let result = AssistantJobResult(status: .blocked, summary: "Docker is stopped.", recovery: suggestion)
+
+        try await AssistantJobJournal.save(.init(result: result, output: ""), for: original)
+
+        #expect(AssistantJobJournal.recover(original)?.recovery == suggestion)
+    }
+
+    @Test(arguments: [false, true])
+    func theSuggestedPlanIsGrantedOnlyToAnExplicitRecoveryRetry(_ accepted: Bool) async throws {
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var original = job(state: .blocked)
+        original.taskPrompt = "Check the change"
+        original.mergeRequestURL = URL(string: "https://gitlab.example.org/g/p/-/merge_requests/2")
+        original.execution?.recovery = .init(kind: "retryWithPlan", title: "Retry affected tests",
+            plan: "Rerun the affected tests with their existing configuration.", risk: nil)
+        settings.assistantHandoffs = [original]
+        let suggestion = try #require(original.recoverySuggestion)
+        let coordinator = AssistantJobCoordinator(execute: { _, _ in
+            .init(result: .init(status: .succeeded, summary: "Done"), output: "")
+        })
+        defer { coordinator.prepareForTermination(settings: settings) }
+
+        await #expect(throws: AssistantJobExecutor.ExecutionError.disabledPermission) {
+            try await AssistantAutomationRunner.retry(original.id, settings: settings, jobCoordinator: coordinator,
+                manual: false, recovery: suggestion)
+        }
+        let retry = try await AssistantAutomationRunner.retry(original.id, settings: settings, jobCoordinator: coordinator,
+            recovery: accepted ? suggestion : nil)
+
+        #expect(retry.retryRecovery == (accepted ? suggestion : nil))
+        #expect(AssistantAutomationRunner.selectableRecovery(for: original, in: settings.assistantHandoffs) == nil)
+    }
+
     @Test func aFollowUpRetryReusesCommittedAndUncommittedChangesFromThePriorRun() {
         var original = job(state: .blocked)
         original.workflow = .followUp

@@ -200,6 +200,7 @@ struct CommandCenterView: View {
             Button { openWindow(id: "remote-access") } label: {
                 Label(.Remote.remoteMacPairPhone, systemImage: "iphone")
             }
+            ClearAssistantRunFilesMenuItem(monitor: monitor)
             if let phase {
                 Button(phase.regenerationTitle) { regenerationPresentation = .init(scope: nil) }
                     .accessibilityIdentifier("draft-regeneration.resume")

@@ -222,6 +222,9 @@ struct BoardMRProposalCard: View {
             await authorLoader.load(proposal, force: true)
         }
         AssistantContextMenu(mergeRequestURL: proposal.url, settings: monitor.settings)
+        if let iid = proposal.target.iid {
+            MRRunFileMenuItems(monitor: monitor, work: .init(host: proposal.target.host, projectID: proposal.target.projectID, iid: iid))
+        }
     }
 
     @ViewBuilder

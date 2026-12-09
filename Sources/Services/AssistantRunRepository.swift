@@ -36,6 +36,37 @@ struct AssistantRunRepository {
         return Self(directory: directory, metadata: metadata, worktrees: worktrees)
     }
 
+    static func checkout(in directory: AssistantRunDirectory, run: AssistantRunDirectory, at head: String?,
+                         includeLocalCommits: Bool) async -> URL? {
+        let bare = directory.entry(".git") == nil && isBareWithWorktrees(directory)
+        guard let metadata = bare ? directory : directory.child(".git") else { return nil }
+        let linked = registeredWorktrees(metadata: metadata, in: run, includeLocked: true) ?? []
+        for checkout in linked + (bare ? [] : [directory]) {
+            guard let actual = await git(["rev-parse", "--verify", "HEAD"], in: checkout), actual.exitCode == 0 else { continue }
+            guard let head else {
+                return URL(fileURLWithPath: checkout.path, isDirectory: true)
+            }
+            if actual.stdout == Data((head + "\n").utf8) {
+                return URL(fileURLWithPath: checkout.path, isDirectory: true)
+            }
+            if includeLocalCommits,
+               let ancestry = await git(["merge-base", "--is-ancestor", head, "HEAD"], in: checkout), ancestry.exitCode == 0 {
+                return URL(fileURLWithPath: checkout.path, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    /// Only inspected repositories reach explicit removal, so no worktree metadata outside this run is removed.
+    func removeWorkspace() -> Bool {
+        for checkout in worktrees + [directory] {
+            guard checkout.removeContents() else { return false }
+            checkout.removeIfEmpty()
+            guard !checkout.isCurrent else { return false }
+        }
+        return true
+    }
+
     func reclaimGeneratedFiles(authorize: @MainActor @Sendable () -> Bool) async {
         for checkout in checkouts {
             guard let tracked = await Self.git(["ls-files", "-z"], in: checkout), tracked.exitCode == 0 else { continue }
@@ -90,12 +121,13 @@ struct AssistantRunRepository {
         return result.exitCode == 0 && result.stdout.isEmpty && result.stderr.isEmpty
     }
 
-    private static func registeredWorktrees(metadata: AssistantRunDirectory, in run: AssistantRunDirectory) -> [AssistantRunDirectory]? {
+    private static func registeredWorktrees(metadata: AssistantRunDirectory, in run: AssistantRunDirectory,
+                                            includeLocked: Bool = false) -> [AssistantRunDirectory]? {
         guard metadata.entry("worktrees") != nil else { return [] }
         guard let registrations = metadata.child("worktrees"), let names = registrations.names() else { return nil }
         var worktrees: [AssistantRunDirectory] = []
         for name in names {
-            guard let registration = registrations.child(name), registration.entry("locked") == nil,
+            guard let registration = registrations.child(name), includeLocked || registration.entry("locked") == nil,
                   registration.read("commondir") == Data("../..\n".utf8),
                   let gitPath = registration.read("gitdir").flatMap({ String(data: $0, encoding: .utf8) }),
                   gitPath.hasPrefix(run.path + "/"), gitPath.hasSuffix("/.git\n") else { return nil }

@@ -1933,15 +1933,52 @@ final class TodoMonitorService {
         case failed
     }
 
+    func recoverySuggestion(for job: AssistantAutomationRunner.Handoff) -> AssistantJobRecovery? {
+        guard let suggestion = AssistantAutomationRunner.selectableRecovery(for: job, in: assistantHandoffs),
+              suggestion.action != .skipCheckstyleOnce || AssistantRunReclamation.hasCheckout(for: job) else { return nil }
+        return suggestion
+    }
+
+    func checkoutJobs(for work: AssistantAutomationRunner.MergeRequestWork, runID: UUID? = nil)
+        -> [AssistantAutomationRunner.Handoff] {
+        assistantHandoffs.filter { $0.key.work == work && (runID == nil || $0.id == runID) }
+    }
+
+    func localCheckout(for work: AssistantAutomationRunner.MergeRequestWork, runID: UUID? = nil) async throws -> URL? {
+        let revision = glab.accountRevision
+        let jobs = checkoutJobs(for: work, runID: runID)
+        guard !jobs.isEmpty, work.host == glab.resolvedHost else { return nil }
+        let head: String?
+        if runID != nil {
+            head = jobs.first?.expectedHeadSHA
+        } else {
+            let request = try await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: work.host)
+            head = request.sha
+        }
+        guard revision == glab.accountRevision,
+              let checkout = await AssistantRunReclamation.checkout(in: checkoutJobs(for: work, runID: runID),
+                at: head, includeLocalCommits: runID != nil),
+              revision == glab.accountRevision, AssistantRunDirectory.open(checkout.path) != nil else { return nil }
+        return checkout
+    }
+
+    func clearableRunFiles(for work: AssistantAutomationRunner.MergeRequestWork? = nil) -> [AssistantRunReclamation.Candidate] {
+        AssistantRunReclamation.clearableRuns(in: settings.assistantHandoffs, for: work)
+    }
+
+    func clearRunFiles(_ selected: [AssistantRunReclamation.Candidate]) async -> Int {
+        await AssistantRunReclamation.clearSelectedRuns(selected) { [settings] in settings.assistantHandoffs }
+    }
+
     @discardableResult
-    func retryAssistantJob(_ id: UUID) async -> AssistantJobRetryOutcome {
+    func retryAssistantJob(_ id: UUID, recovery: AssistantJobRecovery? = nil) async -> AssistantJobRetryOutcome {
         guard let job = assistantHandoffs.first(where: { $0.id == id }), !job.isObsoleteReminder else { return .unavailable }
         let target = job.key.automationTarget
         settings.recordAutomationEvent(target: target, action: .retry, origin: .manual, state: .requested, jobID: id)
         assistantJobActionError = nil
         assistantJobActionNotices.removeValue(forKey: id)
         do {
-            let replacement = try await AssistantAutomationRunner.retry(id, settings: settings)
+            let replacement = try await AssistantAutomationRunner.retry(id, settings: settings, recovery: recovery)
             mrTodoRouter.rebindJob(oldID: id, replacement: replacement)
             authoredMergeRequests.workflow.synchronizeAssistantJobs()
             if let execution = replacement.execution, execution.prelaunchDiskFailure != nil {

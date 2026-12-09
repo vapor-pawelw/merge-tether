@@ -67,6 +67,11 @@ struct AssistantJobRow: View {
                     ProgressView().controlSize(.small)
                 }
                 Text(stateLabel).font(.caption.weight(.medium))
+                if AssistantRunReclamation.hasCheckout(for: handoff) {
+                    BoardActionsMenu {
+                        MRRunFileMenuItems(monitor: monitor, work: handoff.key.work, runID: handoff.id)
+                    }
+                }
             }
             DisclosureGroup(isExpanded: $promptExpanded) {
                 if promptExpanded {
@@ -141,16 +146,18 @@ struct AssistantJobRow: View {
                         Text(.MRFreshness.mrFreshnessHistoricalRun).font(.caption).foregroundStyle(.secondary)
                     } else if !finished, execution.state != .succeeded, execution.state != .feedbackResolved, !handoff.isObsoleteReminder {
                         Button {
-                            guard requireCodingAssistant(monitor, for: handoff.key.assistant) else { return }
+                            guard let choice = confirmAssistantRetry(handoff, monitor: monitor,
+                                title: .AssistantJobs.assistantJobsRetry) else { return }
                             isRetrying = true
                             retryError = nil
                             Task {
                                 defer { isRetrying = false }
-                                await monitor.retryAssistantJob(handoff.id)
+                                await monitor.retryAssistantJob(handoff.id, recovery: choice.recovery)
                                 retryError = monitor.assistantJobActionError
                             }
                         } label: {
-                            MRActionLabel(title: .AssistantJobs.assistantJobsRetry, cta: .retryRun, working: isRetrying)
+                            MRActionLabel(title: monitor.recoverySuggestion(for: handoff)?.actionTitle
+                                ?? .AssistantJobs.assistantJobsRetry, cta: .retryRun, working: isRetrying)
                         }
                         .environment(\.codingProviderGlyph, handoff.key.assistant.glyph)
                         .disabled(isRetrying

@@ -305,6 +305,7 @@ enum AssistantJobExecutor {
             Do not stop other work, bypass checks or security controls, or request interactive passwords or OS consent.
             Runtime recovery does not authorize replaying GitLab writes or expanding task permissions.
             If safe recovery or readiness cannot be established within the bound, report the exact command and remaining cause.
+            \(handoff.retryRecovery?.workerInstructions ?? "")
             Informational acknowledgements are performed by MergeTether after its current verifier and policy checks.
             Do not add reactions or resolve purely informational threads in this worker, even if an installed
             general instruction grants that permission outside this headless run. Do not create courtesy reply drafts.
@@ -348,6 +349,15 @@ enum AssistantJobExecutor {
             For a blocked result, set blocker to one concise English sentence naming the exact stopped
             step and its actual cause, so the MR card explains why automatic progress stopped.
             Do not use a generic status such as "blocked" as the explanation. For succeeded, set blocker to null.
+            Set recovery to null unless a blocked run has a concrete solution that the ordinary retry would miss.
+            When useful, provide {kind,title,plan,risk}. Use a short title of at most three words and 36 characters.
+            In plan, describe the exact proposed steps and relevant commands in up to 600 characters.
+            Use risk to explain meaningful side effects or uncertainty in up to 300 characters; otherwise set it to null.
+            Use manualSteps if the user must act before retrying, or retryWithPlan if a targeted retry can help within existing permissions.
+            Use skipCheckstyleOnce only for a conflict repair with a retained staged merge and relevant verification,
+            where the repository permits a one-time exception and the local Checkstyle hook alone blocks the commit
+            on violations present on both branch heads. Preview the command \(AssistantJobRecovery.checkstyleCommand),
+            explain the hook risk, and return a blocked result so MergeTether can ask the user to confirm.
             """ + ignoredFeedback.instructions + ignoredReviewFindings + approvedRevisionInstructions
                 + settings.reviewParticipationPreferences.workerInstructions(host: handoff.key.work.host, username: handoff.key.username)
                 + (isReview ? """
@@ -750,6 +760,12 @@ enum AssistantJobExecutor {
         try validateConfiguration(handoff, automation: settings.automation)
         try validateIgnoredTarget(handoff, ignored: settings.ignoredMergeRequests)
         let work = handoff.key.work, project = request.webURL.gitLabProjectPath
+        if handoff.retryRecovery?.action == .skipCheckstyleOnce {
+            guard handoff.manual == true, handoff.taskIntent == .conflictResolution,
+                  request.hasConflicts == true || request.mergeTrainConflict != nil else {
+                throw ExecutionError.contextUnavailable
+            }
+        }
         guard handoff.manual == true || handoff.draftRepair?.workRevisionMatches(settings) != false else {
             throw ExecutionError.disabledPermission
         }

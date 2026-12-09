@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct AssistantRunReclamationTests {
     @Test(arguments: ["closed", "merged", "opened"])
-    func reclaimsRepositoriesFromKnownRunAndLeavesEvidenceAcrossRetries(_ state: String) async throws {
+    func reclaimsOnlyFinishedMergeRequestsAndLeavesRunEvidence(_ state: String) async throws {
         let fixture = try Fixture(useLegacyStorage: state == "merged")
         defer { fixture.remove() }
         let upstream = fixture.home.appending(path: "upstream", directoryHint: .isDirectory)
@@ -29,7 +29,8 @@ struct AssistantRunReclamationTests {
         #expect(exists(clone) && exists(linked))
         try await fixture.clean(state: state, head: head, job: job)
         try await fixture.clean(state: state, head: head, job: job)
-        #expect(!exists(clone) && !exists(linked))
+        #expect(exists(clone) == (state == "opened"))
+        #expect(exists(linked) == (state == "opened"))
         for path in proofPaths { #expect(try Data(contentsOf: fixture.run.appending(path: path)) == Data(path.utf8)) }
         #expect(try Data(contentsOf: checkpoint) == Data("checkpoint".utf8))
     }
@@ -52,14 +53,14 @@ struct AssistantRunReclamationTests {
             try Data("local work".utf8).write(to: ignored.appending(path: "local.patch"))
         }
 
-        try await fixture.clean(state: "opened", head: head)
+        try await fixture.clean(state: "closed", head: head)
         #expect(exists(bare) == (scenario != "clean"))
         #expect(exists(checkout) == (scenario != "clean"))
         #expect(exists(upstream))
     }
 
     @Test(arguments: ["listed", "omitted", "accountChanged", "activeRun", "readFailed", "staleWorkflow", "preparedWorkflow"])
-    func monitorReclaimsAnExpiredFailedRunOnAnOpenMergeRequest(_ scenario: String) async throws {
+    func monitorRetainsAnExpiredFailedRunOnAnOpenMergeRequest(_ scenario: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let clone = try fixture.directory("repo")
@@ -120,14 +121,13 @@ struct AssistantRunReclamationTests {
         }
         await refresh()
 
-        let shouldReclaim = ["listed", "omitted", "staleWorkflow"].contains(scenario)
-        #expect(exists(clone) == !shouldReclaim)
+        #expect(exists(clone))
         #expect(try Data(contentsOf: stdout) == diagnostics)
         #expect(settings.assistantHandoffs.contains(where: { $0.id == run.id }))
         if scenario == "listed" {
-            #expect(exactReads == 1)
+            let firstReads = exactReads
             await refresh()
-            #expect(exactReads == 1)
+            #expect(exactReads == firstReads)
         }
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
     }
@@ -285,6 +285,50 @@ struct AssistantRunReclamationTests {
         job.execution?.finishedAt = fixture.finishedAt
         try await fixture.clean(state: "opened", head: liveHead, job: job)
         #expect(exists(clone))
+    }
+
+    @Test func checkoutSelectionUsesTheMatchingLinkedWorktree() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let worktree = fixture.run.appending(path: "isolated work", directoryHint: .isDirectory)
+        try await git(["worktree", "add", "--detach", worktree.path, head], in: clone)
+        try await git(["commit", "--allow-empty", "-m", "Unpushed fix"], in: worktree)
+        var job = fixture.job
+        job.expectedHeadSHA = head
+
+        #expect(await AssistantRunReclamation.checkout(in: [job], at: head, storage: fixture.storage)?.path == worktree.path)
+        #expect(await AssistantRunReclamation.checkout(in: [job], at: String(repeating: "b", count: 40),
+            storage: fixture.storage) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func explicitCleanupRechecksActiveWorkAndPreservesSavedEvidence(_ startedAfterSelection: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        _ = try await initialize(clone)
+        try Data("local edits".utf8).write(to: clone.appending(path: "local.patch"))
+        let transcript = try fixture.directory("cli-output").appending(path: "stdout")
+        try Data("log".utf8).write(to: transcript)
+        let result = fixture.run.appending(path: "result.json")
+        try Data("saved results".utf8).write(to: result)
+        var finished = fixture.job
+        finished.execution?.state = .blocked
+        finished.execution?.finishedAt = Date().addingTimeInterval(-30)
+        let selection = AssistantRunReclamation.clearableRuns(in: [finished], storage: fixture.storage)
+        #expect(selection.count == 1)
+
+        var running = finished
+        running.execution?.state = .running
+        let live = startedAfterSelection ? [running] : [finished]
+        let cleared = await AssistantRunReclamation.clearSelectedRuns(selection, storage: fixture.storage) { live }
+
+        #expect(cleared == (startedAfterSelection ? 0 : 1))
+        #expect(exists(clone) == startedAfterSelection)
+        #expect(exists(transcript) == startedAfterSelection)
+        #expect(exists(result))
     }
 
     private struct Fixture {

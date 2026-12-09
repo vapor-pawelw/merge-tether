@@ -205,6 +205,7 @@ enum AssistantAutomationRunner {
         var expectedHeadSHA: String?
         var configurationSnapshot: AutomationSettings?
         var retryOf: UUID?
+        var retryRecovery: AssistantJobRecovery? = nil
         var automaticRetryIdentity: AssistantAutomaticRetryIdentity? = nil
         /// Durable lineage for the single automatic reconciliation of a reviewer revision.
         var feedbackRecoveryRootID: UUID? = nil
@@ -212,6 +213,27 @@ enum AssistantAutomationRunner {
         /// Legacy full-review intent, retained when decoding older runs.
         var reviewFromScratch: Bool? = nil
         var taskIntent: TaskIntent? = nil
+        @MainActor var recoverySuggestion: AssistantJobRecovery? {
+            guard !isObsoleteReminder, readOnlyReview != true, taskPrompt != nil, mergeRequestURL != nil,
+                  let execution, execution.state == .blocked, execution.pendingWorkerAudit == nil,
+                  execution.remoteEffects?.isEmpty != false else { return nil }
+            let suggestion = execution.recovery?.sanitized
+            if let suggestion, suggestion.action != .skipCheckstyleOnce { return suggestion }
+
+            guard (taskIntent ?? AssistantAutomationRunner.legacyTaskIntent(self)) == .conflictResolution,
+                  retryRecovery?.action != .skipCheckstyleOnce,
+                  let expectedHeadSHA, GlabService.isFullGitSHA(expectedHeadSHA),
+                  let directory = execution.workingDirectory, !directory.isEmpty else { return nil }
+            if let suggestion { return suggestion }
+
+            // Older runs already report this specific blocker and retain the staged merge.
+            guard let blocker = execution.attentionExplanation?.lowercased(),
+                  blocker.contains("checkstyle"), blocker.contains("hook"),
+                  blocker.contains("existing") || blocker.contains("inherited"),
+                  execution.summary?.localizedCaseInsensitiveContains("staged") == true else { return nil }
+            return .init(kind: AssistantJobRecovery.Action.skipCheckstyleOnce.rawValue, title: "",
+                plan: String(localized: .AssistantJobs.assistantJobsRecoveryLegacyPlan), risk: nil)
+        }
         var foreignPipelineDiagnosis: ForeignPipelineDiagnosis? = nil
         var workflowEventKind: MergeWorkflowTrigger? = nil
         var workflowOriginKnown: Bool? = nil
@@ -385,7 +407,8 @@ enum AssistantAutomationRunner {
         preparedWorkflowReview: PreparedWorkflowReview? = nil,
         readOnlyReview: Bool = false,
         blockerDiagnosis: MergeBlockerDiagnosis? = nil,
-        reviewLaunchReasons: [ReviewLaunchReason]? = nil
+        reviewLaunchReasons: [ReviewLaunchReason]? = nil,
+        retryRecovery: AssistantJobRecovery? = nil
     ) async throws -> Handoff {
         guard mrWorkflow != .draftReply else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         let usesReadOnlyReview = readOnlyReview || (retryOf.flatMap { id in
@@ -398,9 +421,23 @@ enum AssistantAutomationRunner {
         let launchAccountRevision = glab?.accountRevision
         let pipelineClaims = ExistingPipelineWorkDetector()
         let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
+        let id = preparedWorkflowReview?.jobID ?? UUID()
         func validateLaunchPolicy() throws {
             try AssistantJobExecutor.validatePersistence(settings)
             guard settings.automation.selectedAssistant != nil else { throw AssistantJobExecutor.ExecutionError.cliUnavailable }
+            guard !AssistantRunReclamation.isClearing(work) else { throw HandoffError.mergeRequestBusy }
+            if let retryRecovery {
+                guard manual, let retryOf,
+                      let previous = settings.assistantHandoffs.first(where: { $0.id == retryOf }),
+                      previous.key.work == work, previous.key.username == username, previous.allowsPush == allowsPush,
+                      selectableRecovery(for: previous, in: settings.assistantHandoffs, ignoring: id) == retryRecovery else {
+                    throw AssistantJobExecutor.ExecutionError.disabledPermission
+                }
+                if retryRecovery.action == .skipCheckstyleOnce,
+                   (taskIntent != .conflictResolution || previous.expectedHeadSHA != expectedHeadSHA) {
+                    throw AssistantJobExecutor.ExecutionError.disabledPermission
+                }
+            }
             if !manual, draftRepair?.workRevisionMatches(settings) == false {
                 throw AssistantJobExecutor.ExecutionError.disabledPermission
             }
@@ -518,6 +555,10 @@ enum AssistantAutomationRunner {
             reviewer = snapshot.user
             guard let headSHA, GlabService.isFullGitSHA(headSHA) else { throw AssistantJobExecutor.ExecutionError.contextUnavailable }
             if let expectedHeadSHA, expectedHeadSHA != headSHA { throw AssistantJobExecutor.ExecutionError.headChanged }
+            if retryRecovery?.action == .skipCheckstyleOnce,
+               snapshot.request.hasConflicts != true, snapshot.request.mergeTrainConflict == nil {
+                throw AssistantJobExecutor.ExecutionError.contextUnavailable
+            }
             if let blockerDiagnosis {
                 try await service.verifyMergeBlocker(blockerDiagnosis, in: snapshot.request, host: work.host)
             }
@@ -580,7 +621,6 @@ enum AssistantAutomationRunner {
         let oldPrefix = "[MT] "
         let taskTitle = title.hasPrefix(oldPrefix) ? String(title.dropFirst(oldPrefix.count)) : title
         let name = MergeRequestStackSnapshot.title(taskTitle, iid: work.iid, position: stackPosition)
-        let id = preparedWorkflowReview?.jobID ?? UUID()
         if preparedWorkflowReview != nil {
             try Task.checkCancellation()
             guard !settings.assistantHandoffs.contains(where: { $0.id == id }), !PreparedWorkflowReview.hasExecutionEvidence(for: id) else {
@@ -683,7 +723,8 @@ enum AssistantAutomationRunner {
             mergeRequestURL: mergeRequestURL, workflow: mrWorkflow,
             resolvesOwnThreads: recordsReviewVerdict && !usesReadOnlyReview ? resolveOwnThreads : nil,
             manual: manual, expectedHeadSHA: headSHA, configurationSnapshot: manual ? settings.automation : automaticConfiguration,
-            retryOf: retryOf, automaticRetryIdentity: automaticRetryIdentity, feedbackRecoveryRootID: feedbackRecoveryRootID, feedbackDecisionRevision: decisionContext,
+            retryOf: retryOf, retryRecovery: retryRecovery, automaticRetryIdentity: automaticRetryIdentity,
+            feedbackRecoveryRootID: feedbackRecoveryRootID, feedbackDecisionRevision: decisionContext,
             taskIntent: intent, foreignPipelineDiagnosis: pipelineDiagnosis,
             workflowEventKind: workflowEventKind, workflowOriginKnown: true,
             reviewLaunchReasons: launchReasons,
@@ -755,11 +796,17 @@ enum AssistantAutomationRunner {
     @discardableResult
     static func retry(_ id: UUID, settings: SettingsManager, expectedHeadSHA: String? = nil,
                       jobCoordinator: AssistantJobCoordinator? = nil, glab: GlabService? = nil,
-                      manual: Bool = true, automaticRetryIdentity: AssistantAutomaticRetryIdentity? = nil) async throws -> Handoff {
+                      manual: Bool = true, automaticRetryIdentity: AssistantAutomaticRetryIdentity? = nil,
+                      recovery: AssistantJobRecovery? = nil) async throws -> Handoff {
         guard let handoff = settings.assistantHandoffs.first(where: { $0.id == id }) else { throw HandoffError.jobUnavailable }
         guard !handoff.isObsoleteReminder else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         guard let execution = handoff.execution, !execution.state.isActive, execution.state != .feedbackResolved,
               let taskPrompt = handoff.taskPrompt, let url = handoff.mergeRequestURL else { throw HandoffError.jobUnavailable }
+        if let recovery {
+            guard manual, selectableRecovery(for: handoff, in: settings.assistantHandoffs) == recovery else {
+                throw AssistantJobExecutor.ExecutionError.disabledPermission
+            }
+        }
         guard manual || (settings.automaticWritesAllowed && automaticRetryIdentity != nil && glab != nil
             && handoff.execution?.pendingWorkerAudit == nil && handoff.execution?.remoteEffects?.isEmpty != false
             && execution.cancellationOrigin != .user
@@ -795,7 +842,7 @@ enum AssistantAutomationRunner {
         }
         try validateAutomaticRetryAdmission()
         var reservation: ExistingPipelineWorkDetector.Key?
-        var retryHead = expectedHeadSHA
+        var retryHead = recovery?.action == .skipCheckstyleOnce ? handoff.expectedHeadSHA : expectedHeadSHA
         if let prior = handoff.pipelineReservation {
             let glab = glab ?? GlabService()
         glab.ownershipSettings = settings
@@ -851,7 +898,7 @@ enum AssistantAutomationRunner {
                                     draftRepair: handoff.draftRepair, retryOf: handoff.id, automaticRetryIdentity: automaticRetryIdentity,
                                     feedbackRecoveryRootID: handoff.feedbackRecoveryRootID,
                                     taskIntent: handoff.taskIntent ?? (legacyTaskIntent(handoff) == .conflictResolution ? .conflictResolution : nil),
-                                    workflowEventKind: originatingTrigger, blockerDiagnosis: blocker)
+                                    workflowEventKind: originatingTrigger, blockerDiagnosis: blocker, retryRecovery: recovery)
             for index in settings.workflowActivity.indices where settings.workflowActivity[index].assistantJobID == handoff.id {
                 settings.workflowActivity[index].assistantJobID = replacement.id
                 settings.workflowActivity[index].state = .waitingForAssistant
@@ -868,6 +915,11 @@ enum AssistantAutomationRunner {
             if let reservation { try? ExistingPipelineWorkDetector().finishHandoff(for: reservation) }
             throw error
         }
+    }
+
+    static func selectableRecovery(for job: Handoff, in jobs: [Handoff], ignoring retryID: UUID? = nil) -> AssistantJobRecovery? {
+        guard !jobs.contains(where: { $0.retryOf == job.id && $0.id != retryID }) else { return nil }
+        return job.recoverySuggestion
     }
 
     static func currentReviewTask(work: MergeRequestWork, head: String, semanticContextFingerprint: String?,

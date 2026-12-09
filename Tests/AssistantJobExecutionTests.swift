@@ -102,6 +102,30 @@ import Testing
         #expect(current.blocker == "The test runner cannot start.")
     }
 
+    @Test func bothWorkerProvidersPreserveStructuredRecoverySuggestions() throws {
+        let payload = #"{"status":"blocked","summary":"Conflict resolved locally","recovery":{"kind":"skipCheckstyleOnce","title":"Bypass local hooks","plan":"The hook only found inherited violations.","risk":"The commit could carry over those violations."}}"#
+        let results = [
+            try AssistantJobResult.codex(Data(payload.utf8)),
+            try AssistantJobResult.claude(Data("{\"is_error\":false,\"structured_output\":\(payload)}".utf8))
+        ]
+        for result in results {
+            let encoded = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? [String: Any])
+            #expect(encoded["recovery"] as? [String: String] == [
+                "kind": "skipCheckstyleOnce", "title": "Bypass local hooks", "plan": "The hook only found inherited violations.",
+                "risk": "The commit could carry over those violations."
+            ])
+        }
+    }
+
+    @Test func unusableRecoveryAdviceDoesNotReplaceTheExistingRetry() {
+        let valid = AssistantJobRecovery(kind: "retryWithPlan", title: "Retry the affected checks again",
+            plan: "Rerun the affected tests with their existing configuration.", risk: nil)
+        #expect(valid.sanitized?.title == "")
+        #expect(AssistantJobResult(status: .succeeded, summary: "Done", recovery: valid).blockedRecovery == nil)
+        let unknown = AssistantJobRecovery(kind: "runShell", title: "Run fix", plan: "Run a command.", risk: nil)
+        #expect(AssistantJobResult(status: .blocked, summary: "Blocked", recovery: unknown).blockedRecovery == nil)
+    }
+
     @Test func explicitGeneratedDraftDeclarationsDecodeWithoutChangingLegacyWorkerResults() throws {
         let hash = AICommentAssessmentStore.digest("Generated reply")
         let result = try AssistantJobResult.codex(Data("{\"status\":\"succeeded\",\"summary\":\"Saved draft\",\"generatedDrafts\":[{\"id\":11,\"bodySHA256\":\"\(hash)\"}]}".utf8))
