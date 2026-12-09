@@ -191,11 +191,17 @@ enum AssistantJobExecutor {
             On someone else's MR, save warranted private review findings even when no incoming reviewer reply is owed.
             Review-only findings do not use author-follow-up sealing. Preserve the review's scope and separate publication permissions.
 
-            In a thread whose first non-system note was written by someone else, default to no participation.
-            Draft a reply only when direct evidence shows that a proposed solution, argument or factual claim is wrong
-            in a way that could materially affect a technical or review decision. Cite the decisive evidence and explain
-            why the error matters. Skip the reply if the thread already contains the correction.
-            Before applying this exception, reconstruct the MR revision that was live when the source comment was written.
+            In a thread whose first non-system note was written by someone else, draft a reply only in either of these cases:
+            - An unanswered request directed at us. A participant asks the signed-in user for a specific answer, review judgment,
+              or action, by name or by a role clearly assigned to that user. A general suggestion to the MR author is not a request for us.
+              Answer only the outstanding request within the review permissions.
+            - An evidence-backed disagreement about a consequential decision.
+              Identify an actual decision, a stated plan, or an explicit condition for approval or merge.
+              Cite direct evidence that the underlying claim or approach is wrong and explain the concrete effect on review, merge, or rollout.
+              A suggestion nobody has adopted belongs in the run summary when the current revision has no material issue,
+              even if implementing that suggestion could cause a regression.
+            Skip the draft if the thread or an existing draft already answers the request or gives the correction.
+            Before drafting a disagreement reply, reconstruct the MR revision that was live when the source comment was written.
             Use GitLab's diff version and commit history. GitLab can remap the inline position to a newer revision, and
             resolution can change a comment's updated_at without changing its text. Compare what the comment asked for
             with the current remote code and the changes in between. If a later change already addresses the concern,
@@ -210,7 +216,8 @@ enum AssistantJobExecutor {
             If an existing reply in the thread or a current private reply already addresses that conclusion with the same evidence, do not duplicate it.
 
             Confirmations of fixes, acknowledgements, minor corrections and uncertain disagreements belong in the review
-            verdict or run result. This limit applies to human and bot threads and overrides broader reply guidance.
+            verdict or run result unless they answer an outstanding request directed at us.
+            This limit applies to human and bot threads and overrides broader reply guidance.
             """
         let assessmentTarget = handoff.key.automationTarget
         let decidingAccount = user.account(on: assessmentTarget.host)

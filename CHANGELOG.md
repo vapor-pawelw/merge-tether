@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Review replies in other reviewers’ threads now require a request directed at you or an evidence-backed disagreement about a consequential decision.
+
 - Find **Add merge request** beside the board filters on Mac. **Settings** sits at the far right of the toolbar, beside **Inbox** and **More actions**.
 
 - Decide once per person whether MergeTether may publish replies to their automatically generated review comments. The first such reply asks **Publish and allow similar replies** or **Always ask me** on the draft, on Mac and on iPhone or iPad, and the choice can be changed under **Replies to comment authors** in the publication settings. This replaces the counted AI confirmations, which no longer unlock automatic replies; authors confirmed under the former threshold are asked once. Manually publishing a reply no longer counts as confirming its source.
