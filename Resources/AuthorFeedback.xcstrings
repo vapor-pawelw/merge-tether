@@ -226,6 +226,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zweryfikowano i zaakceptowano. Dyskusję można zamknąć."}}
       }
     },
+    "authorFeedback.ownReviewFinding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "My review finding"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Moja uwaga z przeglądu"}}
+      }
+    },
+    "authorFeedback.ownReviewFindingReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your earlier finding has been checked."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoja wcześniejsza uwaga została zweryfikowana."}}
+      }
+    },
     "authorFeedback.recheck": {
       "extractionState": "manual",
       "localizations": {

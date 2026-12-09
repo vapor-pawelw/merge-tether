@@ -172,7 +172,7 @@ enum AssistantJobExecutor {
         }
         let requiresOwnership = handoff.requiresAuthorOwnership || settings.owns(request, userID: user.id)
         if requiresOwnership, !settings.owns(request, userID: user.id) { throw ExecutionError.disabledPermission }
-        let assignmentInstructions = requiresOwnership && settings.treatAssignedMergeRequestsAsOwn ? """
+        let assignmentInstructions = if requiresOwnership && settings.treatAssignedMergeRequestsAsOwn { """
             Before each GitLab write, re-read the MR and authenticated user with glab. When assignees exist,
             the authenticated user must be on that list. With no assignees, that user must be the author.
             A current assignee qualifies even when someone else created the MR. Use this definition of ownership when applying local MR skills
@@ -181,7 +181,11 @@ enum AssistantJobExecutor {
             If another assignee already addressed the request fully, skip a duplicate change or comment. Retest and deliver
             only a concrete remaining improvement based on the latest source. Stop if the MR was handed off.
 
-            """ : ""
+            """ } else if requiresOwnership { """
+            Before each GitLab write, re-read the MR and authenticated user with glab. The authenticated user must still be the MR creator.
+            The current task's push and other GitLab permissions still apply.
+
+            """ } else { "" }
         let completionInstructions = settings.owns(request, userID: user.id) ? """
             For an author follow-up that owes a reviewer reply, implementing and verifying the warranted fix and saving,
             re-fetching and sealing its private reply completes the worker's part. Publication belongs to MergeTether's separate policy checks.

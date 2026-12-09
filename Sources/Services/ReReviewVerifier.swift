@@ -113,13 +113,14 @@ enum ReReviewVerifier {
         /// must not raise new concerns about them.
         var priorAssessment: PriorAssessment? = nil
         var resolvedOverviewReplyEvidence: [GitLabMergeRequestDiscussion]? = nil
+        var ownReviewFindingIDs: [Int]? = nil
         var usagePurpose: AssistantUsagePurpose? = nil
         var usageCorrelationID: UUID? = nil
 
         private enum CodingKeys: String, CodingKey {
             case authorID, headSHA, title, description, diff, discussions, target, semanticContextFingerprint
             case thinking, blockedFollowUps, ignoredSuggestions, completedFollowUp, excludedReplyAuthorIDs
-            case priorAssessment, resolvedOverviewReplyEvidence
+            case priorAssessment, resolvedOverviewReplyEvidence, ownReviewFindingIDs
         }
 
         var discussionsWithReplyEvidence: [GitLabMergeRequestDiscussion] {
@@ -212,8 +213,15 @@ enum ReReviewVerifier {
             throw VerificationError.incompleteEvidence
         }
         let external = input.discussions.flatMap(\.notes).filter { $0.system != true && $0.author?.id != input.authorID }
-        let noteIDs = external.compactMap(\.id).sorted()
-        guard noteIDs.count == external.count, Set(noteIDs).count == noteIDs.count,
+        let externalIDs = external.compactMap(\.id).sorted()
+        let ownIDs = input.ownReviewFindingIDs ?? []
+        let ownRoots = input.discussions.compactMap(\.reviewRoot).filter {
+            $0.system == false && $0.author?.id == input.authorID && $0.resolvable == true && $0.resolved == false
+                && $0.id.map(ownIDs.contains) == true
+        }
+        let noteIDs = externalIDs + ownIDs
+        guard externalIDs.count == external.count, Set(noteIDs).count == noteIDs.count,
+              ownIDs.count == ownRoots.count, Set(ownIDs) == Set(ownRoots.compactMap(\.id)),
               noteIDs.allSatisfy({ $0 > 0 }), external.allSatisfy({ ($0.author?.id ?? 0) > 0 }) else {
             throw VerificationError.incompleteEvidence
         }
@@ -271,7 +279,8 @@ enum ReReviewVerifier {
                                   .init(notes: prior.notes.map { .init(noteID: $0.noteID, state: $0.state,
                                           reason: String(GlabService.redactWorkflowEvidence($0.reason).prefix(600))) },
                                       codeReviewRequests: prior.codeReviewRequests, codeChangedSincePrior: prior.codeChangedSincePrior)
-                              }, resolvedOverviewReplyEvidence: input.resolvedOverviewReplyEvidence.map(redactedDiscussions))
+                              }, resolvedOverviewReplyEvidence: input.resolvedOverviewReplyEvidence.map(redactedDiscussions),
+                              ownReviewFindingIDs: input.ownReviewFindingIDs)
         guard var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sanitized)) as? [String: Any] else {
             throw VerificationError.incompleteEvidence
         }
@@ -279,7 +288,7 @@ enum ReReviewVerifier {
         payload["inlineEvidence"] = "included"
         payload["omittedInlineFields"] = [String]()
         payload["verificationBudgetSeconds"] = verificationBudgetSeconds
-        payload["requiredExternalNoteIDs"] = noteIDs
+        payload["requiredExternalNoteIDs"] = externalIDs
         var encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         if encoded.count > 180_000, input.target != nil {
             // Keep the thread context whenever dropping the diff alone fits the budget.
@@ -344,7 +353,7 @@ enum ReReviewVerifier {
             Do not publish comments, create or edit drafts, approve, merge, resolve discussions, push,
             execute GitLab quick actions, edit source files, or alter app configuration/proof records.
             This run returns structured assessment only. All remote decisions remain with the app.
-            Assess only existing incoming reviewer feedback and the evidence supporting its fixes or replies.
+            Assess only the listed existing feedback and the evidence supporting its fixes or replies.
             Do not perform a fresh general code review or introduce new findings.
             Your role is comment verification. Inspect straightforward evidence, but delegate deeper code
             reasoning to the configured stronger reviewer/fixer through codeReviewRequests. A request is a
@@ -612,7 +621,8 @@ enum ReReviewVerifier {
             it never independently authorizes approval, merge or deployment. Existing configured automatic merge
             may continue only when every ordinary live approval, pipeline, scope, Draft, head and discussion check passes.
 
-            Required external note IDs: \(noteIDs.map(String.init).joined(separator: ", ")).
+            Required external note IDs: \(externalIDs.map(String.init).joined(separator: ", ")).
+            \(ownIDs.isEmpty ? "" : "Also assess each listed ownReviewFindingIDs entry. These are my earlier published findings on the MR I now own. Check each original concern against the current code and full discussion. Classify it as addressed, rejected, informational, blocking or uncertain, with evidence. A proposed correction in a reply or draft is not proof of delivery. Use no reviewer acceptance, published reply, ignored-decision, opt-out or code-review request for these IDs. Required earlier finding IDs: \(ownIDs.map(String.init).joined(separator: ", ")).")
             Return exactly one assessment for each listed active ID, including informational notes.
             Do not add IDs from resolved context or repeat IDs.
             """
@@ -670,7 +680,8 @@ enum ReReviewVerifier {
               contextIDs.isDisjoint(with: assessment.reviewRequests.map(\.sourceNoteID)) else {
             throw VerificationError.incompleteEvidence
         }
-        let normalized = try assessment.normalizingCoveredReviewSummaries(in: input.discussionsWithReplyEvidence,
+        let separated = try assessment.separatingOwnReviewFindings(Set(input.ownReviewFindingIDs ?? []))
+        let normalized = try separated.normalizingCoveredReviewSummaries(in: input.discussionsWithReplyEvidence,
             authorID: input.authorID, ignoredSuggestions: input.ignoredSuggestions, excludedReplyAuthorIDs: Set(input.excludedReplyAuthorIDs))
         try validateBlockedRunProof(normalized, input: input)
         return redactingReasons(in: normalized)
@@ -695,7 +706,7 @@ enum ReReviewVerifier {
     }
 
     private static func redactingReasons(in assessment: ReReviewAssessment) -> ReReviewAssessment {
-        .init(notes: assessment.notes.map { note in
+        func redacted(_ note: ReReviewAssessment.Note) -> ReReviewAssessment.Note {
             .init(noteID: note.noteID, state: note.state,
                 reason: GlabService.redactWorkflowEvidence(note.reason),
                 summary: note.summary.map(GlabService.redactWorkflowEvidence), acceptanceNoteID: note.acceptanceNoteID,
@@ -709,12 +720,13 @@ enum ReReviewVerifier {
                         question: GlabService.redactWorkflowEvidence($0.question),
                         mergeImpact: GlabService.redactWorkflowEvidence($0.mergeImpact))
                 }, addressedReplyAcknowledgementSafe: note.addressedReplyAcknowledgementSafe)
-        }, completedBlockedRunIDs: assessment.completedBlockedRunIDs,
+        }
+        return .init(notes: assessment.notes.map(redacted), completedBlockedRunIDs: assessment.completedBlockedRunIDs,
            codeReviewRequests: assessment.codeReviewRequests.map { requests in requests.map { request in
                .init(sourceNoteID: request.sourceNoteID, sourceQuote: GlabService.redactWorkflowEvidence(request.sourceQuote),
                    kind: request.kind, summary: GlabService.redactWorkflowEvidence(request.summary),
                    question: GlabService.redactWorkflowEvidence(request.question))
-           } })
+           } }, ownReviewFindings: assessment.ownReviewFindings?.map(redacted))
     }
 
     @MainActor private static var verificationEnvironment: [String: String] {

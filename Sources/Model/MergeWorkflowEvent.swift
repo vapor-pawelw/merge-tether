@@ -266,6 +266,16 @@ struct GitLabMergeRequestDiscussion: Codable, Sendable {
             return author.id != userID && $0.system == false && $0.resolvable == true && $0.resolved == false
         }
     }
+
+    static func ownReviewFindings(in discussions: [Self], request: GitLabMergeRequest, userID: Int) -> [Note] {
+        guard request.author.id != userID, request.isOwned(by: userID, includingAssignee: true) else { return [] }
+        return discussions.compactMap { discussion in
+            guard discussion.id?.isEmpty == false, let root = discussion.reviewRoot,
+                  root.system == false, root.author?.id == userID, (root.id ?? 0) > 0,
+                  root.resolvable == true, root.resolved == false else { return nil }
+            return root
+        }
+    }
 }
 
 struct ReReviewFeedback: Sendable {

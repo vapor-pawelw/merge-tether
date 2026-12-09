@@ -953,8 +953,9 @@ final class TodoMonitorService {
         boardDisplayMetadata = metadata
         if request.assignees != nil, !settings.owns(request, username: target.username) {
             cancelAuthorJobsAfterAssignmentChange(for: target)
-        } else if settings.automation.scope.awaitsAssignmentClaim(request, target: target) {
-            cancelIneligibleDraftAutomation()
+        } else if request.isOpen, settings.owns(request, username: target.username) {
+            cancelReviewJobsAfterAssignmentChange(for: target)
+            if settings.automation.scope.awaitsAssignmentClaim(request, target: target) { cancelIneligibleDraftAutomation() }
         }
         mergeRequestIssues?.observe(request, target: target, revision: accountRevision, at: readStartedAt)
     }
@@ -1769,6 +1770,7 @@ final class TodoMonitorService {
               glab.currentUsername == target.username, live.webURL == expected.webURL,
               live.author.id != user.id, settings.owns(live, userID: user.id),
               settings.confirmAssignedOwnership(live, target: target) else { return false }
+        cancelReviewJobsAfterAssignmentChange(for: target)
         boardAttentionPresenter.updateAttention(pendingUserAttention)
         await refresh.perform { [weak self] in
             guard let self, self.glab.accountRevision == revision else { return }
@@ -1805,11 +1807,22 @@ final class TodoMonitorService {
         FollowUpVerificationStore.synchronizeRuns(settings: settings)
     }
 
+    private func cancelReviewJobsAfterAssignmentChange(for target: MRAutomationScope.Target) {
+        let active = settings.assistantHandoffs.filter { job in
+            job.key.automationTarget == target && (job.workflow == .review || job.reviewModel != nil)
+                && job.execution?.state.isActive == true && job.execution?.cancellationOrigin == nil
+        }
+        for job in active { cancelPolicyJob(job.id, settings) }
+    }
+
     private func recordOwnedLifecycleObservations(_ requests: [GitLabMergeRequest], observedAt: Date) {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return }
         for request in requests where settings.owns(request, username: username) {
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
             guard !settings.ignoredMergeRequests.contains(target) else { continue }
+            if request.isOpen, settings.mrLifecycleLedger.accepts(request, for: target, observedAt: observedAt) {
+                cancelReviewJobsAfterAssignmentChange(for: target)
+            }
             settings.mrLifecycleLedger.record(request, for: target, now: observedAt,
                 autoRemoveFinished: true)
             mergeRequestIssues?.observe(request, target: target, revision: glab.accountRevision, at: observedAt)

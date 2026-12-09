@@ -8,9 +8,11 @@ struct MRDisplayMetadataTests {
     private var account: MRDisplayMetadataCache.Account { .init(host: target.host, username: target.username, revision: 7) }
     private var url: URL { URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")! }
 
-    private func request(draft: Bool = false, state: String = "opened", projectID: Int = 1, iid: Int = 2) throws -> GitLabMergeRequest {
+    private func request(draft: Bool = false, state: String = "opened", projectID: Int = 1, iid: Int = 2,
+                         assigned: Bool = false) throws -> GitLabMergeRequest {
         try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
         {"project_id":\(projectID),"iid":\(iid),"author":{"id":9,"username":"author","name":"Author"},
+         "assignees":\(assigned ? #"[{"id":3,"username":"me","name":"Me"}]"# : "null"),
          "title":"Example","web_url":"https://gitlab.example.test/group/repo/-/merge_requests/\(iid)",
          "state":"\(state)","draft":\(draft),"source_branch":"feature","target_branch":"main","labels":[]}
         """.utf8))
@@ -73,6 +75,36 @@ struct MRDisplayMetadataTests {
         glab.currentUsername = "another"
         glab.currentUsername = target.username
         #expect(monitor.boardDisplayRequest(for: target, url: url)?.draft == true)
+    }
+
+    @Test func observedOwnershipCancelsOnlyTheActiveReviewForThatMergeRequest() throws {
+        let suite = "MRDisplayMetadataTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.treatAssignedMergeRequestsAsOwn = true
+        settings.resolvedHost = target.host
+        settings.automation.scope.requiresAssignmentClaim = false
+        let glab = GlabService()
+        glab.resolvedHost = target.host
+        glab.currentUsername = target.username
+        var cancellations: [UUID] = []
+        let monitor = TodoMonitorService(settings: settings, glab: glab, cancelPolicyJob: { id, _ in cancellations.append(id) })
+        let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: 1, iid: 2)
+        let review = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex, work: work,
+            username: "me", workspace: "", access: .preparation), title: "Review", prompt: "", createdAt: Date(),
+            allowsPush: false, execution: .init(state: .running), workflow: .review)
+        let followUp = AssistantAutomationRunner.Handoff(id: UUID(), key: review.key, title: "Follow up", prompt: "", createdAt: Date(),
+            allowsPush: false, execution: .init(state: .running), workflow: .followUp)
+        settings.assistantHandoffs = [review, followUp]
+        monitor.recordBoardDisplayRequest(try request(), for: target, url: url,
+            accountRevision: glab.accountRevision, readStartedAt: Date(timeIntervalSince1970: 20))
+        #expect(cancellations.isEmpty)
+
+        monitor.recordBoardDisplayRequest(try request(assigned: true), for: target, url: url,
+            accountRevision: glab.accountRevision, readStartedAt: Date(timeIntervalSince1970: 30))
+        #expect(monitor.boardDisplayRequest(for: target, url: url)?.assignees?.first?.username == target.username)
+        #expect(cancellations == [review.id])
     }
 
     @Test func knownAuthorMetadataLoadsPublishToTheSharedDisplayCache() async throws {

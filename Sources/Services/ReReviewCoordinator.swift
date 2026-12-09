@@ -355,11 +355,15 @@ final class ReReviewCoordinator {
         guard let fingerprint = ReviewVerdict.fingerprint(discussions),
               let activeFingerprint = ReviewVerdict.fingerprint(activeDiscussions) else { return }
         let activeIgnored = settings.feedbackSuggestionDecisions.applicable(in: activeDiscussions, for: target)
-        let hasActiveFeedback = activeDiscussions.flatMap(\.notes).contains { $0.system != true && $0.author?.id != user.id }
+        let ownFindingIDs = GitLabMergeRequestDiscussion.ownReviewFindings(in: activeDiscussions, request: request, userID: user.id)
+            .compactMap(\.id).sorted()
+        let hasActiveFeedback = !ownFindingIDs.isEmpty
+            || activeDiscussions.flatMap(\.notes).contains { $0.system != true && $0.author?.id != user.id }
         let onlyResolvedFeedback = !hasActiveFeedback && discussions.contains(where: \.isResolvedForReview)
         func currentAuthorAssessment() -> ReReviewAssessment? {
             authorFeedbackAssessment(request, fingerprint).flatMap { assessment in
-                (try? assessment.reviewers(in: discussions, authorID: user.id, ignoredSuggestions: activeIgnored,
+                (try? assessment.separatingOwnReviewFindings(Set(ownFindingIDs))) != nil
+                    && (try? assessment.reviewers(in: discussions, authorID: user.id, ignoredSuggestions: activeIgnored,
                     excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username))) != nil
                     ? assessment : nil
             }
@@ -554,8 +558,10 @@ final class ReReviewCoordinator {
                                                           semanticContextFingerprint: request.semanticContextDigest,
                                                           thinking: thinking, ignoredSuggestions: activeIgnored,
                                                           excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username).sorted(),
+                                                          ownReviewFindingIDs: ownFindingIDs.isEmpty ? nil : ownFindingIDs,
                                                           usageCorrelationID: verificationID)
-                        let assessment = try await verifyReReview(input.activeEvidence, assistant, model)
+                        let result = try await verifyReReview(input.activeEvidence, assistant, model)
+                        let assessment = try result.separatingOwnReviewFindings(Set(ownFindingIDs))
                         _ = try assessment.reviewers(in: discussions, authorID: user.id, ignoredSuggestions: activeIgnored,
                             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username))
                         guard isCurrentVerification() else { return }
@@ -583,10 +589,12 @@ final class ReReviewCoordinator {
             let allFeedbackReady = assessment.hasNoRemainingAuthorWork(in: discussions, authorID: user.id,
                 ignoredSuggestions: activeIgnored, excludedReplyAuthorIDs: noReply)
                 && assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: user.id, excludedReplyAuthorIDs: noReply).isEmpty
-            recipients = pendingReviewers.filter {
+            let ownReady = (assessment.ownReviewFindings ?? []).count == ownFindingIDs.count
+                && (assessment.ownReviewFindings ?? []).allSatisfy { [.addressed, .rejected, .informational].contains($0.state) }
+            recipients = pendingReviewers.filter { ownReady && (
                 feedback.addressedByReviewer[$0.key] != nil && assessed[$0.key] != nil
                     || allFeedbackReady && earlierReviewers.contains($0.key)
-            }
+            ) }
             reReviewChecks[context]?.state = assessment.readiness
             let informationalReviewers = pendingReviewers.keys.filter { reviewerID in
                 let theirNotes = discussions.flatMap(\.notes).filter { $0.author?.id == reviewerID && $0.system != true }

@@ -849,12 +849,18 @@ enum AssistantAutomationRunner {
                                     manual: manual, expectedHeadSHA: retryHead, jobCoordinator: jobCoordinator,
                                     configurationSnapshot: manual ? nil : retryConfiguration, glab: manual ? glab?.freshSession() : glab,
                                     draftRepair: handoff.draftRepair, retryOf: handoff.id, automaticRetryIdentity: automaticRetryIdentity,
-                                    feedbackRecoveryRootID: handoff.feedbackRecoveryRootID, taskIntent: handoff.taskIntent,
+                                    feedbackRecoveryRootID: handoff.feedbackRecoveryRootID,
+                                    taskIntent: handoff.taskIntent ?? (legacyTaskIntent(handoff) == .conflictResolution ? .conflictResolution : nil),
                                     workflowEventKind: originatingTrigger, blockerDiagnosis: blocker)
             for index in settings.workflowActivity.indices where settings.workflowActivity[index].assistantJobID == handoff.id {
                 settings.workflowActivity[index].assistantJobID = replacement.id
                 settings.workflowActivity[index].state = .waitingForAssistant
                 settings.workflowActivity[index].summary = nil
+            }
+            if replacement.taskIntent == .conflictResolution,
+               var receipt = settings.conflictReceipts.first(where: { $0.jobID == handoff.id && $0.sourceSHA == replacement.expectedHeadSHA }) {
+                receipt.jobID = replacement.id
+                settings.conflictReceipts.update(with: receipt)
             }
             settings.save()
             return replacement
@@ -921,6 +927,8 @@ enum AssistantAutomationRunner {
         if handoff.reviewFromScratch == true { return .review(fromScratch: true) }
         guard let prompt = handoff.taskPrompt else { return nil }
         let task = originalTaskPrompt(prompt)
+        if handoff.workflow == nil, handoff.reviewModel == nil,
+           task.hasPrefix("Resolve the merge conflict in this GitLab merge request.") { return .conflictResolution }
         if handoff.manual == true,
            task.hasPrefix(IncrementalReviewScope.manualReviewIntroduction + "\nExpected remote HEAD at preflight: "),
            task.hasSuffix("\n" + IncrementalReviewScope.fullReviewInstructions) { return .review(fromScratch: true) }
@@ -962,7 +970,16 @@ enum AssistantAutomationRunner {
 
     /// Reconcile previous effects without accumulating obsolete retry instructions.
     static func retryTaskPrompt(_ prompt: String, previous: Handoff) -> String {
-        originalTaskPrompt(prompt) + retryContext(for: previous)
+        var task = originalTaskPrompt(prompt)
+        if (previous.taskIntent ?? legacyTaskIntent(previous)) == .conflictResolution {
+            // Replace the generated precondition on older runs. The evidence block is historical data.
+            let evidence = task.range(of: "\n\n<gitlab-evidence>")?.lowerBound ?? task.endIndex
+            let legacy = "Re-fetch the MR and both branch heads first. Confirm the MR is still open and authored by @\(previous.key.username)."
+            if let range = task.range(of: legacy, range: task.startIndex..<evidence) {
+                task.replaceSubrange(range, with: "Re-fetch the MR and both branch heads first. Confirm the MR is still open and the authenticated account is @\(previous.key.username). Use the app's ownership check to confirm that account is responsible for this MR.")
+            }
+        }
+        return task + retryContext(for: previous)
     }
 
     private static func retryContext(for previous: Handoff) -> String {

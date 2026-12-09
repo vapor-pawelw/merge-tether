@@ -265,10 +265,12 @@ final class TodoAutomationService {
         let markerPrefix = verifiedFingerprint.map { "Verified feedback snapshot: \(expectedHeadSHA ?? "")/\($0)/" }
         var remaining = verifiedFingerprint == nil
             ? Set(AssistantAutomationRunner.unhandledFeedback(noteIDs, work: work, username: username, settings: settings)) : Set(noteIDs)
+        let ownFindings = verifiedFingerprint == nil ? []
+            : GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: ownerID)
         let candidates = verifiedFingerprint == nil
             ? GitLabMergeRequestDiscussion.unresolvedFeedback(in: discussions, excluding: ownerID)
             : GitLabMergeRequestDiscussion.activeForReview(discussions).flatMap(\.notes)
-                .filter { $0.system == false && $0.author?.id != ownerID }
+                .filter { $0.system == false && $0.author?.id != ownerID } + ownFindings
         func revision(_ note: GitLabMergeRequestDiscussion.Note) -> String {
             UserAttentionSnapshot.digest("\(note.author?.id ?? 0)\n" + (note.body ?? ""))
         }
@@ -315,6 +317,8 @@ final class TodoAutomationService {
             let latestDiscussions = try await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
             let activeIDs = Set(GitLabMergeRequestDiscussion.activeForReview(latestDiscussions).flatMap(\.notes).compactMap(\.id))
             guard latest.sha == expectedHeadSHA, latest.isOpen, latest.author == request.author,
+                  settings.ownerID(of: latest, username: username) == ownerID,
+                  manual || configuration.scope.permits(latest, host: work.host, username: username),
                   ReviewVerdict.fingerprint(latestDiscussions) == verifiedFingerprint, Set(ids).isSubset(of: activeIDs) else { return .notAdmitted(.contextChanged) }
             if let verifiedResidual, verifiedResidual.semanticContextFingerprint != latest.semanticContextFingerprint { return .notAdmitted(.contextChanged) }
         }
@@ -334,6 +338,7 @@ final class TodoAutomationService {
             work: work, stackPosition: stackPosition, evidence: evidence, username: username, settings: settings, manual: manual,
             feedbackNoteIDs: ids, verifiedFeedbackMarker: marker, expectedHeadSHA: expectedHeadSHA,
             verifiedFeedbackNotes: verifiedNotes, feedbackRecovery: recovery,
+            ownReviewFindingIDs: Set(ids).intersection(ownFindings.compactMap(\.id)).sorted(),
             codeReviewRequests: verifiedResidual?.codeReviewRequests.filter { ids.contains($0.sourceNoteID) } ?? [],
             codeReviewNotes: verifiedResidual?.notes.filter { ids.contains($0.noteID) } ?? []
         )
@@ -516,6 +521,7 @@ final class TodoAutomationService {
         verifiedFeedbackMarker: String? = nil, expectedHeadSHA: String? = nil,
         verifiedFeedbackNotes: [Int: String]? = nil,
         feedbackRecovery: FeedbackRecovery? = nil,
+        ownReviewFindingIDs: [Int] = [],
         codeReviewRequests: [ReReviewAssessment.CodeReviewRequest] = [],
         codeReviewNotes: [ReReviewAssessment.Note] = []
     ) async throws -> AssistantAutomationRunner.Handoff? {
@@ -545,7 +551,14 @@ final class TodoAutomationService {
                 "\n\n\($0)\nThe verifier identified possible remaining expectations or a missing reply. Include general comments and conditions attached to an advance approval. Decide whether each request is justified. Correlate summaries with their underlying findings and substantive author replies across all discussions. A correction delivered for another comment still needs a reply in each actionable feedback thread: verify the remote correction, then save a brief private reply here linking the original feedback or published explanation. Do not repeat delivered code changes or duplicate replies within the same thread. Purely informational summaries without a distinct request need no reply. A summary's distinct unanswered request still requires work or an evidence-based answer. Implement and test warranted corrections; for an unwarranted request, prepare an evidence-based explanation instead of unnecessary code changes. Some indicated concerns may already be fixed and only need a verified response. Follow the existing push and publication permissions."
             } ?? ""
             let questions = try codeReviewInstructions(codeReviewRequests, notes: codeReviewNotes)
-            let prompt = "\(task)\(scope)\(custom)\(isolation)\n\nFallback if needed: \(fallback)\(reviewScope)\(suppliedEvidence)\(verifiedContext)\(feedbackRecovery?.instructions ?? "")\(questions)"
+            let ownFindings = ownReviewFindingIDs.isEmpty ? "" : """
+
+
+                The following published notes are earlier review findings by the authenticated account, which now owns this MR: \(ownReviewFindingIDs).
+                Verify each original concern against the current remote code and complete thread. Address warranted findings under the usual follow-up permissions.
+                Report the evidence for each finding in the run result and leave its discussion open for my decision. These notes owe no reply, reaction or private draft. A separate actionable request by someone else still follows the ordinary reply rules.
+                """
+            let prompt = "\(task)\(scope)\(custom)\(isolation)\n\nFallback if needed: \(fallback)\(reviewScope)\(suppliedEvidence)\(verifiedContext)\(feedbackRecovery?.instructions ?? "")\(questions)\(ownFindings)"
             return try await AssistantAutomationRunner.launch(
                 assistant, title: title, stackPosition: stackPosition, mergeRequestURL: context.url,
                 prompt: prompt,

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Continue work on a merge request you reviewed and then claimed. Open findings you raised appear in feedback and can enter the normal follow-up workflow. Conflict repair recognizes your current assignment, including when the original author is also assigned.
+
 - Re-review results explain how the author’s reply affected each finding and prepare a private reply with the evidence still needed. These replies can publish automatically in **Auto-publish all comments** mode.
 
 - Review replies in other reviewers’ threads now require a request directed at you or an evidence-backed disagreement about a consequential decision.

@@ -11,7 +11,7 @@ enum ManualDiscussionResolution {
         var confirmationDetails: String {
             func labels(_ ids: [String]) -> String {
                 ids.map { id in
-                    guard let root = discussions.first(where: { $0.id == id })?.notes.first else { return id }
+                    guard let root = discussions.first(where: { $0.id == id })?.reviewRoot else { return id }
                     let body = (root.body ?? "").replacingOccurrences(of: "\n", with: " ")
                     return "#\(root.id ?? 0) · " + String(body.prefix(160))
                 }.joined(separator: "\n")
@@ -27,7 +27,7 @@ enum ManualDiscussionResolution {
                        policy: .discussionState)
         }
         func acceptingResolution(_ resolved: GitLabMergeRequestDiscussion) -> Self? {
-            guard let index = discussions.firstIndex(where: { $0.id == resolved.id }), resolved.notes.first?.resolved == true,
+            guard let index = discussions.firstIndex(where: { $0.id == resolved.id }), resolved.reviewRoot?.resolved == true,
                   ManualDiscussionResolution.discussionStateDigest([discussions[index]], includeRevisions: false)
                     == ManualDiscussionResolution.discussionStateDigest([resolved], includeRevisions: false) else { return nil }
             var next = discussions
@@ -54,8 +54,9 @@ enum ManualDiscussionResolution {
 
     static func plan(discussions: [GitLabMergeRequestDiscussion], assessment: ReReviewAssessment?,
                      authorID: Int, pendingDraftCount: Int,
-                     ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = []) -> Plan {
-        let open = discussions.filter { $0.notes.first?.resolvable == true && $0.notes.first?.resolved == false }
+                     ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = [],
+                     ownReviewFindingIDs: Set<Int> = []) -> Plan {
+        let open = discussions.filter { $0.reviewRoot?.resolvable == true && $0.reviewRoot?.resolved == false }
         let valid = assessment.flatMap {
             (try? $0.reviewers(in: discussions, authorID: authorID, ignoredSuggestions: ignoredSuggestions,
                 excludedReplyAuthorIDs: excludedReplyAuthorIDs)) != nil ? $0 : nil
@@ -63,11 +64,17 @@ enum ManualDiscussionResolution {
         let missingReplies = valid?.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID,
             excludedReplyAuthorIDs: excludedReplyAuthorIDs) ?? []
         let verdicts = Dictionary((valid?.notes ?? []).map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
+        let own = Dictionary((valid?.ownReviewFindings ?? []).map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
+        let hasEvidence = fingerprint(discussions) != nil && pendingDraftCount == 0 && valid != nil
         var eligible: [String] = [], held: [String] = []
         for thread in open {
             guard let id = thread.id, !id.isEmpty else { continue }
             let external = thread.notes.filter { $0.system != true && $0.author?.id != authorID }
-            let ready = fingerprint(discussions) != nil && pendingDraftCount == 0 && valid != nil && !external.isEmpty && external.allSatisfy { note in
+            let earlierFinding = thread.reviewRoot?.author?.id == authorID ? thread.reviewRoot?.id.flatMap { own[$0] } : nil
+            let expectsOwnFinding = thread.reviewRoot?.id.map(ownReviewFindingIDs.contains) == true
+            let ownReady = earlierFinding.map { [.addressed, .rejected, .informational].contains($0.state) }
+                ?? (!expectsOwnFinding && !external.isEmpty)
+            let ready = hasEvidence && ownReady && external.allSatisfy { note in
                 guard let noteID = note.id, let verdict = verdicts[noteID],
                       !missingReplies.contains(noteID), (verdict.ignoredDecisionIDs ?? []).isEmpty,
                       !valid!.reviewRequests.contains(where: { $0.sourceNoteID == noteID }) else { return false }
@@ -143,7 +150,8 @@ enum ManualDiscussionResolution {
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
         let plan = plan(discussions: threads, assessment: assessment, authorID: user.id, pendingDraftCount: drafts,
             ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: threads, for: target),
-            excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: username))
+            excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: username),
+            ownReviewFindingIDs: Set(GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: user.id).compactMap(\.id)))
         guard glab.accountRevision == revision, glab.resolvedHost == host, glab.currentUsername == username,
               try MergeSubmissionFingerprint.configuration(settings) == configuration,
               settings.reviewParticipationPreferences.revision(host: host, username: username) == participationRevision else { throw CancellationError() }
@@ -178,8 +186,8 @@ enum ManualDiscussionResolution {
                       MergeRequestDependencySummary.Context(live) == .init(request),
                       live.semanticContextFingerprint == request.semanticContextFingerprint,
                       checked.matches(threads), let thread = threads.first(where: { $0.id == id }),
-                      thread.notes.first?.resolvable == true else { break }
-                if thread.notes.first?.resolved == true { resolved += 1; continue }
+                      thread.reviewRoot?.resolvable == true else { break }
+                if thread.reviewRoot?.resolved == true { resolved += 1; continue }
                 let final = try await glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: prepared.host)
                 guard settings.owns(final, userID: user.id), MergeRequestDependencySummary.Context(final) == .init(request),
                       final.semanticContextFingerprint == request.semanticContextFingerprint else { break }
@@ -190,7 +198,7 @@ enum ManualDiscussionResolution {
                 guard let next = checked.acceptingResolution(response) else { break }
                 checked = next
                 let updated = try await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: prepared.host)
-                if let current = updated.first(where: { $0.id == id }), current.notes.first?.resolved == true,
+                if let current = updated.first(where: { $0.id == id }), current.reviewRoot?.resolved == true,
                    let expected = checked.discussions.first(where: { $0.id == id }),
                    fingerprint([current]) == fingerprint([expected]) { resolved += 1 }
                 if !checked.matches(updated) { break }
@@ -199,7 +207,7 @@ enum ManualDiscussionResolution {
         }
         var held = prepared.plan.heldIDs.count + prepared.plan.eligibleIDs.count - resolved
         if let current = try? await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: prepared.host) {
-            held = max(held, current.filter { $0.notes.first?.resolvable == true && $0.notes.first?.resolved == false }.count)
+            held = max(held, current.filter { $0.reviewRoot?.resolvable == true && $0.reviewRoot?.resolved == false }.count)
         }
         return .init(resolved: resolved, selected: prepared.plan.eligibleIDs.count, held: held)
     }

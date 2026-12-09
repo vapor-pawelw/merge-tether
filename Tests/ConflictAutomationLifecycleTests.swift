@@ -4,6 +4,20 @@ import Testing
 
 @MainActor
 struct ConflictAutomationLifecycleTests {
+    @Test func aClaimedCoAssigneeCanPrepareAConflictWithoutBeingTheCreator() async throws {
+        let harness = try Harness(assigned: true)
+        defer { harness.cleanUp() }
+        let target = MRAutomationScope.Target.mergeRequest(host: Harness.host, username: "me", projectID: 1, iid: 2)
+        harness.settings.automation.scope.requiresAssignmentClaim = true
+        try await harness.poll()
+        #expect(harness.launches.isEmpty)
+        #expect(harness.settings.confirmAssignedOwnership(harness.request, target: target))
+        try await harness.poll()
+        let job = try #require(harness.settings.assistantHandoffs.last)
+        #expect(!job.prompt.contains("authored by @me"))
+        #expect(job.prompt.contains("authenticated account"))
+    }
+
     @Test(arguments: [false, true])
     func grantingPushAdvancesThePlanOnceAndDoesNotReplayThePushAttempt(_ isDraft: Bool) async throws {
         try await withHarness(isDraft: isDraft) { harness in
@@ -181,7 +195,7 @@ struct ConflictAutomationLifecycleTests {
                 return job
             })
 
-        init(isDraft: Bool = false) throws {
+        init(isDraft: Bool = false, assigned: Bool = false) throws {
             directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -194,8 +208,12 @@ struct ConflictAutomationLifecycleTests {
             settings.automation.assistantToolProjects = "g/p"
             settings.automation.allowConflictPush = true
             settings.automation.conflictPushProjects = "g/p"
+            settings.treatAssignedMergeRequestsAsOwn = assigned
+            settings.automation.scope.treatsAssignedRequestsAsOwn = assigned
+            let author = assigned ? #"{"id":7,"username":"alice","name":"Alice"}"# : #"{"id":3,"username":"me","name":"Me"}"#
+            let assignees = assigned ? #"[{"id":7,"username":"alice","name":"Alice"},{"id":3,"username":"me","name":"Me"}]"# : "[]"
             let json = """
-                {"project_id":1,"iid":2,"author":{"id":3,"username":"me","name":"Me"},"title":"Conflict",
+                {"project_id":1,"iid":2,"author":\(author),"assignees":\(assignees),"title":"Conflict",
                  "web_url":"https://\(Self.host)/g/p/-/merge_requests/2","state":"opened","draft":\(isDraft),
                  "sha":"\(Self.source)","source_project_id":1,"source_branch":"feature","target_project_id":1,
                  "target_branch":"main","labels":[],"has_conflicts":true,"detailed_merge_status":"conflict"}
@@ -216,6 +234,7 @@ struct ConflictAutomationLifecycleTests {
                 case "$2" in
                   /user) printf '%s' '{"id":3,"username":"me"}' ;;
                   /merge_requests\\?scope=created_by_me*) printf '['; cat request.json; printf ']' ;;
+                  /merge_requests\\?scope=all*assignee_id=3*) printf '['; cat request.json; printf ']' ;;
                   /projects/1/merge_requests/2) cat request.json ;;
                   */approval_state) printf '%s' '{"rules":[]}' ;;
                   */discussions*|*/draft_notes*) printf '%s' '[]' ;;

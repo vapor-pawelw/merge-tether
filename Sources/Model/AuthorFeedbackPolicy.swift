@@ -42,6 +42,7 @@ struct AuthorFeedbackPolicy {
         var manualDecision: ReReviewAssessment.Note.ManualDecision? = nil
         var automaticResolutionSuppressed = false
         var waitingForHumanResolution: [String] = []
+        var isOwnReviewFinding = false
         var canResolve: Bool { state == .ready && discussionID != nil && !automaticResolutionSuppressed }
         var threadResolutionHandles: [String] {
             guard !automaticResolutionSuppressed, [.waitingAcceptance, .ready, .disabled].contains(state) else { return [] }
@@ -228,9 +229,23 @@ struct AuthorFeedbackPolicy {
             }
         }
         let excluded = excludedReplyAuthorIDs.union(verified?.reviewerOptOutIDs(in: discussions, authorID: authorID) ?? [])
+        let own = Dictionary(uniqueKeysWithValues: (verified?.ownReviewFindings ?? []).map { ($0.noteID, $0) })
+        for discussion in discussions {
+            guard let root = discussion.reviewRoot, root.author?.id == authorID, root.resolvable == true,
+                  root.resolved == false, let id = root.id, let verdict = own[id], let author = root.author else { continue }
+            let state: State = switch verdict.state {
+            case .blocking: .needsChanges
+            case .uncertain: .needsVerification
+            default: pendingDraftCount > 0 ? .waitingPublication : .ready
+            }
+            findings.append(.init(id: id, discussionID: discussion.id, reviewerID: authorID,
+                reviewerUsername: handle(author), state: state, reason: verdict.reason, waitingForReviewers: [],
+                summary: verdict.summary, sourceNoteID: id, manualDecision: verdict.manualDecision,
+                automaticResolutionSuppressed: true, isOwnReviewFinding: true))
+        }
         return findings.map { finding in
             var result = finding
-            result.automaticResolutionSuppressed = discussions.contains { discussion in
+            result.automaticResolutionSuppressed = finding.automaticResolutionSuppressed || discussions.contains { discussion in
                 (discussion.id == finding.discussionID || discussion.notes.contains { $0.id == finding.id })
                     && discussion.notes.contains { $0.author.map { excluded.contains($0.id) } == true }
             }

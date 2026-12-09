@@ -76,11 +76,28 @@ struct ReReviewAssessment: Codable, Sendable {
     let notes: [Note]
     var completedBlockedRunIDs: [UUID]? = nil
     var codeReviewRequests: [CodeReviewRequest]? = nil
+    var ownReviewFindings: [Note]? = nil
 
     var reviewRequests: [CodeReviewRequest] { codeReviewRequests ?? [] }
+    var assessedNotes: [Note] { notes + (ownReviewFindings ?? []) }
+
+    /// Keep the user's earlier findings out of reply, reviewer acceptance and automatic resolution policy.
+    func separatingOwnReviewFindings(_ ids: Set<Int>) throws -> Self {
+        let own = (ownReviewFindings ?? []) + notes.filter { ids.contains($0.noteID) }
+        guard own.count == ids.count, Set(own.map(\.noteID)) == ids,
+              ids.isDisjoint(with: reviewRequests.map(\.sourceNoteID)), own.allSatisfy({ note in
+                  note.state != .ignoredByUser && !note.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && note.reason.count <= 600 && note.acceptanceNoteID == nil && note.publishedReplyNoteID == nil
+                      && note.reviewerOptOut == nil && (note.ignoredDecisionIDs ?? []).isEmpty
+                      && note.reviewSummaryCoverage == nil
+                      && (note.manualDecision.map { $0.isValid && note.state == .uncertain } ?? true)
+              }) else { throw ValidationError.incompleteEvidence }
+        return .init(notes: notes.filter { !ids.contains($0.noteID) }, completedBlockedRunIDs: completedBlockedRunIDs,
+            codeReviewRequests: codeReviewRequests, ownReviewFindings: own.isEmpty ? nil : own)
+    }
 
     var automaticWorkNoteIDs: Set<Int> {
-        Set(notes.filter(\.needsAutomaticWork).map(\.noteID)).union(reviewRequests.map(\.sourceNoteID))
+        Set(assessedNotes.filter(\.needsAutomaticWork).map(\.noteID)).union(reviewRequests.map(\.sourceNoteID))
     }
 
     func reviewerOptOutIDs(in discussions: [GitLabMergeRequestDiscussion], authorID: Int) -> Set<Int> {
@@ -117,7 +134,7 @@ struct ReReviewAssessment: Codable, Sendable {
         let assessment = Self(notes: notes.filter { !closedIDs.contains($0.noteID) },
             completedBlockedRunIDs: completedBlockedRunIDs, codeReviewRequests: codeReviewRequests?.filter {
                 !closedIDs.contains($0.sourceNoteID)
-            })
+            }, ownReviewFindings: ownReviewFindings?.filter { !closedIDs.contains($0.noteID) })
         _ = try assessment.reviewers(in: discussions, authorID: authorID, ignoredSuggestions: ignoredSuggestions,
             excludedReplyAuthorIDs: excludedReplyAuthorIDs)
         let summaries = assessment.coveredReviewSummaryIDs(in: active, authorID: authorID, excludedReplyAuthorIDs: excludedReplyAuthorIDs)
@@ -126,16 +143,17 @@ struct ReReviewAssessment: Codable, Sendable {
             return .init(noteID: note.noteID, state: .informational, reason: note.reason, summary: note.summary,
                 informationalAcknowledgementSafe: note.informationalAcknowledgementSafe,
                 informationalPurpose: note.informationalPurpose, reviewSummaryCoverage: note.reviewSummaryCoverage)
-        }, completedBlockedRunIDs: completedBlockedRunIDs, codeReviewRequests: assessment.codeReviewRequests)
+        }, completedBlockedRunIDs: completedBlockedRunIDs, codeReviewRequests: assessment.codeReviewRequests,
+            ownReviewFindings: assessment.ownReviewFindings)
     }
 
     var readiness: ReReviewReadiness {
         let blockers = readinessBlockers
-        return notes.contains { $0.state == .blocking } ? .blocked(blockers) : .uncertain(blockers)
+        return assessedNotes.contains { $0.state == .blocking } ? .blocked(blockers) : .uncertain(blockers)
     }
 
     var readinessBlockers: [ReReviewReadiness.Blocker] {
-        let concerns = notes.filter { $0.state == .blocking } + notes.filter { $0.state == .uncertain }
+        let concerns = assessedNotes.filter { $0.state == .blocking } + assessedNotes.filter { $0.state == .uncertain }
         var blockers = concerns.map {
             ReReviewReadiness.Blocker(noteID: $0.noteID, reason: $0.reason, summary: $0.summary, isUncertain: $0.state == .uncertain)
         }
@@ -306,7 +324,7 @@ struct ReReviewAssessment: Codable, Sendable {
         guard let assessment = try? normalizingCoveredReviewSummaries(in: discussions, authorID: authorID,
             ignoredSuggestions: ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthorIDs),
               assessment.reviewRequests.isEmpty else { return false }
-        return assessment.notes.allSatisfy { [.addressed, .rejected, .informational, .ignoredByUser].contains($0.state) }
+        return assessment.assessedNotes.allSatisfy { [.addressed, .rejected, .informational, .ignoredByUser].contains($0.state) }
             && assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID, excludedReplyAuthorIDs: excludedReplyAuthorIDs).isEmpty
     }
 

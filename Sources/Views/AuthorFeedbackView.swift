@@ -38,7 +38,9 @@ struct AuthorFeedbackView: View {
                             let source = citationContext?.finding(finding, status: status)
                             if index > 0 { Divider() }
                             VStack(alignment: .leading, spacing: 6) {
-                                if source?.id != finding.id, let url = noteURL(finding.id) {
+                                if finding.isOwnReviewFinding {
+                                    Text(.AuthorFeedback.authorFeedbackOwnReviewFinding).fontWeight(.medium)
+                                } else if source?.id != finding.id, let url = noteURL(finding.id) {
                                     let reviewer = item.personDirectory.person(username: finding.reviewerUsername)
                                     HStack(spacing: 8) {
                                         if let message = RemotePeopleMessage(.FeedbackSuggestions.feedbackSuggestionsThreadOpenedBy, people: [reviewer]) {
@@ -151,7 +153,7 @@ struct AuthorFeedbackView: View {
                                 source: MRCommentCitation?) -> some View {
         if let source {
             MRCommentCitationView(citation: source, relation: .FeedbackSuggestions.feedbackSuggestionsSourceAssessment)
-            if let onIgnoreSuggestion, let reason = finding.reason,
+            if !finding.isOwnReviewFinding, let onIgnoreSuggestion, let reason = finding.reason,
                !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                finding.state == .needsChanges || finding.state == .needsVerification
                 || status.followUpNoteIDs.contains(source.id) || status.replyNoteIDs.contains(source.id) {
@@ -189,7 +191,7 @@ struct AuthorFeedbackView: View {
         case .needsReply: .AuthorFeedback.authorFeedbackReplyNeeded
         case .disabled: .AuthorFeedback.authorFeedbackDisabled
         case .waitingPublication: .AuthorFeedback.authorFeedbackWaitingPublication(item.draftCount)
-        case .ready: .AuthorFeedback.authorFeedbackReady
+        case .ready: finding.isOwnReviewFinding ? .AuthorFeedback.authorFeedbackOwnReviewFindingReady : .AuthorFeedback.authorFeedbackReady
         }
     }
 

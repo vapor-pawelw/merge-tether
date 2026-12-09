@@ -36,6 +36,29 @@ struct AuthorFeedbackPresentationTests {
 
 @MainActor
 struct VerifiedAuthorFeedbackTests {
+    @Test func aClaimedAssigneeCanStartARepairForTheirPublishedFinding() async throws {
+        try await withFixture { fixture in
+            let requestJSON = Fixture.request.replacingOccurrences(of: #""author":{"id":3,"username":"me","name":"Me"}"#,
+                with: #""author":{"id":7,"username":"alice","name":"Alice"},"assignees":[{"id":3,"username":"me","name":"Me"}]"#)
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
+            fixture.settings.treatAssignedMergeRequestsAsOwn = true
+            fixture.settings.automation.scope.requiresAssignmentClaim = true
+            #expect(fixture.settings.confirmAssignedOwnership(request,
+                target: .mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)))
+            let discussions = #"[{"id":"own-finding","notes":[{"id":30,"author":{"id":3,"username":"me"},"system":false,"body":"Cover the missing case","resolvable":true,"resolved":false}]}]"#
+            try fixture.write("request.json", requestJSON)
+            try fixture.write("discussions.json", discussions)
+
+            try await fixture.prepare(noteIDs: [30], snapshot: discussions)
+            try await fixture.waitForJob()
+
+            let job = try #require(fixture.settings.assistantHandoffs.first)
+            #expect(job.feedbackNoteIDs == [30])
+            #expect(job.requiresAuthorOwnership)
+            #expect(job.taskPrompt?.contains("These notes owe no reply, reaction or private draft") == true)
+        }
+    }
+
     @Test(arguments: [AssistantJobExecution.State.failed, .interrupted])
     func stoppedFeedbackReconcilesTheCurrentRemoteHead(_ state: AssistantJobExecution.State) async throws {
         try await withFixture { fixture in

@@ -446,6 +446,23 @@ import Testing
         #expect(repeated.components(separatedBy: "MergeTether retry context:").count == 2)
     }
 
+    @Test(arguments: [false, true])
+    func aConflictRetryUpdatesTheStoredOwnershipCheck(_ legacy: Bool) {
+        var original = job(state: .blocked)
+        original.workflow = nil
+        original.taskIntent = legacy ? nil : .conflictResolution
+        let check = "Re-fetch the MR and both branch heads first. Confirm the MR is still open and authored by @\(original.key.username)."
+        let header = "Resolve the merge conflict in this GitLab merge request.\n\n\(check)"
+        let task = header + "\n\n<gitlab-evidence>\n\(check)\n</gitlab-evidence>"
+        original.taskPrompt = task
+
+        let prompt = AssistantAutomationRunner.retryTaskPrompt(task, previous: original)
+
+        #expect(prompt.components(separatedBy: check).count == 2)
+        #expect(prompt.contains("authenticated account is @\(original.key.username)"))
+        #expect(prompt.contains("<gitlab-evidence>\n\(check)\n</gitlab-evidence>"))
+    }
+
     @Test func aFollowUpRetryReusesCommittedAndUncommittedChangesFromThePriorRun() {
         var original = job(state: .blocked)
         original.workflow = .followUp

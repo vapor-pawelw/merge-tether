@@ -972,6 +972,27 @@ struct ReReviewVerifierTests {
         #expect(throws: Never.self) { try JSONSerialization.jsonObject(with: Data(sent[start...].utf8)) }
     }
 
+    @Test func aVerifierMustCoverTheAssigneesOwnFindingWithoutCreatingAReplyObligation() async throws {
+        try await withRetryFixture(alwaysIncomplete: false) { script, original, counter in
+            var input = original
+            input.discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(#"""
+                [{"id":"review","notes":[{"id":10,"author":{"id":7},"system":false,"body":"First correction"},
+                  {"id":21,"author":{"id":3},"system":false,"body":"Verified"}]},
+                 {"id":"earlier-finding","notes":[{"id":20,"author":{"id":3},"system":false,"body":"Second correction",
+                  "resolvable":true,"resolved":false}]}]
+                """#.utf8))
+            input.ownReviewFindingIDs = [20]
+
+            let assessment = try await ReReviewVerifier.run(input, assistant: .codex, model: "fixture",
+                executable: script, retryWait: { _ in })
+
+            #expect(assessment.notes.map(\.noteID) == [10])
+            #expect(assessment.ownReviewFindings?.map(\.noteID) == [20])
+            #expect(assessment.missingPublishedReplyNoteIDs(in: input.discussions, authorID: 3) == [])
+            #expect(try String(contentsOf: counter, encoding: .utf8) == "2")
+        }
+    }
+
     @Test(arguments: AutomationAssistant.allCases)
     func incompleteProviderResultGetsOneRetryWithCompleteCoverage(_ assistant: AutomationAssistant) async throws {
         try await withRetryFixture(alwaysIncomplete: false) { script, input, counter in

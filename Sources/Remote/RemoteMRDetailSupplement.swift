@@ -78,7 +78,7 @@ import MergeTetherRemote
                 case .needsReply: .AuthorFeedback.authorFeedbackReplyNeeded
                 case .disabled: .AuthorFeedback.authorFeedbackDisabled
                 case .waitingPublication: .AuthorFeedback.authorFeedbackWaitingPublication(item.draftCount)
-                case .ready: .AuthorFeedback.authorFeedbackReady
+                case .ready: finding.isOwnReviewFinding ? .AuthorFeedback.authorFeedbackOwnReviewFindingReady : .AuthorFeedback.authorFeedbackReady
                 }
                 let clean = feedback.phase == .complete && feedback.pendingDraftCount == 0
                     && feedback.replyNoteIDs.isEmpty && feedback.followUpNoteIDs.isEmpty && feedback.codeReviewRequests.isEmpty
@@ -95,7 +95,8 @@ import MergeTetherRemote
                 let headline = GlabService.redactWorkflowEvidence(String(localized: state))
                 let supportingText = [AgentExplanation.summary(finding.summary), finding.reason].compactMap { $0 }
                     .map(GlabService.redactWorkflowEvidence).joined(separator: "\n\n")
-                details.feedback.append(.init(label: people.displayName(username: finding.reviewerUsername),
+                details.feedback.append(.init(label: finding.isOwnReviewFinding ? String(localized: .AuthorFeedback.authorFeedbackOwnReviewFinding)
+                    : people.displayName(username: finding.reviewerUsername),
                     value: supportingText.isEmpty ? headline : headline + "\n\n" + supportingText, url: components?.url,
                     person: reviewer.remotePerson, peopleMessage: peopleMessage,
                     supportingText: peopleMessage != nil && !supportingText.isEmpty ? supportingText : nil))

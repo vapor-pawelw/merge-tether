@@ -120,6 +120,39 @@ struct AuthorFeedbackCoordinatorTests {
         }
     }
 
+    @Test(arguments: [ReReviewAssessment.Note.State.blocking, .addressed])
+    func claimedAssignmentChecksMyPublishedFindingWithoutAutomaticClosure(_ state: ReReviewAssessment.Note.State) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        fixture.settings.treatAssignedMergeRequestsAsOwn = true
+        fixture.settings.automation.scope.treatsAssignedRequestsAsOwn = true
+        let requestJSON = Fixture.request.replacingOccurrences(of: #""author":{"id":3,"username":"me","name":"Me"}"#,
+            with: #""author":{"id":7,"username":"alice","name":"Alice"},"assignees":[{"id":3,"username":"me","name":"Me"}]"#)
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
+        try #require(request.author.id == 7)
+        fixture.settings.automation.scope.requiresAssignmentClaim = true
+        let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+        #expect(fixture.settings.confirmAssignedOwnership(request, target: target))
+        try fixture.write("request.json", requestJSON)
+        try fixture.write("discussions.json", #"[{"id":"ours","notes":[{"id":10,"author":{"id":3,"username":"me"},"system":false,"body":"Cover the missing case","resolvable":true,"resolved":false}]}]"#)
+        let coordinator = fixture.coordinator(assessment: .init(notes: [.init(noteID: 10, state: state, reason: "Checked the current code")]))
+        var launched: Set<Int> = []
+        coordinator.onNeedsWork = { _, ids, _, _ in launched = ids }
+        try await fixture.run(coordinator, requestJSON: requestJSON)
+        let status = try #require(coordinator.status(projectID: 1, iid: 2))
+        #expect(status.phase == .complete)
+        #expect(status.findings.first?.id == 10)
+        #expect(status.findings.first?.isOwnReviewFinding == true)
+        #expect(status.findings.first?.canResolve == false)
+        #expect(launched == (state == .blocking ? [10] : []))
+        #expect(fixture.resolutionPosts == 0)
+        let discussions = try fixture.discussions()
+        let assessment = coordinator.assessment(for: request, fingerprint: status.fingerprint)
+        let plan = ManualDiscussionResolution.plan(discussions: discussions, assessment: assessment,
+            authorID: 3, pendingDraftCount: 0, ownReviewFindingIDs: [10])
+        #expect(plan.eligibleIDs == (state == .addressed ? ["ours"] : []))
+    }
+
     @Test func restoredFeedbackCannotInheritAnOlderDecisionsSuccessfulRun() async throws {
         try await withFixture { fixture in
             fixture.settings.automation.autoResolveAcceptedFeedback = false

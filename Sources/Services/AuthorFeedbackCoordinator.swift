@@ -199,6 +199,10 @@ final class AuthorFeedbackCoordinator {
         let writesAllowed: Bool
         let scopedRefresh: Bool
         var readOnly: Bool { drafts > 0 }
+        var ownReviewFindingIDs: [Int] {
+            GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id)
+                .compactMap(\.id).sorted()
+        }
         var accountContext: EvidenceContext {
             .init(account: user.account(on: target.host), accountRevision: accountRevision)
         }
@@ -336,6 +340,7 @@ final class AuthorFeedbackCoordinator {
         let activeDiscussions = GitLabMergeRequestDiscussion.activeForReview(discussions)
         guard let activeFingerprint = ReviewVerdict.fingerprint(activeDiscussions) else { return }
         let hasFeedback = activeDiscussions.contains { $0.notes.contains { $0.system == false && $0.author?.id != user.id } }
+            || !GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id).isEmpty
         guard hasFeedback else {
             pending.removeValue(forKey: target)
             tasks[target]?.cancel()
@@ -447,7 +452,7 @@ final class AuthorFeedbackCoordinator {
     private static func priorInput(_ prior: PriorPass?, revisions: [Int: String], diffDigest: String) -> ReReviewVerifier.Input.PriorAssessment? {
         guard let prior else { return nil }
         let unchanged = Set(revisions.filter { prior.noteRevisions[$0.key] == $0.value }.keys)
-        let notes = prior.assessment.notes.filter { unchanged.contains($0.noteID) }
+        let notes = prior.assessment.assessedNotes.filter { unchanged.contains($0.noteID) }
             .map { ReReviewVerifier.Input.PriorAssessment.Note(noteID: $0.noteID, state: $0.state, reason: $0.reason) }
         guard !notes.isEmpty else { return nil }
         return .init(notes: notes, codeReviewRequests: prior.assessment.reviewRequests.filter { unchanged.contains($0.sourceNoteID) },
@@ -641,7 +646,7 @@ final class AuthorFeedbackCoordinator {
         let requestedIDs = Set(requests.map(\.sourceNoteID))
         let owed = assessment.missingPublishedReplyNoteIDs(in: input.discussions, authorID: input.user.id,
             excludedReplyAuthorIDs: excludedReplyAuthors(input))
-        let outstanding = assessment.notes.filter {
+        let outstanding = assessment.assessedNotes.filter {
             notes.contains($0.noteID) && ($0.state == .blocking || $0.state == .uncertain
                 || owed.contains($0.noteID) || requestedIDs.contains($0.noteID))
                 && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -712,7 +717,8 @@ final class AuthorFeedbackCoordinator {
             semanticContextFingerprint: request.semanticContextDigest,
             thinking: input.configuration.verificationThinking, blockedFollowUps: stoppedContexts,
             ignoredSuggestions: input.ignoredSuggestions, completedFollowUp: completedFollowUp,
-            excludedReplyAuthorIDs: excludedReplyAuthors(input).sorted(), usagePurpose: .authorFeedback,
+            excludedReplyAuthorIDs: excludedReplyAuthors(input).sorted(),
+            ownReviewFindingIDs: input.ownReviewFindingIDs.isEmpty ? nil : input.ownReviewFindingIDs, usagePurpose: .authorFeedback,
             usageCorrelationID: input.id).activeEvidence
         let blockedContexts = verificationInput.blockedFollowUps
         let blockedHead = blockedContexts.isEmpty ? "" : verificationInput.headSHA
@@ -724,6 +730,7 @@ final class AuthorFeedbackCoordinator {
             + "|" + input.decisionRevision
             + "|" + input.reviewParticipationRevision
             + "|" + String(decoding: try encoder.encode(completedFollowUp), as: UTF8.self)
+            + (input.ownReviewFindingIDs.isEmpty ? "" : "|own-findings:\(input.ownReviewFindingIDs)")
             + (stoppedRevision.isEmpty ? "" : "|stopped:" + UserAttentionSnapshot.digest(stoppedRevision))
         // Content-bound rather than commit-bound: a rebase that keeps the MR's changes reuses the assessment.
         let key = ReReviewVerifier.policyVersion + "|" + input.activeFingerprint + "|" + contextKey + "|" + replyFingerprint + "|" + policyKey
@@ -741,6 +748,7 @@ final class AuthorFeedbackCoordinator {
         }
         else if !bypass, let record = storedAssessment(for: input.target), record.keyDigest == keyDigest,
                 record.completedFollowUpJobID == input.completedFollowUpJobID,
+                (try? record.assessment.separatingOwnReviewFindings(Set(input.ownReviewFindingIDs))) != nil,
                 (try? record.assessment.reviewers(in: input.discussions, authorID: input.user.id, ignoredSuggestions: input.ignoredSuggestions,
                     excludedReplyAuthorIDs: excludedReplyAuthors(input))) != nil {
             // The cache key already binds the title and description, so a restored status can use the current MR text.
@@ -755,8 +763,8 @@ final class AuthorFeedbackCoordinator {
                     ? input.configuration.codexVerificationModel.rawValue : input.configuration.claudeVerificationModel.rawValue
                 let prior = Self.priorInput(priorPass(for: input.target), revisions: revisions, diffDigest: diffDigest)
                 verificationInput.priorAssessment = prior
-                assessment = Self.constrained(try await verify(verificationInput,
-                    input.configuration.assistant, model), prior: prior)
+                let result = try await verify(verificationInput, input.configuration.assistant, model)
+                assessment = try Self.constrained(result, prior: prior).separatingOwnReviewFindings(Set(input.ownReviewFindingIDs))
             }
             _ = try assessment.reviewers(in: input.discussions, authorID: input.user.id, ignoredSuggestions: input.ignoredSuggestions,
                 excludedReplyAuthorIDs: excludedReplyAuthors(input))
@@ -810,7 +818,8 @@ final class AuthorFeedbackCoordinator {
     }
 
     private func assessmentAfterPublication(_ input: Input, evidenceKey: String) -> ReReviewAssessment? {
-        guard let reply = publishedReplies[input.target], let stored = cache[input.target], stored.verifiedInProcess,
+        guard input.ownReviewFindingIDs.isEmpty,
+              let reply = publishedReplies[input.target], let stored = cache[input.target], stored.verifiedInProcess,
               stored.evidenceKey == evidenceKey, stored.input.accountRevision == input.accountRevision,
               stored.input.request.draftRecoveryEvidence.binds(to: input.request.draftRecoveryEvidence, policy: .draftRecovery),
               Self.samePublicationDiscussions(stored.input.discussions, reply.before),
@@ -987,7 +996,8 @@ final class AuthorFeedbackCoordinator {
         let outstandingNotes = GitLabMergeRequestDiscussion.activeForReview(threads).flatMap(\.notes).filter {
             $0.system == false && $0.author?.id != input.user.id
         }
-        let outstanding: Set<Int> = Set(outstandingNotes.compactMap(\.id))
+        let outstanding = Set(outstandingNotes.compactMap(\.id)).union(
+            GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: input.user.id).compactMap(\.id))
         var followUp = assessment.automaticWorkNoteIDs.intersection(outstanding)
         let repliesByThread = assessment.missingPublishedRepliesByThread(in: threads, authorID: input.user.id, excludedReplyAuthorIDs: excludedReplyAuthors(input))
         // An owed published reply remains work even when approval or a disabled
@@ -1038,7 +1048,7 @@ final class AuthorFeedbackCoordinator {
     }
 
     private static func addressedNoteIDs(in assessment: ReReviewAssessment) -> Set<Int> {
-        let addressedNotes = assessment.notes.filter { note in
+        let addressedNotes = assessment.assessedNotes.filter { note in
             switch note.state {
             case .addressed, .rejected, .informational: true
             default: false

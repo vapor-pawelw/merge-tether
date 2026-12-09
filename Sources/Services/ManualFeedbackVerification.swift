@@ -25,7 +25,8 @@ extension AutomationAssistant {
                        user: GitLabAuthenticatedUser, host: String, settings: SettingsManager,
                        glab: GlabService) async throws -> ReReviewAssessment {
         let discussions = GitLabMergeRequestDiscussion.activeForReview(discussions)
-        guard discussions.flatMap(\.notes).contains(where: { $0.system != true && $0.author?.id != user.id }) else {
+        let own = GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id).compactMap(\.id).sorted()
+        guard !own.isEmpty || discussions.flatMap(\.notes).contains(where: { $0.system != true && $0.author?.id != user.id }) else {
             return .init(notes: [])
         }
         let configuration = settings.automation
@@ -41,6 +42,7 @@ extension AutomationAssistant {
             semanticContextFingerprint: request.semanticContextDigest, thinking: configuration.verificationThinking,
             ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: user.username).sorted(),
+            ownReviewFindingIDs: own.isEmpty ? nil : own,
             usagePurpose: .manualFeedback, usageCorrelationID: UUID()),
             assistant: assistant, model: model)
     }
