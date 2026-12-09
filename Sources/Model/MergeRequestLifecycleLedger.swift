@@ -193,6 +193,7 @@ struct ReviewAssignmentLedger: Codable, Sendable {
     struct Entry: Codable, Sendable {
         let request: GitLabMergeRequest
         var newSince: Date?
+        var confirmedAt: Date? = nil
     }
 
     private var listings: [Account: [ID: Entry]] = [:]
@@ -225,6 +226,14 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         baselinesEstablished?.contains(Account(host: host, username: username)) != true
     }
 
+    mutating func recordConfirmedAssignment(_ request: GitLabMergeRequest, for target: MRAutomationScope.Target, at date: Date) {
+        let account = Account(host: target.host, username: target.username)
+        let id = ID(projectID: request.projectID, iid: request.iid)
+        let existing = listings[account]?[id]
+        guard existing?.confirmedAt.map({ $0 > date }) != true else { return }
+        listings[account, default: [:]][id] = .init(request: request, newSince: existing?.newSince, confirmedAt: date)
+    }
+
     mutating func observe(_ requests: [GitLabMergeRequest], host: String, username: String, at date: Date,
                           previouslyVisible: Set<MRAutomationScope.Target> = []) {
         let account = Account(host: host, username: username)
@@ -246,6 +255,10 @@ struct ReviewAssignmentLedger: Codable, Sendable {
                 newSince = date
             }
             next[id] = .init(request: request, newSince: newSince)
+        }
+        // A catalog read that started earlier cannot undo a confirmed manual add.
+        for (id, entry) in previous ?? [:] where entry.confirmedAt.map({ $0 > date }) == true {
+            next[id] = entry
         }
         listings[account] = next
         if establishingBaseline {

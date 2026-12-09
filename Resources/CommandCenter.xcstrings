@@ -187,6 +187,41 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Wklej link do otwartego MR w GitLabie lub wpisz jego numer i wybierz repozytorium. Dodanie włącza automatyzację tego MR zgodnie z bieżącymi regułami."}}
       }
     },
+    "commandCenter.add.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Checking GitLab…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzanie w GitLabie…"}}
+      }
+    },
+    "commandCenter.add.reviewer.confirmation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You aren’t a reviewer on this MR. Add yourself as a reviewer in GitLab and add the MR to Reviewing?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie jesteś reviewerem tego MR-a. Dodać Cię jako reviewera w GitLabie i umieścić MR w sekcji Do przeglądu?"}}
+      }
+    },
+    "commandCenter.add.reviewer.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Assign me and add MR"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dopisz mnie i dodaj MR"}}
+      }
+    },
+    "commandCenter.add.reviewer.assigning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Assigning in GitLab…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dopisywanie w GitLabie…"}}
+      }
+    },
+    "commandCenter.add.reviewer.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "GitLab couldn’t confirm your reviewer assignment. Check your project permissions or try again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić przypisania Cię jako reviewera. Sprawdź uprawnienia w projekcie lub spróbuj ponownie."}}
+      }
+    },
     "commandCenter.account.unavailable": {
       "extractionState": "manual",
       "localizations": {

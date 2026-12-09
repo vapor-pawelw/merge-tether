@@ -13,6 +13,7 @@ struct NewReviewIntakeTests {
 
     private func fixture(preset: AutomationPreset, addDirectly: Bool = true, state: String = "opened",
                          reviewers: String? = nil, exactReadFails: Bool = false,
+                         gitLab: InMemoryGitLab? = nil,
                          body: (TodoMonitorService, SettingsManager) async throws -> Void) async throws {
         let name = "NewReviewIntakeTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -21,7 +22,7 @@ struct NewReviewIntakeTests {
         settings.automation.applyPreset(preset, for: .codex)
         settings.addNewReviewsToReviewed = addDirectly
         settings.save()
-        let gitlab = InMemoryGitLab()
+        let gitlab = gitLab ?? InMemoryGitLab()
         defer { gitlab.close() }
         gitlab.write("todos", todoJSON)
         let live = mergeRequestJSON.replacingOccurrences(of: #""state":"opened""#, with: #""state":"\#(state)""#)
@@ -345,6 +346,118 @@ struct NewReviewIntakeTests {
             }
             #expect(settings.ignoredMergeRequests.contains(target))
         }
+    }
+
+    @Test(arguments: [false, true])
+    func toolbarAddRequiresReviewerAssignmentBeforeTracking(useNumber: Bool) async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, reviewers: "[]", gitLab: gitlab) { monitor, settings in
+            let address = useNumber ? "!42" : "https://\(host)/group/repo/-/merge_requests/42"
+            let requestCount = gitlab.requests.count
+            await #expect(throws: TodoMonitorService.ReviewerAssignmentConfirmation.self) {
+                try await monitor.addManagedMergeRequest(from: address, projectID: useNumber ? 1 : nil)
+            }
+            #expect(gitlab.requests.dropFirst(requestCount).allSatisfy {
+                $0.method == "GET" && $0.endpoint != "graphql" && !$0.endpoint.hasPrefix("/todos?")
+            })
+            #expect(!settings.automation.scope.isManaged(target))
+            #expect(settings.mrLifecycleLedger.request(for: target) == nil)
+            #expect(monitor.boardSnapshot.reviewed.isEmpty)
+        }
+    }
+
+    @Test func toolbarAddShowsAnAssignedMergeRequestImmediately() async throws {
+        let reviewer = #"[{"id":7,"username":"alice","name":"Alice"}]"#
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, reviewers: reviewer, gitLab: gitlab) { monitor, settings in
+            let olderReadStartedAt = Date()
+            settings.reviewAssignments.observe([], host: host, username: target.username, at: olderReadStartedAt)
+            let requestCount = gitlab.requests.count
+            let request = try await monitor.addManagedMergeRequest(from: "!42", projectID: 1)
+
+            #expect(settings.automation.scope.isManaged(target))
+            #expect(monitor.boardSnapshot.reviewed.map(\.id) == [request.mergeRequestID])
+            #expect(gitlab.requests.dropFirst(requestCount).allSatisfy {
+                $0.endpoint == "/user" || $0.endpoint == "/projects/1/merge_requests/42"
+            })
+
+            settings.reviewAssignments.observe([], host: host, username: target.username, at: olderReadStartedAt)
+            #expect(monitor.boardSnapshot.reviewed.map(\.id) == [request.mergeRequestID])
+            settings.reviewAssignments.observe([], host: host, username: target.username, at: .distantFuture)
+            #expect(monitor.boardSnapshot.reviewed.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func toolbarAddWaitsForGitLabToConfirmSelfAssignment(assignedByGitLab: Bool) async throws {
+        let other = #"{"id":11,"username":"charlie","name":"Charlie"}"#
+        let alice = #"{"id":7,"username":"alice","name":"Alice"}"#
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, reviewers: "[\(other)]", gitLab: gitlab) { monitor, settings in
+            let baseline = try #require(gitlab.handler)
+            gitlab.handler = { call in
+                guard call.endpoint == "graphql" else { return try await baseline(call) }
+                #expect(call.arguments.contains("mode=APPEND"))
+                #expect(call.arguments.contains("username=alice"))
+                #expect(call.arguments.contains("projectPath=group/repo"))
+                #expect(call.arguments.contains("iid=42"))
+                if assignedByGitLab {
+                    gitlab.write("merge-request", "\(mergeRequestJSON.dropLast()),\"reviewers\":[\(other),\(alice)]}")
+                }
+                return InMemoryGitLab.output(#"{"data":{"mergeRequestSetReviewers":{"mergeRequest":{"iid":"42"},"errors":[]}}}"#)
+            }
+            let confirmation = try await toolbarReviewerConfirmation(monitor)
+
+            if assignedByGitLab {
+                let request = try await monitor.assignSelfAndAddMergeRequest(confirmation)
+                #expect(request.reviewers?.map(\.id) == [11, 7])
+                #expect(settings.automation.scope.isManaged(target))
+                #expect(monitor.boardSnapshot.reviewed.map(\.id) == [request.mergeRequestID])
+                _ = try await monitor.assignSelfAndAddMergeRequest(confirmation)
+            } else {
+                await #expect(throws: GlabError.self) { try await monitor.assignSelfAndAddMergeRequest(confirmation) }
+                #expect(!settings.automation.scope.isManaged(target))
+                #expect(monitor.boardSnapshot.reviewed.isEmpty)
+            }
+            #expect(gitlab.requests.filter { $0.endpoint == "graphql" }.count == 1)
+        }
+    }
+
+    @Test func toolbarAssignmentConsentExpiresWhenTheAccountChanges() async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, reviewers: "[]", gitLab: gitlab) { monitor, settings in
+            let confirmation = try await toolbarReviewerConfirmation(monitor)
+            monitor.glab.currentUsername = "bob"
+
+            await #expect(throws: CancellationError.self) { try await monitor.assignSelfAndAddMergeRequest(confirmation) }
+            #expect(!gitlab.requests.contains { $0.endpoint == "graphql" })
+            #expect(!settings.automation.scope.isManaged(target))
+        }
+    }
+
+    @Test func toolbarAddsAnOwnMergeRequestWithoutReviewerAssignment() async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, gitLab: gitlab) { monitor, settings in
+            let own = mergeRequestJSON.replacingOccurrences(
+                of: #""id":9,"username":"bob","name":"Bob""#,
+                with: #""id":7,"username":"alice","name":"Alice""#)
+            gitlab.write("merge-request", own)
+
+            let request = try await monitor.addManagedMergeRequest(from: "!42", projectID: 1)
+
+            #expect(settings.automation.scope.isManaged(target))
+            #expect(monitor.boardSnapshot.own.map(\.id) == [request.mergeRequestID])
+            #expect(!gitlab.requests.contains { $0.endpoint == "graphql" })
+        }
+    }
+
+    private func toolbarReviewerConfirmation(_ monitor: TodoMonitorService) async throws -> TodoMonitorService.ReviewerAssignmentConfirmation {
+        do {
+            _ = try await monitor.addManagedMergeRequest(from: "!42", projectID: 1)
+        } catch let confirmation as TodoMonitorService.ReviewerAssignmentConfirmation {
+            return confirmation
+        }
+        throw GlabError.unknown("Expected reviewer assignment confirmation")
     }
 
     @Test func anOpenHideIsStillExplicitlyRestorableWhenTheAssignmentListOmitsIt() async throws {

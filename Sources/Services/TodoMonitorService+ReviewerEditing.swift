@@ -69,6 +69,8 @@ extension TodoMonitorService {
 }
 
 extension GlabService {
+    enum ReviewerEditIntent { case edit, assignSelf }
+
     func searchProjectReviewers(projectID: Int, query: String, host: String) async throws -> [ReviewerCandidate] {
         guard projectID > 0, query.utf8.count <= 128 else { return [] }
         struct Member: Decodable {
@@ -124,19 +126,24 @@ extension GlabService {
 
     @discardableResult
     func changeMergeRequestReviewers(_ changes: [ReviewerChange], of displayed: GitLabMergeRequest, host: String,
-                                     username: String, willSubmit: () -> Void = {},
+                                     username: String, intent: ReviewerEditIntent = .edit, willSubmit: () -> Void = {},
                                      shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws -> GitLabMergeRequest {
         guard let first = changes.first, first.reviewerID > 0, !first.username.isEmpty,
               changes.count == 1 || ReviewerChange.Batch(changes) != nil else { throw CancellationError() }
-        let user = try await fetchAuthenticatedUser(host: host, expectedUsername: username)
-        let leavingReview = changes.count == 1 && first.operation == .remove
-            && first.reviewerID == user.id && first.username == user.username
+        let user = try await fetchAuthenticatedUser(host: host, expectedUsername: username,
+            expectedUserID: intent == .assignSelf ? first.reviewerID : nil)
+        let changesOnlySelf = changes.count == 1 && first.reviewerID == user.id && first.username == user.username
+        let leavingReview = changesOnlySelf && first.operation == .remove
+        let joiningReview = intent == .assignSelf && changesOnlySelf && first.operation == .add
+        guard intent == .edit || joiningReview else { throw CancellationError() }
         let live = try await fetchMergeRequest(projectID: displayed.projectID, iid: displayed.iid, host: host)
-        let canLeave = leavingReview && [.opened, .closed, .merged].contains(live.state)
         guard shouldProceed(), live.projectID == displayed.projectID, live.iid == displayed.iid,
               live.webURL.isGitLabMergeRequest(host: host, iid: live.iid),
-              live.webURL.gitLabProjectPath == displayed.webURL.gitLabProjectPath,
-              canLeave || (live.isOpen && owns(live, userID: user.id)), let reviewers = live.reviewers else {
+              live.webURL.gitLabProjectPath == displayed.webURL.gitLabProjectPath else { throw CancellationError() }
+        if joiningReview, let finished = MergeRequestFinishedState(live) { throw finished }
+        let canLeave = leavingReview && [.opened, .closed, .merged].contains(live.state)
+        let canEdit = live.isOpen && (joiningReview ? !owns(live, userID: user.id) : owns(live, userID: user.id))
+        guard canLeave || canEdit, let reviewers = live.reviewers else {
             throw CancellationError()
         }
 
@@ -144,14 +151,14 @@ extension GlabService {
         let currentIDs = Set(reviewers.map(\.id))
         let pending = changes.filter { currentIDs.contains($0.reviewerID) != adding }
         guard !pending.isEmpty else { return live }
-        if adding {
+        if adding && !joiningReview {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for change in pending {
                     group.addTask { try await self.validateReviewer(change, host: host) }
                 }
                 try await group.waitForAll()
             }
-        } else {
+        } else if !adding {
             guard reviewers.contains(where: { $0.id == first.reviewerID && $0.username == first.username }) else {
                 throw CancellationError()
             }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MergeTetherRemote
 import Observation
 
 @MainActor
@@ -1203,7 +1204,78 @@ final class TodoMonitorService {
         }
     }
 
+    struct ReviewerAssignmentConfirmation: Error {
+        let request: GitLabMergeRequest
+        fileprivate let target: MRAutomationScope.Target
+        fileprivate let user: GitLabAuthenticatedUser
+        fileprivate let accountRevision: UInt64
+    }
+
     func addManagedMergeRequest(from address: String, projectID: Int? = nil) async throws -> GitLabMergeRequest {
+        guard let host = glab.resolvedHost, let username = glab.currentUsername else { throw GlabError.notAuthenticated }
+        let revision = glab.accountRevision
+        let readStartedAt = Date()
+        async let lookup = resolveManagedMergeRequest(from: address, projectID: projectID)
+        async let identity = glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
+        let ((target, request), user) = try await (lookup, identity)
+        try Task.checkCancellation()
+        guard revision == glab.accountRevision, target.host == glab.resolvedHost,
+              target.username == glab.currentUsername else { throw CancellationError() }
+
+        if !settings.owns(request, userID: user.id) {
+            guard let reviewers = request.reviewers else {
+                throw GlabError.decoding("GitLab did not return the merge request reviewers")
+            }
+            guard reviewers.contains(where: { $0.id == user.id }) else {
+                throw ReviewerAssignmentConfirmation(request: request, target: target, user: user, accountRevision: revision)
+            }
+        }
+        try trackManuallyAddedMergeRequest(request, for: target, userID: user.id, observedAt: readStartedAt)
+        return request
+    }
+
+    func assignSelfAndAddMergeRequest(_ confirmation: ReviewerAssignmentConfirmation) async throws -> GitLabMergeRequest {
+        let target = confirmation.target
+        let request = confirmation.request
+        let authorized: @MainActor @Sendable () -> Bool = {
+            !Task.isCancelled && self.glab.accountRevision == confirmation.accountRevision
+                && self.glab.resolvedHost == target.host && self.glab.currentUsername == target.username
+        }
+        guard authorized(), reviewerEdits.insert(request.mergeRequestID).inserted else { throw CancellationError() }
+        defer { reviewerEdits.remove(request.mergeRequestID) }
+
+        let change = ReviewerChange(.add, reviewerID: confirmation.user.id, username: confirmation.user.username)
+        let confirmed = try await glab.changeMergeRequestReviewers([change], of: request, host: target.host,
+            username: target.username, intent: .assignSelf, shouldProceed: authorized)
+        guard authorized() else { throw CancellationError() }
+        try Self.requireOpenMergeRequest(confirmed)
+        try trackManuallyAddedMergeRequest(confirmed, for: target, userID: confirmation.user.id, observedAt: .now)
+        return confirmed
+    }
+
+    func addProposedMergeRequest(from address: String) async throws {
+        let (target, request) = try await resolveManagedMergeRequest(from: address, projectID: nil)
+        try Task.checkCancellation()
+        enableAutomationTarget(target, projectPath: request.webURL.gitLabProjectPath)
+        await refreshNow()
+    }
+
+    private func trackManuallyAddedMergeRequest(_ request: GitLabMergeRequest, for target: MRAutomationScope.Target,
+                                                userID: Int, observedAt: Date) throws {
+        guard settings.mrLifecycleLedger.accepts(request, for: target, observedAt: observedAt) else {
+            throw CancellationError()
+        }
+        // The exact GitLab read supplies board evidence without waiting for the next inbox poll.
+        if !settings.owns(request, userID: userID) {
+            settings.reviewAssignments.recordConfirmedAssignment(request, for: target, at: observedAt)
+        }
+        settings.mrLifecycleLedger.record(request, for: target, now: observedAt)
+        enableAutomationTarget(target, projectPath: request.webURL.gitLabProjectPath)
+        resumeIncomingReviews()
+    }
+
+    private func resolveManagedMergeRequest(from address: String, projectID: Int?) async throws
+        -> (MRAutomationScope.Target, GitLabMergeRequest) {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let number = raw.hasPrefix("!") ? String(raw.dropFirst()) : raw
         let target: MRAutomationScope.Target
@@ -1224,9 +1296,7 @@ final class TodoMonitorService {
             request = resolved
             target = result.target
         }
-        enableAutomationTarget(target, projectPath: request.webURL.gitLabProjectPath)
-        await refreshNow()
-        return request
+        return (target, request)
     }
 
     private func enableAutomationTarget(_ target: MRAutomationScope.Target, projectPath: String) {

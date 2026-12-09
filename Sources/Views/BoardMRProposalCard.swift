@@ -111,7 +111,7 @@ struct BoardMRProposalCard: View {
                                     }
                                 } else {
                                     do {
-                                        _ = try await monitor.addManagedMergeRequest(from: proposal.url.absoluteString)
+                                        try await monitor.addProposedMergeRequest(from: proposal.url.absoluteString)
                                         for intent in proposal.intents where intent.state == .pending || intent.state == .failed {
                                             await runConfirmedIntent(intent, monitor: monitor)
                                         }

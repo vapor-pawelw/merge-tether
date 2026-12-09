@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Find **Add merge request** beside the board filters on Mac. **Settings** sits at the far right of the toolbar, beside **Inbox** and **More actions**.
 
+- Add an MR on Mac as soon as GitLab confirms you review it. If you aren’t assigned yet, choose whether to add yourself as a reviewer in GitLab and put the MR on the board.
+
 - Decide once per person whether MergeTether may publish replies to their automatically generated review comments. The first such reply asks **Publish and allow similar replies** or **Always ask me** on the draft, on Mac and on iPhone or iPad, and the choice can be changed under **Replies to comment authors** in the publication settings. This replaces the counted AI confirmations, which no longer unlock automatic replies; authors confirmed under the former threshold are asked once. Manually publishing a reply no longer counts as confirming its source.
 
 - Keep replies private when a comment is written to you personally, even for people whose replies you allowed. The AI check that assesses comments now also judges, in any language, whether the author asks for your own opinion or reasoning, addresses you by name, or writes something personal; an @mention of your account always counts. The merge request card says who is writing to you, and the draft shows why. Replies wait until the check has answered, including replies to comments with a generation footer.
