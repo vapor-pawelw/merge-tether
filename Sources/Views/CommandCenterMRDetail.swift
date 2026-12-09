@@ -1252,14 +1252,14 @@ private struct CommandCenterMRDetailContent: View {
 
     private var aiReplyControls: AIReplyControls {
         let displayed = item
-        return .init(decisions: displayed.aiReplyDecisions) { choice, source, draft in
+        return .init(decisions: displayed.aiReplyDecisions, personal: displayed.personalReplySources) { choice, source, draft in
             guard !isDecidingAIReply else { return }
             isDecidingAIReply = true
             aiReplyResult = nil
             Task {
                 defer { isDecidingAIReply = false }
                 switch await monitor.attention.decideAIReply(choice, source: source, draft: draft,
-                    displayed: displayed, originCenter: monitor.commentOrigins) {
+                    displayed: displayed) {
                 case .completed: break
                 case .draftStillPrivate: aiReplyResult = .CommentReview.commentReviewAiDraftStillPrivate
                 case .changed: aiReplyResult = .CommentReview.commentReviewAiReplyChanged

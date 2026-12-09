@@ -153,6 +153,7 @@ struct MRDiscussionThreadsView: View {
 
 struct AIReplyControls {
     let decisions: [Int: [MergeRequestAttentionMonitor.AIReplyDecision]]
+    var personal: [Int: [MergeRequestAttentionMonitor.AIReplyDecision]] = [:]
     let choose: (MergeRequestAttentionMonitor.AIReplyChoice, MergeRequestAttentionMonitor.AIReplyDecision, GitLabDraftNote) -> Void
 }
 
@@ -511,22 +512,38 @@ private struct MRDiscussionDraftView: View {
             MRDiscussionBody(source: draft.note, markdownCache: markdownCache)
             DraftPublicationWarnings(drafts: [draft])
             if let aiReplyControls, let id = draft.id {
-                ForEach(aiReplyControls.decisions[id] ?? []) { source in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(.CommentReview.commentReviewUnconfirmedAI(source.authorLabel))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text(verbatim: source.excerpt).font(.caption).lineLimit(2)
+                ForEach(aiReplyControls.personal[id] ?? []) { source in
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label { Text(.CommentReview.commentReviewPersonalMessage(source.authorName)) } icon: {
+                            Image(systemName: "person.crop.circle.badge.exclamationmark")
                         }
-                        Spacer(minLength: 4)
-                        Button { aiReplyControls.choose(.reply, source, draft) } label: {
-                            Text(.CommentReview.commentReviewReplyAI)
+                        .font(.caption.weight(.semibold))
+                        if let reason = source.reason {
+                            Text(verbatim: reason).font(.caption).fixedSize(horizontal: false, vertical: true)
                         }
-                        Button { aiReplyControls.choose(.human, source, draft) } label: {
-                            Text(.CommentReview.commentReviewMarkHuman)
-                        }
+                        Text(.CommentReview.commentReviewPersonalMessageHelp).font(.caption).foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.bordered).controlSize(.small).disabled(selectionDisabled)
+                }
+                ForEach(aiReplyControls.decisions[id] ?? []) { source in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(.CommentReview.commentReviewAuthorQuestion(source.authorLabel))
+                            .font(.caption.weight(.semibold))
+                        Text(verbatim: source.excerpt).font(.caption).lineLimit(2).foregroundStyle(.secondary)
+                        Text(.CommentReview.commentReviewAuthorQuestionHelp).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button { aiReplyControls.choose(.publishAndAllow, source, draft) } label: {
+                                Text(.CommentReview.commentReviewAuthorChoicePublishAndAllow)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button { aiReplyControls.choose(.alwaysAsk, source, draft) } label: {
+                                Text(.CommentReview.commentReviewAuthorChoiceAlwaysAsk)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .controlSize(.small).disabled(selectionDisabled)
+                    }
+                    .accessibilityIdentifier("ai-reply-author-choice-\(id)-\(source.id)")
                 }
             }
         }

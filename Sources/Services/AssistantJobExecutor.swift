@@ -228,15 +228,15 @@ enum AssistantJobExecutor {
             let discussions = try? await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid,
                 host: assessmentTarget.host)
             let notes = (discussions ?? []).flatMap(\.notes)
+            // Generation footers still need the personal-message answer, so they are not settled here.
             let cached = notes.filter { note in
-                AICommentAssessmentStore.completedResult(for: note, host: assessmentTarget.host,
+                AICommentAssessmentStore.coversPublication(AICommentAssessmentStore.completedResult(for: note, host: assessmentTarget.host,
                     projectID: request.projectID, iid: request.iid, username: user.username, userID: user.id,
                     legacyUsernames: legacyUsernames, criteriaOverride: assessmentPolicy.aiCommentCriteriaOverride,
-                    in: AICommentAssessmentStore.directory, displayDirectory: AICommentAssessmentStore.displayDirectory) != nil
+                    in: AICommentAssessmentStore.directory, displayDirectory: AICommentAssessmentStore.displayDirectory))
                         || AICommentOriginOverrideStore.override(for: note, host: assessmentTarget.host, projectID: request.projectID,
                             iid: request.iid, username: user.username, userID: user.id, legacyUsernames: legacyUsernames,
                             in: AICommentAssessmentStore.directory) != nil
-                        || AICommentOriginAssessor.declaredAttribution(for: note) != nil
             }
             let cachedIDs = Set(cached.compactMap(\.id))
             let candidates = notes.filter { !cachedIDs.contains($0.id ?? 0) && $0.system != true }
@@ -253,7 +253,7 @@ enum AssistantJobExecutor {
             }
             assessmentInstructions = if discussions != nil && cachedDigests.count <= 100 {
                 AICommentAssessmentStore.workerInstructions(criteriaOverride: assessmentPolicy.aiCommentCriteriaOverride,
-                    existing: Array(Set(cachedDigests).sorted()), authorContexts: contexts)
+                    existing: Array(Set(cachedDigests).sorted()), username: user.username, authorContexts: contexts)
             } else {
                 "Return an empty sourceAssessments list. MergeTether handles any needed assessment for this run."
             }
@@ -640,10 +640,10 @@ enum AssistantJobExecutor {
                     let notes = Dictionary(grouping: discussions.flatMap(\.notes), by: \.id)
                     let currentClaims = classifications.filter { claim in
                         guard let matches = notes[claim.noteID], matches.count == 1, let note = matches.first else { return false }
-                        return AICommentAssessmentStore.completedResult(for: note, host: work.host,
+                        return !AICommentAssessmentStore.coversPublication(AICommentAssessmentStore.completedResult(for: note, host: work.host,
                             projectID: work.projectID, iid: work.iid, username: user.username, userID: user.id,
                             legacyUsernames: names, criteriaOverride: assessmentPolicy.aiCommentCriteriaOverride,
-                            in: AICommentAssessmentStore.directory, displayDirectory: AICommentAssessmentStore.displayDirectory) == nil
+                            in: AICommentAssessmentStore.directory, displayDirectory: AICommentAssessmentStore.displayDirectory))
                     }
                     try AICommentAssessmentStore.persistWorkerAssessments(currentClaims, draftClaims: claims,
                         baseline: baseline, current: drafts, discussions: discussions, userID: user.id,

@@ -95,17 +95,18 @@ struct PublicationRestrictionsSettingsView: View {
 }
 
 private struct AIReplyTrustSettings: View {
+    typealias Choice = ReviewParticipationPreferences.AIReplyTrust.Choice
     let glab: GlabService
     let settings: SettingsManager
     @State private var expanded = false
-    @State private var accountID: Int?
+    @State private var user: GitLabAuthenticatedUser?
     @State private var loadedRevision: UInt64?
-    @State private var resetFailed = false
+    @State private var saveFailed = false
 
     private var records: [ReviewParticipationPreferences.AIReplyTrust] {
-        guard loadedRevision == glab.accountRevision, let accountID, let host = glab.resolvedHost else { return [] }
+        guard loadedRevision == glab.accountRevision, let user, let host = glab.resolvedHost else { return [] }
         return settings.reviewParticipationPreferences.aiReplyTrustRecords.filter {
-            $0.id.host == host && $0.id.accountID == accountID
+            $0.id.host == host && $0.id.accountID == user.id
         }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
@@ -115,67 +116,41 @@ private struct AIReplyTrustSettings: View {
                 Text(.PublicationPolicy.publicationAiReplyTrustEmpty).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(records) { record in
-                let history = record.history(at: Date())
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: record.label)
-                        distribution(.PublicationPolicy.publicationAiReplyTrustLast30Days, sample: history.last30Days)
-                        distribution(.PublicationPolicy.publicationAiReplyTrustLast90Days, sample: history.last90Days)
-                        Text(history.basis.favorsAI ? .PublicationPolicy.publicationAiReplyTrustEligible
-                            : .PublicationPolicy.publicationAiReplyTrustWaiting)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        guard loadedRevision == glab.accountRevision else { return }
-                        resetFailed = !settings.resetAIReplyTrust(record.id)
-                    } label: {
-                        Text(.PublicationPolicy.publicationReset)
-                    }
-                    .buttonStyle(.borderless)
+                Picker(selection: choice(for: record)) {
+                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceUndecided).tag(Choice?.none)
+                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceReply).tag(Choice?.some(.replyAutomatically))
+                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceAsk).tag(Choice?.some(.alwaysAsk))
+                } label: {
+                    Text(verbatim: record.label)
                 }
+                .accessibilityIdentifier("ai-reply-author-choice.\(record.id.authorID)")
             }
-            if resetFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
+            if saveFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
         } label: {
             Text(.PublicationPolicy.publicationAiReplyTrustAuthors)
         }
         .task(id: expanded ? glab.accountRevision : nil) {
             guard expanded else { return }
-            accountID = nil
+            user = nil
             loadedRevision = nil
-            resetFailed = false
+            saveFailed = false
             let revision = glab.accountRevision
             guard let host = glab.resolvedHost, let username = glab.currentUsername,
-                  let user = try? await glab.fetchAuthenticatedUser(host: host, expectedUsername: username),
+                  let current = try? await glab.fetchAuthenticatedUser(host: host, expectedUsername: username),
                   !Task.isCancelled, glab.accountRevision == revision else { return }
-            accountID = user.id
+            user = current
             loadedRevision = revision
         }
     }
 
-    private func distribution(_ title: LocalizedStringResource,
-                              sample: ReviewParticipationPreferences.AIReplyTrust.Sample) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text(title)
-                if let share = sample.aiShare {
-                    let format = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-                    Text(.PublicationPolicy.publicationAiReplyTrustSample(
-                        share.formatted(format), sample.ai, (1 - share).formatted(format), sample.human))
-                        .monospacedDigit()
-                } else {
-                    Text(.PublicationPolicy.publicationAiReplyTrustNoRecentLabels)
-                }
-            }
-            if let share = sample.aiShare {
-                ProgressView(value: share)
-                    .progressViewStyle(.linear)
-                    .frame(maxWidth: 215)
-                    .accessibilityHidden(true)
-            }
+    private func choice(for record: ReviewParticipationPreferences.AIReplyTrust) -> Binding<Choice?> {
+        Binding {
+            record.choice
+        } set: { choice in
+            guard loadedRevision == glab.accountRevision, let user, record.id.accountID == user.id else { return }
+            saveFailed = !settings.setAIReplyAuthorChoice(choice, authorID: record.id.authorID, label: record.label,
+                                                          host: record.id.host, user: user)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 }
 

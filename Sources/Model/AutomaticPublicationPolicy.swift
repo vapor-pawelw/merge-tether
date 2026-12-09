@@ -1,15 +1,36 @@
 import Foundation
 
+/// How one source comment affects automatic publication of a reply in AI-reply modes.
 enum AIReplyTrustLane: Equatable, Sendable {
-    case definite, trustedAuthor, unconfirmed, humanOrUncertain
+    /// Definite AI signal: automation account, generation footer or the user's per-comment AI label.
+    case definite
+    /// AI-looking comment from an author whose replies the user lets MergeTether publish.
+    case trustedAuthor
+    /// AI-looking comment from an author the user has not decided about yet; the draft asks once.
+    case unconfirmed
+    /// The user chose to be asked about every reply to this author.
+    case authorAsks
+    /// The comment is written to the user personally.
+    case personal
+    /// The reply could publish, but the AI check has not yet answered whether the comment is personal.
+    case checkingPersonal
+    case humanOrUncertain
 
-    init(override: AICommentOriginOverride.Classification?, definite: Bool, styleSaysAI: Bool, trustsAuthor: Bool) {
+    /// `personal` is nil until the comment's AI check answers; an unanswered check never publishes.
+    init(override: AICommentOriginOverride.Classification?, automationAccount: Bool, declaredFooter: Bool,
+         styleSaysAI: Bool, authorChoice: ReviewParticipationPreferences.AIReplyTrust.Choice?, personal: Bool?) {
         switch `override` {
         case .ai: self = .definite
         case .human, .uncertain: self = .humanOrUncertain
         case nil:
-            if definite { self = .definite }
-            else if styleSaysAI { self = trustsAuthor ? .trustedAuthor : .unconfirmed }
+            // A per-comment label and an automation account are explicit; every other signal
+            // yields to the author choice and to a message written to the user personally.
+            if automationAccount { self = .definite }
+            else if authorChoice == .alwaysAsk { self = .authorAsks }
+            else if personal == true { self = .personal }
+            else if declaredFooter { self = personal == nil ? .checkingPersonal : .definite }
+            else if styleSaysAI, authorChoice == .replyAutomatically { self = personal == nil ? .checkingPersonal : .trustedAuthor }
+            else if styleSaysAI { self = .unconfirmed }
             else { self = .humanOrUncertain }
         }
     }

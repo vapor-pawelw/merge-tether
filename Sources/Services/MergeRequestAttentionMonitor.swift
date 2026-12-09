@@ -8,20 +8,27 @@ final class MergeRequestAttentionMonitor {
         let id: Int
         let authorID: Int
         let authorLabel: String
+        /// The author's display name, falling back to the account handle.
+        let authorName: String
         let bodyDigest: String
         let excerpt: String
+        /// The AI check's explanation when the comment is written to the user personally.
+        var reason: String? = nil
 
         init?(_ note: GitLabMergeRequestDiscussion.Note) {
             guard let id = note.id, id > 0, let author = note.author, author.id > 0, let body = note.body else { return nil }
             self.id = id
             authorID = author.id
             authorLabel = author.username ?? author.name ?? "#\(author.id)"
+            let name = author.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            authorName = name.isEmpty ? authorLabel : name
             bodyDigest = AICommentAssessmentStore.digest(body)
             excerpt = String(GlabService.redactWorkflowEvidence(body).prefix(180))
         }
     }
 
-    enum AIReplyChoice { case reply, human }
+    /// The user's answer on a draft held for an undecided author.
+    enum AIReplyChoice { case publishAndAllow, alwaysAsk }
     enum AIReplyDecisionResult: Equatable { case completed, draftStillPrivate, changed, failed, uncertain }
 
     /// Account-bound observations and checked workflow inputs for one merge request.
@@ -44,6 +51,8 @@ final class MergeRequestAttentionMonitor {
         /// Exact drafts covered by automatic publication, including the stability wait.
         var automaticDraftIDs: Set<Int> = []
         var aiReplyDecisions: [Int: [AIReplyDecision]] = [:]
+        /// Drafts kept private because a source comment is written to the user personally.
+        var personalReplySources: [Int: [AIReplyDecision]] = [:]
         var automaticPublicationPolicy: AutomaticPublicationPolicy?
         /// Other participants of each draft reply thread, keyed by discussion ID.
         var replyRecipients: [String: [PersonIdentity]] = [:]
@@ -1608,6 +1617,7 @@ final class MergeRequestAttentionMonitor {
                     }
                     item.automaticDraftIDs = []
                     item.aiReplyDecisions = [:]
+                    item.personalReplySources = [:]
                     item.automaticPublicationPolicy = nil
                     if success, let settings, let request = item.mergeRequest,
                        (agentWorks.contains(work) || !verifiedReplyIDs.isEmpty),
@@ -1635,6 +1645,13 @@ final class MergeRequestAttentionMonitor {
                                 if policy.allows(draft, request: request, discussions: discussions, userID: user.id,
                                     host: host, aiNoteIDs: evidence.ai, botNoteIDs: evidence.bots) {
                                     if hasPreparedDraft || !usesTrust { item.automaticDraftIDs.insert(draftID) }
+                                } else if policy.requiresAI,
+                                          case let personal = sources.compactMap(AIReplyDecision.init)
+                                            .filter({ evidence.lanes[$0.id] == .personal })
+                                            .map({ var source = $0; source.reason = evidence.personalReasons[$0.id]; return source }),
+                                          !personal.isEmpty {
+                                    // A personal message is the reason to wait; asking about the author would mislead.
+                                    item.personalReplySources[draftID] = personal
                                 } else if policy.requiresAI, hasPreparedDraft, permitsAutomaticPublication(of: request, account: account),
                                           policy.allows(draft, request: request, discussions: discussions, userID: user.id,
                                             host: host, aiNoteIDs: Set(sources.compactMap(\.id))) {
@@ -2711,7 +2728,6 @@ final class MergeRequestAttentionMonitor {
                 remaining.removeAll { $0.id == draftID }
                 publishedDrafts[id, default: []].append(draft)
                 display(current)
-                rememberManuallyConfirmedAIReply(draft, discussions: discussions, id: id, account: account, user: user)
                 await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
             }
         } catch {
@@ -2970,7 +2986,7 @@ final class MergeRequestAttentionMonitor {
     }
 
     func decideAIReply(_ choice: AIReplyChoice, source: AIReplyDecision, draft: GitLabDraftNote,
-                       displayed: Item, originCenter: CommentOriginOverrideCenter) async -> AIReplyDecisionResult {
+                       displayed: Item) async -> AIReplyDecisionResult {
         let id = displayed.id
         guard let account, let user, let settings, isCurrent(account),
               let draftID = draft.id, let displayedRequest = displayed.mergeRequest,
@@ -3007,18 +3023,19 @@ final class MergeRequestAttentionMonitor {
             let drafts = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
             guard current(), drafts.filter({ $0.id == draftID }) == [draft],
                   evidence.lanes[source.id] == .unconfirmed else { return .changed }
-            let classification: AICommentOriginOverride.Classification = choice == .reply ? .ai : .human
-            try originCenter.applyImmediately(classification, to: [note], in: discussions, target: target,
-                userID: user.id, legacyUsernames: settings.unambiguousLegacyUsernames(for: user.account(on: account.host))) { selected in
-                settings.recordAIReplyTrust(classification, notes: selected, host: account.host, user: user)
-            }
+            // The answer concerns replies to this author, not the origin of this one comment,
+            // so it is saved as the author choice and leaves per-comment labels untouched.
+            guard let author = note.author, author.id == source.authorID,
+                  settings.setAIReplyAuthorChoice(choice == .publishAndAllow ? .replyAutomatically : .alwaysAsk,
+                    authorID: author.id, label: source.authorLabel, host: account.host, user: user) else { return .failed }
             invalidateCommentOriginPublication()
             updateItem(id) { item in
                 for key in Array(item.aiReplyDecisions.keys) {
-                    item.aiReplyDecisions[key]?.removeAll { $0.id == source.id }
+                    item.aiReplyDecisions[key]?.removeAll { $0.authorID == source.authorID }
+                    if item.aiReplyDecisions[key]?.isEmpty == true { item.aiReplyDecisions[key] = nil }
                 }
             }
-            guard choice == .reply else { return .completed }
+            guard choice == .publishAndAllow else { return .completed }
             await publishDrafts(of: id, automatic: true, checkedDraftIDs: [draftID], explicitAIReply: draft)
             guard isCurrent(account, revision: revision) else { return .uncertain }
             if publishedDrafts[id]?.contains(draft) == true { return .completed }
@@ -3059,6 +3076,7 @@ final class MergeRequestAttentionMonitor {
     private struct PublicationNoteEvidence {
         var lanes: [Int: AIReplyTrustLane] = [:]
         var bots: Set<Int> = []
+        var personalReasons: [Int: String] = [:]
 
         var ai: Set<Int> { Set(lanes.filter { $0.value.permitsAutomaticReply }.keys) }
         var trusted: Set<Int> { Set(lanes.filter { $0.value == .trustedAuthor }.keys) }
@@ -3096,48 +3114,39 @@ final class MergeRequestAttentionMonitor {
             }
             if automatedAuthor, !policy.requiresAI || verdict == nil || verdict == .ai { evidence.bots.insert(id) }
             guard policy.requiresAI else { continue }
-            let definite = automatedAuthor || AICommentOriginAssessor.declaredAttribution(for: note) != nil
-            let styleSaysAI = verdict == nil && !definite && hasCurrentStyleAssessment(note, policy: policy,
-                host: host, projectID: projectID, iid: iid, userID: user.id, legacyUsernames: legacyUsernames)
-            evidence.lanes[id] = .init(override: verdict, definite: definite, styleSaysAI: styleSaysAI,
-                trustsAuthor: preferences?.aiReplyTrust(host: host, accountID: user.id, authorID: authorID)?
-                    .history(at: now, excluding: id).basis.favorsAI == true)
+            let footer = !automatedAuthor && AICommentOriginAssessor.declaredAttribution(for: note) != nil
+            let record = verdict == nil && !automatedAuthor ? currentAssessment(note, policy: policy,
+                host: host, projectID: projectID, iid: iid, userID: user.id, legacyUsernames: legacyUsernames) : nil
+            // A mention is a deterministic floor the AI check cannot talk its way out of.
+            let mentioned = PersonalMessageSignal.mentionsUser(note.body, username: user.username)
+            evidence.lanes[id] = .init(override: verdict, automationAccount: automatedAuthor, declaredFooter: footer,
+                styleSaysAI: !footer && record != nil,
+                authorChoice: preferences?.authorChoice(host: host, accountID: user.id, authorID: authorID),
+                personal: mentioned ? true : record?.addressesUser)
+            if evidence.lanes[id] == .personal, !mentioned,
+               let reason = record?.addressReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+                evidence.personalReasons[id] = reason
+            }
         }
         return evidence
     }
 
-    private func hasCurrentStyleAssessment(_ note: GitLabMergeRequestDiscussion.Note, policy: AutomaticPublicationPolicy,
-                                            host: String, projectID: Int, iid: Int, userID: Int, legacyUsernames: Set<String>) -> Bool {
+    /// The current sealed positive assessment, which also answers whether the comment is personal.
+    private func currentAssessment(_ note: GitLabMergeRequestDiscussion.Note, policy: AutomaticPublicationPolicy,
+                                   host: String, projectID: Int, iid: Int, userID: Int, legacyUsernames: Set<String>) -> AICommentAssessment? {
         let directory = AICommentAssessmentStore.scopedDirectory(aiAssessmentDirectory, criteriaOverride: policy.aiCommentCriteriaOverride)
         if AICommentAssessmentStore.stored(for: note, host: host, projectID: projectID, iid: iid,
             userID: userID, legacyUsernames: legacyUsernames, in: directory) != nil {
             guard let record = AICommentAssessmentStore.assessment(for: note, host: host, projectID: projectID, iid: iid,
                 userID: userID, legacyUsernames: legacyUsernames, in: directory),
-                  record.criteriaVersion == AICommentOriginAssessor.criteriaVersion else { return false }
-            return record.authorID == note.author?.id
+                  record.criteriaVersion == AICommentOriginAssessor.criteriaVersion,
+                  record.authorID == note.author?.id else { return nil }
+            return record
         }
         let displayDirectory = AICommentAssessmentStore.scopedDirectory(
             AICommentAssessmentStore.displayDirectory(for: aiAssessmentDirectory), criteriaOverride: policy.aiCommentCriteriaOverride)
         return AICommentAssessmentStore.sealedDisplayAssessment(for: note, host: host, projectID: projectID, iid: iid,
-            userID: userID, legacyUsernames: legacyUsernames, in: displayDirectory) != nil
-    }
-
-    private func rememberManuallyConfirmedAIReply(_ draft: GitLabDraftNote, discussions: [GitLabMergeRequestDiscussion],
-                                                   id: Item.ID, account: Account, user: GitLabAuthenticatedUser) {
-        guard let settings, let notes = AutomaticPublicationPolicy.sourceNotes(for: draft, discussions: discussions, userID: user.id)
-        else { return }
-        let policy = settings.publicationPolicy(for: commentReviewTarget(id, account: account))
-        let legacyUsernames = settings.unambiguousLegacyUsernames(for: user.account(on: account.host))
-        let confirmed = notes.filter { note in
-            AICommentOriginOverrideStore.override(for: note, host: account.host, projectID: id.projectID, iid: id.iid,
-                username: account.username, userID: user.id, legacyUsernames: legacyUsernames, in: aiAssessmentDirectory) == nil
-                && AICommentOriginAssessor.declaredAttribution(for: note) == nil
-                && hasCurrentStyleAssessment(note, policy: policy, host: account.host, projectID: id.projectID,
-                    iid: id.iid, userID: user.id, legacyUsernames: legacyUsernames)
-        }
-        if !confirmed.isEmpty {
-            settings.recordAIReplyTrust(.ai, notes: confirmed, host: account.host, user: user)
-        }
+            userID: userID, legacyUsernames: legacyUsernames, in: displayDirectory)
     }
 
     /// Preparation is independent of remote-fix proof. Publication only consumes its records.
@@ -3167,7 +3176,7 @@ final class MergeRequestAttentionMonitor {
         guard !sources.isEmpty else { return }
         let known = await publicationNoteEvidence(in: discussions, for: drafts, policy: policy, host: account.host,
             projectID: request.projectID, iid: request.iid, user: user)
-        let unknown = sources.filter { known.lanes[$0.key] == .humanOrUncertain && !known.bots.contains($0.key) }.sorted { $0.key < $1.key }.map(\.value)
+        let unknown = sources.filter { [.humanOrUncertain, .checkingPersonal].contains(known.lanes[$0.key]) && !known.bots.contains($0.key) }.sorted { $0.key < $1.key }.map(\.value)
         guard !unknown.isEmpty, await permitsAssistantAutomation(for: account), isCurrent(account),
               settings.automation == configuration, settings.publicationPolicy(for: target) == policy, !Task.isCancelled,
               !hasActiveWorker(for: .init(projectID: request.projectID, iid: request.iid), account: account),
@@ -3568,7 +3577,6 @@ final class MergeRequestAttentionMonitor {
                     $0.drafts = remaining
                     $0.rememberPublishedReply(draft)
                 }
-                rememberManuallyConfirmedAIReply(draft, discussions: discussions, id: id, account: account, user: user)
                 await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
             }
             previousDrafts[id] = nil
@@ -3803,11 +3811,15 @@ final class MergeRequestAttentionMonitor {
         guard attentionRecordsRevision == glab.accountRevision, var record = attentionRecords[id] else { return }
         var item = record.evidence
         change(&item)
+        func unchanged(_ draftID: Int) -> Bool {
+            let before = record.evidence.drafts.first { $0.id == draftID }
+            return before != nil && item.drafts.contains { $0.id == draftID && $0 == before }
+        }
         if !item.aiReplyDecisions.isEmpty {
-            item.aiReplyDecisions = item.aiReplyDecisions.filter { draftID, _ in
-                let before = record.evidence.drafts.first { $0.id == draftID }
-                return before != nil && item.drafts.contains { $0.id == draftID && $0 == before }
-            }
+            item.aiReplyDecisions = item.aiReplyDecisions.filter { draftID, _ in unchanged(draftID) }
+        }
+        if !item.personalReplySources.isEmpty {
+            item.personalReplySources = item.personalReplySources.filter { draftID, _ in unchanged(draftID) }
         }
         if let account {
             item.requiresCommentReview = commentReviewPending(id, account: account)

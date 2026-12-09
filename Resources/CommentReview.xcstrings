@@ -1,6 +1,55 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "commentReview.authorDecisionNeeded.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Decide on replies to @%@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zdecyduj o odpowiedziach do @%@"}}
+      }
+    },
+    "commentReview.personalMessageHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Replies to personal messages always wait for you."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi na osobiste wiadomości zawsze czekają na Ciebie."}}
+      }
+    },
+    "commentReview.personalMessage.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ is writing to you personally"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%@ pisze do Ciebie osobiście"}}
+      }
+    },
+    "commentReview.authorChoiceAlwaysAsk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Always ask me"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zawsze pytaj mnie"}}
+      }
+    },
+    "commentReview.authorChoicePublishAndAllow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Publish and allow similar replies"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Publikuj i pozwól na podobne"}}
+      }
+    },
+    "commentReview.authorQuestionHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "If you allow it, MergeTether will publish replies to this person's similar comments. Messages written to you personally will still wait for you."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Jeśli pozwolisz, MergeTether będzie sam publikować odpowiedzi na podobne komentarze tej osoby. Wiadomości pisane do Ciebie osobiście nadal będą czekać na Ciebie."}}
+      }
+    },
+    "commentReview.authorQuestion.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This comment from @%@ looks automatically generated."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ten komentarz od @%@ wygląda na wygenerowany automatycznie."}}
+      }
+    },
     "commentReview.publication.workerActive": {
       "extractionState": "manual",
       "localizations": {
@@ -50,72 +99,11 @@
         "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie potwierdził żądania publikacji."}}
       }
     },
-    "commentReview.replyAI": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply (AI)"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Odpowiedz (AI)"
-          }
-        }
-      }
-    },
-    "commentReview.markHuman": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "It's human"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To człowiek"
-          }
-        }
-      }
-    },
-    "commentReview.unconfirmedAI.%@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Possible AI comment by %@"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Komentarz od %@ mógł powstać z pomocą AI"
-          }
-        }
-      }
-    },
     "commentReview.aiDraftStillPrivate": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI origin confirmed. The reply is still private."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Potwierdzono udział AI. Odpowiedź pozostaje prywatna."
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Choice saved. The reply is still private because of another check."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapisano wybór. Odpowiedź pozostaje prywatna z powodu innego warunku."}}
       }
     },
     "commentReview.aiReplyChanged": {
@@ -138,18 +126,8 @@
     "commentReview.aiReplyUncertain": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI origin confirmed. Check GitLab for the publication result."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Potwierdzono udział AI. Sprawdź wynik publikacji w GitLabie."
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Choice saved. Check GitLab for the publication result."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapisano wybór. Sprawdź wynik publikacji w GitLabie."}}
       }
     },
     "commentReview.delete": {

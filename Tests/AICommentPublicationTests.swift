@@ -7,21 +7,47 @@ struct AICommentPublicationTests {
         #expect(AICommentOriginAssessor.criteriaVersion > 5)
     }
 
-    @Test(arguments: [0, 1, 2], [false, true])
-    func styleEvidenceRequiresTwoDistinctConfirmationsAndNoHumanMark(_ confirmations: Int, _ human: Bool) {
-        let expected: AIReplyTrustLane = confirmations >= 2 && !human ? .trustedAuthor : .unconfirmed
-        #expect(AIReplyTrustLane(override: nil, definite: false, styleSaysAI: true,
-            trustsAuthor: confirmations >= 2 && !human) == expected)
-        #expect(AIReplyTrustLane(override: nil, definite: false, styleSaysAI: false,
-            trustsAuthor: true) == .humanOrUncertain)
-        #expect(AIReplyTrustLane(override: .human, definite: false, styleSaysAI: true,
-            trustsAuthor: true) == .humanOrUncertain)
-        #expect(AIReplyTrustLane(override: .uncertain, definite: false, styleSaysAI: true,
-            trustsAuthor: true) == .humanOrUncertain)
-        #expect(AIReplyTrustLane(override: .ai, definite: false, styleSaysAI: false,
-            trustsAuthor: false) == .definite)
-        #expect(AIReplyTrustLane(override: nil, definite: true, styleSaysAI: false,
-            trustsAuthor: false) == .definite)
+    typealias Choice = ReviewParticipationPreferences.AIReplyTrust.Choice
+
+    private func lane(override: AICommentOriginOverride.Classification? = nil, automation: Bool = false,
+                      footer: Bool = false, style: Bool = false, choice: Choice? = nil,
+                      personal: Bool? = false) -> AIReplyTrustLane {
+        AIReplyTrustLane(override: override, automationAccount: automation, declaredFooter: footer,
+                         styleSaysAI: style, authorChoice: choice, personal: personal)
+    }
+
+    @Test(arguments: [Choice?.none, .replyAutomatically, .alwaysAsk])
+    func styleEvidenceFollowsTheExplicitAuthorChoice(_ choice: Choice?) {
+        let expected: AIReplyTrustLane = switch choice {
+        case .replyAutomatically: .trustedAuthor
+        case .alwaysAsk: .authorAsks
+        case nil: .unconfirmed
+        }
+        #expect(lane(style: true, choice: choice) == expected)
+        #expect(lane(style: true, choice: choice).permitsAutomaticReply == (choice == .replyAutomatically))
+        // A human-looking or unassessed comment never qualifies through the author choice.
+        #expect(lane(style: false, choice: choice) == (choice == .alwaysAsk ? .authorAsks : .humanOrUncertain))
+    }
+
+    @Test func personalMessagesAndAlwaysAskOutrankGeneratedSignals() {
+        #expect(lane(style: true, choice: .replyAutomatically, personal: true) == .personal)
+        #expect(lane(footer: true, personal: true) == .personal)
+        #expect(lane(footer: true) == .definite)
+        #expect(lane(footer: true, choice: .alwaysAsk) == .authorAsks)
+        // Explicit per-comment labels and automation accounts stay decisive.
+        #expect(lane(override: .ai, choice: .alwaysAsk, personal: true) == .definite)
+        #expect(lane(automation: true, choice: .alwaysAsk, personal: true) == .definite)
+        #expect(lane(override: .human, style: true, choice: .replyAutomatically) == .humanOrUncertain)
+        #expect(lane(override: .uncertain, style: true, choice: .replyAutomatically) == .humanOrUncertain)
+        #expect(!AIReplyTrustLane.personal.permitsAutomaticReply)
+        // Until the AI check answers whether the comment is personal, an otherwise publishable reply waits.
+        #expect(lane(footer: true, personal: nil) == .checkingPersonal)
+        #expect(lane(style: true, choice: .replyAutomatically, personal: nil) == .checkingPersonal)
+        #expect(lane(style: true, personal: nil) == .unconfirmed)
+        #expect(lane(automation: true, personal: nil) == .definite)
+        #expect(lane(override: .ai, personal: nil) == .definite)
+        #expect(!AIReplyTrustLane.checkingPersonal.permitsAutomaticReply)
+        #expect(!AIReplyTrustLane.authorAsks.permitsAutomaticReply)
     }
 
     @Test func newOptionMigratesOnAndPreservesExplicitChoices() throws {
@@ -78,8 +104,11 @@ struct AICommentPublicationTests {
     @Test func workerAssessmentInstructionsRequestAnExactSourceAndReusePriorResults() {
         let custom = "Look for the team review format."
         let instructions = AICommentAssessmentStore.workerInstructions(criteriaOverride: custom,
-            existing: ["40:abcdef"])
+            existing: ["40:abcdef"], username: "me")
         #expect(instructions.contains(custom))
+        // Custom origin criteria never replace the question whether a comment is written to the user personally.
+        #expect(instructions.contains(AICommentOriginAssessor.addressInstructions(username: "me")))
+        #expect(instructions.contains("addressesUser,addressReason"))
         #expect(!instructions.contains(AICommentOriginAssessor.criteriaInstructions))
         #expect(instructions.contains("exact UTF-8 source body"))
         #expect(instructions.contains("sourceAssessments"))
@@ -104,7 +133,7 @@ struct AICommentPublicationTests {
         let claims: [AssistantJobResult.SourceAssessment] = [
             .init(noteID: 40, bodySHA256: AICommentAssessmentStore.digest("AI finding"),
                 classification: scenario == "likely human" ? .manualLikely : .aiAssisted,
-                confidence: .high, evidence: "Specific cross-file reasoning."),
+                confidence: .high, evidence: "Specific cross-file reasoning.", addressesUser: false),
         ]
         let replyClaims: [AssistantJobResult.GeneratedDraft] = [
             .init(id: 72, bodySHA256: AICommentAssessmentStore.digest("Fixed")),

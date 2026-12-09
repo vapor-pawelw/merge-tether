@@ -401,7 +401,8 @@ import MergeTetherRemote
         func finish(ai: Bool) {
             let assessment = AICommentOriginAssessment(notes: notes.compactMap { note in note.id.map {
                 .init(noteID: $0, classification: ai ? .aiAssisted : .uncertain,
-                    confidence: ai ? .high : .uncertain, evidence: ai ? "Verified fixture AI provenance." : "Insufficient source provenance.")
+                    confidence: ai ? .high : .uncertain, evidence: ai ? "Verified fixture AI provenance." : "Insufficient source provenance.",
+                    addressesUser: false)
             } })
             result = assessment
             continuation?.resume(returning: assessment)
@@ -465,16 +466,25 @@ import MergeTetherRemote
         }
 
         func assess(noteID: Int, body: String, trustAuthor: Bool = true,
-                    criteriaVersion: Int = AICommentOriginAssessor.criteriaVersion, username: String = "me", ownerID: Int? = nil) throws {
-            if trustAuthor { confirmAIComments(2) }
+                    criteriaVersion: Int = AICommentOriginAssessor.criteriaVersion, username: String = "me", ownerID: Int? = nil,
+                    addressesUser: Bool? = false, addressReason: String? = nil) throws {
+            if trustAuthor { allowAuthor() }
             let path = AICommentAssessmentStore.fileURL(host: "gitlab.example.org", projectID: 1, iid: 2, noteID: noteID,
                 userID: ownerID ?? glab.authenticatedUserID, in: folder.appending(path: "ai-assessments"))
             try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
             let record = AICommentAssessment(version: 2, host: "gitlab.example.org", projectID: 1, iid: 2,
                 noteID: noteID, bodySHA256: AICommentAssessmentStore.digest(body), confidence: "very_high", evidence: "Style assessment",
-                provider: "codex", model: "test", criteriaVersion: criteriaVersion, username: username, authorID: 8, purpose: .publication)
+                provider: "codex", model: "test", criteriaVersion: criteriaVersion, username: username, authorID: 8, purpose: .publication,
+                addressesUser: addressesUser, addressReason: addressReason)
             // Simulates the app's own sealed result; plain records never authorize publication.
             try SealedAssessmentFile.write(record, to: path)
+        }
+
+        /// The user's explicit choice to let MergeTether publish replies to this author's AI-looking comments.
+        func allowAuthor(_ authorID: Int = 8, choice: ReviewParticipationPreferences.AIReplyTrust.Choice? = .replyAutomatically,
+                         account: GitLabAuthenticatedUser = .init(id: 3, username: "me")) {
+            #expect(settings.setAIReplyAuthorChoice(choice, authorID: authorID, label: "reviewer",
+                host: "gitlab.example.org", user: account))
         }
 
         func confirmAIComments(_ count: Int, authorID: Int = 8,
@@ -843,7 +853,8 @@ import MergeTetherRemote
             verifyDraftProofRecovery: verifyDraftRecovery ?? { _, _, _ in throw DraftProofRecoveryVerifier.Failure.failed },
             assessAIOrigin: assessAIOrigin ?? { _, notes, _, _, _, _, _ in
                 .init(notes: notes.compactMap { note in note.id.map {
-                    .init(noteID: $0, classification: .uncertain, confidence: .uncertain, evidence: "No AI provenance in this fixture.")
+                    .init(noteID: $0, classification: .uncertain, confidence: .uncertain, evidence: "No AI provenance in this fixture.",
+                        addressesUser: false)
                 } })
             }
         )
@@ -3769,32 +3780,74 @@ import MergeTetherRemote
         }
     }
 
-    @Test(arguments: [0, 1, 2], [0, 1, 2])
-    func sealedStyleEvidenceOnlyPublishesForTrustedAuthors(_ confirmations: Int, _ humanLabels: Int) async throws {
+    @Test(arguments: ["undecided", "legacyConfirmations", "allowed", "alwaysAsk"])
+    func sealedStyleEvidenceOnlyPublishesForAllowedAuthors(_ scenario: String) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         try harness.write("drafts.json", draftJSON)
         try harness.write("discussions.json", duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer"))
         try harness.write("duo.json", #"{"id":8,"username":"reviewer","bot":false}"#)
         try harness.recordVerdict("objections", head: head)
-        harness.confirmAIComments(confirmations)
-        harness.confirmAIComments(humanLabels, classification: .human)
+        // Labels counted by the former threshold never promote an author on their own.
+        if scenario == "legacyConfirmations" { harness.confirmAIComments(3) }
+        if scenario == "allowed" { harness.allowAuthor() }
+        if scenario == "alwaysAsk" { harness.allowAuthor(choice: .alwaysAsk) }
         try harness.assess(noteID: 40, body: "AI finding", trustAuthor: false)
 
-        let trusted = confirmations == 2 && humanLabels <= 1
+        let allowed = scenario == "allowed"
+        let asks = scenario == "undecided" || scenario == "legacyConfirmations"
         try await harness.poll()
         let item = try #require(harness.monitor.currentItems.first)
-        #expect(item.automaticDraftIDs == (trusted ? [12] : []))
-        #expect(item.aiReplyDecisions[12]?.map(\.id) == (trusted ? nil : [40]))
+        #expect(item.automaticDraftIDs == (allowed ? [12] : []))
+        #expect(item.aiReplyDecisions[12]?.map(\.id) == (asks ? [40] : nil))
         #expect(item.needsAttention)
         try await harness.poll()
-        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == trusted)
+        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == allowed)
         let loggedTrust = harness.settings.automationEvents.contains { event in
             event.origin == .automatic && event.publicationBasedOnAuthorTrust == true
         }
-        let record = harness.settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8)
-        #expect(loggedTrust == trusted)
-        #expect(record?.confirmedAINotes[40] == nil)
+        #expect(loggedTrust == allowed)
+    }
+
+    @Test(arguments: ["mention", "aiCheck", "neutral", "unanswered"])
+    func personalMessagesWaitEvenForAllowedAuthors(_ scenario: String) async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        let body = switch scenario {
+        case "mention": "@me could you take a look before Friday?"
+        case "aiCheck": "Pawle, czemu wybrałeś tutaj globalny cache?"
+        default: "AI finding"
+        }
+        try harness.write("drafts.json", draftJSON)
+        let encodedBody = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
+        try harness.write("discussions.json", duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer")
+            .replacingOccurrences(of: #""AI finding""#, with: encodedBody))
+        try harness.write("duo.json", #"{"id":8,"username":"reviewer","bot":false}"#)
+        try harness.recordVerdict("objections", head: head)
+        // The mention holds the reply even when the AI check calls the comment impersonal.
+        let reason = "Pyta o Twój powód wyboru globalnego cache."
+        switch scenario {
+        case "aiCheck": try harness.assess(noteID: 40, body: body, addressesUser: true, addressReason: reason)
+        case "unanswered": try harness.assess(noteID: 40, body: body, addressesUser: nil)
+        default: try harness.assess(noteID: 40, body: body)
+        }
+
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentItems.first)
+        let personal = scenario == "mention" || scenario == "aiCheck"
+        #expect(item.personalReplySources[12]?.map(\.id) == (personal ? [40] : nil))
+        #expect(item.personalReplySources[12]?.first?.reason == (scenario == "aiCheck" ? reason : nil))
+        #expect(item.aiReplyDecisions[12] == nil)
+        #expect(item.automaticDraftIDs.isEmpty == (scenario != "neutral"))
+        try await harness.poll()
+        // A check that has not answered whether the comment is personal never publishes.
+        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == (scenario == "neutral"))
+        if personal {
+            let row = MergeRequestBoardSnapshot.Row(item: try #require(harness.monitor.currentOpenItems.first),
+                latestJob: harness.settings.assistantHandoffs.last, intents: [])
+            let action = try #require(MRHumanAction(row: row, assistantReady: true))
+            #expect(action.explanation.contains(String(localized: .CommentReview.commentReviewPersonalMessage("reviewer"))))
+        }
     }
 
     @Test func aReassignedUsernameCannotReuseThePriorAccountsAIDecision() async throws {
@@ -3827,14 +3880,14 @@ import MergeTetherRemote
         try harness.write("discussions.json", duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer"))
         try harness.write("duo.json", #"{"id":8,"username":"reviewer","bot":false}"#)
         try harness.recordVerdict("objections", head: head)
-        harness.confirmAIComments(2)
+        harness.allowAuthor()
         let note = GitLabMergeRequestDiscussion.Note(id: 40, author: .init(id: 8, username: "reviewer", name: nil),
             system: false, resolvable: true, resolved: false, resolvedBy: nil, body: "AI finding")
         let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 2)
             .forAccount(.init(host: host, username: "me", userID: 3))
         let display = AICommentAssessmentStore.displayDirectory(for: harness.folder.appending(path: "ai-assessments"))
         try AICommentAssessmentStore.persist(.init(notes: [.init(noteID: 40, classification: .aiAssisted,
-            confidence: .high, evidence: "Saved classification")]), target: target, notes: [note],
+            confidence: .high, evidence: "Saved classification", addressesUser: false)]), target: target, notes: [note],
             assistant: .codex, model: "test", purpose: .display, in: display)
 
         try await harness.poll()
@@ -3869,11 +3922,11 @@ import MergeTetherRemote
         defer { harness.cleanUp() }
         let previous = GitLabAccountIdentity(host: host, username: renamed ? "old-name" : "me", userID: renamed ? 3 : 21)
         #expect(harness.settings.bindAuthenticatedAccount(previous))
-        harness.confirmAIComments(2, account: .init(id: renamed ? 3 : 21, username: previous.username))
+        harness.allowAuthor(account: .init(id: renamed ? 3 : 21, username: previous.username))
         try harness.assess(noteID: 40, body: "AI finding", trustAuthor: false,
             username: previous.username, ownerID: legacy ? nil : previous.userID)
         #expect(harness.settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
-        harness.confirmAIComments(2)
+        harness.allowAuthor()
         try harness.write("drafts.json", draftJSON)
         try harness.write("discussions.json", duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer"))
         try harness.write("duo.json", #"{"id":8,"username":"reviewer","bot":false}"#)
@@ -3885,8 +3938,8 @@ import MergeTetherRemote
         #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == renamed)
     }
 
-    @Test(arguments: ["reply", "human", "changed draft", "missing proof"])
-    func AIReplyDecisionsOnlyActOnTheCheckedDraftAndSource(_ scenario: String) async throws {
+    @Test(arguments: ["allow", "always ask", "changed draft", "missing proof"])
+    func authorDecisionsOnlyPublishTheCheckedDraft(_ scenario: String) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         try harness.write("drafts.json", draftJSON)
@@ -3898,18 +3951,13 @@ import MergeTetherRemote
         let item = try #require(harness.monitor.currentItems.first)
         let source = try #require(item.aiReplyDecisions[12]?.first)
         let draft = try #require(item.drafts.first(where: { $0.id == 12 }))
-        let directory = harness.folder.appending(path: "ai-assessments")
-        let center = CommentOriginOverrideCenter(directory: directory, gain: { _, _, _ in
-            Issue.record("An explicit draft decision must not schedule a timed publication")
-            return 0
-        }, resume: { _ in Issue.record("An explicit draft decision must select one reply") })
         if scenario == "changed draft" {
             try harness.write("drafts.json", draftJSON.replacingOccurrences(of: "Thanks, looks fixed.", with: "/merge"))
         } else if scenario == "missing proof" {
             try FileManager.default.removeItem(at: harness.folder.appending(path: "verdicts/\(host)/1-2.json"))
         }
-        let result = await harness.monitor.decideAIReply(scenario == "human" ? .human : .reply,
-            source: source, draft: draft, displayed: item, originCenter: center)
+        let result = await harness.monitor.decideAIReply(scenario == "always ask" ? .alwaysAsk : .publishAndAllow,
+            source: source, draft: draft, displayed: item)
         let expected: MergeRequestAttentionMonitor.AIReplyDecisionResult = switch scenario {
         case "changed draft": .changed
         case "missing proof": .draftStillPrivate
@@ -3919,28 +3967,28 @@ import MergeTetherRemote
         try await harness.poll()
         let record = harness.settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8)
         let key = AICommentOriginOverrideStore.Key(host: host, projectID: 1, iid: 2, noteID: 40)
-        let override = AICommentOriginOverrideStore.stored(key, in: directory)
+        // The answer is about replies to the author; it never labels the comment's origin.
+        #expect(AICommentOriginOverrideStore.stored(key, in: harness.folder.appending(path: "ai-assessments")) == nil)
+        #expect(record?.confirmedAINotes.isEmpty != false && record?.humanNotes.isEmpty != false)
         let manualPublication = harness.settings.automationEvents.contains { event in
             event.action == .publication && event.origin == .manual
         }
-        #expect(center.pending.isEmpty)
         switch scenario {
-        case "reply":
-            #expect(override?.classification == .ai)
-            #expect(record?.confirmedAINotes.keys.sorted() == [40])
+        case "allow":
+            #expect(record?.choice == .replyAutomatically)
             #expect(harness.log("selected.log").contains("/draft_notes/12/publish"))
             #expect(manualPublication)
-        case "human":
-            #expect(override?.classification == .human)
-            #expect(record?.humanNotes.keys.sorted() == [40])
-            #expect(harness.monitor.currentItems.first?.needsAttention == true)
+        case "always ask":
+            #expect(record?.choice == .alwaysAsk)
+            let current = try #require(harness.monitor.currentItems.first)
+            #expect(current.needsAttention)
+            #expect(current.aiReplyDecisions[12] == nil)
             #expect(harness.log("selected.log").isEmpty)
         case "missing proof":
-            #expect(override?.classification == .ai)
-            #expect(record?.confirmedAINotes.keys.sorted() == [40])
+            #expect(record?.choice == .replyAutomatically)
             #expect(harness.log("selected.log").isEmpty)
         default:
-            #expect(override == nil && record == nil)
+            #expect(record == nil)
             #expect(harness.log("selected.log").isEmpty)
         }
         #expect(!harness.log("selected.log").contains("/draft_notes/11/publish"))
@@ -3948,7 +3996,7 @@ import MergeTetherRemote
     }
 
     @Test(arguments: [true, false])
-    func manuallyPublishingAStyleAssessedReplyCountsOnce(_ assessedAI: Bool) async throws {
+    func manuallyPublishingAReplyLeavesTheAuthorUndecided(_ assessedAI: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         try harness.write("drafts.json", draftJSON)
@@ -3962,16 +4010,21 @@ import MergeTetherRemote
         await harness.monitor.publishDrafts([draft],
             for: .init(host: host, username: "me", projectID: 1, iid: 2, url: item.url))
         #expect(harness.log("selected.log").contains("/draft_notes/12/publish"))
-        let history = harness.settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8)
-        #expect(history?.confirmedAINotes.keys.sorted() == (assessedAI ? [40] : nil))
+        #expect(harness.settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8) == nil)
     }
 
-    @Test(arguments: ["footer", "override", "old assessment"])
+    @Test(arguments: ["footer", "footer personal", "override", "old assessment"])
     func definiteCommentSignalsDoNotDependOnAuthorHistory(_ scenario: String) async throws {
-        let harness = try makeHarness(assistantWorked: true)
+        // A generation footer settles origin; the AI check still answers whether the comment is personal.
+        let harness = try makeHarness(assistantWorked: true, assessAIOrigin: { _, notes, _, _, _, _, _ in
+            .init(notes: notes.compactMap { note in note.id.map {
+                .init(noteID: $0, classification: .uncertain, confidence: .uncertain, evidence: "Footer fixture.",
+                    addressesUser: scenario == "footer personal", addressReason: scenario == "footer personal" ? "Asks you to call." : nil)
+            } })
+        })
         defer { harness.cleanUp() }
         try harness.write("drafts.json", draftJSON)
-        let body = scenario == "footer" ? "AI finding\n\nGenerated by SoftNet AI Test Review powered by Claude" : "AI finding"
+        let body = scenario.hasPrefix("footer") ? "AI finding\n\nGenerated by SoftNet AI Test Review powered by Claude" : "AI finding"
         let base = duoDiscussion.replacingOccurrences(of: "GitLabDuo", with: "reviewer")
         let encodedBody = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
         try harness.write("discussions.json", base.replacingOccurrences(of: #""AI finding""#, with: encodedBody))
@@ -3987,8 +4040,13 @@ import MergeTetherRemote
         }
         try await harness.poll()
         try await harness.poll()
-        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == (scenario != "old assessment"))
+        let publishes = scenario == "footer" || scenario == "override"
+        #expect(harness.log("selected.log").contains("/draft_notes/12/publish") == publishes)
         #expect(!harness.settings.automationEvents.contains(where: { $0.publicationBasedOnAuthorTrust == true }))
+        if scenario == "footer personal" {
+            let item = try #require(harness.monitor.currentItems.first)
+            #expect(item.personalReplySources[12]?.first?.reason == "Asks you to call.")
+        }
     }
 
     @Test func aiPublicationRespectsScopeOptOutAndVerifiedDuoIdentity() async throws {
@@ -4118,7 +4176,7 @@ import MergeTetherRemote
         try harness.write("drafts.json", #"[{"id":12,"author_id":3,"note":"First reply","discussion_id":"abc"},{"id":14,"author_id":3,"note":"Second reply","discussion_id":"later"}]"#)
         try harness.write("discussions.json", #"[{"id":"abc","notes":[{"id":40,"body":"AI finding","author":{"id":8,"username":"GitLabDuo"},"system":false}]},{"id":"later","notes":[{"id":41,"body":"Later AI finding","author":{"id":9,"username":"alice"},"system":false}]}]"#)
         try harness.recordVerdict("objections", head: head)
-        harness.confirmAIComments(2, authorID: 9)
+        harness.allowAuthor(9)
         let bodyDigest = AICommentAssessmentStore.digest("Later AI finding")
         let expectedPath = harness.folder.appending(path: "ai-assessments/\(host)/1-2-41.json")
         try FileManager.default.createDirectory(at: expectedPath.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -5792,7 +5850,7 @@ import MergeTetherRemote
             assessAIOrigin: { _, notes, _, _, _, _, _ in await probe.assess(notes) })
         defer { harness.cleanUp() }
         harness.settings.automation.publicationMode = .aiReplies
-        if outcome == "trustedAuthor" { harness.confirmAIComments(2, authorID: 9) }
+        if outcome == "trustedAuthor" { harness.allowAuthor(9) }
         try harness.write("drafts.json", #"[{"id":12,"author_id":3,"note":"Verified fix","discussion_id":"human"}]"#)
         try harness.write("discussions.json", #"[{"id":"human","notes":[{"id":49,"author":{"id":9,"username":"alice"},"body":"A source comment posted by a human account.","system":false,"resolvable":true,"resolved":false}]}]"#)
         if outcome != "proofPending" && outcome != "noWorker" {

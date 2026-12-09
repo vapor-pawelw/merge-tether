@@ -139,9 +139,9 @@ final class AICommentOriginCoordinator {
                 iid: target.iid!, username: target.username, userID: decidingAccount.userID,
                 legacyUsernames: names, in: overrideDirectory) != nil { return false }
             let display = purpose == .display ? directory : AICommentAssessmentStore.displayDirectory(for: directory)
-            return AICommentAssessmentStore.completedResult(for: note, host: target.host, projectID: target.projectID,
-                iid: target.iid!, username: target.username, userID: decidingAccount.userID, legacyUsernames: names,
-                criteriaOverride: criteria, in: overrideDirectory, displayDirectory: display) == nil
+            return !AICommentAssessmentStore.coversPublication(AICommentAssessmentStore.completedResult(for: note, host: target.host,
+                projectID: target.projectID, iid: target.iid!, username: target.username, userID: decidingAccount.userID,
+                legacyUsernames: names, criteriaOverride: criteria, in: overrideDirectory, displayDirectory: display))
         }
         guard !uncovered.isEmpty else { return }
         let request = Request(target: target, notes: uncovered, assistant: assistant, model: model, thinking: thinking,
@@ -286,7 +286,8 @@ final class AICommentOriginCoordinator {
                     let stored = persisted.compactMap { record -> AICommentOriginAssessment.Note? in
                         guard let classification = AICommentOriginAssessment.Classification(rawValue: record.classification),
                               let confidence = AICommentOriginAssessment.Confidence(rawValue: record.confidence) else { return nil }
-                        return .init(noteID: record.noteID, classification: classification, confidence: confidence, evidence: record.evidence)
+                        return .init(noteID: record.noteID, classification: classification, confidence: confidence, evidence: record.evidence,
+                            addressesUser: record.addressesUser, addressReason: record.addressReason)
                     }
                     if !stored.isEmpty, stored.count == persisted.count {
                         let ids = Set(stored.map(\.noteID))

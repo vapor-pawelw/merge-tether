@@ -169,6 +169,8 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
         let classification: AICommentOriginAssessment.Classification
         let confidence: AICommentOriginAssessment.Confidence
         let evidence: String
+        var addressesUser: Bool? = nil
+        var addressReason: String? = nil
     }
 
     let status: Status
@@ -177,7 +179,7 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
     var generatedDrafts: [GeneratedDraft]? = nil
     var sourceAssessments: [SourceAssessment]? = nil
 
-    static let schema = #"{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["succeeded","blocked"]},"summary":{"type":"string"},"blocker":{"type":["string","null"],"maxLength":240},"generatedDrafts":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"extraContext":{"type":["string","null"],"maxLength":4000},"proposedSolution":{"type":"boolean"}},"required":["id","bodySHA256","extraContext","proposedSolution"]}},"sourceAssessments":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"classification":{"type":"string","enum":["ai_assisted","manual_likely","uncertain"]},"confidence":{"type":"string","enum":["very_high","high","uncertain"]},"evidence":{"type":"string","maxLength":600}},"required":["noteID","bodySHA256","classification","confidence","evidence"]}}},"required":["status","summary","blocker","generatedDrafts","sourceAssessments"]}"#
+    static let schema = #"{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["succeeded","blocked"]},"summary":{"type":"string"},"blocker":{"type":["string","null"],"maxLength":240},"generatedDrafts":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"extraContext":{"type":["string","null"],"maxLength":4000},"proposedSolution":{"type":"boolean"}},"required":["id","bodySHA256","extraContext","proposedSolution"]}},"sourceAssessments":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"classification":{"type":"string","enum":["ai_assisted","manual_likely","uncertain"]},"confidence":{"type":"string","enum":["very_high","high","uncertain"]},"evidence":{"type":"string","maxLength":600},"addressesUser":{"type":"boolean"},"addressReason":{"type":["string","null"],"maxLength":200}},"required":["noteID","bodySHA256","classification","confidence","evidence","addressesUser","addressReason"]}}},"required":["status","summary","blocker","generatedDrafts","sourceAssessments"]}"#
 
     static let extraContextInstructions = """
         extraContext is optional app-only Markdown shown to the MergeTether user beside that draft, and later beside

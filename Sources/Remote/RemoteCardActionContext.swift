@@ -138,8 +138,8 @@ import MergeTetherRemote
             guard let decision = remoteDraft.aiReplyDecisions?.first(where: { $0.reply == action || $0.human == action }),
                   let draft = item.drafts.first(where: { $0.id == remoteDraft.id }),
                   let source = item.aiReplyDecisions[remoteDraft.id]?.first(where: { $0.id == decision.id }) else { continue }
-            switch await monitor.attention.decideAIReply(decision.reply == action ? .reply : .human,
-                source: source, draft: draft, displayed: item, originCenter: monitor.commentOrigins) {
+            switch await monitor.attention.decideAIReply(decision.reply == action ? .publishAndAllow : .alwaysAsk,
+                source: source, draft: draft, displayed: item) {
             case .completed: return .completed
             case .draftStillPrivate: return .partial
             case .changed: return .changed

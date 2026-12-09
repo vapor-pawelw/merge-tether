@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Find **Add merge request** beside the board filters on Mac. **Settings** sits at the far right of the toolbar, beside **Inbox** and **More actions**.
 
+- Decide once per person whether MergeTether may publish replies to their automatically generated review comments. The first such reply asks **Publish and allow similar replies** or **Always ask me** on the draft, on Mac and on iPhone or iPad, and the choice can be changed under **Replies to comment authors** in the publication settings. This replaces the counted AI confirmations, which no longer unlock automatic replies; authors confirmed under the former threshold are asked once. Manually publishing a reply no longer counts as confirming its source.
+
+- Keep replies private when a comment is written to you personally, even for people whose replies you allowed. The AI check that assesses comments now also judges, in any language, whether the author asks for your own opinion or reasoning, addresses you by name, or writes something personal; an @mention of your account always counts. The merge request card says who is writing to you, and the draft shows why. Replies wait until the check has answered, including replies to comments with a generation footer.
+
 - Continue publishing drafts after your own comment without manually refreshing the merge request. The Mac rechecks remaining drafts under the current automatic publication policy and records why a manual publication stopped in the Event log and Ask the agent.
 
 - Send follow-ups to the running Codex or Claude session in **Ask the agent** while it is answering.

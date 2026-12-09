@@ -2,6 +2,27 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "publication.aiReplyAuthorChoiceUndecided": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ask on the next reply"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapytaj przy następnej odpowiedzi"}}
+      }
+    },
+    "publication.aiReplyAuthorChoiceAsk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Always ask"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zawsze pytaj"}}
+      }
+    },
+    "publication.aiReplyAuthorChoiceReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Publish replies to AI-looking comments"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Publikuj odpowiedzi na komentarze wyglądające na AI"}}
+      }
+    },
     "publication.savedRulesInactive": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved rules are currently inactive. Editing a rule enables these publication settings."}}, "pl": {"stringUnit": {"state": "translated", "value": "Zapisane reguły są teraz nieaktywne. Zmiana reguły włącza te ustawienia publikacji."}}}},
     "publication.replyRules": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Automatic reply rules"}}, "pl": {"stringUnit": {"state": "translated", "value": "Reguły autopublikacji odpowiedzi"}}}},
     "publication.publishAll": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish all comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj wszystkie komentarze"}}}},
@@ -43,35 +64,15 @@
     "publication.aiReplyTrustHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Verified or declared automation, generation footers, and comments you mark as AI qualify directly. Style assessments qualify when at least two comments from the author were confirmed as AI and at least two thirds of their recent labels are AI. We use the last 30 days when they contain at least two labels and the last 90 days otherwise."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zweryfikowana lub zadeklarowana automatyzacja, stopka o wygenerowaniu oraz komentarze oznaczone przez Ciebie jako AI kwalifikują się bezpośrednio. Ocena stylu kwalifikuje się, jeśli co najmniej dwa komentarze autora potwierdzono jako AI i stanowią one co najmniej dwie trzecie jego ostatnich oznaczeń. Przy co najmniej dwóch oznaczeniach liczymy ostatnie 30 dni, a przy mniejszej liczbie ostatnie 90 dni."
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Automation accounts, generation footers and comments you mark as AI qualify directly. The first time a person's comment looks automatically generated, MergeTether asks on that reply whether to publish similar replies to them. Messages written to you personally always wait for you."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Konta automatyzacji, stopki o wygenerowaniu i komentarze oznaczone przez Ciebie jako AI kwalifikują się bezpośrednio. Gdy komentarz danej osoby po raz pierwszy wygląda na wygenerowany automatycznie, MergeTether pyta przy tej odpowiedzi, czy publikować podobne odpowiedzi do tej osoby. Wiadomości pisane do Ciebie osobiście zawsze czekają na Ciebie."}}
       }
     },
     "publication.aiReplyTrustAuthors": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Author trust for AI replies"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zaufanie do autorów odpowiedzi AI"
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Replies to comment authors"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi do autorów komentarzy"}}
       }
     },
     "publication.aiReplyTrustEmpty": {
@@ -91,123 +92,11 @@
         }
       }
     },
-    "publication.aiReplyTrustLast30Days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last 30 days"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ostatnie 30 dni"
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustLast90Days": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last 90 days"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ostatnie 90 dni"
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustNoRecentLabels": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No labels"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brak oznaczeń"
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustSample": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI %1$@ (%2$lld) · Human %3$@ (%4$lld)"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI %1$@ (%2$lld) · Człowiek %3$@ (%4$lld)"
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustEligible": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trusted for AI replies"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Zaufany dla odpowiedzi AI"
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustWaiting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Below the threshold for AI replies"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poniżej progu dla odpowiedzi AI"
-          }
-        }
-      }
-    },
     "publication.aiReplyTrustResetFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not reset author trust."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nie udało się zresetować zaufania do autora."
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Could not save the choice for this author."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać wyboru dla tej osoby."}}
       }
     },
     "publication.filtersManual": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "With no rules selected, you publish drafts yourself."}}, "pl": {"stringUnit": {"state": "translated", "value": "Gdy nie wybrano żadnej reguły, szkice publikujesz ręcznie."}}}},

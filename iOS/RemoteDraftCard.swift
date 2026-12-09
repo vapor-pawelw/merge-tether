@@ -88,9 +88,13 @@ struct RemoteDraftCard: View {
             }
             ForEach(draft.aiReplyDecisions ?? []) { decision in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(.CommentReview.commentReviewUnconfirmedAI(decision.authorLabel))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let excerpt = decision.excerpt { Text(verbatim: excerpt).font(.caption).lineLimit(3) }
+                    Text(.CommentReview.commentReviewAuthorQuestion(decision.authorLabel))
+                        .font(.caption.weight(.semibold))
+                    if let excerpt = decision.excerpt {
+                        Text(verbatim: excerpt).font(.caption).lineLimit(3).foregroundStyle(.secondary)
+                    }
+                    Text(.CommentReview.commentReviewAuthorQuestionHelp).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     ViewThatFits(in: .horizontal) {
                         HStack { aiDecisionButtons(decision) }
                         VStack(alignment: .leading) { aiDecisionButtons(decision) }

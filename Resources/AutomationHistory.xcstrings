@@ -123,18 +123,8 @@
     "automationHistory.publicationAuthorTrust": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply published automatically based on author trust"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Odpowiedź opublikowana automatycznie na podstawie zaufania do autora"
-          }
-        }
+        "en": {"stringUnit": {"state": "translated", "value": "Reply published automatically: replies to this author are allowed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź opublikowana automatycznie: odpowiedzi do tego autora są dozwolone"}}
       }
     },
     "automationHistory.action.approvalPrompt": {

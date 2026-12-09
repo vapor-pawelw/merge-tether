@@ -8,10 +8,20 @@ struct ReviewParticipationPreferences: Codable, Equatable, Sendable {
             let authorID: Int
         }
 
+        /// The user's explicit decision about automatic replies to this author's comments.
+        /// `nil` means undecided: an AI-looking comment asks the user once on its draft.
+        enum Choice: String, Codable, Sendable, CaseIterable {
+            /// Replies to this author's AI-looking comments publish automatically; personal messages still wait.
+            case replyAutomatically
+            /// Every reply to this author waits for the user.
+            case alwaysAsk
+        }
+
         let id: ID
         var label: String
         var confirmedAINotes: [Int: Date] = [:]
         var humanNotes: [Int: Date] = [:]
+        var choice: Choice? = nil
 
         struct Sample: Hashable, Sendable {
             var ai = 0
@@ -165,7 +175,7 @@ struct ReviewParticipationPreferences: Codable, Equatable, Sendable {
                 record.humanNotes.removeValue(forKey: noteID)
             }
             record.label = label
-            if record.confirmedAINotes.isEmpty && record.humanNotes.isEmpty {
+            if record.confirmedAINotes.isEmpty && record.humanNotes.isEmpty && record.choice == nil {
                 aiReplyTrustRecords.remove(at: index)
             } else {
                 aiReplyTrustRecords[index] = record
@@ -175,6 +185,32 @@ struct ReviewParticipationPreferences: Codable, Equatable, Sendable {
 
     mutating func resetAIReplyTrust(_ id: AIReplyTrust.ID) {
         aiReplyTrustRecords.removeAll { $0.id == id }
+    }
+
+    func authorChoice(host: String, accountID: Int, authorID: Int) -> AIReplyTrust.Choice? {
+        aiReplyTrust(host: host, accountID: accountID, authorID: authorID)?.choice
+    }
+
+    /// Records the user's explicit decision for one comment author. `nil` returns the author to undecided.
+    @discardableResult mutating func setAuthorChoice(_ choice: AIReplyTrust.Choice?, authorID: Int, label: String,
+                                                    host: String, user: GitLabAuthenticatedUser) -> Bool {
+        guard !host.isEmpty, user.id > 0, authorID > 0, authorID != user.id else { return false }
+        let id = AIReplyTrust.ID(host: host, accountID: user.id, authorID: authorID)
+        if let index = aiReplyTrustRecords.firstIndex(where: { $0.id == id }) {
+            var record = aiReplyTrustRecords[index]
+            guard record.choice != choice || (!label.isEmpty && record.label != label) else { return false }
+            record.choice = choice
+            if !label.isEmpty { record.label = label }
+            if record.choice == nil && record.confirmedAINotes.isEmpty && record.humanNotes.isEmpty {
+                aiReplyTrustRecords.remove(at: index)
+            } else {
+                aiReplyTrustRecords[index] = record
+            }
+            return true
+        }
+        guard let choice else { return false }
+        aiReplyTrustRecords.append(.init(id: id, label: label.isEmpty ? "#\(authorID)" : label, choice: choice))
+        return true
     }
 
     @discardableResult mutating func exclude(_ identity: PublicationIdentity, username: String) -> Bool {

@@ -100,6 +100,49 @@ struct ReviewParticipationPreferencesTests {
         #expect(record.confirmedAINotes == [40: date, 41: date])
     }
 
+    @Test func authorChoiceSurvivesRestartAccountBindingAndLabelChanges() throws {
+        let suite = "AIReplyAuthorChoice.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = "gitlab.example.org"
+        let account = GitLabAuthenticatedUser(id: 3, username: "me")
+        let settings = SettingsManager(defaults: defaults)
+        #expect(settings.bindAuthenticatedAccount(.init(host: host, username: account.username, userID: account.id)))
+        #expect(settings.setAIReplyAuthorChoice(.replyAutomatically, authorID: 8, label: "alice", host: host, user: account))
+        // The signed-in user is never an author to decide about.
+        #expect(settings.setAIReplyAuthorChoice(.replyAutomatically, authorID: 3, label: "me", host: host, user: account))
+        #expect(settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 3) == nil)
+
+        let restarted = SettingsManager(defaults: defaults)
+        #expect(restarted.bindAuthenticatedAccount(.init(host: host, username: account.username, userID: account.id)))
+        let preferences = restarted.reviewParticipationPreferences
+        #expect(preferences.authorChoice(host: host, accountID: 3, authorID: 8) == .replyAutomatically)
+        #expect(preferences.authorChoice(host: host, accountID: 9, authorID: 8) == nil)
+        #expect(preferences.authorChoice(host: "another.example.org", accountID: 3, authorID: 8) == nil)
+
+        // Withdrawing a label keeps the explicit choice; returning to undecided removes the empty record.
+        let note = GitLabMergeRequestDiscussion.Note(id: 40, author: .init(id: 8, username: "alice", name: nil),
+            system: false, resolvable: true, resolved: false, resolvedBy: nil, body: "Review")
+        #expect(restarted.recordAIReplyTrust(.ai, notes: [note], host: host, user: account))
+        #expect(restarted.recordAIReplyTrust(nil, notes: [note], host: host, user: account))
+        #expect(restarted.reviewParticipationPreferences.authorChoice(host: host, accountID: 3, authorID: 8) == .replyAutomatically)
+        #expect(restarted.setAIReplyAuthorChoice(.alwaysAsk, authorID: 8, label: "alice", host: host, user: account))
+        #expect(SettingsManager(defaults: defaults).reviewParticipationPreferences
+            .authorChoice(host: host, accountID: 3, authorID: 8) == .alwaysAsk)
+        #expect(restarted.setAIReplyAuthorChoice(nil, authorID: 8, label: "alice", host: host, user: account))
+        #expect(restarted.reviewParticipationPreferences.aiReplyTrustRecords.isEmpty)
+    }
+
+    @Test func recordsSavedBeforeAuthorChoicesDecodeAsUndecided() throws {
+        let legacy = #"{"entries":[],"aiReplyTrustRecords":[{"id":{"host":"gitlab.example.org","accountID":3,"authorID":8},"label":"alice","confirmedAINotes":{"40":0,"41":0},"humanNotes":{}}]}"#
+        let preferences = try JSONDecoder().decode(ReviewParticipationPreferences.self, from: Data(legacy.utf8))
+        let record = try #require(preferences.aiReplyTrust(host: "gitlab.example.org", accountID: 3, authorID: 8))
+        #expect(record.confirmedAINotes.count == 2)
+        #expect(record.choice == nil)
+        let stored = ReviewParticipationPreferences(storedEntries: preferences.storedEntries)
+        #expect(stored == preferences)
+    }
+
     @Test(arguments: ["invalidID", "emptyHost", "emptyAccount", "duplicateIdentity", "duplicateEntryID"])
     func malformedStoredAutomationAuthorsKeepAutomaticActionsOnHold(_ scenario: String) throws {
         let suite = "LocalAutomationAuthorsCorrupt.\(UUID())"

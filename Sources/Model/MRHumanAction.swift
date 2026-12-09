@@ -353,7 +353,10 @@ struct MRHumanAction {
             } else {
                 message = count == 1 ? .MRHumanAction.mrHumanActionPublicationSingle : .MRHumanAction.mrHumanActionPublication(count)
             }
-            self.init(kind: unchecked ? .uncheckedDrafts : .publication, action: .reviewDrafts, message: message)
+            // Name the reason a reply waits so the card says who needs the user, not only how many drafts.
+            let reason = unchecked ? nil : Self.replyHoldReason(item)
+            self.init(kind: unchecked ? .uncheckedDrafts : .publication, action: .reviewDrafts, message: message,
+                      summary: reason.map { String(localized: message) + " · " + $0 })
             return
         }
         let intent = row.attentionIntents.first { $0.state == .failed && !row.isReconciling($0) }
@@ -481,6 +484,18 @@ struct MRHumanAction {
             return true
         }
         return selectedStatus.primaryFinding
+    }
+
+    /// One plain reason why a reply waits: a personal message comes first, then an undecided author.
+    static func replyHoldReason(_ item: MergeRequestAttentionMonitor.ItemPresentation) -> String? {
+        let draftIDs = item.evidence.drafts.compactMap(\.id)
+        if let personal = draftIDs.lazy.compactMap({ item.evidence.personalReplySources[$0]?.first }).first {
+            return String(localized: .CommentReview.commentReviewPersonalMessage(personal.authorName))
+        }
+        if let source = draftIDs.lazy.compactMap({ item.evidence.aiReplyDecisions[$0]?.first }).first {
+            return String(localized: .CommentReview.commentReviewAuthorDecisionNeeded(source.authorLabel))
+        }
+        return nil
     }
 
     private static func feedbackDetail(_ item: MergeRequestAttentionMonitor.ItemPresentation) -> String? {

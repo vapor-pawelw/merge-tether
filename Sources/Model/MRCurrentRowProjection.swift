@@ -36,6 +36,7 @@ struct MRCurrentRowProjection {
             value.manualMergeAvailable = false
             value.automaticDraftIDs = []
             value.aiReplyDecisions = [:]
+            value.personalReplySources = [:]
             value.automaticPublicationPolicy = nil
             if !value.drafts.isEmpty { value.requiresDiscussionRecheck = true }
         }

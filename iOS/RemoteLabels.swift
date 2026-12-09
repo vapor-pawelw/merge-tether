@@ -66,8 +66,8 @@ extension RemoteActionKind {
         case .ignoreSuggestion: .FeedbackSuggestions.feedbackSuggestionsIgnore
         case .restoreSuggestion: .FeedbackSuggestions.feedbackSuggestionsRestore
         case .setCommentOrigin: .RemoteDetail.remoteDetailOriginMenuTitle
-        case .confirmAIReply: .CommentReview.commentReviewReplyAI
-        case .markReplyHuman: .CommentReview.commentReviewMarkHuman
+        case .confirmAIReply: .CommentReview.commentReviewAuthorChoicePublishAndAllow
+        case .markReplyHuman: .CommentReview.commentReviewAuthorChoiceAlwaysAsk
         case .startDraftRegeneration: .DraftRegeneration.draftRegenerationGenerate
         case .applyDraftRegeneration: .DraftRegeneration.draftRegenerationSaveDraft
         case .discardDraftRegeneration: .DraftRegeneration.draftRegenerationDiscard

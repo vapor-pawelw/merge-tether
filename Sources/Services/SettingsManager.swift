@@ -778,6 +778,15 @@ final class SettingsManager {
         return commitReviewParticipationPreferences(candidate)
     }
 
+    /// Saves the user's decision about automatic replies to one comment author.
+    @discardableResult
+    func setAIReplyAuthorChoice(_ choice: ReviewParticipationPreferences.AIReplyTrust.Choice?, authorID: Int,
+                                label: String, host: String, user: GitLabAuthenticatedUser) -> Bool {
+        var candidate = reviewParticipationPreferences
+        candidate.setAuthorChoice(choice, authorID: authorID, label: label, host: host, user: user)
+        return commitReviewParticipationPreferences(candidate)
+    }
+
     func resetAIReplyTrust(_ id: ReviewParticipationPreferences.AIReplyTrust.ID) -> Bool {
         var candidate = reviewParticipationPreferences
         candidate.resetAIReplyTrust(id)
