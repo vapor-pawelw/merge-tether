@@ -1050,6 +1050,25 @@ struct AuthorFeedbackCoordinatorTests {
         }
     }
 
+    @Test func changedDiscussionDuringVerificationCannotStartFollowUpForTheOldComment() async throws {
+        try await withFixture { fixture in
+            fixture.settings.automation.authorFeedback.isEnabled = true
+            let coordinator = AuthorFeedbackCoordinator(settings: fixture.settings, glab: fixture.glab,
+                canAutomate: { _ in true }, verify: { _, _, _ in
+                    try fixture.write("discussions.json", "[\(Fixture.thread.replacingOccurrences(of: "Fix A", with: "Fix B"))]")
+                    fixture.verified = true
+                    return .init(notes: [.init(noteID: 10, state: .blocking, reason: "Fix A remains open")])
+                }, retryWait: { _ in })
+            var launched = false
+            coordinator.onNeedsWork = { _, _, _, _ in launched = true }
+
+            try await fixture.run(coordinator)
+
+            #expect(!launched)
+            #expect(coordinator.status(projectID: 1, iid: 2) == nil)
+        }
+    }
+
     @Test func failureAfterResolutionDoesNotReplayTheFeedbackProcess() async throws {
         try await withFixture { fixture in
             try fixture.write("fail-discussions-after-resolution", "yes")

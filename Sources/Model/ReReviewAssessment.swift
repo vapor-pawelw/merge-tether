@@ -314,7 +314,7 @@ struct ReReviewAssessment: Codable, Sendable {
         return Self.isAuthorReply(reply, after: note.noteID, authorID: authorID)
     }
 
-    private static func isAuthorReply(_ note: GitLabMergeRequestDiscussion.Note, after sourceID: Int, authorID: Int) -> Bool {
+    static func isAuthorReply(_ note: GitLabMergeRequestDiscussion.Note, after sourceID: Int, authorID: Int) -> Bool {
         note.system == false && note.author?.id == authorID && (note.id ?? 0) > sourceID
             && note.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }

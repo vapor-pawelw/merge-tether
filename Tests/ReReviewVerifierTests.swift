@@ -699,7 +699,11 @@ struct ReReviewVerifierTests {
             """.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
-            from: Data(#"[{"id":"thread","notes":[{"id":10,"author":{"id":7},"system":false,"body":"Please document the fallback"}]}]"#.utf8))
+            from: Data(#"""
+                [{"id":"thread","notes":[{"id":10,"author":{"id":7},"system":false,"body":"Please document the fallback"},
+                  {"id":11,"author":{"id":3},"system":false,"body":"Documented in the description"}]},
+                 {"id":"activity","notes":[{"id":12,"author":{"id":7},"system":true,"body":"changed an unrelated label"}]}]
+                """#.utf8))
         var input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
             title: "Synthetic MR", description: "Fallback is documented", diff: "No code changes", discussions: discussions,
             target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
@@ -722,6 +726,8 @@ struct ReReviewVerifierTests {
         let instructions = try #require(captured["instructions"] as? String)
         #expect(instructions.contains("Do not perform a fresh general code review or introduce new findings"))
         let normalized = instructions.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(normalized.contains("Use the supplied discussion snapshot to classify feedback"))
+        #expect(!normalized.contains("Read every page of its discussions"))
         #expect(normalized.contains("addressed: the requested correction is verified in the CURRENT REMOTE MR source at the exact expected headSHA and live source_project_id"))
         #expect(normalized.contains("Local changes, unpushed commits, private drafts and claims of completion do not prove a remote correction"))
         #expect(normalized.contains("rejected: current evidence supports declining the requested change"))
@@ -746,10 +752,13 @@ struct ReReviewVerifierTests {
         #expect(evidence["omittedInlineFields"] as? [String] == [])
         #expect(evidence["verificationBudgetSeconds"] as? Int == 180)
         #expect(evidence["requiredExternalNoteIDs"] as? [Int] == [10])
-        #expect(evidence["discussions"] != nil)
+        let discussionData = try JSONSerialization.data(withJSONObject: try #require(evidence["discussions"]))
+        let supplied = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: discussionData)
+        #expect(supplied.map(\.id) == ["thread"])
+        #expect(supplied.flatMap(\.notes).compactMap(\.id) == [10, 11])
     }
 
-    @Test(arguments: AutomationAssistant.allCases, ["description", "diff", "discussions", "unavailableLiveEvidence"])
+    @Test(arguments: AutomationAssistant.allCases, ["description", "diff", "discussions", "unavailableLiveEvidence", "moderateDiff"])
     func oversizedInlineEvidenceUsesTheMRTargetInsteadOfCreatingAFalseBlocker(_ assistant: AutomationAssistant, _ oversizedField: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -764,6 +773,8 @@ struct ReReviewVerifierTests {
             instructions=incoming[:incoming.index('{')] if args[0]=='exec' else args[args.index('-p')+1]
             pathlib.Path(__file__+'.prompt').write_text(instructions)
             pathlib.Path(__file__+'.capture').write_text(json.dumps(evidence))
+            if evidence.get('diffFile'):
+                pathlib.Path(__file__+'.diff').write_bytes(pathlib.Path(evidence['diffFile']).read_bytes())
             result={'notes':[{'noteID':10,'state':'\(oversizedField == "unavailableLiveEvidence" ? "uncertain" : "addressed")','reason':'Live evidence check result','acceptanceNoteID':None}]}
             if args[0]=='exec': json.dump(result,open(args[args.index('-o')+1],'w'))
             else: print(json.dumps({'is_error':False,'structured_output':result}))
@@ -772,16 +783,20 @@ struct ReReviewVerifierTests {
         let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
             from: Data(#"[{"id":"thread","notes":[{"id":10,"author":{"id":7},"system":false,"body":"Check the description"}]}]"#.utf8))
         let large = String(repeating: "Documented requirements\n", count: 12_000)
+        let diff = oversizedField == "diff" ? large : oversizedField == "moderateDiff"
+            ? String(repeating: "+Current changes\n", count: 7_000) + "+glpat-fixturediff123456789" : "Current diff"
         let largeDiscussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
             from: JSONSerialization.data(withJSONObject: [["id": "thread", "notes": [
                 ["id": 10, "author": ["id": 7], "system": false, "body": large]
             ]]]))
         var input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
             title: "Large MR", description: ["description", "unavailableLiveEvidence"].contains(oversizedField) ? large : "Documented requirements",
-            diff: oversizedField == "diff" ? large : "Current diff",
+            diff: diff,
             discussions: oversizedField == "discussions" ? largeDiscussions : discussions)
-        await #expect(throws: ReReviewVerifier.VerificationError.incompleteEvidence) {
-            _ = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture", executable: script, retryWait: { _ in })
+        if oversizedField != "moderateDiff" {
+            await #expect(throws: ReReviewVerifier.VerificationError.incompleteEvidence) {
+                _ = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture", executable: script, retryWait: { _ in })
+            }
         }
         input.target = .init(host: "gitlab.example.test", projectID: 1, iid: 2,
             url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me")
@@ -802,11 +817,15 @@ struct ReReviewVerifierTests {
         #expect(evidence["thinking"] as? String == "low")
         #expect(evidence["inlineEvidence"] as? String == "omittedForSize")
         #expect(evidence["requiredExternalNoteIDs"] as? [Int] == [10])
-        let omitted = oversizedField == "diff" ? ["diff"]
+        let localDiffOnly = ["diff", "moderateDiff"].contains(oversizedField)
+        let omitted = localDiffOnly ? ["diff"]
             : oversizedField == "discussions" ? ["diff", "description", "discussions"] : ["diff", "description"]
         #expect(evidence["omittedInlineFields"] as? [String] == omitted)
-        #expect(evidence["verificationBudgetSeconds"] as? Int == 600)
+        #expect(evidence["verificationBudgetSeconds"] as? Int == (localDiffOnly ? 180 : 600))
         #expect(evidence["diff"] == nil)
+        let localDiff = try String(contentsOf: URL(fileURLWithPath: script.path + ".diff"), encoding: .utf8)
+        #expect(localDiff == GlabService.redactWorkflowEvidence(diff))
+        #expect(!localDiff.contains("glpat-fixturediff123456789"))
         #expect((evidence["description"] == nil) == omitted.contains("description"))
         if omitted.contains("discussions") { #expect(evidence["discussions"] == nil) }
         else {
@@ -1006,6 +1025,71 @@ struct ReReviewVerifierTests {
             #expect(count == "2")
             #expect(await delays.values == [.seconds(1)])
         }
+    }
+
+    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    func largerAssessmentsRequestSmallerGroupsWithTheFullDiscussionContext(_ assistant: AutomationAssistant, wrongNote: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appending(path: "cli")
+        try Data("""
+            #!/usr/bin/python3
+            import json,pathlib,sys
+            args=sys.argv[1:]
+            incoming=sys.stdin.read()
+            evidence=json.loads(incoming[incoming.index('{'):])
+            codex=args[0]=='exec'
+            schema=json.load(open(args[args.index('--output-schema')+1])) if codex else json.loads(args[args.index('--json-schema')+1])
+            fields=schema['properties']['notes']['items']['properties']
+            ids=fields['noteID']['enum']
+            evidence['allowedReplyIDs']=fields['publishedReplyNoteID'].get('enum')
+            pathlib.Path(__file__+'.'+str(ids[0])).write_text(json.dumps(evidence))
+            if "\(wrongNote)" == "true" and ids[0] == 10: ids[0] = 19
+            result={'notes':[{'noteID':id,'state':'addressed','reason':'Verified independently'} for id in ids]}
+            if codex: json.dump(result,open(args[args.index('-o')+1],'w'))
+            else: print(json.dumps({'is_error':False,'structured_output':result}))
+            """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let ids = Array(10..<20)
+        let threads = ids.map { id in
+            var notes: [[String: Any]] = [["id": id, "author": ["id": 7], "system": false, "body": "Finding \(id)"]]
+            if id == 10 {
+                notes.append(["id": 50, "author": ["id": 3], "system": false, "body": "The assignee replied."])
+            }
+            return ["id": "thread-\(id)", "notes": notes] as [String: Any]
+        }
+        let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
+            from: JSONSerialization.data(withJSONObject: threads))
+        let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
+            title: "Larger review", diff: "Current source", discussions: discussions,
+            target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
+                url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me"))
+
+        if wrongNote {
+            await #expect(throws: ReReviewAssessment.ValidationError.self) {
+                _ = try await ReReviewVerifier.runSingleAttempt(input, assistant: assistant, model: "fixture", executable: script)
+            }
+            return
+        }
+        let assessment = try await ReReviewVerifier.runSingleAttempt(input, assistant: assistant, model: "fixture", executable: script)
+
+        #expect(assessment.notes.map(\.noteID).sorted() == ids)
+        let captures = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("cli.") }
+        #expect(captures.count == 4)
+        let requested = try captures.flatMap { capture in
+            let evidence = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+            #expect(evidence["requiredExternalNoteIDs"] as? [Int] == ids)
+            #expect((evidence["discussions"] as? [Any])?.count == threads.count)
+            let scope = try #require(evidence["assessmentNoteIDs"] as? [Int])
+            #expect(scope.count <= 3)
+            let allowed = try #require(evidence["allowedReplyIDs"] as? [Any])
+            #expect(allowed.compactMap { $0 as? Int } == [50])
+            #expect(allowed.contains { $0 is NSNull })
+            return scope
+        }
+        #expect(requested.sorted() == ids)
     }
 
     @Test(arguments: AutomationAssistant.allCases)

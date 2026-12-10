@@ -797,34 +797,29 @@ final class AuthorFeedbackCoordinator {
             }
         }
         guard isCurrent(input) else { throw CancellationError() }
-        let current = try await glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
-        guard isCurrent(input), request.evidenceContext().binds(to: current.evidenceContext(), policy: .requestText),
+        async let liveMR = glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
+        async let liveThreads = glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: host)
+        let (current, threads) = try await (liveMR, liveThreads)
+        guard isCurrent(input), input.matchesFeedback(in: current, discussions: threads),
+              ReviewVerdict.fingerprint(GitLabMergeRequestDiscussion.activeForReview(threads)) == input.activeFingerprint,
               current.state == .opened, current.draft == request.draft, settings.owns(current, userID: input.user.id),
               current.webURL == request.webURL else { throw CancellationError() }
+        var drafts: [GitLabDraftNote] = []
         if input.readOnly || !stoppedFollowUps.isEmpty || !input.ignoredSuggestions.isEmpty {
-            async let liveThreads = glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: host)
             async let liveUser = glab.fetchAuthenticatedUser(host: host, expectedUsername: input.user.username)
             async let liveDrafts = glab.fetchOwnDraftNotes(projectID: request.projectID, iid: request.iid, host: host, userID: input.user.id)
-            let (threads, user, drafts) = try await (liveThreads, liveUser, liveDrafts)
-            guard isCurrent(input), user == input.user, drafts.count == input.drafts,
-                  ReviewVerdict.fingerprint(threads) == input.fingerprint,
-                  ReviewVerdict.fingerprint(GitLabMergeRequestDiscussion.activeForReview(threads)) == input.activeFingerprint
-            else { throw CancellationError() }
-            let approvals = input.readOnly ? [] : try await glab.fetchMergeRequestApproverIDs(
-                projectID: request.projectID, iid: request.iid, host: host)
-            guard isCurrent(input) else { throw CancellationError() }
-            let accountKinds = try await participantAccountKinds(in: threads, input: input)
-            return Preparation(assessment: assessment,
-                verifiedInProcess: verifiedInProcess && Self.samePublicationDiscussions(input.discussions, threads),
-                threads: threads, drafts: drafts, approvals: approvals, accountKinds: accountKinds,
-                stoppedFollowUps: stoppedFollowUps, blockedContexts: blockedContexts)
+            let (user, currentDrafts) = try await (liveUser, liveDrafts)
+            guard isCurrent(input), user == input.user, currentDrafts.count == input.drafts else { throw CancellationError() }
+            drafts = currentDrafts
         }
-        let approvals = try await glab.fetchMergeRequestApproverIDs(projectID: request.projectID, iid: request.iid, host: host)
+        let approvals = input.readOnly ? [] : try await glab.fetchMergeRequestApproverIDs(
+            projectID: request.projectID, iid: request.iid, host: host)
         guard isCurrent(input) else { throw CancellationError() }
-        let accountKinds = try await participantAccountKinds(in: input.discussions, input: input)
-        return Preparation(assessment: assessment, verifiedInProcess: verifiedInProcess, threads: input.discussions,
-            drafts: [], approvals: approvals, accountKinds: accountKinds,
-            stoppedFollowUps: [], blockedContexts: [])
+        let accountKinds = try await participantAccountKinds(in: threads, input: input)
+        return Preparation(assessment: assessment,
+            verifiedInProcess: verifiedInProcess && Self.samePublicationDiscussions(input.discussions, threads),
+            threads: threads, drafts: drafts, approvals: approvals, accountKinds: accountKinds,
+            stoppedFollowUps: stoppedFollowUps, blockedContexts: blockedContexts)
     }
 
     private func assessmentAfterPublication(_ input: Input, evidenceKey: String) -> ReReviewAssessment? {

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Check reviewer feedback in smaller groups using the discussions already fetched from GitLab. The agent can inspect large diffs in sections, and MergeTether rechecks the discussion before starting follow-up work.
+
 - See elapsed time on merge request cards only while the agent process is running. Cards explain exhausted retries or the next eligible check, and failed reviewer-comment checks appear in the Event log.
 
 - Review agent-suggested recovery steps on a blocked run’s Mac card. Check the planned action and its risks before retrying or completing a manual prerequisite.
