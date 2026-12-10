@@ -1094,6 +1094,10 @@ struct AuthorFeedbackCoordinatorTests {
             #expect(status.phase == .failed && status.isReadOnlyFailure)
             #expect(status.reviewParticipationRevision == fixture.settings.reviewParticipationPreferences.revision(host: Fixture.host, username: "me"))
             #expect(status.failureReason?.isEmpty == false)
+            let failures = fixture.settings.automationEvents.filter { $0.action == .verification && $0.state == .failed }
+            #expect(failures.count == 1)
+            #expect(failures.first?.target.iid == 2)
+            #expect(failures.first?.createdAt == state.now)
             #expect(fixture.resolutionPosts == 0 && fixture.reactionPosts == 0)
             if recovery == "cooldown" { state.now = state.now.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1) }
             else { running.retryReadOnlyFailures() }

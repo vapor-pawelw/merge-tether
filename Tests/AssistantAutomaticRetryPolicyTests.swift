@@ -24,7 +24,9 @@ struct AssistantAutomaticRetryPolicyTests {
                 identity: reserved.identity, retryOf: job.id)
         }
         #expect(plans([job], attempts).isEmpty)
-        #expect(AssistantAutomaticRetryPolicy.assess([job], attempts: attempts).contains {
+        var unrelatedWork = candidate(state: .running)
+        unrelatedWork.family = "review"
+        #expect(AssistantAutomaticRetryPolicy.assess([job, unrelatedWork], attempts: attempts).contains {
             if case .exhausted(let parentID, _) = $0 { parentID == job.id } else { false }
         })
     }

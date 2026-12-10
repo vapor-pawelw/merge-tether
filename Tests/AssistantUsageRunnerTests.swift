@@ -83,12 +83,33 @@ struct AssistantUsageRunnerTests {
         """.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let store = AssistantUsageStore(file: file)
+        var activity: [Date?] = []
         await #expect(throws: CancellationError.self) {
             _ = try await AssistantUsageRunner.run(script, arguments: [started.path], environment: [:],
-                usage: .init(role: .codingAgent, assistant: .codex), store: store, authorizeLaunch: { false })
+                usage: .init(role: .codingAgent, assistant: .codex), store: store, authorizeLaunch: { false },
+                onProcessActivity: { activity.append($0) })
         }
+        #expect(activity.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: started.path))
         #expect(try await store.snapshot().total(for: .codingAgent).runs == 0)
+    }
+
+    @MainActor @Test func processActivityEndsBeforePostExitDiagnostics() async throws {
+        @MainActor final class Activity {
+            var dates: [Date?] = []
+        }
+        let file = temporaryFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let activity = Activity()
+        let output = try await AssistantUsageRunner.run(URL(fileURLWithPath: "/usr/bin/false"), environment: [:],
+            usage: .init(role: .codingAgent, assistant: .codex), store: AssistantUsageStore(file: file),
+            authorizeLaunch: { activity.dates.isEmpty }, onProcessActivity: { activity.dates.append($0) },
+            codexProbe: { _, _ in
+                await MainActor.run { #expect(activity.dates.count == 2 && activity.dates.last == .some(nil)) }
+                return nil
+            })
+        #expect(output.exitCode != 0)
+        #expect(activity.dates.first?.map { $0 <= Date() } == true)
     }
 
     @MainActor @Test func cancellationBeforeTheAuthorizationTurnDoesNotCountAnUnstartedCLI() async throws {

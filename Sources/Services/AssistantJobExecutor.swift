@@ -458,7 +458,8 @@ enum AssistantJobExecutor {
                                                   usage: .init(role: .codingAgent, assistant: handoff.key.assistant,
                                                     model: (handoff.codingModel ?? handoff.reviewModel)?.rawValue,
                                                     mergeRequest: usageMergeRequest),
-                                                  beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch)
+                                                  beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
+                                                  onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
             try AssistantJobResult.validateCodexEvents(output.stdout)
@@ -475,7 +476,8 @@ enum AssistantJobExecutor {
                                                   usage: .init(role: .codingAgent, assistant: handoff.key.assistant,
                                                     model: handoff.claudeCodingModel?.rawValue,
                                                     mergeRequest: usageMergeRequest),
-                                                  beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch)
+                                                  beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
+                                                  onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
             result = try AssistantJobResult.claude(output.stdout)

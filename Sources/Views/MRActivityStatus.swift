@@ -34,7 +34,6 @@ struct MRActivityStatus: View {
 
 struct MRMergeStageBanner: View {
     let stage: MRCardPresentation.MergeStage
-    var startedAt: Date? = nil
 
     private var tint: Color {
         switch stage {
@@ -47,7 +46,7 @@ struct MRMergeStageBanner: View {
     var body: some View {
         Group {
             if stage == .merging {
-                MRActivityStatus(status: String(localized: stage.title), startedAt: startedAt)
+                MRActivityStatus(status: String(localized: stage.title), startedAt: nil)
             } else {
                 Label { Text(stage.title) } icon: {
                     Image(systemName: stage == .inTrain ? "tram.fill" : "clock")

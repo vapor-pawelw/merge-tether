@@ -84,6 +84,10 @@ final class TodoMonitorService {
         MRBoardProjector.attentionRefreshFailed(for: row, input: boardRowInput(for: row))
     }
 
+    func feedbackRetryNotice(for item: MergeRequestAttentionMonitor.Item) -> String? {
+        feedbackLaunches.retryNotice(for: item)
+    }
+
     func isRecheckingAttention(for row: MergeRequestBoardSnapshot.Row) -> Bool {
         MRBoardProjector.isRecheckingAttention(for: row, input: boardRowInput(for: row))
     }
@@ -163,7 +167,7 @@ final class TodoMonitorService {
         todo.linkedNoteID.map { assessingMentionNoteIDs.contains($0) } == true
     }
     private let automation: TodoAutomationService
-    @ObservationIgnored var automaticRetryCoordinator: AssistantAutomaticRetryCoordinator?
+    var automaticRetryCoordinator: AssistantAutomaticRetryCoordinator?
     @ObservationIgnored var automaticRetryStartupTask: Task<Void, Never>?
     @ObservationIgnored var automaticRetryStartupID: UUID?
     @ObservationIgnored var automaticRetryRuntimeStarted = false
@@ -426,7 +430,6 @@ final class TodoMonitorService {
             self?.automationConfigurationChanged(previous: previous)
         }
         observeUserAttentionChanges()
-        observeMRActivityChanges()
         Task { [weak self] in
             await self?.bootstrap()
         }
@@ -459,29 +462,6 @@ final class TodoMonitorService {
             order.observe(boardSnapshot.manualOrderEntries, promotesAttention: settings.promoteBoardAttention)
             settings.saveBoardManualOrder(order)
         }
-    }
-
-    private func observeMRActivityChanges() {
-        let activities = withObservationTracking {
-            let board = boardSnapshot
-            var activities: [MRAutomationScope.Target: MRActivity] = [:]
-            for row in board.own + board.reviewed + board.otherMergeRequests {
-                guard let target = scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url),
-                      let activity = MRCardPresentation(row: row, monitor: self,
-                          allowsRemoval: board.reviewed.contains { $0.id == row.id }).activity else { continue }
-                activities[target] = activity
-            }
-            return activities
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.observeMRActivityChanges() }
-        }
-        boardAttentionPresenter.updateActivities(activities)
-    }
-
-    func activityStartedAt(for item: MergeRequestAttentionMonitor.Item, activity: MRActivity?) -> Date? {
-        guard let activity else { return nil }
-        return boardAttentionPresenter.activityStartedAt(
-            target: scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url), activity: activity)
     }
 
     private var userAttentionAccount: String? {

@@ -75,6 +75,7 @@ final class AICommentOriginCoordinator {
     @ObservationIgnored private var validated: [String: ValidatedAssessment] = [:]
     var onChange: (() -> Void)?
     var onPersisted: (@MainActor (MRAutomationScope.Target, [Note], AICommentOriginAssessment) -> Void)?
+    var onRetryExhausted: (@MainActor (MRAutomationScope.Target, String, Date) -> Void)?
 
     init(directory: URL = AICommentAssessmentStore.directory, overrideDirectory: URL? = nil, purpose: AICommentAssessment.Purpose? = nil,
          assess: @escaping Assess = { try await AICommentOriginAssessor.verify(target: $0, notes: $1, assistant: $2,
@@ -299,12 +300,15 @@ final class AICommentOriginCoordinator {
                     }
                 } catch is CancellationError { return }
                 catch {
+                    guard !Task.isCancelled, requestIsCurrent(request) else { return }
+                    let reason = String(GlabService.redactWorkflowEvidence(String(describing: error)).prefix(600))
                     // A failed assessment never establishes either AI or handwritten origin.
                     for note in request.notes {
                         failures[key(request, note)] = .init(target: target, noteID: note.id!,
-                            reason: String(GlabService.redactWorkflowEvidence(String(describing: error)).prefix(600)),
+                            reason: reason,
                             assistant: request.assistant, model: request.model, thinking: request.thinking, criteriaOverride: request.criteriaOverride)
                     }
+                    onRetryExhausted?(target, reason, now())
                 }
                 guard !Task.isCancelled else { return }
                 for note in request.notes { attempted[key(request, note)] = now() }

@@ -477,7 +477,6 @@ private struct CommandCenterMRDetailContent: View {
 
     private func header(_ progress: MRCardPresentation, showsDecisions: Bool,
                         showsFeedbackRecheck: Bool, isRecheckingFeedback: Bool) -> some View {
-        let mergeActivity = progress.mergeActivity
         let feedback = showsFeedbackRecheck ? presentationItem.authorFeedbackStatus : nil
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 8) {
@@ -495,8 +494,9 @@ private struct CommandCenterMRDetailContent: View {
                 title: .CommandCenter.commandCenterDescription, expandHint: .CommandCenter.commandCenterExpandDescription,
                 collapseHint: .CommandCenter.commandCenterCollapseDescription)
             if let stage = progress.mergeStage {
-                MRMergeStageBanner(stage: stage, startedAt: monitor.activityStartedAt(for: item, activity: mergeActivity))
+                MRMergeStageBanner(stage: stage)
             }
+            MRAutomaticRetryNotices(messages: progress.retryNotices)
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     if let finishedState {
@@ -523,10 +523,10 @@ private struct CommandCenterMRDetailContent: View {
                                 Text(verbatim: nextStep).font(.callout).foregroundStyle(.secondary)
                             }
                         }
-                        if progress.working, mergeActivity == nil, let status = progress.status,
+                        if progress.working, !progress.showsMergeProgress, let status = progress.status,
                            !(isRecheckingFeedback && progress.activityEffect == .aiCheck) {
                             MRActivityStatus(status: status,
-                                startedAt: monitor.activityStartedAt(for: item, activity: progress.activity),
+                                startedAt: progress.activityStartedAt,
                                 effect: progress.activityEffect,
                                 detail: progress.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
                                     intents: monitor.settings.mrActionIntents))

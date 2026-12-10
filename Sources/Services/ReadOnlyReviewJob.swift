@@ -74,7 +74,7 @@ struct ReadOnlyReviewJob {
                         _ = try await glab.fetchAuthenticatedUser(host: work.host, expectedUsername: user.username,
                                                                   expectedUserID: user.id)
                         try await requireUnapprovedReview()
-                    }, authorizeLaunch: current)
+                    }, authorizeLaunch: current, onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
         session.stop()
         try await requireUnapprovedReview()
         guard output.exitCode == 0 else {

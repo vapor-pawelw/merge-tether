@@ -9,7 +9,7 @@ final class TodoAutomationService {
     }
 
     enum FeedbackPreparationOutcome: Equatable {
-        enum Reason: Equatable { case policyChanged, inactiveRequest, contextChanged, noActionableFeedback }
+        enum Reason: Equatable { case policyChanged, inactiveRequest, contextChanged, noActionableFeedback, retryBudgetExhausted }
         case admitted(UUID)
         case notAdmitted(Reason)
     }
@@ -275,6 +275,7 @@ final class TodoAutomationService {
             UserAttentionSnapshot.digest("\(note.author?.id ?? 0)\n" + (note.body ?? ""))
         }
         var recovery: FeedbackRecovery?
+        var recoveryBudgetExhausted = false
         if verifiedFingerprint != nil {
             let attempts = settings.assistantHandoffs.filter {
                 $0.key.work == work && settings.handoffMatchesAccount($0, host: work.host, username: username) && $0.feedbackDecisionRevision == decisionContext
@@ -292,7 +293,7 @@ final class TodoAutomationService {
             let unattempted = remaining.subtracting(attempted)
             if !manual || !unattempted.isEmpty { remaining = unattempted }
             if !manual, remaining.isEmpty {
-                recovery = feedbackRecovery(verifiedResidual, request: request, discussions: discussions, candidates: candidates,
+                (recovery, recoveryBudgetExhausted) = feedbackRecovery(verifiedResidual, request: request, discussions: discussions, candidates: candidates,
                     selectedIDs: Set(noteIDs), work: work, username: username, settings: settings)
                 remaining = Set(recovery?.notes.map(\.noteID) ?? [])
             }
@@ -300,7 +301,9 @@ final class TodoAutomationService {
         let feedback = Array(candidates
             .filter { $0.id.map(remaining.contains) == true }.prefix(12))
         let ids = feedback.compactMap(\.id)
-        guard !ids.isEmpty else { return .notAdmitted(.noActionableFeedback) }
+        guard !ids.isEmpty else {
+            return .notAdmitted(recoveryBudgetExhausted ? .retryBudgetExhausted : .noActionableFeedback)
+        }
         let marker = markerPrefix.map { $0 + "\(ids.sorted())" }
         let verifiedNotes: [Int: String]? = verifiedFingerprint.map { _ in
             Dictionary(feedback.compactMap { note in note.id.map { ($0, revision(note)) } }, uniquingKeysWith: { first, _ in first })
@@ -328,7 +331,7 @@ final class TodoAutomationService {
         else { return .notAdmitted(.contextChanged) }
         if let recovery {
             let fresh = feedbackRecovery(verifiedResidual, request: request, discussions: discussions, candidates: candidates,
-                selectedIDs: Set(ids), work: work, username: username, settings: settings)
+                selectedIDs: Set(ids), work: work, username: username, settings: settings).recovery
             guard fresh?.origin.id == recovery.origin.id, fresh?.rootID == recovery.rootID,
                   Set(fresh?.notes.map(\.noteID) ?? []) == Set(ids) else { return .notAdmitted(.contextChanged) }
         }
@@ -385,16 +388,16 @@ final class TodoAutomationService {
                                   discussions: [GitLabMergeRequestDiscussion],
                                   candidates: [GitLabMergeRequestDiscussion.Note], selectedIDs: Set<Int>,
                                   work: AssistantAutomationRunner.MergeRequestWork, username: String,
-                                  settings: SettingsManager) -> FeedbackRecovery? {
+                                  settings: SettingsManager) -> (recovery: FeedbackRecovery?, exhausted: Bool) {
         let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
         let decisionContext = AssistantAutomationRunner.feedbackDecisionRevision(work: work, username: username, settings: settings)
         guard let residual, settings.automation.allowFollowUpPush, settings.automation.hasAutomaticActionConsent,
               settings.effectiveAutomationScope.permits(request, host: work.host, username: username),
               !settings.ignoredMergeRequests.contains(target),
-              let ownerID = settings.ownerID(of: request, username: username) else { return nil }
+              let ownerID = settings.ownerID(of: request, username: username) else { return (nil, false) }
         let allAttempts = settings.assistantHandoffs.filter { $0.key.work == work && settings.handoffMatchesAccount($0, host: work.host, username: username) && !$0.isObsoleteReminder }
         let attempts = allAttempts.filter { $0.feedbackDecisionRevision == decisionContext }
-        guard !allAttempts.contains(where: { $0.operationalExecution?.state.isActive == true }) else { return nil }
+        guard !allAttempts.contains(where: { $0.operationalExecution?.state.isActive == true }) else { return (nil, false) }
         let completed = settings.assistantHandoffs.filter {
             $0.key.work == work && settings.handoffMatchesAccount($0, host: work.host, username: username) && $0.workflow == .followUp && $0.draftRepair == nil
                 && $0.feedbackDecisionRevision == decisionContext
@@ -405,7 +408,7 @@ final class TodoAutomationService {
             let second = $1.execution?.finishedAt ?? $1.createdAt
             return first == second ? $0.id.uuidString > $1.id.uuidString : first > second
         }
-        guard residual.assessedRunID == completed.first?.id else { return nil }
+        guard residual.assessedRunID == completed.first?.id else { return (nil, false) }
         let questionIDs = Set(residual.codeReviewRequests.map(\.sourceNoteID))
         let excluded = settings.reviewParticipationPreferences.excludedIDs(host: work.host, username: username)
         let owed = ReReviewAssessment(notes: residual.notes).missingPublishedReplyNoteIDs(in: discussions,
@@ -415,7 +418,7 @@ final class TodoAutomationService {
                 || owed.contains($0.noteID) || questionIDs.contains($0.noteID))
                 && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
-        guard !outstanding.isEmpty else { return nil }
+        guard !outstanding.isEmpty else { return (nil, false) }
         let revisions = Dictionary(candidates.compactMap { note -> (Int, String)? in
             guard let id = note.id, let authorID = note.author?.id, let body = note.body else { return nil }
             return (id, UserAttentionSnapshot.digest("\(authorID)\n" + body))
@@ -424,6 +427,7 @@ final class TodoAutomationService {
             $0.workflow == .followUp && $0.draftRepair == nil && $0.pipelineReservation == nil && !$0.allowsPush
                 && $0.followUpPushAllowed == true && $0.execution?.finishedAt != nil
         }.sorted { $0.createdAt > $1.createdAt }
+        var exhausted = false
         for origin in origins {
             guard origin.execution?.cancellationOrigin != .user else { continue }
             let stopped = residual.assessedStoppedRunIDs.contains(origin.id)
@@ -449,16 +453,18 @@ final class TodoAutomationService {
                 guard latest?.id == origin.id else { return false }
                 let receipt = AuthorFeedbackAttempt(target: target, noteID: note.noteID, revision: revision, recoveryRootID: rootID,
                     decisionRevision: decisionContext)
-                return !settings.authorFeedbackAttempts.contains(receipt) && !settings.assistantHandoffs.contains {
+                let spent = settings.authorFeedbackAttempts.contains(receipt) || settings.assistantHandoffs.contains {
                     $0.key.work == work && settings.handoffMatchesAccount($0, host: work.host, username: username) && $0.feedbackRecoveryRootID == rootID
                         && $0.feedbackDecisionRevision == decisionContext
                         && $0.execution?.state != .feedbackResolved
                         && $0.verifiedFeedbackNotes?[note.noteID] == revision
                 }
+                if spent { exhausted = true }
+                return !spent
             }.sorted { $0.noteID < $1.noteID }
-            if !notes.isEmpty { return .init(origin: origin, rootID: rootID, notes: Array(notes.prefix(12))) }
+            if !notes.isEmpty { return (.init(origin: origin, rootID: rootID, notes: Array(notes.prefix(12))), false) }
         }
-        return nil
+        return (nil, exhausted)
     }
 
     private func recoveryRoot(of handoff: AssistantAutomationRunner.Handoff,

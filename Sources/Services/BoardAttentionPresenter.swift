@@ -21,7 +21,6 @@ final class BoardAttentionPresenter {
     }
 
     private var confirmedAttention = ConfirmedAttentionSnapshot()
-    private var activityTimeline = MRActivityTimeline()
 
     func updateAttention(_ input: ConfirmedAttentionSnapshot.Input) { confirmedAttention.update(input) }
 
@@ -32,17 +31,6 @@ final class BoardAttentionPresenter {
     func confirmedHumanAction(key: String?, account: GitLabAccountSession?) -> MRHumanAction? {
         guard confirmedAttention.matches(account: account), let key else { return nil }
         return confirmedAttention.humanActions[key]
-    }
-
-    func updateActivities(_ activities: [MRAutomationScope.Target: MRActivity], now: Date = Date()) {
-        var updated = activityTimeline
-        updated.update(activities, now: now)
-        if updated != activityTimeline { activityTimeline = updated }
-    }
-
-    func activityStartedAt(target: MRAutomationScope.Target?, activity: MRActivity?) -> Date? {
-        guard let target, let activity else { return nil }
-        return activityTimeline.startedAt(for: target, activity: activity) ?? activity.startedAt
     }
 
     static func isExecuting(_ state: RowState) -> Bool {

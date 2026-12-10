@@ -273,6 +273,18 @@ struct AssistantJobPreflightNotice: View {
     }
 }
 
+struct MRAutomaticRetryNotices: View {
+    let messages: [String]
+
+    var body: some View {
+        ForEach(messages, id: \.self) { message in
+            Label { Text(verbatim: message) } icon: { Image(systemName: "arrow.clockwise.circle") }
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 @MainActor
 func confirmManualReview(for item: MergeRequestAttentionMonitor.Item,
                          monitor: TodoMonitorService) -> TodoMonitorService.ManualReviewConsent? {

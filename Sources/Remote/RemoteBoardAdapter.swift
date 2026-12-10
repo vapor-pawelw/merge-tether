@@ -263,7 +263,8 @@ import MergeTetherRemote
             username: monitor.glab.currentUsername, pinnedCards: monitor.settings.boardPins)
         var result = project(board: board, other: other, session: session, account: account,
             intents: monitor.settings.mrActionIntents, conflictReceipts: monitor.settings.conflictReceipts,
-            workflows: monitor.settings.workflowActivity) { row, _ in
+            workflows: monitor.settings.workflowActivity, processStarts: monitor.settings.assistantProcessStarts,
+            exhaustedJobIDs: monitor.automaticRetryCoordinator?.exhaustedJobIDs ?? []) { row, _ in
                 .init(id: mergeRequestCardID(row.id), title: row.displayTitle,
                     project: row.displayURL.gitLabProjectPath, url: row.displayURL)
             }
@@ -461,16 +462,10 @@ import MergeTetherRemote
     }
 
     private static func projectActivity(_ card: inout RemoteCard, presentation: MRCardPresentation, monitor: TodoMonitorService) {
-        guard let activity = presentation.activity else { return }
+        guard presentation.working, !presentation.showsMergeProgress else { return }
         var state = card.presentation?.statusContext ?? .init()
-        let startedAt = monitor.activityStartedAt(for: presentation.row.item, activity: activity)
-        if presentation.mergeActivity != nil, let stage = state.mergeStage {
-            state.mergeStage = .init(kind: stage.kind, title: stage.title, startedAt: startedAt)
-        } else {
-            state.activityStartedAt = startedAt
-            state.activityDetail = presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
-                intents: monitor.settings.mrActionIntents)
-        }
+        state.activityDetail = presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
+            intents: monitor.settings.mrActionIntents)
         card.presentation?.statusContext = state.isEmpty ? nil : state
     }
 
@@ -854,7 +849,7 @@ import MergeTetherRemote
 
     static func project(board: MergeRequestBoardSnapshot, other: [MergeRequestBoardSnapshot.OtherCard], session: UUID, account: String,
                         intents: [MRTodoIntent] = [], conflictReceipts: Set<MergeConflictReceipt> = [],
-                        workflows: [MergeWorkflowActivityEntry] = [],
+                        workflows: [MergeWorkflowActivityEntry] = [], processStarts: [UUID: Date] = [:], exhaustedJobIDs: Set<UUID> = [],
                         rowCard: ((MergeRequestBoardSnapshot.Row, Bool) -> RemoteCard)? = nil) -> RemoteBoard {
         let viewerUsername = String(account.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
         func projectedRow(_ row: MergeRequestBoardSnapshot.Row, allowsRemoval: Bool) -> RemoteCard {
@@ -873,7 +868,8 @@ import MergeTetherRemote
                 card.actions = []
                 card.detail = String(localized: .Remote.remoteProposal)
                 card = jobProgress(card, job: proposal.latestJob, intents: proposal.intents + intents,
-                    conflictReceipts: conflictReceipts, workflows: workflows)
+                    conflictReceipts: conflictReceipts, workflows: workflows, processStarts: processStarts,
+                    exhaustedJobIDs: exhaustedJobIDs)
                 let request = board.displayRequest(projectID: proposal.target.projectID, iid: proposal.target.iid ?? 0, url: proposal.url)
                     ?? proposal.item?.mergeRequest
                 if let request, ProposalMRContext.matches(request, proposal: proposal) {
@@ -897,7 +893,8 @@ import MergeTetherRemote
                     card.actions = [.init(id: "job:\(job.id)", kind: .retryJob, token: token,
                         codingProvider: job.key.assistant.rawValue)]
                 }
-                return jobProgress(card, job: job, intents: intents, conflictReceipts: conflictReceipts, workflows: workflows)
+                return jobProgress(card, job: job, intents: intents, conflictReceipts: conflictReceipts, workflows: workflows,
+                    processStarts: processStarts, exhaustedJobIDs: exhaustedJobIDs)
             }
         }
         return .init(hostSession: session, account: account, lanes: [
@@ -930,9 +927,17 @@ import MergeTetherRemote
 
     private static func jobProgress(_ original: RemoteCard, job: AssistantAutomationRunner.Handoff?,
                                     intents: [MRTodoIntent], conflictReceipts: Set<MergeConflictReceipt>,
-                                    workflows: [MergeWorkflowActivityEntry]) -> RemoteCard {
-        guard let job, job.operationalExecution?.state.isActive == true else { return original }
+                                    workflows: [MergeWorkflowActivityEntry], processStarts: [UUID: Date],
+                                    exhaustedJobIDs: Set<UUID>) -> RemoteCard {
+        guard let job else { return original }
         var card = original
+        if exhaustedJobIDs.contains(job.id) {
+            if card.presentation == nil { card.presentation = .init(repository: card.project) }
+            var context = card.presentation?.statusContext ?? .init()
+            context.notices = [.init(title: AssistantAutomaticRetryCoordinator.exhaustionNotice, symbol: "arrow.clockwise.circle")]
+            card.presentation?.statusContext = context
+        }
+        guard job.operationalExecution?.state.isActive == true else { return card }
         card.needsAttention = false
         card.actions = []
         card.primaryCTA = nil
@@ -941,11 +946,10 @@ import MergeTetherRemote
             status: job.progressStatus(intents: intents, conflictReceipts: conflictReceipts),
             working: true, statusSymbol: MRActionEffect.agent.symbol,
             assignedReviewerCount: original.presentation?.assignedReviewerCount)
-        if let reason = job.reviewReason(workflows: workflows, intents: intents) {
-            var context = RemoteCardStatusContext()
-            context.activityDetail = reason
-            card.presentation?.statusContext = context
-        }
+        var context = RemoteCardStatusContext()
+        context.activityStartedAt = job.progressStartedAt(processStarts: processStarts)
+        context.activityDetail = job.reviewReason(workflows: workflows, intents: intents)
+        card.presentation?.statusContext = context.isEmpty ? nil : context
         return card
     }
 
@@ -1051,6 +1055,7 @@ import MergeTetherRemote
         card.presentation?.pendingDraftsPeopleMessage = pendingDrafts?.peopleMessage
         card.presentation?.requirementPeopleMessage = waiting?.reviewerPeopleMessage
         var state = RemoteCardStatusContext()
+        state.activityStartedAt = model.activityStartedAt
         state.finished = finished.flatMap { .init(rawValue: $0.rawValue) }
         if let stage = model.mergeStage {
             let kind: RemoteCardStatusContext.MergeStage.Kind = switch stage {
@@ -1062,7 +1067,7 @@ import MergeTetherRemote
         }
         state.refreshFailureHelp = refreshFailed ? model.refreshFailureHelp : nil
         if finished == nil {
-            var notices: [RemoteCardChip] = []
+            var notices: [RemoteCardChip] = model.retryNotices.map { .init(title: $0, symbol: "arrow.clockwise.circle") }
             if model.row.waitsForAssignmentClaim {
                 notices.append(.init(title: String(localized: .Board.boardAssignmentAwaitingClaim),
                     symbol: "person.crop.circle.badge.exclamationmark"))

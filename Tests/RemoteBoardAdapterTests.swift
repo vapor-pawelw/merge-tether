@@ -842,11 +842,14 @@ import MergeTetherRemote
             ? .proposal(.init(target: target, title: item.title, url: item.url, item: item, todos: [], intents: [], latestJob: job))
             : .job(job)
         let board = MergeRequestBoardSnapshot(own: [], reviewed: [], todos: [], attention: [], handoffs: [], host: target.host, username: "me")
-        let phone = RemoteBoardAdapter.project(board: board, other: [.init(id: pin, content: content)], session: UUID(), account: "me@host")
+        let startedAt = Date(timeIntervalSince1970: 1_000)
+        let phone = RemoteBoardAdapter.project(board: board, other: [.init(id: pin, content: content)], session: UUID(), account: "me@host",
+            processStarts: [job.id: startedAt])
         let card = try #require(phone.lanes[2].cards.first)
         let running = review ? "Running review · Codex" : "Handling feedback · Codex"
         #expect(card.presentation?.status == (state == .queued ? "Queued for agent · Codex" : running))
         #expect(card.presentation?.statusContext?.activityDetail == (review ? "The author replied to review comments" : nil))
+        #expect(card.presentation?.statusContext?.activityStartedAt == (state == .running ? startedAt : nil))
         #expect(card.presentation?.statusSymbol == MRActionCTA.runReview.symbol)
         #expect(card.presentation?.working == true)
         #expect(card.needsAttention == false && card.primaryCTA == nil && card.actions.isEmpty)

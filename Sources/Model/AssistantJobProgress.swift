@@ -2,6 +2,11 @@ import Foundation
 
 @MainActor
 extension AssistantAutomationRunner.Handoff {
+    func progressStartedAt(processStarts: [UUID: Date]) -> Date? {
+        guard operationalExecution?.state == .running else { return nil }
+        return processStarts[id]
+    }
+
     func reviewReason(workflows: [MergeWorkflowActivityEntry], intents: [MRTodoIntent]) -> String? {
         guard AssistantAutomationRunner.recordsReviewVerdict(for: self) || readOnlyReview == true else { return nil }
         let reasons = MRAutomationHistory.reviewLaunchReasons(for: self, workflows: workflows, intents: intents)

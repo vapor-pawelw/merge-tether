@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- See elapsed time on merge request cards only while the agent process is running. Cards explain exhausted retries or the next eligible check, and failed reviewer-comment checks appear in the Event log.
+
 - Review agent-suggested recovery steps on a blocked run’s Mac card. Check the planned action and its risks before retrying or completing a manual prerequisite.
 
 - Open a merge request’s current local checkout in Finder or Terminal from **More actions**. Open MRs keep their checkouts during automatic cleanup. Clear idle run files for a single MR or across the Mac app after confirmation.

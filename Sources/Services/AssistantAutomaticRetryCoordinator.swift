@@ -11,6 +11,11 @@ final class AssistantAutomaticRetryCoordinator {
 
     private(set) var pendingPlans: [AssistantAutomaticRetryPolicy.Plan] = []
     private(set) var exhaustedJobIDs: Set<UUID> = []
+    private(set) var exhaustedTargets: Set<MRAutomationScope.Target> = []
+
+    static var exhaustionNotice: String {
+        String(localized: .AssistantRetry.assistantRetryExhausted(AssistantAutomaticRetryPolicy.maximumRetries))
+    }
     var onChange: (() -> Void)?
     var isProcessing: Bool { drainTask != nil }
     @ObservationIgnored private let settings: SettingsManager
@@ -115,13 +120,20 @@ final class AssistantAutomaticRetryCoordinator {
                     exhausted.insert(parentID)
                     if settings.automaticActionsAllowed, announcedExhaustion.insert(rootID).inserted,
                        let job = jobs.first(where: { $0.id == parentID }) {
-                        record(target(job), state: .blocked, jobID: parentID,
-                            message: String(localized: .AssistantRetry.assistantRetryExhausted(AssistantAutomaticRetryPolicy.maximumRetries)))
+                        if !settings.automationEvents.contains(where: {
+                            $0.action == .retry && $0.origin == .automatic && $0.state == .blocked
+                                && $0.jobID == parentID && $0.relatedJobID == rootID
+                        }) {
+                            record(target(job), state: .blocked, jobID: parentID, related: rootID, message: Self.exhaustionNotice)
+                        }
                     }
                 }
             }
             if pendingPlans != plans || exhaustedJobIDs != exhausted {
-                pendingPlans = plans; exhaustedJobIDs = exhausted; onChange?()
+                pendingPlans = plans
+                exhaustedJobIDs = exhausted
+                exhaustedTargets = Set(jobs.filter { exhausted.contains($0.id) }.map(\.key.automationTarget))
+                onChange?()
             }
             guard settings.automaticActionsAllowed,
                   let plan = plans.first(where: { plan in

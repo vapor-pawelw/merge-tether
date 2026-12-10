@@ -61,6 +61,7 @@ final class MergeRequestAttentionMonitor {
         var draftProofRecoveryChecking = false
         var draftProofRecoveryReadFailure = false
         var draftProofRecoveryFailure: String?
+        var draftProofRecoveryRetryNotice: String?
         var draftProofRecoverySummary: String? = nil
         var rejectedDrafts: [DraftProofRecoveryCoordinator.RejectedDraft] = []
         /// Drafts remain accessible, but cannot be advertised as ready without current evidence.
@@ -87,6 +88,7 @@ final class MergeRequestAttentionMonitor {
         var reReviewUnconfirmed = false
         var reReviewRequested = false
         var reReviewReadiness: ReReviewReadiness?
+        var reReviewRetryNotice: String?
         var reReviewFingerprint: String?
         var reReviewFeedbackChecked = false
         var draftFromTodo = false
@@ -283,7 +285,23 @@ final class MergeRequestAttentionMonitor {
         let semanticContext: String?
         let configuration: AutomationSettings?
     }
-    @ObservationIgnored private var approvalReadFailures: [Item.ID: (context: ApprovalReadContext, retryAfter: Date)] = [:]
+    private var approvalReadFailures: [Item.ID: (context: ApprovalReadContext, retryAfter: Date)] = [:]
+
+    func approvalRetryNotice(for item: Item) -> String? {
+        guard let failure = approvalReadFailures[item.id], let account, let request = item.mergeRequest,
+              let user, isCurrent(account), autoApproveApplies(to: request, host: account.host, username: account.username),
+              failure.context.revision == glab.accountRevision, failure.context.head == request.sha,
+              failure.context.semanticContext == request.semanticContextFingerprint,
+              failure.context.configuration == settings?.automation,
+              failure.context.discussionFingerprint == ReviewVerdictStore.verdict(host: account.host,
+                projectID: item.id.projectID, iid: item.id.iid, user: user, in: verdictDirectory)?.discussionFingerprint else { return nil }
+        return approvalReadRetryNotice(after: failure.retryAfter)
+    }
+
+    private func approvalReadRetryNotice(after date: Date) -> String {
+        RefreshFailure.retryNotice(String(localized: .AutomationHistory.automationHistoryActionApproval),
+            attempts: ReadOnlyAssessmentRetry.maximumAttempts, retryAt: date)
+    }
     private var openItems: [Item] {
         guard attentionRecordsRevision == glab.accountRevision else { return [] }
         return Item.ordered(catalogIDs.compactMap { attentionRecords[$0]?.catalogItem })
@@ -448,6 +466,13 @@ final class MergeRequestAttentionMonitor {
                 settings?.reviewParticipationPreferences.authorHistories(for: notes, host: account.host,
                     accountID: account.userID) ?? [:]
             })
+        publicationOrigins.onRetryExhausted = { [weak settings] target, reason, failedAt in
+            let title = String(localized: RefreshFailure.Check.commentOrigin.title)
+            let notice = RefreshFailure.retryNotice(title, attempts: ReadOnlyAssessmentRetry.maximumAttempts,
+                retryAt: failedAt.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown))
+            settings?.recordAutomationEvent(target: target, action: .verification, origin: .automatic, state: .failed,
+                message: notice + "\n" + reason, now: failedAt)
+        }
         self.aiOriginCoordinator = publicationOrigins
         self.displayAIOriginCoordinator = settings.map { settings in
             AICommentDisplayCoordinator(glab: glab, settings: settings, assessmentDirectory: aiAssessmentDirectory,
@@ -630,6 +655,7 @@ final class MergeRequestAttentionMonitor {
             item.draftProofRecoveryChecking = recoveryCurrent && draftProofRecoveryCoordinator?.isChecking(work: work) == true
             item.draftProofRecoveryReadFailure = recoveryCurrent && draftProofRecoveryCoordinator?.isReadOnlyFailure(work: work) == true
             item.draftProofRecoveryFailure = recoveryCurrent ? draftProofRecoveryCoordinator?.failure(work: work) : nil
+            item.draftProofRecoveryRetryNotice = recoveryCurrent ? draftProofRecoveryCoordinator?.retryNotice(work: work) : nil
             item.draftProofRecoverySummary = recoveryCurrent ? draftProofRecoveryCoordinator?.summary(work: work) : nil
             item.rejectedDrafts = recoveryCurrent
                 ? draftProofRecoveryCoordinator?.rejectedDrafts(work: work, drafts: item.drafts) ?? [] : []
@@ -3787,8 +3813,14 @@ final class MergeRequestAttentionMonitor {
             // Pure GET failures cannot establish that GitLab rejected a write.
             // An attempted, unconfirmed POST keeps the existing deliberate retry fence.
             if automatic && !submitted {
-                approvalReadFailures[id] = (readContext, approvalReadClock().addingTimeInterval(ReadOnlyAssessmentRetry.cooldown))
+                let failedAt = approvalReadClock()
+                let retryAt = failedAt.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown)
+                approvalReadFailures[id] = (readContext, retryAt)
                 confirmationStates[id] = nil
+                if !(error is CancellationError) {
+                    settings?.recordAutomationEvent(target: target, action: .approval, origin: .automatic, state: .failed,
+                        message: approvalReadRetryNotice(after: retryAt) + "\n" + String(String(describing: error).prefix(600)), now: failedAt)
+                }
             } else {
                 confirmationStates[id] = .failed
                 if submitted { failedApprovalHeads[id] = head }
@@ -3992,6 +4024,7 @@ final class MergeRequestAttentionMonitor {
             request: item.mergeRequest, fingerprint: item.observedDiscussionFingerprint,
             activeFingerprint: item.observedActiveDiscussionFingerprint, authorID: user?.id)
         item.reReviewReadiness = status?.state
+        item.reReviewRetryNotice = status?.retryNotice
         item.reReviewFingerprint = status?.fingerprint
         item.reReviewFeedbackChecked = status != nil && !unanswered && item.drafts.isEmpty && !item.requiresCommentReview
         item.reReviewRequested = status?.requested ?? false

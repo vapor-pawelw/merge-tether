@@ -53,25 +53,6 @@ struct BoardAttentionPresenterTests {
         #expect(!presenter.userAttention(account: account).hasAttention)
     }
 
-    @Test func unchangedActivityDoesNotInvalidateObservationOrRestartTheStage() throws {
-        let target = MRAutomationScope.Target(host: "host", username: "me", projectID: 1, iid: 2)
-        let presenter = BoardAttentionPresenter()
-        let activity = MRActivity(status: "Checking replies", jobID: UUID())
-        presenter.updateActivities([target: activity], now: Date(timeIntervalSince1970: 100))
-        let changed = OSAllocatedUnfairLock(initialState: false)
-        withObservationTracking { _ = presenter.activityStartedAt(target: target, activity: activity) } onChange: {
-            changed.withLock { $0 = true }
-        }
-        presenter.updateActivities([target: activity], now: Date(timeIntervalSince1970: 200))
-        #expect(!changed.withLock { $0 })
-        #expect(presenter.activityStartedAt(target: target, activity: activity) == Date(timeIntervalSince1970: 100))
-        let next = MRActivity(status: "Checking replies", jobID: UUID())
-        presenter.updateActivities([target: next], now: Date(timeIntervalSince1970: 300))
-        #expect(changed.withLock { $0 })
-        #expect(presenter.activityStartedAt(target: target, activity: next) == Date(timeIntervalSince1970: 300))
-        #expect(presenter.activityStartedAt(target: nil, activity: next) == nil)
-    }
-
     @Test func projectionKeepsDraftContentIdentityAndAlreadyDecidedAutomaticOwnership() throws {
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 1, iid: 2), title: "Example",
             url: URL(string: "https://host/group/repo/-/merge_requests/2")!)

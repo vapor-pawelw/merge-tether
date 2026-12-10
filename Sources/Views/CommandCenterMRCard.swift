@@ -178,14 +178,13 @@ private struct CommandCenterMRCardContent: View {
     }
 
     private var cardStatus: some View {
-        let mergeActivity = presentation.mergeActivity
-        let showsWorkingStatus = presentation.working && mergeActivity == nil
+        let showsWorkingStatus = presentation.working && !presentation.showsMergeProgress
         return Group {
             if finishedState != nil {
                 FinishedMergeRequestStatus(item: row.displayItem, monitor: monitor)
             } else {
                 if let stage = presentation.mergeStage {
-                    MRMergeStageBanner(stage: stage, startedAt: monitor.activityStartedAt(for: item, activity: mergeActivity))
+                    MRMergeStageBanner(stage: stage)
                 }
                 if isNewReview, let scopeTarget,
                    let notice = monitor.settings.reviewAssignments.incomingReviewFilter.notice(for: scopeTarget) {
@@ -216,12 +215,13 @@ private struct CommandCenterMRCardContent: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 if let job = row.latestJob { AssistantJobPreflightNotice(jobID: job.id, monitor: monitor) }
+                MRAutomaticRetryNotices(messages: presentation.retryNotices)
                 if showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored) {
                     Group {
                         if showsWorkingStatus {
                             if let status = presentation.status {
                                 MRActivityStatus(status: status,
-                                    startedAt: monitor.activityStartedAt(for: item, activity: presentation.activity),
+                                    startedAt: presentation.activityStartedAt,
                                     effect: presentation.activityEffect,
                                     detail: presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
                                         intents: monitor.settings.mrActionIntents))

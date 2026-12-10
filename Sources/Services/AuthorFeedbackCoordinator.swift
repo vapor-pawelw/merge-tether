@@ -19,6 +19,7 @@ struct AuthorFeedbackStatus: Equatable, Sendable {
     var failureReason: String? = nil
     var failureCause: RefreshFailure.Cause? = nil
     var isReadOnlyFailure = false
+    var readRetryAt: Date? = nil
     /// Exact stopped attempts observed before the current remote preflight; never persisted as worker success.
     var reconciledFollowUpJobIDs: Set<UUID> = []
     var reconciledBlockedContexts: [UUID: ReReviewVerifier.Input.BlockedFollowUp] = [:]
@@ -362,6 +363,7 @@ final class AuthorFeedbackCoordinator {
             statuses[target]?.isReadOnlyFailure = false
             statuses[target]?.failureReason = nil
             statuses[target]?.failureCause = nil
+            statuses[target]?.readRetryAt = nil
         }
         let input = Input(request: request, discussions: discussions, user: user, target: target,
                           configuration: settings.automation, fingerprint: fingerprint, activeFingerprint: activeFingerprint, drafts: drafts,
@@ -501,17 +503,25 @@ final class AuthorFeedbackCoordinator {
                 catch {
                     if !Task.isCancelled, isCurrent(input) {
                         let readOnly = error as? ReadOnlyFailure
+                        let failedAt = now()
                         if readOnly != nil {
-                            failedReads[target] = .init(date: now(), accountRevision: input.accountRevision, configuration: input.configuration)
+                            failedReads[target] = .init(date: failedAt, accountRevision: input.accountRevision, configuration: input.configuration)
                         } else { failedReads.removeValue(forKey: target) }
                         var failed = checkingStatus(input)
                         failed.phase = .failed
                         failed.failureReason = String(GlabService.redactWorkflowEvidence(String(describing: readOnly?.cause ?? error)).prefix(600))
                         failed.isReadOnlyFailure = readOnly != nil
                         failed.failureCause = RefreshFailure.Cause(readOnly?.cause ?? error)
+                        if readOnly != nil { failed.readRetryAt = failedAt.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown) }
                         statuses[target] = failed
                         // Refreshes queued during backoff cannot restart an exhausted snapshot's budget.
                         pending.removeValue(forKey: target)
+                        let failure = RefreshFailure(check: .reviewerFeedback, cause: failed.failureCause)
+                        let summary = readOnly == nil ? failure.summary : RefreshFailure.retryNotice(failure.summary,
+                            attempts: ReadOnlyAssessmentRetry.maximumAttempts, retryAt: failed.readRetryAt)
+                        let reason = [summary, failed.failureReason].compactMap { $0 }.joined(separator: "\n")
+                        settings.recordAutomationEvent(target: target, action: .verification, origin: .automatic,
+                            state: .failed, message: reason, now: failedAt)
                         Log.monitor.error("Author feedback verification failed: \(String(describing: error), privacy: .private)")
                         notifyChange(input)
                     } else { discardOwnedCheckingStatus(input) }

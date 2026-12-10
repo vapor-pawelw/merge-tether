@@ -72,6 +72,7 @@ final class DraftProofRecoveryCoordinator {
         var retryFailures: Int? = nil
         var verifierFailures: Int? = nil
         var repairTerminal: Bool? = nil
+        var repairExhausted: Bool? = nil
         var repairRetryAfter: Date? = nil
         var repairCodingPolicy: String? = nil
         var repairDraftIDs: [Int]? = nil
@@ -128,6 +129,20 @@ final class DraftProofRecoveryCoordinator {
     func isReadOnlyFailure(work: AssistantAutomationRunner.MergeRequestWork) -> Bool {
         guard let state = states[work], state.phase == .blocked else { return false }
         return state.retryAfter != nil || state.repairRetryAfter != nil
+    }
+    func retryNotice(work: AssistantAutomationRunner.MergeRequestWork) -> String? {
+        guard let state = states[work], state.phase == .blocked else { return nil }
+        if state.repairExhausted == true {
+            return String(localized: .DraftProofRecovery.draftReplyRepairExhausted)
+        }
+        let failure = String(localized: RefreshFailure.Check.replyDrafts.title)
+        if let retryAt = state.retryAfter ?? state.repairRetryAfter {
+            return RefreshFailure.retryNotice(failure, retryAt: retryAt)
+        }
+        if let attempts = state.verifierFailures, attempts >= 2 {
+            return RefreshFailure.retryNotice(failure, attempts: attempts)
+        }
+        return nil
     }
     func retryReadOnlyFailures(host: String, username: String) {
         for (work, saved) in states where work.host == host && attemptAccounts[work] == username
@@ -418,6 +433,7 @@ final class DraftProofRecoveryCoordinator {
             return
         }
         states[work]?.repairTerminal = nil
+        states[work]?.repairExhausted = nil
         states[work]?.repairRetryAfter = nil
         states[work]?.repairCodingPolicy = policy
         states[work]?.repairDraftIDs = scope
@@ -452,6 +468,15 @@ final class DraftProofRecoveryCoordinator {
                     states[work]?.phase = .blocked; states[work]?.reason = reason
                     states[work]?.repairTerminal = true
                     if let state = states[work] { saveAttempt(state, request: input) }
+                    notify = true
+                case .exhausted:
+                    let reason = String(localized: .DraftProofRecovery.draftReplyRepairExhausted)
+                    states[work]?.phase = .blocked
+                    states[work]?.reason = reason
+                    states[work]?.repairTerminal = true
+                    states[work]?.repairExhausted = true
+                    if let state = states[work] { saveAttempt(state, request: input) }
+                    record(input, state: .failed, message: reason)
                     notify = true
                 }
             } catch {

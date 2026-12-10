@@ -86,12 +86,14 @@ enum AssistantAutomaticRetryPolicy {
             leaves[family] = job
         }
         return leaves.values.compactMap { job in
-            guard !active.contains(job.target), !job.delegatesRecovery, job.isExecutable,
+            guard !job.delegatesRecovery, job.isExecutable,
                   job.cancellationOrigin != .user,
                   job.state == .failed || job.state == .interrupted
                     || job.state == .cancelled && job.cancellationOrigin == .policy,
                   let finishedAt = job.finishedAt, finishedAt.timeIntervalSinceReferenceDate.isFinite else { return nil }
-            return assess(job, finishedAt: finishedAt, attempts: attempts)
+            let result = assess(job, finishedAt: finishedAt, attempts: attempts)
+            if case .planned = result, active.contains(job.target) { return nil }
+            return result
         }.sorted { left, right in
             switch (left, right) {
             case (.planned(let a), .planned(let b)): a.dueAt == b.dueAt ? a.id < b.id : a.dueAt < b.dueAt

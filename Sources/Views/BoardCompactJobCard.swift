@@ -133,6 +133,9 @@ struct BoardJobStatusActions: View {
     var body: some View {
         if !isFinished && (active || (MergeRequestBoardSnapshot.Row.jobNeedsAttention(handoff.operationalExecution?.state)
             && !PipelineJobReconciliation.isObsolete(handoff, request: monitor.currentRequest(for: handoff)))) {
+            if monitor.automaticRetryCoordinator?.exhaustedJobIDs.contains(handoff.id) == true {
+                MRAutomaticRetryNotices(messages: [AssistantAutomaticRetryCoordinator.exhaustionNotice])
+            }
             HStack {
                 if active, handoff.execution?.state == .queued,
                    let hold = monitor.cliHealth.hold(for: handoff.key.assistant) {
@@ -142,8 +145,7 @@ struct BoardJobStatusActions: View {
                 } else if active {
                     MRActivityStatus(status: handoff.progressStatus(intents: monitor.settings.mrActionIntents,
                         conflictReceipts: monitor.settings.conflictReceipts),
-                        startedAt: handoff.execution?.state == .running
-                            ? handoff.execution?.startedAt ?? handoff.createdAt : handoff.createdAt, effect: .agent,
+                        startedAt: handoff.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), effect: .agent,
                         assistant: handoff.key.assistant,
                         detail: handoff.reviewReason(workflows: monitor.settings.workflowActivity, intents: monitor.settings.mrActionIntents))
                         .font(.caption).foregroundStyle(muted ? Color.secondary : Color.blue)

@@ -413,9 +413,11 @@ struct ReviewingContextTests {
         #expect(context.status == .activityUnknown)
         #expect(context.nextStep == .viewDiscussions)
         if state == .running {
-            let card = MRCardPresentation(row: snapshot, reviewingContext: context, allowsRemoval: true, assistantReady: true)
+            let startedAt = Date(timeIntervalSince1970: 1_000)
+            let card = MRCardPresentation(row: snapshot, reviewingContext: context, allowsRemoval: true, assistantReady: true,
+                workerStartedAt: job.progressStartedAt(processStarts: [job.id: startedAt]))
             #expect(card.working)
-            #expect(card.activity?.jobID == job.id)
+            #expect(card.activityStartedAt == startedAt)
             #expect(card.status == MRActivity.agentStatus(.AutomationProgress.progressPipeline, assistant: job.key.assistant))
         }
     }

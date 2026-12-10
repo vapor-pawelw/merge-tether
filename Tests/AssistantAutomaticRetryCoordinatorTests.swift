@@ -131,7 +131,19 @@ struct AssistantAutomaticRetryCoordinatorTests {
         try await f.settle(exhausted)
         #expect(f.launches == 3)
         #expect(exhausted.exhaustedJobIDs == [f.original.id])
-        #expect(current.automationEvents.contains { $0.action == .retry && $0.origin == .automatic && $0.state == .blocked })
+        #expect(exhausted.exhaustedTargets == [f.original.key.automationTarget])
+        func recordedExhaustions(in settings: SettingsManager) -> [MRAutomationEvent] {
+            settings.automationEvents.filter { $0.action == .retry && $0.origin == .automatic && $0.state == .blocked }
+        }
+        #expect(recordedExhaustions(in: current).count == 1)
+        exhausted.cancel()
+        let reloaded = SettingsManager(defaults: f.defaults)
+        let restarted = f.coordinator(settings: reloaded)
+        defer { restarted.cancel() }
+        restarted.wake()
+        try await f.settle(restarted)
+        #expect(restarted.exhaustedTargets == [f.original.key.automationTarget])
+        #expect(recordedExhaustions(in: reloaded).count == 1)
     }
 
     @Test(arguments: [false, true])

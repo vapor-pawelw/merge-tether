@@ -96,6 +96,8 @@ struct AgentQuestionCLI {
         confirmation requirements and CLI holds separately for a review request and a review update.
         Use the saved request, workflow and worker records to explain what actually happened. A missing
         record means the reason was not available. Report an earlier skip only when a saved record supports it.
+        An activeAgentStartedAt value records an actual CLI process at the board snapshot's capturedAt time.
+        Queuing and checking statuses do not establish that an agent process is active.
         Use currentHead only for source-commit matching. A completed worker or a GitLab comment, including
         a Duo review, does not establish current MergeTether review coverage or approval. A matching saved
         diff also requires current discussion and approval checks. Answer from the supplied runtime details

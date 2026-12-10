@@ -65,7 +65,8 @@ enum DraftReplyRepair {
         var jobID: UUID?
         var failure: String?
     }
-    enum Status { case working, blocked(String) }
+    enum Status { case working, blocked(String), exhausted }
+    static let maximumAttempts = 2
     private struct LivePolicyDenied: Error, CustomStringConvertible {
         var description: String { AssistantJobExecutor.ExecutionError.disabledPermission.description }
     }
@@ -246,6 +247,7 @@ enum DraftReplyRepair {
                          launch: DraftProofRecoveryCoordinator.Repair) async -> Status {
         guard settings.automaticActionsAllowed else { return .blocked(persistenceReason) }
         var blocked = assessment.drafts.first(where: { $0.state != .valid })?.reason ?? "The reply still lacks verified evidence."
+        var exhausted = false
         for rejection in assessment.drafts.filter({ $0.state != .valid }).sorted(by: { $0.draftID < $1.draftID }) {
             var retrySnapshot = snapshot
             retrySnapshot.automaticRepairRecoveryOf = nil
@@ -271,7 +273,7 @@ enum DraftReplyRepair {
             let stoppedAttempts = previous.filter { stopped($0, settings: settings) != nil }
             if let stoppedAttempt = stoppedAttempts.first {
                 // Only a stop observed before the live assessment may consume the remaining lineage attempt.
-                guard previous.count < 2, stoppedAttempts.count == 1,
+                guard previous.count < maximumAttempts, stoppedAttempts.count == 1,
                       let predecessor = job(stoppedAttempt.context, settings: settings),
                       snapshot.assessedStoppedRepairRunIDs.contains(predecessor.id),
                       predecessor.workflow == .followUp, predecessor.followUpPushAllowed == true,
@@ -282,9 +284,8 @@ enum DraftReplyRepair {
                       let draft = snapshot.drafts.first(where: { $0.id == rejection.draftID }),
                       stoppedAttempt.context.origin.owns(draft,
                         request: snapshot.request, host: snapshot.host, user: snapshot.user) else {
-                    blocked = previous.count >= 2
-                        ? String(localized: .DraftProofRecovery.draftReplyRepairExhausted)
-                        : stopped(stoppedAttempt, settings: settings) ?? blocked
+                    if previous.count >= maximumAttempts { exhausted = true }
+                    else { blocked = stopped(stoppedAttempt, settings: settings) ?? blocked }
                     continue
                 }
                 retrySnapshot.automaticRepairRecoveryOf = predecessor.id
@@ -292,6 +293,7 @@ enum DraftReplyRepair {
             guard let context = context(snapshot: retrySnapshot, origin: origin, rejection: rejection, configuration: settings.automation) else { continue }
             var legacyContext = context
             legacyContext.workRevision = nil
+            if previous.count >= maximumAttempts { exhausted = true; continue }
             if let exact = previous.first(where: {
                 $0.context.key == context.key
                     || ($0.context.workRevision == nil && $0.context.key == legacyContext.key
@@ -303,8 +305,6 @@ enum DraftReplyRepair {
                     ?? "The coding task finished, but this exact reply remains unsupported. A fresh correction or explicit retry is required."
                 continue
             }
-            // Self-edits, new source commits and changing verifier prose cannot create an unlimited loop.
-            guard previous.count < 2 else { blocked = String(localized: .DraftProofRecovery.draftReplyRepairExhausted); continue }
             if AssistantAutomationRunner.isWorking(on: snapshot.work) || settings.assistantHandoffs.contains(where: {
                 $0.key.work == snapshot.work && $0.execution?.state.isActive == true
             }) { return .working }
@@ -347,7 +347,7 @@ enum DraftReplyRepair {
                 blocked = attempt.failure ?? blocked
             }
         }
-        return .blocked(GlabService.redactWorkflowEvidence(blocked))
+        return exhausted ? .exhausted : .blocked(GlabService.redactWorkflowEvidence(blocked))
     }
 
     static func launch(snapshot: DraftProofRecoveryCoordinator.Snapshot, origin: FollowUpVerification,

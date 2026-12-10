@@ -27,6 +27,7 @@ final class ReReviewCoordinator {
         var fingerprint: String?
         var requested = false
         var unconfirmed = false
+        var retryNotice: String?
     }
 
     enum ConfirmationResult: Equatable { case ignored, changed, unansweredFeedback, failed, confirmed }
@@ -49,6 +50,7 @@ final class ReReviewCoordinator {
         var usesSharedAssessment = false
         var waitsForSharedAssessment = false
         var readRetryAfter: Date?
+        var retryNotice: String?
 
         var presentedState: ReReviewReadiness {
             if state.canConfirm, let readiness = assessment?.readiness, readiness.hasConcreteConcerns {
@@ -122,16 +124,20 @@ final class ReReviewCoordinator {
                 && currentReviewerIDs[context]?.contains($0.key.reviewerID) == true
         }.values
         return .init(state: check?.presentedState, fingerprint: check?.fingerprint,
-            requested: receipts.contains { $0.requested == true }, unconfirmed: receipts.contains { $0.unconfirmed })
+            requested: receipts.contains { $0.requested == true }, unconfirmed: receipts.contains { $0.unconfirmed },
+            retryNotice: check?.retryNotice)
     }
 
     func currentStatus(for context: Context, request: GitLabMergeRequest?, fingerprint: String?, activeFingerprint: String? = nil, authorID: Int?) -> Status {
         var result = status(for: context, authorID: authorID)
-        guard result.state?.hasConcreteConcerns == true else { return result }
+        guard result.state?.hasConcreteConcerns == true || result.retryNotice != nil else { return result }
         guard let request, let fingerprint, let activeFingerprint,
               reReviewChecks[context]?.key == reReviewKey(request, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context) else {
-            result.state = nil
-            result.fingerprint = nil
+            result.retryNotice = nil
+            if result.state?.hasConcreteConcerns == true {
+                result.state = nil
+                result.fingerprint = nil
+            }
             return result
         }
         return result
@@ -536,6 +542,18 @@ final class ReReviewCoordinator {
                             && runtimePermitsReReview(context)
                             && settings.effectiveAutomationScope.permits(request, host: host, username: context.username)
                     }
+                    @MainActor func recordReadFailure(_ error: any Error, attempts: Int? = nil) {
+                        let failedAt = now()
+                        let retryAt = failedAt.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown)
+                        let state: ReReviewReadiness = error as? ReReviewVerifier.VerificationError == .unavailable ? .unavailable : .failed
+                        let notice = RefreshFailure.retryNotice(String(localized: state.message), attempts: attempts, retryAt: retryAt)
+                        reReviewChecks[context]?.state = state
+                        reReviewChecks[context]?.readRetryAfter = retryAt
+                        reReviewChecks[context]?.retryNotice = notice
+                        settings.recordAutomationEvent(target: .mergeRequest(host: host, username: context.username,
+                            projectID: request.projectID, iid: request.iid), action: .verification, origin: .automatic,
+                            state: .failed, message: notice + "\n" + String(String(describing: error).prefix(600)), now: failedAt)
+                    }
                     let diff: Data
                     do {
                         diff = try await ReadOnlyAssessmentRetry.run(isCurrent: isCurrentVerification, wait: retryWait) {
@@ -544,8 +562,7 @@ final class ReReviewCoordinator {
                         }
                     } catch {
                         guard isCurrentVerification(), !(error is CancellationError) else { return }
-                        reReviewChecks[context]?.state = .failed
-                        reReviewChecks[context]?.readRetryAfter = now().addingTimeInterval(ReadOnlyAssessmentRetry.cooldown)
+                        recordReadFailure(error, attempts: ReadOnlyAssessmentRetry.maximumAttempts)
                         notify(context, unanswered: feedback.hasUnansweredFeedback)
                         return
                     }
@@ -568,9 +585,8 @@ final class ReReviewCoordinator {
                         reReviewChecks[context]?.assessment = assessment
                         discussionAssessments[context] = (key, user.id, assessment)
                     } catch {
-                        guard isCurrentVerification() else { return }
-                        reReviewChecks[context]?.state = error as? ReReviewVerifier.VerificationError == .unavailable ? .unavailable : .failed
-                        reReviewChecks[context]?.readRetryAfter = now().addingTimeInterval(ReadOnlyAssessmentRetry.cooldown)
+                        guard isCurrentVerification(), !(error is CancellationError) else { return }
+                        recordReadFailure(error)
                     }
                     notify(context, unanswered: feedback.hasUnansweredFeedback)
                     await refreshAfterPublication(context, user: user)

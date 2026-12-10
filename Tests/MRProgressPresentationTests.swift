@@ -69,6 +69,7 @@ struct MRProgressPresentationTests {
         default: Issue.record("Unexpected activity for \(scenario): \(model.cardActivity)")
         }
         #expect(model.working == ["confirmation", "visibleRead"].contains(scenario))
+        #expect(model.activityStartedAt == nil)
         #expect(model.actionsBlocked == (scenario != "idle"))
     }
 
@@ -85,7 +86,24 @@ struct MRProgressPresentationTests {
         let model = MRCardPresentation(row: idle.row, reviewingContext: idle.reviewingContext,
             allowsRemoval: false, assistantReady: true, isRefreshingAttention: true, showsReadProgress: false)
         #expect(!model.working && model.status == "Monitoring MR")
-        #expect(model.activity == nil)
+        #expect(model.activityStartedAt == nil)
+    }
+
+    @Test func exhaustedReviewerCheckIsVisibleEvenWithOtherFailuresOnBothPlatforms() throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: true)
+        item.observedDiscussionFingerprint = "current"
+        item.authorFeedbackStatus = .init(head: try #require(request.sha), fingerprint: "current",
+            semanticContextFingerprint: request.semanticContextFingerprint, phase: .failed,
+            isReadOnlyFailure: true, readRetryAt: Date(timeIntervalSince1970: 12_345))
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row), allowsRemoval: false,
+            assistantReady: true, refreshFailures: [.init(check: .reviewerFeedback), .init(check: .mergeRequests)])
+        let notice = try #require(model.retryNotices.first)
+        #expect(notice.contains("3/3") && notice.contains("next refresh"))
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        #expect(phone.presentation?.statusContext?.notices?.map(\.title) == [notice])
     }
 
     @Test func repeatedBackgroundRefreshesKeepReviewingCardsIdle() {
@@ -98,7 +116,7 @@ struct MRProgressPresentationTests {
         for refreshing in [true, false, true, false] {
             let polled = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
                 allowsRemoval: true, assistantReady: true, isRefreshingAttention: refreshing, showsReadProgress: false)
-            #expect(!polled.working && polled.activity == nil)
+            #expect(!polled.working && polled.activityStartedAt == nil)
             #expect(polled.status == idle.status)
         }
     }
@@ -163,7 +181,7 @@ struct MRProgressPresentationTests {
             assistantReady: true, showsReadProgress: false, automaticMergeProgress: true)
         #expect(model.busy && model.working && model.actionsBlocked)
         #expect(model.status == "Merging MR" && model.actionLabel == nil)
-        #expect(model.mergeStage == .merging && model.mergeActivity == model.activity)
+        #expect(model.mergeStage == .merging && model.showsMergeProgress && model.activityStartedAt == nil)
     }
 
     @Test func aGitLabAutoMergeScheduleShowsAQueuedStatusWithoutASpinner() throws {
@@ -175,7 +193,7 @@ struct MRProgressPresentationTests {
             allowsRemoval: false, assistantReady: true, showsReadProgress: false)
         #expect(model.status == "Queued for auto-merge")
         #expect(model.mergeStage == .queued)
-        #expect(!model.working && model.activity == nil && model.humanAction == nil)
+        #expect(!model.working && model.activityStartedAt == nil && model.humanAction == nil)
     }
 
     @Test(arguments: [true, false])
@@ -261,17 +279,23 @@ struct MRProgressPresentationTests {
         let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [])
         let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
             allowsRemoval: false, assistantReady: true, showsReadProgress: false)
-        #expect(!model.working && !model.busy && model.activity == nil)
+        #expect(!model.working && !model.busy && model.activityStartedAt == nil)
         #expect(model.status == "Awaiting confirmation from @reviewer")
     }
 
-    @Test(arguments: [AssistantJobExecution.State.queued, .running])
-    func agentActivityUsesTheCurrentRunAndItsRecordedStageStart(_ state: AssistantJobExecution.State) throws {
+    @Test(arguments: [AssistantJobExecution.State.queued, .running, .succeeded], [false, true])
+    func agentActivityUsesOnlyTheLiveProcessStart(_ state: AssistantJobExecution.State, hasProcess: Bool) throws {
         let model = presentation("followUp", state: state, showsReadProgress: false)
         let job = try #require(model.row.latestJob)
-        let activity = try #require(model.activity)
-        #expect(model.working && activity.jobID == job.id)
-        #expect(activity.startedAt == (state == .running ? job.execution?.startedAt : job.createdAt))
+        let startedAt = Date(timeIntervalSince1970: 12_345)
+        var processes = [UUID(): startedAt]
+        if hasProcess { processes[job.id] = startedAt }
+        let card = MRCardPresentation(row: model.row, reviewingContext: model.reviewingContext, allowsRemoval: false,
+            assistantReady: true, workerStartedAt: job.progressStartedAt(processStarts: processes))
+        let expected = state == .running && hasProcess ? startedAt : nil
+        #expect(card.activityStartedAt == expected)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(model.row.item, account: "me@host"), model: card)
+        #expect(phone.presentation?.statusContext?.activityStartedAt == expected)
     }
 
     @Test(arguments: [AssistantJobExecution.State.queued, .running, .succeeded])

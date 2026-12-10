@@ -52,6 +52,19 @@ struct RefreshFailure: Equatable, Sendable {
         return String(localized: .AutomationProgress.progressRefreshFailedWithCause(title, String(localized: cause.title)))
     }
 
+    static func retryNotice(_ title: String, attempts: Int? = nil, retryAt: Date? = nil) -> String {
+        if let attempts {
+            let exhausted = String(localized: .AssistantRetry.assistantRetryCheckExhausted(title, attempts, attempts))
+            return retryAt.map { exhausted + " " + retryOnRefresh(after: $0) } ?? exhausted
+        }
+        if let retryAt { return title + " " + retryOnRefresh(after: retryAt) }
+        return String(localized: .AssistantRetry.assistantRetryCheckCoolingDown(title))
+    }
+
+    private static func retryOnRefresh(after date: Date) -> String {
+        String(localized: .AssistantRetry.assistantRetryCheckOnRefresh(date.formatted(date: .abbreviated, time: .shortened)))
+    }
+
     /// Inline text: the exact check when only one failed, otherwise a count with details on hover.
     static func label(_ failures: [RefreshFailure]) -> String? {
         guard let first = failures.first else { return nil }

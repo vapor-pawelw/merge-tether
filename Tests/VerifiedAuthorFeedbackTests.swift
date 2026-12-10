@@ -176,12 +176,14 @@ struct VerifiedAuthorFeedbackTests {
             fixture.settings.assistantHandoffs[1].execution?.state = .failed
             fixture.settings.save()
             let reloaded = SettingsManager(defaults: fixture.defaults)
-            try await fixture.prepare(using: reloaded, residual: residual)
+            let repeated = try await fixture.prepare(using: reloaded, residual: residual)
+            #expect(repeated == .notAdmitted(.retryBudgetExhausted))
             #expect(reloaded.assistantHandoffs.count == 2)
             reloaded.assistantHandoffs = [original]
             reloaded.save()
             let pruned = SettingsManager(defaults: fixture.defaults)
-            try await fixture.prepare(using: pruned, residual: residual)
+            let afterPruning = try await fixture.prepare(using: pruned, residual: residual)
+            #expect(afterPruning == .notAdmitted(.retryBudgetExhausted))
             #expect(pruned.assistantHandoffs.count == 1)
         }
     }
@@ -781,8 +783,9 @@ struct VerifiedAuthorFeedbackTests {
             }
         }
 
+        @discardableResult
         func prepare(noteIDs: [Int] = [20], snapshot: String? = nil, manual: Bool = false, expectedHeadSHA: String? = nil,
-                     using settingsOverride: SettingsManager? = nil, residual: AuthorFeedbackResidual? = nil) async throws {
+                     using settingsOverride: SettingsManager? = nil, residual: AuthorFeedbackResidual? = nil) async throws -> TodoAutomationService.FeedbackPreparationOutcome {
             let discussion = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data((snapshot ?? Self.discussions).utf8))
             var boundResidual = residual
             boundResidual?.assessedStoppedRunIDs = Set((settingsOverride ?? settings).assistantHandoffs.filter {
@@ -792,7 +795,7 @@ struct VerifiedAuthorFeedbackTests {
                 let assessed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(Self.request.utf8))
                 boundResidual?.semanticContextFingerprint = assessed.semanticContextFingerprint
             }
-            try await service.prepareFeedback(work: work, noteIDs: noteIDs, username: "me", settings: settingsOverride ?? settings,
+            return try await service.prepareFeedback(work: work, noteIDs: noteIDs, username: "me", settings: settingsOverride ?? settings,
                 glab: glab, manual: manual, verifiedFingerprint: ReviewVerdict.fingerprint(discussion),
                 expectedHeadSHA: expectedHeadSHA ?? Self.sha, verifiedResidual: boundResidual, shouldProceed: { true })
         }

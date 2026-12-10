@@ -484,6 +484,11 @@ final class SettingsManager {
     var assistantHandoffs: [AssistantAutomationRunner.Handoff] = [] {
         didSet { changedMRKeys.insert(Key.assistantHandoffs) }
     }
+    private(set) var assistantProcessStarts: [UUID: Date] = [:]
+
+    func assistantProcessActivity(for jobID: UUID) -> @MainActor @Sendable (Date?) -> Void {
+        { [weak self] startedAt in self?.assistantProcessStarts[jobID] = startedAt }
+    }
     var workflowActivity: [MergeWorkflowActivityEntry] = [] {
         didSet { changedMRKeys.insert(Key.workflowActivity) }
     }

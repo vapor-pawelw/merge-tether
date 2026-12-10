@@ -40,6 +40,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         let gitLabMergeStatus: String?
         let gitLabHasConflicts: Bool?
         let evidenceCurrent: Bool
+        var activeAgentStartedAt: Date? = nil
     }
 
     struct Detail: Encodable, Sendable {
@@ -317,7 +318,13 @@ struct AgentQuestionContext: Encodable, Sendable {
         let history = MRAutomationHistory(target: target, handoffs: assistantHandoffs,
             workflows: authoredMergeRequests.workflow.entries, events: settings.automationEvents,
             gitLab: (notes ?? []) + (live?.resources.values.flatMap { $0 } ?? []))
-        let excerpt = history.entries.prefix(50)
+        let recent = history.entries.prefix(50)
+        let latestLocalFailures = history.entries.dropFirst(recent.count).lazy.filter { entry in
+            guard case .event(let event) = entry.source, event.origin == .automatic else { return false }
+            return (event.action == .verification && event.state == .failed)
+                || (event.action == .retry && event.state == .blocked)
+        }.prefix(5)
+        let excerpt = Array(recent) + latestLocalFailures
         var remaining = bodyBudget
         let events = excerpt.map { entry in
             agentQuestionEvent(entry, url: url, head: request?.sha, target: target, remaining: &remaining)
@@ -561,6 +568,6 @@ struct AgentQuestionContext: Encodable, Sendable {
             eligibleForAutoMerge: status == nil ? nil : row.isEligibleForAutomaticMerge,
             mergeBlockers: blockers, mergeSubmission: input.submission == .none ? nil : input.submission.rawValue,
             gitLabMergeStatus: request?.detailedMergeStatus?.rawValue, gitLabHasConflicts: request?.hasConflicts,
-            evidenceCurrent: current)
+            evidenceCurrent: current, activeAgentStartedAt: row.latestJob?.progressStartedAt(processStarts: settings.assistantProcessStarts))
     }
 }

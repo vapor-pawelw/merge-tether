@@ -810,7 +810,13 @@ struct RemoteCardView: View {
     private func activityText(_ status: String, since startedAt: Date?) -> some View {
         HStack(spacing: 5) {
             Text(verbatim: status)
-            if let startedAt { Text(startedAt, style: .timer).monospacedDigit() }
+            if let startedAt, let actionsModel {
+                RemoteDeadlineTimeline(nextChange: actionsModel.nextConnectionChange(after:)) { now in
+                    if actionsModel.connectionStatus(now: now) == .connected {
+                        Text(startedAt, style: .timer).monospacedDigit()
+                    }
+                }
+            }
         }
     }
 
@@ -823,7 +829,7 @@ struct RemoteCardView: View {
         return HStack(spacing: 6) {
             if stage.kind == .merging {
                 ProgressView().controlSize(.mini)
-                activityText(stage.title, since: stage.startedAt)
+                Text(verbatim: stage.title)
             } else {
                 Label { Text(verbatim: stage.title) } icon: {
                     Image(systemName: stage.kind == .inTrain ? "tram.fill" : "clock").foregroundStyle(tint)

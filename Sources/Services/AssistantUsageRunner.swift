@@ -19,6 +19,7 @@ enum AssistantUsageRunner {
                     healthStore: AssistantCLIHealthStore? = nil,
                     beforeLaunch: (@Sendable () async throws -> Void)? = nil,
                     authorizeLaunch: (@MainActor @Sendable () -> Bool)? = nil,
+                    onProcessActivity: (@MainActor @Sendable (Date?) -> Void)? = nil,
                     codexProbe: @Sendable (URL, [String: String]) async -> AssistantCLIHealthIssue? = {
                         await CodexAccountProbe.probe(executable: $0, environment: $1)
                     }) async throws -> ProcessRunner.Output {
@@ -52,8 +53,9 @@ enum AssistantUsageRunner {
                             Task { @MainActor in health.record(issue, assistant: usage.assistant, executable: executable,
                                 startedAt: startedAt, observedAt: observedAt) }
                         }
-                    }, authorizeLaunch: authorizeLaunch, onStarted: { launchCapture.markStarted() })
+                    }, authorizeLaunch: authorizeLaunch, onStarted: { launchCapture.markStarted(onProcessActivity) })
             }
+            await launchCapture.finish(onProcessActivity)
             var issue = AssistantCLIHealthIssue.parse(output, assistant: usage.assistant)
             // `codex exec` reports failures as prose only; confirm an unrecognized one through Codex's account endpoints.
             if issue == nil, usage.assistant == .codex, output.exitCode != 0 {
@@ -69,6 +71,7 @@ enum AssistantUsageRunner {
             await finish(usage.id, capture: capture, complete: complete, store: store)
             return output
         } catch {
+            await launchCapture.finish(onProcessActivity)
             if !launchCapture.started {
                 do { try await store.discard(id: usage.id) }
                 catch { Log.monitor.error("Could not discard an unstarted agent usage receipt") }
@@ -91,8 +94,24 @@ enum AssistantUsageRunner {
     private final class LaunchCapture: @unchecked Sendable {
         private let lock = NSLock()
         private var didStart = false
+        private var startNotification: Task<Void, Never>?
         var started: Bool { lock.withLock { didStart } }
-        func markStarted() { lock.withLock { didStart = true } }
+
+        func markStarted(_ observer: (@MainActor @Sendable (Date?) -> Void)?) {
+            lock.withLock {
+                didStart = true
+                if let observer {
+                    let startedAt = Date()
+                    startNotification = Task { @MainActor in observer(startedAt) }
+                }
+            }
+        }
+
+        func finish(_ observer: (@MainActor @Sendable (Date?) -> Void)?) async {
+            guard let observer, let notification = lock.withLock({ startNotification }) else { return }
+            await notification.value
+            await observer(nil)
+        }
     }
 
     private final class MeasurementCapture: @unchecked Sendable {

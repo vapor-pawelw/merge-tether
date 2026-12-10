@@ -6,6 +6,8 @@ enum ReadOnlyAssessmentRetry {
     typealias Wait = @MainActor (Duration) async throws -> Void
     typealias Clock = @MainActor () -> Date
     static let cooldown: TimeInterval = 15 * 60
+    private static let backoff: [Duration] = [.seconds(2), .seconds(8)]
+    static var maximumAttempts: Int { backoff.count + 1 }
 
     static func wait(_ delay: Duration) async throws { try await Task.sleep(for: delay) }
 
@@ -13,7 +15,6 @@ enum ReadOnlyAssessmentRetry {
                            wait: Wait = ReadOnlyAssessmentRetry.wait,
                            onRetry: @MainActor () -> Void = {},
                            operation: @MainActor () async throws -> Value) async throws -> Value {
-        let delays: [Duration] = [.seconds(2), .seconds(8)]
         var failures = 0
         while true {
             guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
@@ -22,9 +23,9 @@ enum ReadOnlyAssessmentRetry {
                 guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
                 return value
             } catch {
-                guard !Task.isCancelled, !(error is CancellationError), isCurrent(), failures < delays.count else { throw error }
+                guard !Task.isCancelled, !(error is CancellationError), isCurrent(), failures < backoff.count else { throw error }
                 onRetry()
-                try await wait(delays[failures])
+                try await wait(backoff[failures])
                 failures += 1
             }
         }

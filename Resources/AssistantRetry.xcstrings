@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "assistantRetry.followUpExhausted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The automatic follow-up retry is exhausted for the current feedback. Review the result before retrying manually."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wykorzystano automatyczną ponowną próbę dla obecnych uwag. Sprawdź wynik przed ręcznym ponowieniem."}}
+      }
+    },
+    "assistantRetry.afterCooldown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Automatic retry on the next refresh after the cooldown."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczna próba przy następnym odświeżeniu po przerwie."}}
+      }
+    },
+    "assistantRetry.checkCoolingDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@. Automatic retry is paused until a refresh after the cooldown."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%@. Automatyczna próba nastąpi przy odświeżeniu po przerwie."}}
+      }
+    },
+    "assistantRetry.checkExhausted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$@. Attempt limit reached (%2$lld/%3$lld)."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%1$@. Osiągnięto limit prób (%2$lld/%3$lld)."}}
+      }
+    },
+    "assistantRetry.checkOnRefresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Automatic retry on the next refresh after %@."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczna próba przy następnym odświeżeniu po %@."}}
+      }
+    },
     "assistantRetry.scheduled": {
       "extractionState": "manual",
       "localizations": {

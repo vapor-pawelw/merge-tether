@@ -76,6 +76,7 @@ final class MRFeedbackLaunchCoordinator {
     private enum Phase { case preparing, failed }
     private struct Operation { let attempt: Attempt; var phase: Phase }
     private var operations: [Key: Operation] = [:]
+    private var exhausted: [Key: Context] = [:]
     private let settings: SettingsManager
     private let glab: GlabService
     private let automation: TodoAutomationService
@@ -133,6 +134,14 @@ final class MRFeedbackLaunchCoordinator {
         return feedback.runner == .assistant && feedback.isConfigured && feedback.includes(project: item.url.gitLabProjectPath)
             && (feedback.isEnabled || (rule.mode == .assistant && rule.includes(request)))
     }
+
+    func retryNotice(for item: Item) -> String? {
+        guard let account, automaticallyHandlesFeedback(item),
+              let context = exhausted[.init(account: account, id: item.id)],
+              context.matches(item, configuration: settings.automation,
+                decisionRevision: decisionRevision(account: account, id: item.id)) else { return nil }
+        return String(localized: .AssistantRetry.assistantRetryFollowUpExhausted)
+    }
     func action(for item: Item) -> TodoAutomationService.ActionState? {
         guard let account, inbox.host == account.host, let request = item.authoredRequest,
               settings.owns(request, username: account.username), item.url.isGitLabMergeRequest(host: account.host, iid: item.id.iid),
@@ -157,6 +166,7 @@ final class MRFeedbackLaunchCoordinator {
         }
         // Command boundary only: reading ActionState never cleans or dispatches anything.
         operations = operations.filter { $0.key.account == account }
+        exhausted = exhausted.filter { $0.key.account == account }
         let attempt = Attempt(id: UUID(), key: key, context: context)
         operations[key] = .init(attempt: attempt, phase: .preparing)
         return attempt
@@ -170,6 +180,18 @@ final class MRFeedbackLaunchCoordinator {
     }
     private func finish(_ attempt: Attempt, outcome: Outcome) {
         guard owns(attempt) else { return }
+        if outcome == .notAdmitted(.retryBudgetExhausted), attempt.context.configuration == settings.automation,
+           attempt.context.decisionRevision == decisionRevision(account: attempt.key.account, id: attempt.key.id) {
+            let previous = exhausted.updateValue(attempt.context, forKey: attempt.key)
+            if previous?.isSameOperation(as: attempt.context) != true {
+                let account = attempt.key.account, id = attempt.key.id
+                settings.recordAutomationEvent(target: .mergeRequest(host: account.host, username: account.username,
+                    projectID: id.projectID, iid: id.iid), action: .retry, origin: .automatic, state: .blocked,
+                    message: String(localized: .AssistantRetry.assistantRetryFollowUpExhausted))
+            }
+        } else {
+            exhausted.removeValue(forKey: attempt.key)
+        }
         // Neither admission nor a silent guard return is a new error or an admission cache.
         // Existing command sources and durable guards decide any later command.
         operations[attempt.key] = nil

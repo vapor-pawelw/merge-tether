@@ -117,6 +117,7 @@ struct MRCardPresentation {
     let isRefreshingAttention: Bool
     let showsReadProgress: Bool
     let refreshFailures: [RefreshFailure]
+    let retryNotices: [String]
     var refreshFailed: Bool { !refreshFailures.isEmpty }
     /// Names the failed check inline; several failures collapse to a count with details on hover.
     var refreshFailureLabel: String? { RefreshFailure.label(refreshFailures) }
@@ -134,6 +135,7 @@ struct MRCardPresentation {
     let mergeControls: MRManualMergePresentation
     let confirmedSubmission: MergeSubmissionState?
     let cardActivity: CardActivity
+    private let workerStartedAt: Date?
     private let automaticMergePolicyHold: LocalizedStringResource?
     private var item: MergeRequestAttentionMonitor.ItemPresentation { row.presented }
     private var finishedState: MergeRequestFinishedState? { .init(row.displayRequest) }
@@ -147,10 +149,23 @@ struct MRCardPresentation {
          showsReadProgress: Bool = true, automaticMergeProgress: Bool = false,
          cliHoldKind: AssistantCLIHealthIssue.Kind? = nil, assistant: AutomationAssistant = .codex,
          mergeStatus: AuthoredMergeRequestStatus? = nil, showsAutomaticMergePolicyHold: Bool = true,
-         hasCurrentMergeCatalog: Bool = true) {
+         hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryNotices: [String] = []) {
         self.row = row; self.reviewingContext = reviewingContext; self.allowsRemoval = allowsRemoval
         self.preservedHumanAction = preservedHumanAction; self.isRefreshingAttention = isRefreshingAttention
         self.refreshFailures = refreshFailures
+        if MergeRequestFinishedState(row.displayRequest) == nil {
+            let item = row.presented
+            var notices = retryNotices
+            if let feedback = item.authorFeedbackStatus, feedback.phase == .failed, let retryAt = feedback.readRetryAt {
+                let failure = RefreshFailure(check: .reviewerFeedback, cause: feedback.failureCause)
+                notices.append(RefreshFailure.retryNotice(failure.summary,
+                    attempts: ReadOnlyAssessmentRetry.maximumAttempts, retryAt: retryAt))
+            }
+            notices.append(contentsOf: [item.draftProofRecoveryRetryNotice, item.reReviewRetryNotice].compactMap { $0 })
+            self.retryNotices = notices
+        } else {
+            self.retryNotices = []
+        }
         self.showsReadProgress = showsReadProgress
         self.automaticMergeProgress = automaticMergeProgress
         let controls = MRManualMergePresentation(item: row.item, candidate: mergeStatus,
@@ -164,6 +179,7 @@ struct MRCardPresentation {
         self.automaticConflictProgress = automaticConflictProgress
         self.automaticPipelineProgress = automaticPipelineProgress
         self.conflictReceipts = conflictReceipts
+        self.workerStartedAt = workerStartedAt
         self.cardActivity = Self.activity(for: row, reviewing: reviewingContext, allowsRemoval: allowsRemoval,
             confirmation: confirmationState, merging: automaticMergeProgress, pipeline: automaticPipelineProgress,
             conflict: automaticConflictProgress, isRefreshing: isRefreshingAttention, showsReadProgress: showsReadProgress,
@@ -193,6 +209,19 @@ struct MRCardPresentation {
         let showsAutomaticMergePolicyHold = if let target, let request = row.displayRequest, mergeStatus?.automaticMergePolicyHold != nil {
             monitor.settings.permitsAutomaticAction(.merge, for: request, target: target)
         } else { false }
+        var retries: [String] = []
+        if let target, monitor.automaticRetryCoordinator?.exhaustedTargets.contains(target) == true {
+            retries.append(AssistantAutomaticRetryCoordinator.exhaustionNotice)
+        }
+        if input.workflowReadFailed {
+            retries.append(RefreshFailure.retryNotice(String(localized: RefreshFailure.Check.workflow.title)))
+        }
+        if input.aiOriginReadFailed, input.publicationRequiresAI ?? input.automation.needsAIAssessment {
+            retries.append(RefreshFailure.retryNotice(String(localized: RefreshFailure.Check.commentOrigin.title),
+                attempts: ReadOnlyAssessmentRetry.maximumAttempts) + " " + String(localized: .AssistantRetry.assistantRetryAfterCooldown))
+        }
+        if let approval = monitor.attention.approvalRetryNotice(for: row.item) { retries.append(approval) }
+        if let feedback = monitor.feedbackRetryNotice(for: row.item) { retries.append(feedback) }
         self.init(row: row, reviewingContext: MRBoardProjector.reviewingContext(for: row, input: input), allowsRemoval: allowsRemoval,
             assistantReady: ready, confirmationState: monitor.attention.confirmationStates[row.id],
             automaticallyPublishedDraftIDs: automatic,
@@ -207,7 +236,8 @@ struct MRCardPresentation {
             cliHoldKind: monitor.cliHealth.hold(for: row.latestJob?.key.assistant ?? monitor.settings.automation.assistant)?.issue.kind,
             assistant: input.automation.assistant, mergeStatus: mergeStatus,
             showsAutomaticMergePolicyHold: showsAutomaticMergePolicyHold,
-            hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog)
+            hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
+            workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries)
     }
 
     var mergeStage: MergeStage? {
@@ -220,10 +250,9 @@ struct MRCardPresentation {
         }
     }
 
-    var mergeActivity: MRActivity? {
-        guard mergeStage == .merging, row.latestJob?.execution?.state.isActive != true,
-              progressTitle == .AutomationProgress.progressMerging else { return nil }
-        return activity
+    var showsMergeProgress: Bool {
+        mergeStage == .merging && row.latestJob?.execution?.state.isActive != true
+            && progressTitle == .AutomationProgress.progressMerging
     }
 
     var busy: Bool { cardActivity.busy }
@@ -285,13 +314,9 @@ struct MRCardPresentation {
         guard let job = row.latestJob, job.operationalExecution?.state.isActive == true else { return nil }
         return job
     }
-    var activity: MRActivity? {
-        guard working, let status else { return nil }
-        if let job = activeJob {
-            return .init(status: status, jobID: job.id,
-                startedAt: job.execution?.state == .running ? job.execution?.startedAt ?? job.createdAt : job.createdAt)
-        }
-        return .init(status: status)
+    var activityStartedAt: Date? {
+        guard working, !showsMergeProgress, activeJob?.operationalExecution?.state == .running else { return nil }
+        return workerStartedAt
     }
     func reviewLaunchReason(workflows: [MergeWorkflowActivityEntry], intents: [MRTodoIntent]) -> String? {
         guard working else { return nil }
