@@ -48,17 +48,9 @@ import MergeTetherRemote
         }
         let reasons = RemoteBoardAdapter.detail(row.evidenceMatchesCatalogContext ? row.presented : item.presentingVerifiedAuthorFeedback())
         if !reasons.isEmpty { details.reasons = [reasons] }
-        let status = RemoteBoardAdapter.matchingMergeStatus(for: row, statuses: monitor.authoredMergeRequests.requests)
-        let input = MREffectivePolicyPresentation.Input(request: request, target: target, settings: monitor.settings,
-            assistantReady: monitor.selectedAssistantReady,
-            readState: .init(catalogCurrent: monitor.attention.hasSyncedCurrentCatalog || monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
-                sameContext: row.evidenceMatchesCatalogContext, readFailed: monitor.lastError != nil || monitor.attention.hasError,
-                rechecking: monitor.isLoading || monitor.attention.isLoading),
-            submission: status?.displayedSubmissionState ?? .none,
-            cliHold: monitor.cliHealth.hold(for: monitor.settings.automation.assistant)?.issue.kind)
-        let policy = MREffectivePolicyPresentation(input: input)
-        details.policy = policy.clauses.map { String(localized: message($0)) }
-        details.rules = policy.routineClauses.map { String(localized: message($0)) }
+        let policy = MREffectivePolicySummary.presentation(row: row, monitor: monitor).0
+        details.policy = policy.clauses.map { String(localized: $0.message) }
+        details.rules = policy.routineClauses.map { String(localized: $0.message) }
         details.automation = automationStatus(settings: monitor.settings, target: target, request: request)
         if let feedback = item.authorFeedbackStatus, feedback.head == request.sha,
            feedback.semanticContextFingerprint == request.semanticContextFingerprint,
@@ -338,34 +330,5 @@ import MergeTetherRemote
         case .blocked: .AssistantJobs.assistantJobsBlocked
         }
         return String(localized: label)
-    }
-    private static func message(_ clause: MREffectivePolicyPresentation.Clause) -> LocalizedStringResource {
-        switch clause {
-        case .publicationAfterChecks(let mode):
-            switch mode {
-            case .all: .EffectivePolicy.policyPublicationAll
-            case .aiReplies: .EffectivePolicy.policyPublicationAi
-            case .filtered: .EffectivePolicy.policyPublicationFiltered
-            case .manual: .EffectivePolicy.policyPublicationThreads
-            }
-        case .publicationManual: .EffectivePolicy.policyPublicationManual
-        case .mergeManual: .EffectivePolicy.policyMergeManual
-        case .mergeAfterChecks: .EffectivePolicy.policyMergeChecks
-        case .approvalManual: .EffectivePolicy.policyApprovalManual
-        case .approvalAfterChecks: .EffectivePolicy.policyApprovalChecks
-        case .deliveryManual: .EffectivePolicy.policyDeliveryManual
-        case .draftPaused: .EffectivePolicy.policyDraftPaused
-        case .scopePaused: .EffectivePolicy.policyScopePaused
-        case .automationOff: .EffectivePolicy.policyOff
-        case .automationDecisionRequired: .EffectivePolicy.policyAutomationDecision
-        case .privateWork: .AutomationProfiles.privateWork
-        case .savedDataHold: .EffectivePolicy.policySavedData
-        case .requiresVerification: .EffectivePolicy.policyVerification
-        case .assistantUnavailable: .EffectivePolicy.policyAssistant
-        case .loginRequired: .EffectivePolicy.policyLogin
-        case .rateLimited: .EffectivePolicy.policyLimit
-        case .finishCommentReview: .EffectivePolicy.policyCommentReview
-        case .mergeSubmission(let state): state.title ?? .EffectivePolicy.policyVerification
-        }
     }
 }

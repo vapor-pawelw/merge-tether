@@ -257,6 +257,36 @@ struct MREffectivePolicyPresentationTests {
         }
     }
 
+    @Test func pendingWorkerVerificationExplainsOnlyTheAffectedMRUntilGitLabRecovers() throws {
+        try fixture { settings, _, _ in
+            settings.automation.applyPreset(.full, for: .codex)
+            let saved = settings.automation
+            let audit = AssistantWorkerAudit.Pending(
+                baseline: .init(head: nil, approved: nil, discussions: nil, userID: 3),
+                userID: 3, sourceProjectID: 1, sourceBranch: "feature")
+            func stopped(_ username: String, _ iid: Int) -> AssistantAutomationRunner.Handoff {
+                .init(id: UUID(), key: .init(assistant: .codex,
+                    work: .init(host: target.host, projectID: 1, iid: iid), username: username, workspace: "", access: .gitLabRead),
+                    title: "Check changes", prompt: "Check", createdAt: .now, allowsPush: false,
+                    execution: .init(state: .interrupted, pendingWorkerAudit: audit))
+            }
+            settings.assistantHandoffs = [stopped("other", 2), stopped("me", 3)]
+            let configured = presentation(settings)
+            try #require(configured.clauses == [.publicationAfterChecks(.all), .mergeAfterChecks])
+
+            settings.assistantHandoffs.append(stopped("me", 2))
+            try #require(settings.effectiveAutomationScope[target] == .paused)
+            let held = presentation(settings)
+            #expect(held.cardClauses == [.workerAuditPending] && held.cardClauses.first?.isHold == true)
+            #expect(held.routineClauses.isEmpty && held.settingsAction == nil)
+            #expect(presentation(settings, submission: .queued).clauses == [.mergeSubmission(.queued)])
+
+            settings.assistantHandoffs[2].execution?.pendingWorkerAudit = nil
+            #expect(presentation(settings).clauses == configured.clauses)
+            #expect(settings.automation == saved)
+        }
+    }
+
     @Test func localPreparationDoesNotClaimDeliveryOrAIExecution() throws {
         try fixture { settings, _, _ in
             settings.automation.applyPreset(.checkpoints, for: .codex)

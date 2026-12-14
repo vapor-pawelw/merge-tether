@@ -79,11 +79,110 @@ struct NewReviewIntakeTests {
         }
     }
 
+    @Test func aPromotedReviewWaitingForManualStartIsNotLabelledAsAutomatedOrMixedWithPausedMoveTargets() async throws {
+        try await fixture(preset: .manual) { monitor, settings in
+            settings.automation.startNewReviewsAutomatically = false
+            await monitor.refreshManually()
+            try checkManualReviewSection(monitor: monitor, settings: settings)
+        }
+    }
+
+    private func checkManualReviewSection(monitor: TodoMonitorService, settings: SettingsManager) throws {
+        let other = MRAutomationScope.Target(host: host, username: "alice", projectID: 1, iid: 43)
+        var requests: [GitLabMergeRequest] = []
+        for entry in [target, other] {
+            let json = entry == target ? mergeRequestJSON : mergeRequestJSON
+                .replacingOccurrences(of: #""iid":42"#, with: #""iid":43"#)
+                .replacingOccurrences(of: "merge_requests/42", with: "merge_requests/43")
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
+            requests.append(request)
+            settings.mrLifecycleLedger.record(request, for: entry)
+            monitor.trackReviewCandidate(entry, projectPath: request.webURL.gitLabProjectPath, markNew: entry == target)
+        }
+        settings.reviewAssignments.observe(requests, host: host, username: "alice", at: .now)
+        settings.reviewAssignments.markSeen(other)
+        let rows = monitor.boardSnapshot.reviewed
+        let entries = CommandCenterBoardView.laneEntries(rows, automationOffExpanded: false, showsAutomationOn: true,
+            activity: { monitor.boardActivityGroup(for: $0) }, hasHumanAction: { _ in false })
+        let current = try #require(rows.first { $0.id.iid == 42 })
+        let visible = entries.map(\.id)
+        let header = CommandCenterBoardView.LaneEntry.ID.manualSection(.newRequests, startingAt: current.id)
+        #expect(visible.contains(.card(current.id)))
+        #expect(visible.first == header)
+        let remote = RemoteBoardAdapter.board(monitor: monitor, session: UUID(), account: "alice@\(host)",
+            includesBoardOrder: true, includesReviewBoard: true)
+        let new = try #require(remote.cards.first { $0.id == "mr:1:42" })
+        let paused = try #require(remote.cards.first { $0.id == "mr:1:43" })
+        #expect(new.boardTraits?.isInactive == false && paused.boardTraits?.isInactive == true)
+        #expect(new.orderGroup != nil && paused.orderGroup != nil)
+        #expect(new.orderGroup != paused.orderGroup)
+        #expect(remote.orderSource(for: new) == nil)
+    }
+
     @Test func profilesThatStartNewReviewsKeepTheMergeRequestActive() async throws {
         try await fixture(preset: .trusted) { monitor, settings in
             await monitor.refreshNow()
             #expect(settings.newReviewTargets.contains(target))
             #expect(settings.automation.scope[target] == .inherit && settings.heldNewReviewTargets.isEmpty)
+        }
+    }
+
+    @Test func aNewAssignmentArrivingAfterInboxRoutingStartsWithoutWaitingForAnotherTimer() async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .safe, reviewers: #"[{"id":7,"username":"alice","name":"Alice"}]"#, gitLab: gitlab) { monitor, settings in
+            gitlab.write("todos", "[]")
+            await monitor.refreshNow()
+            let original = try #require(gitlab.handler)
+            gitlab.handler = { call in
+                if call.endpoint.contains("/reviewers") {
+                    return InMemoryGitLab.output(#"[{"user":{"id":7,"username":"alice"},"state":"unreviewed"}]"#)
+                }
+                if call.endpoint.hasSuffix("/approvals") {
+                    return InMemoryGitLab.output(#"{"approved_by":[],"approvals_required":1,"approvals_left":1}"#)
+                }
+                return try await original(call)
+            }
+            var launched: [UUID] = []
+            monitor.mrTodoRouter = MergeRequestTodoRouter(settings: settings, glab: monitor.glab, canAutomate: { true },
+                launcher: { intent, manual in
+                    #expect(!manual && intent.target == target)
+                    launched.append(intent.id)
+                    return UUID()
+                })
+            var catalog = settings.reviewAssignments
+            catalog.observe([], host: host, username: "alice", at: .now)
+            let mr = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("merge-request"))
+            catalog.observe([mr], host: host, username: "alice", at: .now)
+            monitor.attention.onReviewAssignmentsObserved?(catalog, host, "alice")
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while launched.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(launched.count == 1)
+            #expect(!gitlab.requests.contains { $0.method != "GET" })
+        }
+    }
+
+    @Test func claimingAnAssignmentCannotAcknowledgeThePreviousAccountsReviewRequest() async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .trusted, exactReadFails: true, gitLab: gitlab) { monitor, settings in
+            await monitor.refreshNow()
+            try #require(monitor.currentAccountTodos.map(\.id) == [501])
+            let assignee = #"{"id":11,"username":"carol","name":"Carol"}"#
+            let assigned = "\(mergeRequestJSON.dropLast()),\"assignees\":[\(assignee)]}"
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(assigned.utf8))
+            gitlab.handler = { command in
+                if command.endpoint == "/user" { return InMemoryGitLab.output(assignee) }
+                if command.endpoint == "/projects/1/merge_requests/42" { return InMemoryGitLab.output(assigned) }
+                return InMemoryGitLab.output("[]")
+            }
+            _ = try await monitor.glab.refreshAuthenticatedAccount()
+            let claimed = MRAutomationScope.Target(host: host, username: "carol", projectID: 1, iid: 42)
+            settings.ignoredMergeRequests.insert(claimed)
+            try #require(monitor.currentAccountTodos.isEmpty && settings.automaticPublicWritesAllowed)
+
+            #expect(await monitor.confirmAssignedOwnership(of: request))
+
+            #expect(!settings.routedMRTodoReceipts.contains { $0.target == claimed })
+            #expect(gitlab.requests.allSatisfy { $0.method != "POST" })
         }
     }
 

@@ -31,6 +31,7 @@ extension AgentModel {
 
 enum CodexReviewModel: String, AgentModel, Codable, Sendable {
     case sol62 = "gpt-6.2-sol"
+    case astra63 = "gpt-6.3-astra"
     case astra62 = "gpt-6.2-astra"
     case sol = "gpt-6.1-sol"
     case astra = "gpt-6-astra"
@@ -38,12 +39,13 @@ enum CodexReviewModel: String, AgentModel, Codable, Sendable {
     case luna = "gpt-6-luna"
     case luna56 = "gpt-5.6-luna"
 
-    static let recommendedForCoding: [Self] = [.sol62, .astra62]
+    static let recommendedForCoding: [Self] = [.sol62, .astra63, .astra62]
     static let recommendedForVerification: [Self] = [.luna, .terra, .sol62]
 
     var name: String {
         switch self {
         case .sol62: "GPT-6.2 Sol"
+        case .astra63: "GPT-6.3 Astra"
         case .astra62: "GPT-6.2 Astra"
         case .sol: "GPT-6.1 Sol"
         case .astra: "GPT-6 Astra"

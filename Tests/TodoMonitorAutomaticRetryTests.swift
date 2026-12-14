@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct TodoMonitorAutomaticRetryTests {
-    @Test(arguments: ["current", "current-conflict", "blocker-current"])
+    @Test(arguments: ["current", "current-conflict", "blocker-current", "fork-pipeline"])
     func retryUsesFreshEvidenceAndTheSelectedProviderWithoutManualConsent(_ scenario: String) async throws {
         try await exercise(scenario)
     }
@@ -14,7 +14,10 @@ struct TodoMonitorAutomaticRetryTests {
         try await exercise(change)
     }
 
-    @Test(arguments: ["disabled", "ignored", "scope", "tools", "workflow", "cli", "late-policy", "late-account", "late-stop", "busy", "foreign-conflict", "missing-head", "invalid-head"])
+    @Test(arguments: ["disabled", "ignored", "scope", "tools", "workflow", "cli", "late-policy", "late-account",
+                      "late-stop", "busy", "foreign-conflict", "missing-head", "invalid-head", "reassigned-username",
+                      "stale-pipeline", "unknown-pipeline", "wrong-project-pipeline", "preflight-timeout",
+                      "assignment-removed", "assignment-manual", "assignment-replaced"])
     func liveHoldsDeferBeforeCreatingAWorker(_ change: String) async throws {
         try await exercise(change)
     }
@@ -98,7 +101,13 @@ struct TodoMonitorAutomaticRetryTests {
         let host = "gitlab.example.test", source = String(repeating: "a", count: 40)
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 1, iid: 2)
         let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 2)
-        let pipeline = change.hasPrefix("pipeline-") || change.hasPrefix("claim-")
+        let pipeline = change.hasPrefix("pipeline-") || change.hasPrefix("claim-") || change.hasSuffix("-pipeline")
+        let livePipelineID = switch change {
+        case "pipeline-replaced", "wrong-project-pipeline": 11
+        case "stale-pipeline": 9
+        case "unknown-pipeline": 0
+        default: 10
+        }
         let conflict = change.hasSuffix("-conflict")
         let blocker = change.hasPrefix("blocker-")
         let mergeStatus: String? = blocker ? (change == "blocker-cleared" ? "mergeable" : "security_policy_violations") : nil
@@ -122,6 +131,25 @@ struct TodoMonitorAutomaticRetryTests {
             let diagnosis: MergeBlockerDiagnosis = try #require(MergeBlockerDiagnosis(request: stored, leftMergeTrain: false))
             original.blockerDiagnosis = diagnosis
         }
+        if change == "reassigned-username" { original.accountUserID = 6 }
+        if change.hasPrefix("assignment-") {
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
+            {"project_id":1,"iid":2,"author":{"id":9,"username":"author","name":"Author"},"title":"MR",
+            "web_url":"https://\(host)/g/p/-/merge_requests/2","state":"opened","draft":false,"sha":"\(source)",
+            "source_project_id":1,"source_branch":"feature","target_project_id":1,"target_branch":"main",
+            "reviewers":[{"id":7,"username":"me","name":"Me"}],"labels":[]}
+            """.utf8))
+            settings.reviewAssignments.observe([], host: host, username: "me", at: .now)
+            settings.reviewAssignments.observe([request], host: host, username: "me", at: .now)
+            original.accountUserID = 7
+            let assignment = try #require(settings.reviewAssignments.initialReview(for: target))
+            original.reviewAssignment = assignment
+            if change == "assignment-manual" { settings.automation.startNewReviewsAutomatically = false }
+            if change == "assignment-replaced" {
+                settings.reviewAssignments.observe([], host: host, username: "me", at: .now)
+                settings.reviewAssignments.observe([request], host: host, username: "me", at: Date().addingTimeInterval(1))
+            }
+        }
         settings.assistantHandoffs = [original]
         if change == "disabled" { settings.automation.packageDecision = .disabled }
         if change == "ignored" { settings.ignoredMergeRequests.insert(target) }
@@ -143,6 +171,9 @@ struct TodoMonitorAutomaticRetryTests {
             #expect(call.method == "GET")
             if call.endpoint == "/user" { return InMemoryGitLab.output(#"{"id":7,"username":"me"}"#) }
             if call.endpoint == "/projects/1/merge_requests/2" {
+                let owned = (conflict && change != "foreign-conflict") || pipeline
+                let sourceProjectID = change == "fork-pipeline" ? 2 : 1
+                if change == "preflight-timeout" { throw GlabError.timedOut }
                 if change == "late-policy" { settings.automation.packageDecision = .disabled }
                 if change == "late-account" { glab.currentUsername = "other" }
                 if change == "late-stop" || change == "late-user-interrupted" {
@@ -151,13 +182,14 @@ struct TodoMonitorAutomaticRetryTests {
                 }
                 return try InMemoryGitLab.json([
                     "id": 2, "iid": 2, "project_id": 1, "title": "MR", "state": change == "closed" ? "closed" : "opened",
-                    "author": ["id": conflict && change != "foreign-conflict" ? 7 : 9, "username": "author", "name": "Author"],
+                    "author": ["id": owned ? 7 : 9, "username": "author", "name": "Author"],
+                    "reviewers": change == "assignment-removed" ? [] : [["id": 7, "username": "me", "name": "Me"]],
                     "web_url": "https://\(host)/g/p/-/merge_requests/2", "source_branch": "feature",
                     "target_branch": change == "blocker-retargeted" ? "release" : "main",
                     "detailed_merge_status": mergeStatus as Any? ?? NSNull(),
-                    "source_project_id": 1, "target_project_id": 1, "has_conflicts": conflict && change != "resolved-conflict",
+                    "source_project_id": sourceProjectID, "target_project_id": 1, "has_conflicts": conflict && change != "resolved-conflict",
                     "labels": [], "draft": false, "sha": change == "missing-head" ? NSNull() as Any : (change == "invalid-head" ? "invalid" : (change == "head" ? String(repeating: "b", count: 40) : source)),
-                    "head_pipeline": ["id": change == "pipeline-replaced" ? 11 : 10, "project_id": 1,
+                    "head_pipeline": ["id": livePipelineID, "project_id": change == "wrong-project-pipeline" ? 2 : sourceProjectID,
                         "status": change == "pipeline-passed" ? "success" : "failed", "sha": source, "ref": "feature"]
                 ])
             }
@@ -243,9 +275,9 @@ struct TodoMonitorAutomaticRetryTests {
             #expect(settings.assistantAutomaticRetryAttempts.isEmpty && launches == 0)
         }
         switch result {
-        case .started(let child): #expect(["current", "current-conflict", "blocker-current"].contains(change) && launches == 1 && child.retryOf == original.id)
+        case .started(let child): #expect(["current", "current-conflict", "blocker-current", "fork-pipeline"].contains(change) && launches == 1 && child.retryOf == original.id)
         case .obsolete: #expect(["closed", "head", "pipeline-passed", "pipeline-replaced", "user-stopped", "user-failed", "user-interrupted", "late-user-interrupted", "late-stop", "resolved-conflict", "retry-closed", "retry-head", "retry-pipeline-passed", "retry-pipeline-superseded", "blocker-cleared", "blocker-retargeted"].contains(change) && launches == (change.hasPrefix("retry-") ? 1 : 0))
-        case .deferred: #expect(!["current", "current-conflict", "blocker-current"].contains(change) && !["closed", "head", "pipeline-passed", "pipeline-replaced", "user-stopped", "user-failed", "user-interrupted", "late-user-interrupted", "retry-closed", "retry-head", "retry-pipeline-passed", "retry-pipeline-superseded", "blocker-cleared", "blocker-retargeted"].contains(change) && launches == (change.hasPrefix("retry-") ? 1 : 0))
+        case .deferred: #expect(!["current", "current-conflict", "blocker-current", "fork-pipeline"].contains(change) && !["closed", "head", "pipeline-passed", "pipeline-replaced", "user-stopped", "user-failed", "user-interrupted", "late-user-interrupted", "retry-closed", "retry-head", "retry-pipeline-passed", "retry-pipeline-superseded", "blocker-cleared", "blocker-retargeted"].contains(change) && launches == (change.hasPrefix("retry-") ? 1 : 0))
         case .failed: Issue.record("Unexpected retry failure")
         }
     }

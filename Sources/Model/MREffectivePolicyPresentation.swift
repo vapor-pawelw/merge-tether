@@ -22,8 +22,17 @@ struct MREffectivePolicyPresentation {
         case publicationAfterChecks(AutomationPublicationMode), publicationManual
         case mergeManual, mergeAfterChecks, approvalManual, approvalAfterChecks, deliveryManual
         case draftPaused, scopePaused, automationOff, automationDecisionRequired, privateWork, savedDataHold, requiresVerification
-        case assistantUnavailable, loginRequired, rateLimited, finishCommentReview
+        case assistantUnavailable, loginRequired, rateLimited, workerAuditPending, finishCommentReview
         case mergeSubmission(MergeSubmissionState)
+    }
+
+    /// A queued worker keeps its assigned provider. A completed run does not select the next one.
+    @MainActor
+    static func cliHold(for row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService) -> AssistantCLIHealthIssue.Kind? {
+        let active = row.latestJob.flatMap { $0.operationalExecution?.state.isActive == true ? $0.key.assistant : nil }
+        guard let provider = active ?? monitor.settings.automation.selectedAssistant else { return nil }
+        if case .loginRequired = monitor.assistantDependencies.statuses[provider] { return .loginRequired }
+        return monitor.cliHealth.hold(for: provider)?.issue.kind
     }
 
     struct Input {
@@ -35,6 +44,7 @@ struct MREffectivePolicyPresentation {
         let enabled: Bool
         let scopeActive: Bool
         let draftPaused: Bool
+        let workerAuditPending: Bool
         let publicationMode: AutomationPublicationMode
         let publicationAllowed: Bool
         let mergeAllowed: Bool
@@ -66,6 +76,11 @@ struct MREffectivePolicyPresentation {
             let scope = target.map { automation.scope.resolve($0, isDraft: bound?.isDraft ?? false) }
             scopeActive = scope?.active == true
             draftPaused = scope?.source == .draft
+            workerAuditPending = target.map { target in
+                settings.assistantHandoffs.contains {
+                    $0.execution?.pendingWorkerAudit != nil && settings.scopedTarget(for: $0) == target
+                }
+            } == true
             let publication = target.map { settings.publicationPolicy(for: $0) } ?? automation.automaticPublicationPolicy
             publicationMode = publication.mode
             publicationAllowed = bound.flatMap { request in
@@ -95,7 +110,7 @@ struct MREffectivePolicyPresentation {
     enum SettingsAction: Equatable { case chooseAutomationSettings, chooseCodingAgent }
     var settingsAction: SettingsAction? {
         if clauses.contains(.automationDecisionRequired) { return .chooseAutomationSettings }
-        if clauses.contains(.assistantUnavailable) { return .chooseCodingAgent }
+        if clauses.contains(.assistantUnavailable) || clauses.contains(.loginRequired) { return .chooseCodingAgent }
         return nil
     }
 
@@ -108,6 +123,7 @@ struct MREffectivePolicyPresentation {
         if !input.enabled { clauses = [.automationOff]; return }
         guard request.draft != nil else { clauses = [.requiresVerification]; return }
         if !input.scopeActive { clauses = [input.draftPaused ? .draftPaused : .scopePaused]; return }
+        if input.workerAuditPending { clauses = [.workerAuditPending]; return }
         if let hold = input.cliHold {
             clauses = [hold == .loginRequired ? .loginRequired : .rateLimited]; return
         }

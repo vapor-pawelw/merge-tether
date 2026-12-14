@@ -380,6 +380,13 @@ import Testing
         #expect(AssistantJobJournal.reviewVerdict(for: original) == verdict)
         #expect(AssistantJobJournal.reviewDrafts(for: original) == [draft])
 
+        var rebound = original
+        rebound.accountUserID = 3
+        #expect(AssistantJobJournal.reviewVerdict(for: rebound) == verdict)
+        rebound.accountUserID = 9
+        #expect(AssistantJobJournal.reviewVerdict(for: rebound) == nil)
+        #expect(AssistantJobJournal.reviewDrafts(for: rebound) == nil)
+
         var changed = original
         changed.expectedHeadSHA = String(repeating: "b", count: 40)
         #expect(AssistantJobJournal.reviewVerdict(for: changed) == nil)

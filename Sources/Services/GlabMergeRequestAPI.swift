@@ -72,23 +72,19 @@ extension GlabService {
     func fetchOwnedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
         async let authored = fetchAuthoredMergeRequests(host: host)
         async let assigned = fetchAssignedMergeRequests(userID: userID, host: host)
+        // Workflow checkpoints are pruned on absence, so publish only a complete ownership list.
         let (authoredRequests, delegated) = try await (authored, assigned)
         let created = authoredRequests.filter { $0.author.id == userID && owns($0, userID: userID) }
         let createdIDs = Set(created.map(\.mergeRequestID))
         return created + delegated.filter { !createdIDs.contains($0.mergeRequestID) && owns($0, userID: userID) }
     }
 
-    private func fetchAssignedMergeRequests(userID: Int, host: String) async -> [GitLabMergeRequest] {
+    private func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
         guard userID > 0, ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
-        do {
-            let assigned: [GitLabMergeRequest] = try await fetchMergeRequestPages(
-                "/merge_requests?scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
-                host: host)
-            return assigned.filter { $0.assignees?.contains { $0.id == userID } == true }
-        } catch {
-            Log.monitor.error("Assigned merge request catalog refresh failed: \(String(describing: error), privacy: .private)")
-            return []
-        }
+        let assigned: [GitLabMergeRequest] = try await fetchMergeRequestPages(
+            "/merge_requests?scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
+            host: host)
+        return assigned.filter { $0.assignees?.contains { $0.id == userID } == true }
     }
 
     func markMergeRequestReady(

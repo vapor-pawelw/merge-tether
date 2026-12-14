@@ -1079,7 +1079,8 @@ final class MergeRequestAttentionMonitor {
                 })
             }
             var ledger = settings.reviewAssignments
-            ledger.observe(requests, host: host, username: user.username, at: observedAt, previouslyVisible: previouslyVisible)
+            ledger.observe(requests, host: host, username: user.username, at: observedAt,
+                previouslyVisible: previouslyVisible, listedForReviewerID: user.id)
             if let onReviewAssignmentsObserved {
                 onReviewAssignmentsObserved(ledger, host, user.username)
             } else {
@@ -1286,6 +1287,8 @@ final class MergeRequestAttentionMonitor {
         }
         if feedbackDecision == nil { recentTodos = todoItems }
 
+        // An exact read can confirm ownership even when the open list omitted the MR.
+        var observedOwnedIDs = Set<Item.ID>()
         for mr in currentListed {
             guard mr.isOpen, mr.webURL.isGitLabMergeRequest(host: host, iid: mr.iid) else { continue }
             let id = mr.mergeRequestID
@@ -1299,6 +1302,7 @@ final class MergeRequestAttentionMonitor {
             )
             item.requiresCommentReview = commentReviewPending(id, account: account)
             if item.isAuthored {
+                observedOwnedIDs.insert(id)
                 item.catalogIssues = CatalogIssue.observed(in: mr)
                 if Self.reportsDiscussionBlock(mr) {
                     item.discussionObservation = .unresolvedOther
@@ -1307,8 +1311,7 @@ final class MergeRequestAttentionMonitor {
             candidates[id] = item
         }
         if owned != nil {
-            let ownedIDs = Set((owned ?? []).map { $0.mergeRequestID })
-            for id in Array(candidates.keys) where !ownedIDs.contains(id) {
+            for id in Array(candidates.keys) where !observedOwnedIDs.contains(id) {
                 candidates[id]?.catalogIssues = []
                 candidates[id]?.discussionObservation = .resolved
                 candidates[id]?.isAuthored = false

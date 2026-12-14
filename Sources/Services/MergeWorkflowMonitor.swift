@@ -578,7 +578,14 @@ final class MergeWorkflowMonitor {
                 }
                 continue
             }
-            let newReplies = replies.flatMap { current in previous.seenAuthorReplies.map { current.subtracting($0) } } ?? []
+            var newReplies = replies.flatMap { current in previous.seenAuthorReplies.map { current.subtracting($0) } } ?? []
+            // A review can finish between two polls and already cover the new replies.
+            // Only a matching completed job can consume them without another review.
+            if !newReplies.isEmpty, covered == true, let verdict, let verdictRun,
+               verdict.evidenceContext.binds(to: request.evidenceContext(), policy: .requestText),
+               verdictRun.execution?.state == .succeeded, AssistantJobJournal.reviewVerdict(for: verdictRun) == verdict {
+                newReplies.removeAll()
+            }
             if let replies { previous.seenAuthorReplies = (previous.seenAuthorReplies ?? []).union(replies) }
             let movedToUncoveredHead = hasReviewed && !EvidenceContext.sameHead(previous.head, head) && covered != true
             let firstHeadReport = recoveredReview || (movedToUncoveredHead && !previous.reportedHeads.contains(head))
@@ -613,7 +620,7 @@ final class MergeWorkflowMonitor {
                 var scope = IncrementalReviewScope(currentHead: head)
                 let observedReviewHead = EvidenceContext.sameHead(previous.head, diagnosedHead) ? nil : previous.head
                 let reviewedBaseline = EvidenceContext.sameHead(previous.reviewedHead, head) ? observedReviewHead : previous.reviewedHead ?? observedReviewHead
-                if changedHead, !externallySuperseded, let reviewed = reviewedBaseline {
+                if changedHead, changedTarget == nil, !externallySuperseded, let reviewed = reviewedBaseline {
                     scope.reviewedHead = reviewed
                     if let reviewedDiff = previous.reviewedDiff,
                        reviewedDiff.evidenceContext.binds(to: .init(head: reviewed), policy: .head),
@@ -672,13 +679,21 @@ final class MergeWorkflowMonitor {
 
     private func changedReviewTarget(_ request: GitLabMergeRequest, run: AssistantAutomationRunner.Handoff?,
                                      verdict: ReviewVerdict?, host: String, glab: GlabService) async -> ReviewTargetBinding? {
-        guard let run, let head = request.sha, EvidenceContext.sameHead(verdict?.headSHA, head),
+        guard let run, let verdict, let head = request.sha,
               AssistantJobJournal.reviewVerdict(for: run) == verdict,
               let reviewed = AssistantJobJournal.targetForReviewUpdates(for: run) else { return nil }
+        // A rebase can change both head and base while preserving the reviewed patch.
+        // Moving to a different project or branch still requires a full review.
+        let sameHead = EvidenceContext.sameHead(verdict.headSHA, head)
+        func retargeted(_ request: GitLabMergeRequest) -> Bool {
+            request.targetBranch != reviewed.targetBranch
+                || request.targetProjectID.map { $0 != reviewed.targetProjectID } == true
+        }
+        guard sameHead || retargeted(request) else { return nil }
         let live: GitLabMergeRequest?
         if ReviewTargetBinding(request) != nil { live = request }
         else { live = try? await glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host) }
-        guard let live, live.isOpen, live.webURL == request.webURL,
+        guard let live, live.isOpen, live.webURL == request.webURL, sameHead || retargeted(live),
               let current = ReviewTargetBinding(live), EvidenceContext.sameHead(head, current.headSHA),
               !reviewed.evidenceContext.binds(to: current.evidenceContext, policy: .approvalTarget) else { return nil }
         return current

@@ -39,12 +39,12 @@ struct CommandCenterBoardView: View {
         enum ID: Hashable {
             case card(MergeRequestAttentionMonitor.Item.ID)
             case hiddenCard(MRAutomationScope.Target, hideID: UUID?)
-            case automationOn(startingAt: MergeRequestAttentionMonitor.Item.ID)
+            case manualSection(ManualBoardSection, startingAt: MergeRequestAttentionMonitor.Item.ID)
             case automationOff, hidden
         }
 
         case card(MergeRequestBoardSnapshot.Row, startsDrafts: Bool)
-        case automationOn(startingAt: MergeRequestAttentionMonitor.Item.ID)
+        case manualSection(ManualBoardSection, startingAt: MergeRequestAttentionMonitor.Item.ID)
         case automationOff(count: Int, attentionCount: Int)
         case hidden(count: Int)
         case hiddenCard(HiddenReview)
@@ -52,7 +52,7 @@ struct CommandCenterBoardView: View {
         var id: ID {
             switch self {
             case let .card(row, _): .card(row.id)
-            case let .automationOn(firstCardID): .automationOn(startingAt: firstCardID)
+            case let .manualSection(section, firstCardID): .manualSection(section, startingAt: firstCardID)
             case .automationOff: .automationOff
             case .hidden: .hidden
             case let .hiddenCard(review): .hiddenCard(review.target, hideID: review.hideID)
@@ -140,20 +140,23 @@ struct CommandCenterBoardView: View {
         .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { detailPopoverPresented = $0 }
     }
 
-    @ViewBuilder private func card(_ row: MergeRequestBoardSnapshot.Row, removable: Bool) -> some View {
-        let content = CommandCenterMRCard(row: row, monitor: monitor, allowsRemoval: removable, onAttention: { section in
+    @ViewBuilder private func card(_ row: MergeRequestBoardSnapshot.Row, removable: Bool,
+                                   neighbors: BoardCardDrag.Neighbors?) -> some View {
+        let moveButtons: BoardCardMoveButtons? = if let entry = row.manualOrderEntry, let neighbors, refreshState == .current {
+            .init(drag: .init(entry: entry, accountRevision: monitor.glab.accountRevision),
+                  neighbors: neighbors, monitor: monitor)
+        } else { nil }
+        let content = CommandCenterMRCard(row: row, monitor: monitor, allowsRemoval: removable, moveButtons: moveButtons, onAttention: { section in
             selected = Selection(item: row.item, section: section, account: account)
         }, onDetails: {
             selected = Selection(item: row.item, section: .overview, account: account)
         })
-        if let entry = row.manualOrderEntry, refreshState == .current {
-            let drag = BoardCardDrag(entry: entry, accountRevision: monitor.glab.accountRevision)
+        if let drag = moveButtons?.drag {
             content
                 .contentShape([.interaction, .dragPreview], RoundedRectangle(cornerRadius: 8))
                 .onDrag { dragSession.begin(drag, type: BoardCardDrag.type) }
-                .accessibilityHint(Text(.BoardActivity.reorderCard))
                 .padding(.vertical, 5)
-                .modifier(dropTarget(at: entry.target))
+                .modifier(dropTarget(at: drag.entry.target))
         } else {
             content.padding(.vertical, 5)
         }
@@ -178,6 +181,9 @@ struct CommandCenterBoardView: View {
                             activity: (MergeRequestBoardSnapshot.Row) -> MRBoardActivity.Group,
                             hasHumanAction: (MergeRequestBoardSnapshot.Row) -> Bool) -> [LaneEntry] {
         let groupedRows = rows.map { (row: $0, group: activity($0)) }
+        let manualSection = ManualBoardSection(
+            hasAutomation: rows.contains { $0.manualOrderEntry?.group.automationEnabled == true },
+            hasPromotedReview: rows.contains { $0.manualOrderEntry?.moveGroup.promotedReview == true })
         let inactiveRows = groupedRows.compactMap { $0.group == .inactive ? $0.row : nil }
         var entries: [LaneEntry] = []
         var addedAutomationOffHeader = false
@@ -185,7 +191,7 @@ struct CommandCenterBoardView: View {
         for (row, group) in groupedRows {
             defer { previousGroup = group }
             if showsAutomationOn, group == .regular, previousGroup != .regular {
-                entries.append(.automationOn(startingAt: row.id))
+                entries.append(.manualSection(manualSection, startingAt: row.id))
             }
             if group == .inactive, !addedAutomationOffHeader {
                 let attentionCount = inactiveRows.count { $0.needsAttention && hasHumanAction($0) }
@@ -233,6 +239,10 @@ struct CommandCenterBoardView: View {
     private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?) -> some View {
         // Keep SwiftUI's identity lookups from copying the full row payload during layout.
         let positions = entries.indices.map { (index: $0, id: entries[$0].id) }
+        let neighbors = BoardCardDrag.neighbors(in: entries.compactMap { entry in
+            guard case .card(let row, _) = entry else { return nil }
+            return row.manualOrderEntry
+        })
         return ForEach(positions, id: \.id) { position in
             let index = position.index
             switch entries[index] {
@@ -243,11 +253,11 @@ struct CommandCenterBoardView: View {
                             .padding(.top, index == 0 ? 2 : 14)
                             .padding(.horizontal, 4)
                     }
-                    card(row, removable: removable)
+                    card(row, removable: removable, neighbors: row.manualOrderEntry.flatMap { neighbors[$0.target] })
                 }
                 .transition(cardTransition)
-            case .automationOn:
-                let heading = sectionHeading(.BoardActivity.activeSection)
+            case let .manualSection(section, _):
+                let heading = sectionHeading(section.title)
                     .padding(.top, index == 0 ? 2 : 14)
                     .padding(.horizontal, 4)
                     .padding(.bottom, 5)

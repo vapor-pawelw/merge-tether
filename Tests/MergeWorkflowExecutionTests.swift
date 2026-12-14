@@ -6,6 +6,48 @@ import Testing
 @Suite struct MergeWorkflowExecutionTests {
     @MainActor private final class ReadRetryClock { var date = Date() }
 
+    @Test func refreshDuringWorkflowScanProcessesTheLatestCatalogOnce() async throws {
+        let suite = "WorkflowOverlappingRefresh.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        settings.automation.workflowRules = .init()
+        settings.automation.workflowRules[.blockerChange].mode = .preview
+        let stored = try entry(jobID: nil)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        gitlab.handler = { call in
+            guard call.method == "GET", call.endpoint == "/projects/7/merge_trains?scope=active&per_page=100" else {
+                return try gitlab.unexpected(call)
+            }
+            gitlab.write("reading")
+            try await gitlab.waitFor("release")
+            return InMemoryGitLab.output("[]")
+        }
+        let glab = gitlab.service(host: stored.host, username: stored.user.username)
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
+        func refresh(_ status: String) throws {
+            let request = try blockerRequest(status, from: stored.event.mergeRequest)
+            automation.observe([request], host: stored.host, user: stored.user)
+        }
+
+        try refresh("not_approved")
+        try await gitlab.waitFor("reading")
+        try refresh("discussions_not_resolved")
+        try refresh("mergeable")
+        #expect(gitlab.requests.count == 1)
+        gitlab.write("release")
+        let deadline = ContinuousClock.now + .seconds(2)
+        while automation.entries.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(gitlab.requests.count == 2)
+        #expect(automation.entries.map(\.event.mergeRequest.detailedMergeStatus) == [.mergeable])
+        #expect(settings.assistantHandoffs.isEmpty)
+    }
+
     @Test func blockerTransitionsRemainVisibleAndEquivalentAgentWorkIsDeduplicatedAfterRestart() throws {
         let suite = "WorkflowBlockerAdmission.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -749,6 +791,85 @@ import Testing
         return gitlab
     }
 
+    @Test(arguments: ["todos", "discussions", "final-mr", "switch-account"])
+    func discussionPreflightRetriesReadFailuresAndRechecksResolvedFeedback(_ failure: String) async throws {
+        let suite = "WorkflowFeedbackReadRetry.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let stored = try entry(jobID: nil)
+        let request = stored.event.mergeRequest
+        let encoded = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let note = #"[{"id":"thread","notes":[{"id":42,"author":{"id":2},"system":false,"body":"Please check","resolvable":true,"resolved":false}]}]"#
+        var details = 0
+        var errors = 0
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            let recovered = gitlab.has("recovered")
+            switch call.endpoint {
+            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
+            case "/projects/7/merge_requests/11":
+                details += 1
+                if recovered || failure != "final-mr" || details == 1 { return InMemoryGitLab.output(encoded) }
+            case "/projects/7": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
+            case let path where path.hasPrefix("/projects/7/merge_requests?"): return InMemoryGitLab.output("[]")
+            case _ where call.arguments.contains("/todos?per_page=100&state=pending"):
+                if recovered || (failure != "todos" && failure != "switch-account") { return InMemoryGitLab.output("[]") }
+            case let path where path.contains("/discussions?"):
+                if recovered { return InMemoryGitLab.output(note.replacingOccurrences(of: #""resolved":false"#, with: #""resolved":true"#)) }
+                if failure != "discussions" { return InMemoryGitLab.output(note) }
+            default: return try gitlab.unexpected(call)
+            }
+            errors += 1
+            return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+        }
+        let glab = gitlab.service(host: stored.host, username: stored.user.username)
+        let coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: defaults), execute: { _, _ in
+            Issue.record("Resolved feedback must not launch a worker")
+            return .init(result: .init(status: .blocked, summary: "Unexpected worker"), output: "")
+        })
+        func make(_ state: SettingsManager) -> MergeWorkflowAutomation {
+            MergeWorkflowAutomation(settings: state, glab: glab, jobCoordinator: coordinator, retryWait: { _ in
+                if failure == "switch-account" {
+                    glab.currentUsername = "other"
+                    glab.currentUsername = stored.user.username
+                }
+                await Task.yield()
+            })
+        }
+        func settle(_ automation: MergeWorkflowAutomation) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while automation.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        let automation = make(settings)
+        automation.receive(.init(kind: .newDiscussion, mergeRequest: request, identity: "feedback-42",
+            context: "New discussion", noteIDs: [42]), host: stored.host, user: stored.user)
+        automation.startNext()
+        try await settle(automation)
+        #expect(settings.assistantHandoffs.isEmpty)
+        if failure == "switch-account" {
+            #expect(errors == 1)
+            #expect(automation.entries.first?.state == .skipped)
+            #expect(!automation.hasReadOnlyFailure(for: request))
+            return
+        }
+        #expect(errors == ReadOnlyAssessmentRetry.maximumAttempts)
+        try #require(automation.hasReadOnlyFailure(for: request))
+        let restored = SettingsManager(defaults: defaults)
+        let resumed = make(restored)
+        try #require(resumed.hasReadOnlyFailure(for: request))
+        gitlab.write("recovered")
+        resumed.retryReadOnlyFailures()
+        try await settle(resumed)
+        #expect(resumed.entries.map(\.state) == [.skipped])
+        #expect(!resumed.hasReadOnlyFailure(for: request))
+        #expect(restored.assistantHandoffs.isEmpty)
+        #expect(gitlab.requests.filter { $0.endpoint == "/user" }.count == 2)
+    }
+
     @Test(arguments: [false, true])
     func reReviewPrelaunchReadResumesWithoutAnotherEvent(exhaustsRetries: Bool) async throws {
         let suite = "WorkflowFinalReadRetry.\(UUID())"
@@ -1009,6 +1130,47 @@ import Testing
                                        "source_branch": "feature", "target_branch": "main", "labels": []]]
         ]
         return try JSONDecoder().decode(MergeWorkflowActivityEntry.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    @Test(arguments: ["settings", "toolbar"])
+    func pausingAutomationPreservesUnstartedWorkForResume(_ source: String) throws {
+        let suite = "WorkflowPausedQueue.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let stored = try entry(jobID: nil)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: stored.host, username: stored.user.username)
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
+        automation.canStartAssistant = { false }
+        automation.receive(.init(kind: .reviewUpdate, mergeRequest: stored.event.mergeRequest,
+            identity: "pending-review", context: "New commit"), host: stored.host, user: stored.user)
+        try #require(automation.entries.first?.state == .queued)
+
+        if source == "toolbar" {
+            try #require(settings.setAutomationGloballyEnabled(false))
+        } else {
+            settings.automation.packageDecision = .disabled
+            try #require(settings.save())
+        }
+        automation.startNext()
+        #expect(automation.entries.first?.state == .queued)
+
+        let restored = SettingsManager(defaults: defaults)
+        if source == "toolbar" {
+            try #require(restored.setAutomationGloballyEnabled(true))
+        } else {
+            restored.automation.packageDecision = .enabled
+            try #require(restored.save())
+        }
+        let resumed = MergeWorkflowAutomation(settings: restored, glab: glab)
+        resumed.canStartAssistant = { false }
+        resumed.startNext()
+        #expect(resumed.entries.map(\.state) == [.queued])
+        #expect(resumed.entries.first?.waitingForCodingAssistant == true)
+        #expect(gitlab.requests.isEmpty && restored.assistantHandoffs.isEmpty)
     }
 
     @Test func queuedAgentWorkIsRetainedWhileTheProviderIsUnselectedOrUnavailable() throws {
@@ -1384,6 +1546,51 @@ import Testing
         #expect(gitlab.requests.dropFirst(callsBeforeRelease).contains { $0.endpoint == "/projects/7/merge_requests/11" })
     }
 
+    @Test(arguments: [MergeWorkflowTrigger.newDiscussion, .stackDependencyMerged, .blockerChange])
+    func fullQueueDefersAuthorWorkAndRevalidatesItAfterRestart(_ trigger: MergeWorkflowTrigger) async throws {
+        let suite = "WorkflowAuthorOverflow.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        settings.automation.workflowRules[trigger].mode = .assistant
+        let stored = try entry(jobID: nil)
+        let request = try blockerRequest("security_policy_violations", from: stored.event.mergeRequest)
+        let changed = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+            .replacingOccurrences(of: try #require(request.sha), with: String(repeating: "b", count: 40))
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
+            case "/projects/7/merge_requests/11": return InMemoryGitLab.output(changed)
+            default: return try gitlab.unexpected(call)
+            }
+        }
+        let glab = gitlab.service(host: stored.host, username: stored.user.username)
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
+        for index in 0..<24 {
+            automation.receive(.init(kind: .reviewUpdate, mergeRequest: request, identity: "old-\(index)",
+                context: "Older review"), host: stored.host, user: stored.user)
+        }
+        let event = MergeWorkflowEvent(kind: trigger, mergeRequest: request, identity: "overflow", context: "Author work")
+        automation.receive(event, host: stored.host, user: stored.user)
+        automation.receive(event, host: stored.host, user: stored.user)
+        try #require(automation.entries.filter { $0.id == event.identity }.map(\.state) == [.queued])
+        #expect(automation.entries.first?.deferredForCapacity == true)
+
+        let restored = SettingsManager(defaults: defaults)
+        restored.automation.workflowRules[.reviewUpdate].mode = .off
+        let resumed = MergeWorkflowAutomation(settings: restored, glab: glab)
+        resumed.startNext()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while resumed.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(resumed.entries.first?.state == .skipped)
+        #expect(gitlab.requests.map(\.endpoint) == ["/user", "/projects/7/merge_requests/11"])
+        #expect(restored.assistantHandoffs.isEmpty)
+    }
+
     @Test(arguments: ["live", "restart", "new-head", "disabled"])
     func fullQueueDefersReReviewUntilCapacityOpens(_ scenario: String) async throws {
         let suite = "WorkflowReviewOverflow.\(UUID())"
@@ -1607,6 +1814,74 @@ import Testing
         #expect(automation.entries.first?.state == .skipped)
         #expect(SettingsManager(defaults: defaults).workflowActivity.first?.state == .skipped)
         #expect(settings.assistantHandoffs.isEmpty && gitlab.requests.isEmpty)
+    }
+
+    @Test(arguments: ["confirmation", "feedback", "pipeline-assessment", "queued-worker"])
+    func historyPrunesFinishedActivityBeforeOutstandingWorkAndItsEvidence(_ pending: String) throws {
+        let suite = "WorkflowHistoryRetention.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        settings.automation.workflowRules[.reviewWaiting].mode = .notify
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        var stored = try entry(jobID: nil)
+        let glab = gitlab.service(host: stored.host, username: stored.user.username)
+        let request = stored.event.mergeRequest
+        func activity(_ id: String, kind: MergeWorkflowTrigger = .reviewWaiting) -> MergeWorkflowActivityEntry {
+            let event = MergeWorkflowEvent(kind: kind, mergeRequest: request, identity: id, context: "History",
+                pipelineID: kind == .pipelineFailure ? stored.event.pipelineID : nil)
+            return .init(id: id, event: event, createdAt: Date(), host: stored.host, user: stored.user, state: .preview)
+        }
+        var outstanding: [MergeWorkflowActivityEntry]
+        if pending == "queued-worker" {
+            let id = UUID()
+            stored.assistantJobID = id
+            stored.state = .waitingForAssistant
+            settings.assistantHandoffs = [.init(id: id,
+                key: .init(assistant: .codex, work: .init(host: stored.host, projectID: request.projectID, iid: request.iid),
+                    username: stored.user.username, workspace: "", access: .gitLabRead),
+                title: "Queued", prompt: "Queued", createdAt: .now, allowsPush: false, execution: .init(state: .queued))]
+            outstanding = [stored]
+        } else if pending == "confirmation" {
+            settings.automation.autoClaimPipelineFailures = false
+            stored.state = .awaitingPipelineHandoff
+            outstanding = [stored]
+        } else {
+            var failure = activity("preflight", kind: pending == "feedback" ? .newDiscussion : .pipelineFailure)
+            failure.state = .failed
+            failure.readOnlyFailure = .init(date: Date(), configuration: settings.automation)
+            if pending == "pipeline-assessment" {
+                stored.state = .skipped
+                failure.pipelineClaimAssessment = .init(skippedActivityID: stored.id, skippedCreatedAt: stored.createdAt)
+            }
+            outstanding = pending == "feedback" ? [failure] : [failure, stored]
+        }
+        // A queue can temporarily grow beyond the history limit. Once it settles,
+        // one incoming event must be able to reclaim all excess finished rows.
+        settings.workflowActivity = (0..<(123 - outstanding.count)).map { activity("old-\($0)") } + outstanding
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
+        automation.receive(activity("first").event, host: stored.host, user: stored.user)
+        let restored = SettingsManager(defaults: defaults)
+        let resumed = MergeWorkflowAutomation(settings: restored, glab: glab)
+        let retained = Set(outstanding.map(\.id))
+        #expect(restored.workflowActivity.count == 120)
+        #expect(retained.isSubset(of: Set(restored.workflowActivity.map(\.id))))
+        if pending == "confirmation" { #expect(resumed.pendingPipelineHandoffs.map(\.id) == [stored.id]) }
+        if pending == "feedback" { #expect(resumed.hasReadOnlyFailure(for: request)) }
+
+        // A superseded or cancelled entry is ordinary history even if old read metadata remains.
+        if pending == "queued-worker" { restored.assistantHandoffs[0].execution?.state = .cancelled }
+        for index in restored.workflowActivity.indices where retained.contains(restored.workflowActivity[index].id) {
+            restored.workflowActivity[index].state = .skipped
+        }
+        for id in ["second", "third"] {
+            resumed.receive(activity(id).event, host: stored.host, user: stored.user)
+        }
+        #expect(restored.workflowActivity.count == 120)
+        #expect(retained.isDisjoint(with: Set(restored.workflowActivity.map(\.id))))
+        #expect(gitlab.requests.isEmpty)
     }
 
     @Test(arguments: [MergeWorkflowActivityState.waitingForAssistant, .running], ["missing", "mismatched", "terminal"])

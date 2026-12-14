@@ -12,6 +12,8 @@ struct MergeRequestBoardSnapshot {
         }
         var pipelineEvidence: GitLabMergeRequest? = nil
         var pipelineEvidenceCheckedAt: Date? = nil
+        var obsoletePipelineJobIDs: Set<UUID> = []
+        var clearedPipelineFailure = false
         var catalog: MRCurrentRowProjection.Catalog? = nil
         /// Compatibility only; fresh command guards still decide every action.
         var evidenceMatchesCatalogContext = true
@@ -20,6 +22,7 @@ struct MergeRequestBoardSnapshot {
         var newReviewAssignedAt: Date? = nil
         var waitsForReviewStart: Bool = false
         var assignmentClaimState: MRAutomationScope.AssignmentClaimState? = nil
+        var treatAssignedMergeRequestsAsOwn = true
         var waitsForAssignmentClaim: Bool { assignmentClaimState == .awaitingConfirmation }
         var reviewIntentForManualStart: MRTodoIntent? {
             guard waitsForReviewStart else { return nil }
@@ -28,7 +31,9 @@ struct MergeRequestBoardSnapshot {
         var displayRequest: GitLabMergeRequest? { catalog?.facts.request ?? item.mergeRequest }
         var displayTitle: String { catalog?.facts.title ?? item.title }
         var displayURL: URL { catalog?.facts.url ?? item.url }
-        var isDraft: Bool { displayRequest?.draft == true || displayRequest == nil && presented.section == .draftMergeRequests }
+        var isDraft: Bool {
+            displayRequest?.isDraft(fallback: item.draftFromTodo) ?? (presented.section == .draftMergeRequests)
+        }
         var displayItem: MergeRequestAttentionMonitor.Item {
             guard let catalog else { return item }
             let facts = catalog.facts
@@ -58,18 +63,24 @@ struct MergeRequestBoardSnapshot {
                 && status.head == request.sha && status.fingerprint == item.observedDiscussionFingerprint
                 && status.semanticContextFingerprint == request.semanticContextFingerprint
         }
+        fileprivate func ownsReconciliation(for target: MRAutomationScope.Target) -> Bool {
+            guard evidenceMatchesCatalogContext, !waitsForAssignmentClaim, item.isAuthored,
+                  let request = displayRequest, request.isOpen, request.mergeRequestID == id, target.mergeRequestID == id,
+                  request.webURL.isGitLabMergeRequest(host: target.host, iid: id.iid) else { return false }
+            return request.isOwned(by: target.username, includingAssignee: treatAssignedMergeRequestsAsOwn)
+        }
         func isReconciling(_ intent: MRTodoIntent) -> Bool {
             isCheckingReadOnlyReconciliation && intent.kind == .followUp && intent.jobID == nil
-                && intent.state == .failed && intent.target.projectID == id.projectID && intent.target.iid == id.iid
-                && intent.target.username == item.mergeRequest?.author.username
+                && intent.state == .failed && ownsReconciliation(for: intent.target)
         }
         var hasFollowUpInProgress: Bool {
             attentionIntents.contains { $0.kind == .followUp && ($0.state == .running || $0.state == .verifying) }
         }
         var attentionIntents: [MRTodoIntent] {
             intents.filter { intent in
-                !(intent.kind == .pipeline && intent.jobID == latestJob?.id
-                    && PipelineJobReconciliation.isObsolete(latestJob, request: currentPipelineRequest))
+                guard intent.kind == .pipeline, let jobID = intent.jobID else { return true }
+                if obsoletePipelineJobIDs.contains(jobID) { return false }
+                return jobID != latestJob?.id || !PipelineJobReconciliation.isObsolete(latestJob, request: currentPipelineRequest)
             }
         }
         var stoppedJobNeedsAttention: Bool {
@@ -115,6 +126,14 @@ struct MergeRequestBoardSnapshot {
         let intents: [MRTodoIntent]
         var latestJob: AssistantAutomationRunner.Handoff? = nil
         var id: MRAutomationScope.Target { target }
+
+        func isDraft(using request: GitLabMergeRequest?) -> Bool {
+            let fallback = item.map { $0.section == .draftMergeRequests }
+                ?? (todos.contains(where: \.isDraft) || intents.contains {
+                    $0.target == target && ProposalMRContext.matches($0.request, proposal: self) && $0.request.isDraft
+                })
+            return request?.isDraft(fallback: fallback) ?? fallback
+        }
     }
 
     let own: [Row]
@@ -200,10 +219,23 @@ struct MergeRequestBoardSnapshot {
                 treatAssignedMergeRequestsAsOwn: treatAssignedMergeRequestsAsOwn)
             let item = projection.item
             var presented = projection.presentation
-            let latest = handoffs.filter {
+            let jobs = handoffs.filter {
                 !$0.isObsoleteReminder && valid && $0.key.work.host == host && $0.key.username == username
                     && $0.key.work.projectID == item.id.projectID && $0.key.work.iid == item.id.iid
-            }.max { $0.createdAt < $1.createdAt }
+            }
+            let newest = jobs.max { $0.createdAt < $1.createdAt }
+            let displayed = projection.catalog.facts.request ?? item.mergeRequest
+            let evidence = pipelineEvidence.first { $0.projectID == item.id.projectID && $0.iid == item.id.iid }
+            let details = PipelineJobReconciliation.matchingDetails(displayed, details: evidence,
+                checkedAt: pipelineEvidenceCheckedAt, job: newest)
+            let current = details ?? displayed
+            let relevant = AssistantJobExecution.relevantJobs(in: jobs, currentRequest: current)
+            // A retired diagnosis remains in history, but must not cover an independent stopped run.
+            let latest = relevant.latest ?? newest
+            let clearedPipelineFailure = projection.evidenceMatchesCatalogContext && !relevant.obsoletePipelineJobIDs.isEmpty
+                && current?.detailedMergeStatus != .ciMustPass
+                && current?.headPipeline.map { PipelineJobReconciliation.clearsFailure($0.status) } == true
+            if clearedPipelineFailure { presented.hide([.failedPipeline]) }
             let currentIntents = accountIntents.filter {
                 valid && $0.target.host == host && $0.target.username == username
                     && $0.target.projectID == item.id.projectID && $0.target.iid == item.id.iid
@@ -224,13 +256,20 @@ struct MergeRequestBoardSnapshot {
                 let target, let request = projection.catalog.facts.request {
                 automation.scope.assignmentClaimState(for: request, target: target)
             } else { nil }
-            return Row(item: item, latestJob: latest, intents: currentIntents, attentionPresentation: presented,
-                pipelineEvidence: pipelineEvidence.first { $0.projectID == item.id.projectID && $0.iid == item.id.iid },
-                pipelineEvidenceCheckedAt: pipelineEvidenceCheckedAt, catalog: projection.catalog,
+            var result = Row(item: item, latestJob: latest, intents: currentIntents, attentionPresentation: presented,
+                pipelineEvidence: newest == nil ? evidence : details, pipelineEvidenceCheckedAt: pipelineEvidenceCheckedAt,
+                obsoletePipelineJobIDs: relevant.obsoletePipelineJobIDs, clearedPipelineFailure: clearedPipelineFailure,
+                catalog: projection.catalog,
                 evidenceMatchesCatalogContext: projection.evidenceMatchesCatalogContext,
                 isEligibleForAutomaticMerge: automaticMerges.contains(item.id),
                 newReviewAssignedAt: newReviewAssignments[item.id], waitsForReviewStart: waiting,
-                assignmentClaimState: assignmentClaimState)
+                assignmentClaimState: assignmentClaimState, treatAssignedMergeRequestsAsOwn: treatAssignedMergeRequestsAsOwn)
+            // A previous owner's check must not suppress a current retry or leave the card busy.
+            if presented.authorFeedbackStatus?.readOnlyReconciliation == true,
+               target.map({ result.ownsReconciliation(for: $0) }) != true {
+                result.attentionPresentation?.hideReadOnlyReconciliation()
+            }
+            return result
         }
         let originalListed = own + reviewed
         let orphanIntents = accountIntents.filter { intent in
@@ -328,8 +367,7 @@ struct MergeRequestBoardSnapshot {
                     continue
                 }
                 let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: row.id.projectID, iid: row.id.iid)
-                let isDraft = row.isDraft || request.detailedMergeStatus == .draftStatus
-                let enabled = automation.hasEnabledAutomation && automation.scope.resolve(target, isDraft: isDraft).active
+                let enabled = automation.hasEnabledAutomation && automation.scope.resolve(target, isDraft: row.isDraft).active
                 row.manualOrderEntry = .init(target: target,
                     group: .init(reviewing: reviewing, automationEnabled: enabled, pinned: pinnedCards.contains(pin)),
                     needsAttention: row.needsAttention, isNew: reviewing && newReviews.contains(target))
@@ -454,15 +492,14 @@ struct MergeRequestBoardSnapshot {
         case .proposal(let proposal):
             target = proposal.target
             let request = displayRequest(projectID: target.projectID, iid: target.iid ?? 0, url: proposal.url)
-            isDraft = request?.draft ?? proposal.item.map { $0.section == .draftMergeRequests }
-                ?? proposal.todos.contains(where: \.isDraft)
+            isDraft = proposal.isDraft(using: request)
             finished = MergeRequestFinishedState(request ?? proposal.item?.mergeRequest) != nil
         case .todo(let todo):
             guard todo.targetType == .mergeRequest, let iid = todo.target.iid,
                   let url = todo.targetURL.gitLabTodoMergeRequestURL(host: host, iid: iid) else { return .regular }
             target = .mergeRequest(host: host, username: username, projectID: todo.project.id, iid: iid)
             let request = displayRequest(projectID: target.projectID, iid: iid, url: url)
-            isDraft = request?.draft ?? todo.isDraft
+            isDraft = request?.isDraft(fallback: todo.isDraft) ?? todo.isDraft
             finished = MergeRequestFinishedState(request) != nil
         case .job(let job):
             target = .mergeRequest(host: host, username: username, projectID: job.key.work.projectID, iid: job.key.work.iid)
@@ -471,7 +508,7 @@ struct MergeRequestBoardSnapshot {
                 guard url.isGitLabMergeRequest(host: host, iid: job.key.work.iid),
                       request == nil || request?.webURL == url else { return .regular }
             }
-            isDraft = request?.draft == true
+            isDraft = request?.isDraft == true
             finished = MergeRequestFinishedState(request) != nil
         }
         guard target.projectID > 0, let iid = target.iid, iid > 0,

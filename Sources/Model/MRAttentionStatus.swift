@@ -172,7 +172,7 @@ extension MergeRequestAttentionMonitor {
         let evidence: Item
         private var status: Status
         private(set) var feedback: [GitLabMergeRequestDiscussion.Note]
-        let authorFeedbackStatus: AuthorFeedbackStatus?
+        private(set) var authorFeedbackStatus: AuthorFeedbackStatus?
         var humanActionRequired: Bool?
         private var hiddenBlockers: Set<Status.Blocker> = []
         private var hidesApproval = false
@@ -261,6 +261,12 @@ extension MergeRequestAttentionMonitor {
             hiddenBlockers.formUnion(blockers)
             hidesApproval = hidesApproval || approval
             status = status.displaying(blockers: status.blockers.subtracting(blockers), hidesApproval: approval)
+        }
+
+        mutating func hideReadOnlyReconciliation() {
+            if authorFeedbackStatus?.readOnlyReconciliation == true, authorFeedbackStatus?.phase == .checking {
+                authorFeedbackStatus = nil
+            }
         }
 
         mutating func filterFeedback(_ notes: [GitLabMergeRequestDiscussion.Note]) {

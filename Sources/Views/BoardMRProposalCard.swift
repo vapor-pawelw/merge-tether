@@ -58,15 +58,7 @@ struct BoardMRProposalCard: View {
         "\(proposal.target.host)/\(proposal.target.username)/\(proposal.target.projectID)/\(proposal.target.iid ?? 0)/\(proposal.url)|\(monitor.glab.resolvedHost ?? "")/\(monitor.glab.currentUsername ?? "")/\(monitor.glab.accountRevision)"
     }
 
-    private var isDraft: Bool {
-        if let draft = currentRequest?.draft { return draft }
-        if let item = proposal.item { return item.section == .draftMergeRequests }
-        return proposal.todos.contains(where: \.isDraft)
-            || proposal.intents.contains {
-                $0.target == proposal.target && ProposalMRContext.matches($0.request, proposal: proposal)
-                    && $0.request.draft == true
-            }
-    }
+    private var isDraft: Bool { proposal.isDraft(using: currentRequest) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

@@ -165,6 +165,9 @@ private struct RemoteLaneView: View {
     private func laneCards(_ cards: [RemoteCard]) -> some View {
         let inactiveCount = cards.count(where: isInactive)
         let firstInactive = cards.firstIndex(where: isInactive)
+        let manualSection = ManualBoardSection(
+            hasAutomation: cards.contains { $0.orderGroup?.automationEnabled == true },
+            hasPromotedReview: cards.contains { $0.orderGroup?.automationEnabled == false && !isInactive($0) })
         let cardPositions = positions(in: cards)
         return LazyVStack(spacing: 0) {
             if cards.isEmpty && (hiddenReviews.isEmpty || filter.isActive) {
@@ -177,9 +180,9 @@ private struct RemoteLaneView: View {
                 VStack(spacing: 0) {
                     if index == firstInactive {
                         sectionHeading(.BoardActivity.inactiveSection(inactiveCount), anchor: card)
-                    } else if card.orderGroup?.automationEnabled == true,
-                              index == 0 || cards[index - 1].orderGroup?.automationEnabled != true {
-                        sectionHeading(.Remote.remoteBoardAutomationOn, anchor: card)
+                    } else if card.orderGroup != nil, !isInactive(card),
+                              index == 0 || cards[index - 1].orderGroup == nil || isInactive(cards[index - 1]) {
+                        sectionHeading(manualSection.title, anchor: card)
                     }
                     boardCard(card)
                 }
@@ -224,7 +227,7 @@ private struct RemoteLaneView: View {
     }
 
     private func isInactive(_ card: RemoteCard) -> Bool {
-        card.orderGroup.map { !$0.automationEnabled } ?? card.boardTraits?.isInactive ?? false
+        card.boardTraits?.isInactive ?? (card.orderGroup?.automationEnabled == false)
     }
 
     private func sectionHeading(_ title: LocalizedStringResource, anchor: RemoteCard) -> some View {

@@ -20,6 +20,16 @@ struct MRBoardManualOrder: Codable, Equatable {
         let needsAttention: Bool
         /// A review that just arrived in Reviewing; it stays in the active block until the user acts on it.
         var isNew = false
+
+        struct MoveGroup: Hashable {
+            let account: GitLabAccountIdentity
+            let group: Group
+            let promotedReview: Bool
+        }
+
+        var moveGroup: MoveGroup {
+            .init(account: target.account, group: group, promotedReview: isNew && !group.automationEnabled)
+        }
     }
 
     private struct Card: Codable, Equatable {
@@ -62,7 +72,7 @@ struct MRBoardManualOrder: Codable, Equatable {
         guard source != destination, source.host == destination.host, source.username == destination.username,
               let dragged = entries.first(where: { $0.target == source }),
               let droppedOn = entries.first(where: { $0.target == destination }),
-              dragged.group == droppedOn.group else { return false }
+              dragged.moveGroup == droppedOn.moveGroup else { return false }
 
         appendNewCards(entries)
         guard let start = cards.firstIndex(where: { $0.target == source }),

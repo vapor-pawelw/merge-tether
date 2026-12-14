@@ -24,18 +24,19 @@ final class InboxTodoStore {
         guard let actionFailure, actionFailure.revision == glab.accountRevision else { return nil }
         return actionFailure.error
     }
-    private(set) var lastRefresh: Date?
+    private var lastAcceptedAt: Date?
+    var lastRefresh: Date? { isBoundToCurrentAccount ? lastAcceptedAt : nil }
     private(set) var isLoading = false
-    private(set) var hasCompletedFirstFetch = false
+    var hasCompletedFirstFetch: Bool { lastAcceptedAt != nil }
     private(set) var host: String?
     private(set) var username: String?
     private(set) var accountRevision: UInt64?
-    private(set) var optimisticallyDone: Set<Int> = []
-    @ObservationIgnored private var guardedAcknowledgements: Set<Int> = []
+    private var optimisticallyDone: Set<Todo.FeedbackIdentity> = []
+    @ObservationIgnored private var guardedAcknowledgements: Set<Todo.FeedbackIdentity> = []
     private var pendingMarkDoneTask: Task<Void, Never>?
     private(set) var undoableTodo: Todo?
     static let undoWindow: Duration = .seconds(4)
-    private var acknowledgedDuringFetch: Set<Int> = []
+    private var acknowledgedDuringFetch: Set<Todo.FeedbackIdentity> = []
     @ObservationIgnored var onAcknowledged: ((Int) -> Void)?
 
     init(settings: SettingsManager, glab: GlabService) {
@@ -44,13 +45,24 @@ final class InboxTodoStore {
     }
 
     var visibleTodos: [Todo] {
-        allTodos.filter { !optimisticallyDone.contains($0.id) }.sorted { $0.createdAt > $1.createdAt }
+        allTodos.filter { !optimisticallyDone.contains($0.feedbackIdentity) }.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    var isBoundToCurrentAccount: Bool {
+        guard let currentHost = glab.resolvedHost, let currentUsername = glab.currentUsername else { return false }
+        return host == currentHost && username == currentUsername && accountRevision == glab.accountRevision
     }
 
     var currentAccountTodos: [Todo] {
-        guard let currentHost = glab.resolvedHost, let currentUsername = glab.currentUsername,
-              host == currentHost, username == currentUsername, accountRevision == glab.accountRevision else { return [] }
-        return visibleTodos
+        isBoundToCurrentAccount ? visibleTodos : []
+    }
+
+    private func containsCurrentEvent(_ todo: Todo) -> Bool {
+        isBoundToCurrentAccount && allTodos.contains { $0.feedbackIdentity == todo.feedbackIdentity }
+    }
+
+    func isPending(_ todo: Todo) -> Bool {
+        !optimisticallyDone.contains(todo.feedbackIdentity) && containsCurrentEvent(todo)
     }
 
     @discardableResult func beginRefresh() -> Bool {
@@ -62,7 +74,6 @@ final class InboxTodoStore {
     func finishRefresh() {
         isLoading = false
         acknowledgedDuringFetch.removeAll()
-        lastRefresh = Date()
     }
 
     /// A stale response must not replace the inbox after any account-epoch transition.
@@ -74,20 +85,32 @@ final class InboxTodoStore {
         let result = await glab.fetchTodos(host: host)
         guard !Task.isCancelled, glab.accountRevision == revision, glab.currentUsername == username,
               username == nil || glab.resolvedHost == host else { return nil }
+        let acknowledged = accountRevision == revision ? acknowledgedDuringFetch : []
         return Fetch(host: host, username: username, revision: revision,
-            result: result.map { fetched in fetched.filter { !acknowledgedDuringFetch.contains($0.id) } })
+            result: result.map { fetched in fetched.filter { !acknowledged.contains($0.feedbackIdentity) } })
     }
 
     func bindAccount(host: String?, username: String?, revision: UInt64) {
+        if accountRevision != revision {
+            // To-do IDs can be reused across accounts, including a new session on the same host.
+            undoMarkDone()
+            optimisticallyDone.removeAll()
+            guardedAcknowledgements.removeAll()
+            acknowledgedDuringFetch.removeAll()
+            lastAcceptedAt = nil
+        }
         self.host = host
         self.username = username
         accountRevision = revision
     }
 
     func accept(_ todos: [Todo]) {
+        if let undoableTodo, !todos.contains(where: { $0.feedbackIdentity == undoableTodo.feedbackIdentity }) {
+            undoMarkDone()
+        }
         allTodos = todos
         lastError = nil
-        hasCompletedFirstFetch = true
+        lastAcceptedAt = Date()
     }
 
     func reportActionFailure(_ error: GlabError) {
@@ -98,27 +121,34 @@ final class InboxTodoStore {
         actionFailure = nil
     }
 
-    func acknowledge(_ ids: Set<Int>) {
-        allTodos.removeAll { ids.contains($0.id) }
-        acknowledgedDuringFetch.formUnion(ids)
+    func acknowledge(_ ids: Set<Int>, from snapshot: [Todo]? = nil) {
+        guard !ids.isEmpty, accountRevision == glab.accountRevision else { return }
+        // GitLab can update a pending to-do in place. A response for the old event must
+        // neither remove the new one nor filter it out of an overlapping read.
+        let accepted = Set((snapshot ?? allTodos).filter { ids.contains($0.id) }.map(\.feedbackIdentity))
+        allTodos.removeAll { accepted.contains($0.feedbackIdentity) }
+        if isLoading { acknowledgedDuringFetch.formUnion(accepted) }
     }
 
     func markDone(_ todo: Todo, automatically: Bool) async {
-        guard !guardedAcknowledgements.contains(todo.id), optimisticallyDone.insert(todo.id).inserted else { return }
+        guard containsCurrentEvent(todo), !guardedAcknowledgements.contains(todo.feedbackIdentity),
+              optimisticallyDone.insert(todo.feedbackIdentity).inserted else { return }
         _ = await performMarkDone(todo, automatically: automatically)
     }
 
     func acknowledgeVisibleTodo(_ todo: Todo, shouldProceed: @escaping @MainActor @Sendable () -> Bool) async -> AcknowledgementResult {
         // Keep the card visible while the write is pending so admission can recheck the Inbox.
-        guard !optimisticallyDone.contains(todo.id), guardedAcknowledgements.insert(todo.id).inserted else { return .notStarted }
-        defer { guardedAcknowledgements.remove(todo.id) }
+        let revision = accountRevision
+        guard isPending(todo), guardedAcknowledgements.insert(todo.feedbackIdentity).inserted else { return .notStarted }
+        defer { if accountRevision == revision { guardedAcknowledgements.remove(todo.feedbackIdentity) } }
         return await performMarkDone(todo, automatically: false, shouldProceed: shouldProceed)
     }
 
     /// Preserve the current pending action before replacing the single undo slot.
     func markDoneWithUndo(_ todo: Todo) {
+        guard isPending(todo), !guardedAcknowledgements.contains(todo.feedbackIdentity) else { return }
         commitPendingMarkDone()
-        guard !guardedAcknowledgements.contains(todo.id), optimisticallyDone.insert(todo.id).inserted else { return }
+        optimisticallyDone.insert(todo.feedbackIdentity)
         undoableTodo = todo
         pendingMarkDoneTask = Task { [weak self] in
             try? await Task.sleep(for: Self.undoWindow)
@@ -132,7 +162,7 @@ final class InboxTodoStore {
         pendingMarkDoneTask?.cancel()
         pendingMarkDoneTask = nil
         undoableTodo = nil
-        optimisticallyDone.remove(todo.id)
+        optimisticallyDone.remove(todo.feedbackIdentity)
     }
 
     private func commitPendingMarkDone() {
@@ -140,28 +170,32 @@ final class InboxTodoStore {
         pendingMarkDoneTask?.cancel()
         pendingMarkDoneTask = nil
         undoableTodo = nil
-        Task { _ = await performMarkDone(todo, automatically: false) }
+        let revision = accountRevision
+        Task {
+            guard accountRevision == revision else { return }
+            _ = await performMarkDone(todo, automatically: false)
+        }
     }
 
     private func performMarkDone(_ todo: Todo, automatically: Bool,
                                  shouldProceed: @escaping @MainActor @Sendable () -> Bool = { true }) async -> AcknowledgementResult {
-        guard !automatically || settings.automaticPublicWritesAllowed else {
-            optimisticallyDone.remove(todo.id)
+        guard let revision = accountRevision, containsCurrentEvent(todo),
+              !automatically || settings.automaticPublicWritesAllowed else {
+            optimisticallyDone.remove(todo.feedbackIdentity)
             return .notStarted
         }
         let host = self.host
         let username = glab.currentUsername
-        let revision = glab.accountRevision
         var authorizationRejected = false
         let result = await glab.markAsDone(id: todo.id, host: host) {
             let allowed = !Task.isCancelled && self.host == host && self.username == username
                 && self.glab.currentUsername == username && self.accountRevision == revision
                 && self.glab.accountRevision == revision && (!automatically || self.settings.automaticPublicWritesAllowed)
-                && shouldProceed()
+                && self.containsCurrentEvent(todo) && shouldProceed()
             authorizationRejected = !allowed
             return allowed
         }
-        optimisticallyDone.remove(todo.id)
+        if accountRevision == revision { optimisticallyDone.remove(todo.feedbackIdentity) }
         if authorizationRejected { return .notStarted }
         guard self.host == host, glab.currentUsername == username, glab.accountRevision == revision else { return .uncertain }
         if case .failure(let error) = result, !error.isNotFound {
@@ -169,8 +203,8 @@ final class InboxTodoStore {
             Log.monitor.error("Mark-as-done failed for \(todo.id, privacy: .public): \(String(describing: error), privacy: .private)")
             return .uncertain
         }
-        if isLoading { acknowledgedDuringFetch.insert(todo.id) }
-        allTodos.removeAll { $0.id == todo.id }
+        guard !allTodos.contains(where: { $0.id == todo.id && $0.feedbackIdentity != todo.feedbackIdentity }) else { return .uncertain }
+        acknowledge([todo.id], from: [todo])
         onAcknowledged?(todo.id)
         settings.lastSeenTodoIDs.remove(todo.id)
         if let host, let username {

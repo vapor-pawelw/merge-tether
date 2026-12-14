@@ -103,6 +103,7 @@ enum AssistantJobJournal {
               let verdict = checkpoint.reviewVerdict, verdict.runID == handoff.id,
               verdict.host == handoff.key.work.host, verdict.projectID == handoff.key.work.projectID,
               verdict.iid == handoff.key.work.iid, verdict.username == handoff.key.username,
+              handoff.accountUserID == nil || handoff.accountUserID == verdict.userID,
               verdict.userID.map({ $0 > 0 }) == true, verdict.headSHA == handoff.expectedHeadSHA,
               verdict.discussionFingerprint != nil else { return nil }
         return verdict

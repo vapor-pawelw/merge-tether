@@ -622,6 +622,20 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Skrzynka niedostępna" } }
       }
     },
+    "board.inbox.todosUpdated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "GitLab to-dos last updated %@" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zadania z GitLaba odświeżono %@" } }
+      }
+    },
+    "board.inbox.stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t refresh the entire Inbox. Some items may be out of date." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się odświeżyć całej skrzynki. Część wpisów może być nieaktualna." } }
+      }
+    },
     "board.inbox.retry": {
       "extractionState": "manual",
       "localizations": {

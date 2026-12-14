@@ -153,12 +153,9 @@ final class TodoMonitorService {
         settings.automation.selectedAssistant != nil && assistantDependencies.isChecking
     }
 
-    private var optimisticallyDone: Set<Int> { todoStore.optimisticallyDone }
     var undoableTodo: Todo? { todoStore.undoableTodo }
     static let undoWindow = InboxTodoStore.undoWindow
     private var inboxHost: String? { todoStore.host }
-    private var inboxUsername: String? { todoStore.username }
-    private var inboxAccountRevision: UInt64? { todoStore.accountRevision }
     @ObservationIgnored private let attentionNotificationScheduler: AttentionNotificationScheduler
     @ObservationIgnored private var manualAdoptions: [MRAutomationScope.Target: Int] = [:]
     private(set) var assessingMentionNoteIDs: Set<Int> = []
@@ -280,8 +277,7 @@ final class TodoMonitorService {
         self?.assistantCLIHealthDidRecover(assistant)
     }
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
-    @ObservationIgnored private var wakeRefreshPending = false
-    private var hasCompletedFirstFetch: Bool { todoStore.hasCompletedFirstFetch }
+    @ObservationIgnored private var refreshAfterLoad = false
 
     init(
         settings: SettingsManager = SettingsManager(),
@@ -334,8 +330,29 @@ final class TodoMonitorService {
         incomingReviewFilter.onHidden = { [weak self] reviews in self?.announceHiddenReviews(reviews, automatic: true) }
         attention.onReviewAssignmentsObserved = { [weak self] ledger, host, username in
             guard let self else { return }
+            let previous = settings.reviewAssignments
             incomingReviewFilter.observeAssignments(ledger, host: host, username: username,
                 excluding: existingReviewTargets(host: host, username: username))
+            // Assignment and Inbox reads race. If the assignment arrives last, rejoin the
+            // authenticated Inbox path once, with a chance to receive the actual GitLab to-do.
+            guard settings.addNewReviewsToReviewed, startsNewReviewsAutomatically, settings.automaticWritesAllowed,
+                  todoStore.isBoundToCurrentAccount, lastError == nil,
+                  ledger.entries(host: host, username: username)?.contains(where: { entry in
+                      let request = entry.request
+                      let target = MRAutomationScope.Target.mergeRequest(host: host, username: username,
+                          projectID: request.projectID, iid: request.iid)
+                      guard let signal = entry.initialReview, signal != previous.initialReview(for: target),
+                            !settings.ignoredMergeRequests.contains(target), !settings.intakeFilterHolds(target),
+                            !settings.heldNewReviewTargets.contains(target) else { return false }
+                      return automationHandlesNewReview(projectPath: request.webURL.gitLabProjectPath)
+                          && settings.effectiveAutomationScope.permits(request, host: host, username: username)
+                  }) == true else { return }
+            let revision = glab.accountRevision
+            Task { [weak self] in
+                guard let self, self.glab.accountRevision == revision, self.glab.resolvedHost == host,
+                      self.glab.currentUsername == username else { return }
+                await self.refreshAfterChange()
+            }
         }
         attention.onRefreshed = { [weak self] in
             guard let self else { return }
@@ -366,7 +383,7 @@ final class TodoMonitorService {
             self?.cancelIneligibleDraftAutomation()
         }
         authoredMergeRequests.workflow.onRemoteChange = { [weak self] in
-            Task { await self?.refreshNow() }
+            Task { await self?.refreshAfterChange() }
         }
         authoredMergeRequests.workflow.canStartAssistant = { [weak self] in
             self?.selectedAssistantReady == true
@@ -417,7 +434,7 @@ final class TodoMonitorService {
             self.authoredMergeRequests.workflow.synchronizeAssistantJobs()
             self.wakeAutomaticRetries()
             Task {
-                await self.refreshNow()
+                await self.refreshAfterChange()
                 if handoff.operationalExecution?.state == .succeeded {
                     let work = handoff.key.work
                     self.enqueueIssueMetadataRefresh(projectID: work.projectID, iid: work.iid,
@@ -470,7 +487,7 @@ final class TodoMonitorService {
     }
 
     private var freshUserAttention: Bool {
-        hasCompletedFirstFetch && inboxHost == glab.resolvedHost && inboxUsername == glab.currentUsername
+        lastRefresh != nil
             && lastError == nil && !isLoading && !assistantDependencies.isChecking && !attention.isLoading && !attention.hasError
             && attention.hasCurrentOwnListing && !authoredMergeRequests.isLoading && !authoredMergeRequests.hasError
     }
@@ -493,7 +510,7 @@ final class TodoMonitorService {
         guard settings.automation.selectedAssistant == assistant else { return }
         retryReadOnlyAssistantFailures(assistant)
         wakeAutomaticRetries()
-        Task { await refreshNow() }
+        Task { await refreshAfterChange() }
     }
 
     private func retryReadOnlyAssistantFailures(_ assistant: AutomationAssistant) {
@@ -519,20 +536,28 @@ final class TodoMonitorService {
     }
 
     var boardRefreshState: BoardRefreshState {
-        settings.onboardingCompleted ? inboxRefreshState : .current
+        settings.onboardingCompleted ? initialRefreshState : .current
     }
 
     var inboxRefreshState: BoardRefreshState {
+        // The board keeps its usable catalog. The Inbox also reports failed reads after initial sync.
+        inboxReadFailed ? .unavailable : initialRefreshState
+    }
+
+    var isRefreshingInbox: Bool {
+        isLoading || (settings.onboardingCompleted && (attention.isLoading || authoredMergeRequests.isLoading))
+    }
+
+    private var inboxReadFailed: Bool {
+        lastError != nil || (glab.currentUsername == nil && glab.authStatus != .unknown)
+            || (settings.onboardingCompleted && (attention.hasError || authoredMergeRequests.hasError))
+    }
+
+    private var initialRefreshState: BoardRefreshState {
         let catalogsEnabled = settings.onboardingCompleted
-        let todosReady = hasCompletedFirstFetch && glab.currentUsername != nil
-            && inboxHost == glab.resolvedHost && inboxUsername == glab.currentUsername
-            && inboxAccountRevision == glab.accountRevision
-        let accountUnavailable = glab.currentUsername == nil && glab.authStatus != .unknown
-        return .init(todosReady: todosReady, catalogReady: !catalogsEnabled || attention.hasSyncedCurrentCatalog,
+        return .init(todosReady: lastRefresh != nil, catalogReady: !catalogsEnabled || attention.hasSyncedCurrentCatalog,
                      authoredReady: !catalogsEnabled || authoredMergeRequests.hasSyncedCurrentCatalog,
-                     isRefreshing: isLoading || (catalogsEnabled && (attention.isLoading || authoredMergeRequests.isLoading)),
-                     hasError: lastError != nil || accountUnavailable
-                         || (catalogsEnabled && (attention.hasError || authoredMergeRequests.hasError)))
+                     isRefreshing: isRefreshingInbox, hasError: inboxReadFailed)
     }
 
     func bootstrap() async {
@@ -560,10 +585,11 @@ final class TodoMonitorService {
     // MARK: - Derived state
 
     var visibleTodos: [Todo] {
-        guard let host = todoStore.host, let username = todoStore.username else {
-            return todoStore.hasCompletedFirstFetch ? todoStore.visibleTodos : currentAccountTodos
+        if todoStore.host == nil || todoStore.username == nil,
+           todoStore.hasCompletedFirstFetch, todoStore.accountRevision == glab.accountRevision {
+            return todoStore.visibleTodos
         }
-        return todoStore.visibleTodos.filter { !isSuppressedByIncomingReviewFilter($0, host: host, username: username) }
+        return currentAccountTodos
     }
 
     /// The last live inbox remains authoritative. On a cold launch, recover only
@@ -875,10 +901,11 @@ final class TodoMonitorService {
     }
 
     private func routeMRTodos(host: String, username: String, manuallyAdopting target: MRAutomationScope.Target? = nil) async {
+        guard glab.resolvedHost == host, glab.currentUsername == username else { return }
+        let revision = glab.accountRevision
         let automatically = target == nil
         if automatically { await addNewReviewCandidates(host: host, username: username) }
-        guard !automatically || settings.automaticWritesAllowed else { return }
-        let revision = glab.accountRevision
+        guard glab.accountRevision == revision, !automatically || settings.automaticWritesAllowed else { return }
         let todos: [Todo]
         if let target {
             guard let iid = target.iid, target.host == host, target.username == username else { return }
@@ -886,8 +913,11 @@ final class TodoMonitorService {
                 todo.targetType == .mergeRequest && todo.project.id == target.projectID && todo.target.iid == iid
                     && todo.targetURL.gitLabTodoMergeRequestURL(host: host, iid: iid) != nil
             }
-        } else {
+        } else if todoStore.isBoundToCurrentAccount {
             todos = allTodos.filter { !isSuppressedByIncomingReviewFilter($0, host: host, username: username) }
+        } else {
+            // Reconcile this account's durable intents without replaying another session's inbox.
+            todos = []
         }
         let catalog = boardProjector?.browser.reviewed ?? []
         let managed = Set(catalog.compactMap { item -> MRAutomationScope.Target? in
@@ -899,7 +929,7 @@ final class TodoMonitorService {
         guard glab.resolvedHost == host, glab.currentUsername == username,
               glab.accountRevision == revision else { return }
         // Apply confirmed GitLab acknowledgements even if a later step degraded persistence.
-        todoStore.acknowledge(acknowledged)
+        todoStore.acknowledge(acknowledged, from: todos)
         if let error = mrTodoRouter.acknowledgementError { assistantJobActionError = error.localizedDescription }
         if automatically, settings.automaticWritesAllowed {
             await environmentRecovery.recover(host: host, username: username)
@@ -1393,7 +1423,7 @@ final class TodoMonitorService {
         assistantLimitRecovery.stop()
         timer?.invalidate()
         timer = nil
-        wakeRefreshPending = false
+        refreshAfterLoad = false
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -1402,8 +1432,7 @@ final class TodoMonitorService {
 
     func refreshAfterSystemWake() async {
         guard timer != nil else { return }
-        wakeRefreshPending = true
-        await refreshNow()
+        await refreshAfterChange()
     }
 
     func setKeepMacAwakeDuringAgentTasks(_ enabled: Bool) {
@@ -1451,12 +1480,20 @@ final class TodoMonitorService {
             refresh: { await self.attention.refreshFeedbackDecision(id, target: target, revision: revision) })
     }
 
+    /// The current read may predate a completed action. Coalesce changes into one
+    /// follow-up pass while ordinary timer ticks keep joining the current read.
+    private func refreshAfterChange() async {
+        guard !Task.isCancelled else { return }
+        if isLoading { refreshAfterLoad = true; return }
+        await refreshNow()
+    }
+
     func refreshNow() async {
         repeat {
             guard !Task.isCancelled, todoStore.beginRefresh() else { return }
-            wakeRefreshPending = false
+            refreshAfterLoad = false
             await refreshInbox()
-        } while wakeRefreshPending && timer != nil
+        } while refreshAfterLoad
     }
 
     private func refreshInbox() async {
@@ -1527,9 +1564,8 @@ final class TodoMonitorService {
 
     /// Reuse normal polling and its action fences. A forced read never resets proofs or retry receipts.
     func forceRefreshFromGitLab() async {
-        let alreadyFetching = isLoading
-        await refreshNow()
-        if alreadyFetching || lastError != nil {
+        await refreshAfterChange()
+        if !isLoading, lastError != nil {
             authoredMergeRequests.refreshIfNeeded()
             if let host = glab.resolvedHost, let username = glab.currentUsername, settings.onboardingCompleted {
                 attention.refresh(host: host, username: username, todos: currentAccountTodos)
@@ -1619,7 +1655,7 @@ final class TodoMonitorService {
         @MainActor func isPending() -> Bool {
             glab.resolvedHost == host && glab.currentUsername == username && inboxHost == host
                 && glab.accountRevision == revision && (manual || settings.automaticWritesAllowed)
-                && !optimisticallyDone.contains(todo.id) && allTodos.contains { $0.id == todo.id }
+                && todoStore.isPending(todo)
         }
 
         guard isPending() else { return }

@@ -63,7 +63,7 @@ struct WorkflowExecutionProjectionTests {
         #expect(WorkflowExecutionProjection.hasTerminalExecution(stored, job: run) == !state.isActive)
     }
 
-    @Test(arguments: ["missing", "id", "host", "username", "project", "iid"])
+    @Test(arguments: ["missing", "id", "host", "username", "account", "project", "iid"])
     func anUnavailableLinkNeverPresentsAnotherRunsSuccessOrOldSummary(_ mismatch: String) throws {
         let id = UUID()
         var stored = try entry(id)
@@ -73,6 +73,7 @@ struct WorkflowExecutionProjectionTests {
             username: mismatch == "username" ? "other" : "author7",
             project: mismatch == "project" ? 99 : 34, iid: mismatch == "iid" ? 99 : 2)
         if mismatch == "missing" { run = nil }
+        if mismatch == "account" { run?.accountUserID = 8 }
         let visible = WorkflowExecutionProjection.entry(stored, job: run)
         #expect(visible.state == .skipped)
         #expect(visible.summary == String(localized: .AutomationHistory.automationHistoryExecutionUnavailable))

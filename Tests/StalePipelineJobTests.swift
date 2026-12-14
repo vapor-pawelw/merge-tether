@@ -27,6 +27,95 @@ struct StalePipelineJobTests {
             expectedHeadSHA: Self.sha)
     }
 
+    private func projection(_ catalog: GitLabMergeRequest, jobs: [AssistantAutomationRunner.Handoff],
+                            intents: [MRTodoIntent] = [], details: GitLabMergeRequest? = nil,
+                            checkedAt: TimeInterval = 200) throws -> (MergeRequestBoardSnapshot.Row, UserAttentionSnapshot) {
+        let account = GitLabAccountSession(host: Self.host, username: "me", revision: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: catalog.mergeRequestID, title: catalog.title, url: catalog.webURL,
+            catalogIssues: MergeRequestAttentionMonitor.CatalogIssue.observed(in: catalog),
+            mergeRequest: catalog, isAuthored: true)
+        var input = MRBoardProjector.Input(account: account)
+        input.attention = .init(host: account.host, username: account.username, revision: account.revision,
+            evidence: [item], attention: item.needsAttention ? [item] : [], catalog: [item])
+        input.automation.applyPreset(.manual, for: .codex)
+        input.assistantReady = true
+        input.reviewAssistantReady = true
+        input.handoffs = jobs
+        input.intents = intents
+        input.pipelineEvidence = [details].compactMap { $0 }
+        input.pipelineEvidenceCheckedAt = Date(timeIntervalSince1970: checkedAt)
+        let projector = MRBoardProjector(input: input)
+        let presenter = BoardAttentionPresenter()
+        presenter.updateAttention(projector.pendingUserAttention)
+        let snapshot = presenter.userAttention(account: account)
+        return (try #require(projector.board(humanAttention: snapshot).own.first), snapshot)
+    }
+
+    @Test(arguments: ["passedPipeline", "resolvedOtherNote", "resolvedSameNote"])
+    func newObsoleteRunDoesNotConcealAnIndependentFailureThatStillBlocksMerge(_ scenario: String) throws {
+        let live = try request()
+        var newest = job()
+        let failure = AssistantAutomationRunner.Handoff(id: UUID(), key: newest.key, title: "Fix feedback", prompt: "Fix",
+            createdAt: Date(timeIntervalSince1970: 60), allowsPush: false, feedbackNoteIDs: [21],
+            execution: .init(state: .failed, blocker: "Could not run tests"), taskPrompt: "Fix",
+            mergeRequestURL: live.webURL, workflow: .followUp, expectedHeadSHA: Self.sha)
+        var intents: [MRTodoIntent] = []
+        let unresolved = scenario != "resolvedSameNote"
+        if scenario != "passedPipeline" {
+            newest.pipelineReservation = nil
+            newest.feedbackNoteIDs = unresolved ? [22] : [21]
+            newest.execution = .init(state: .feedbackResolved)
+        } else {
+            intents = [.init(id: UUID(), target: .init(host: Self.host, username: "me", projectID: 7, iid: 11),
+                kind: .pipeline, state: .failed, todoIDs: [], noteIDs: [], sourceEvents: [], request: live, headSHA: Self.sha,
+                jobID: newest.id, error: "Obsolete", updatedAt: newest.createdAt)]
+        }
+        let jobs = [failure, newest]
+        try #require(AssistantJobExecution.hasUnfinishedWork(in: jobs, for: newest.key.work, username: "me", currentRequest: live) == unresolved)
+
+        let (row, attention) = try projection(live, jobs: jobs, intents: intents)
+        let model = MRCardPresentation(row: row, reviewingContext: .init(row: row), allowsRemoval: false, assistantReady: true)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(row.item, account: "me@\(Self.host)"), model: model)
+
+        #expect(row.attentionIntents.isEmpty)
+        #expect(row.intents.map(\.id) == intents.map(\.id))
+        #expect(attention.hasAttention == unresolved)
+        #expect(phone.needsAttention == unresolved)
+        #expect(phone.detail.contains("Could not run tests") == unresolved)
+        if unresolved {
+            #expect(attention.items.first?.reasons == [.failedWork])
+            #expect(model.humanAction?.retryJob?.id == failure.id)
+        } else {
+            #expect(model.humanAction == nil)
+        }
+    }
+
+    @Test(arguments: ["passed", "running", "replaced", "newFailure", "outdatedRead", "wrongHead", "olderPipeline"])
+    func matchingPipelineDetailsKeepBothCardsAndMenuInSyncWithoutReplacingEvidence(_ scenario: String) throws {
+        let catalog = try request(status: "failed")
+        let status = scenario == "running" ? "running" : scenario == "newFailure" ? "failed" : "success"
+        let id = scenario == "olderPipeline" ? 9 : ["replaced", "newFailure"].contains(scenario) ? 11 : 10
+        let details = try request(status: status, pipelineID: id,
+            head: scenario == "wrongHead" ? String(repeating: "b", count: 40) : Self.sha)
+        let (row, attention) = try projection(catalog, jobs: [job()], details: details,
+            checkedAt: scenario == "outdatedRead" ? 50 : 200)
+        let model = MRCardPresentation(row: row, reviewingContext: .init(row: row), allowsRemoval: false, assistantReady: true)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(row.item, account: "me@\(Self.host)"), model: model)
+        let hasFailure = !["passed", "running", "replaced"].contains(scenario)
+        let failed = String(localized: .Board.boardCompactPipelineFailed)
+
+        #expect(row.item.failedPipeline && row.item.mergeRequest?.headPipeline?.id == 10)
+        #expect(attention.hasAttention == hasFailure)
+        #expect((model.humanAction != nil) == hasFailure)
+        #expect(model.chips.map { String(localized: $0.title) }.contains(failed) == hasFailure)
+        #expect(phone.needsAttention == hasFailure)
+        #expect(phone.presentation?.chips.contains { $0.title == failed } == hasFailure)
+        if scenario == "newFailure" {
+            #expect(attention.items.first?.actionTokens == ["pipeline:11"])
+            #expect(model.humanAction?.action == .reviewIssue)
+        }
+    }
+
     @Test(arguments: ["passed", "superseded", "running"], ["none", "draft", "feedback", "intent", "oldPipelineIntent", "independentFollowUp"])
     func freshPipelineEvidenceRetiresOnlyTheObsoleteStoppedRun(_ pipeline: String, _ independent: String) throws {
         let request = try request(status: pipeline == "passed" ? "success" : pipeline == "running" ? "running" : "failed",
@@ -53,7 +142,32 @@ struct StalePipelineJobTests {
         #expect(row.latestJob?.execution?.blocker == "Pipeline 10 failed")
     }
 
-    @Test(arguments: ["matching", "differentHead", "differentSource", "differentTarget", "differentText", "wrongAuthor", "oldRead", "unknownRead"])
+    @Test(arguments: ["branch", "headRef", "mergeRef", "wrongCommit", "wrongProject"])
+    func forkProgressCanBeDisplayedWithoutReleasingTheStoppedRun(_ scenario: String) throws {
+        func fork(_ status: String, id: Int) throws -> GitLabMergeRequest {
+            var data = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request(status: status, pipelineID: id))) as? [String: Any])
+            data["source_project_id"] = 8
+            data["target_project_id"] = 7
+            var pipeline = try #require(data["head_pipeline"] as? [String: Any])
+            pipeline["project_id"] = scenario == "wrongProject" ? 9 : 8
+            pipeline["ref"] = scenario == "headRef" ? "refs/merge-requests/11/head"
+                : scenario == "mergeRef" ? "refs/merge-requests/11/merge" : "feature"
+            if scenario == "wrongCommit" { pipeline["sha"] = String(repeating: "b", count: 40) }
+            data["head_pipeline"] = pipeline
+            return try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: data))
+        }
+        let run = job()
+        let details = try fork("running", id: 11)
+        let (row, _) = try projection(fork("failed", id: 10), jobs: [run], details: details)
+        let card = MRCardPresentation(row: row, reviewingContext: .init(row: row), allowsRemoval: false, assistantReady: true)
+        let running = String(localized: .Board.boardCompactPipelineRunning)
+        #expect(card.chips.map { String(localized: $0.title) }.contains(running) == ["branch", "headRef"].contains(scenario))
+        #expect(row.stoppedJobNeedsAttention)
+        #expect(AssistantJobExecution.hasUnfinishedWork(in: [run], for: run.key.work, username: "me", currentRequest: details))
+    }
+
+    @Test(arguments: ["matching", "differentHead", "differentSource", "differentTarget", "differentText",
+                      "wrongAuthor", "reassigned", "wrongPipelineProject", "oldRead", "unknownRead"])
     func detailPipelineEvidenceEnrichesOnlyReconciliationWithoutReplacingCatalogOrDraftContext(_ scenario: String) throws {
         let detail = try request()
         var catalogPayload = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(detail)) as? [String: Any])
@@ -66,6 +180,11 @@ struct StalePipelineJobTests {
         case "differentTarget": evidencePayload["target_branch"] = "release"
         case "differentText": evidencePayload["description"] = "A different current contract"
         case "wrongAuthor": evidencePayload["author"] = ["id":2,"username":"other","name":"Other"]
+        case "reassigned": evidencePayload["assignees"] = [["id":2,"username":"other","name":"Other"]]
+        case "wrongPipelineProject":
+            var pipeline = try #require(evidencePayload["head_pipeline"] as? [String: Any])
+            pipeline["project_id"] = 42
+            evidencePayload["head_pipeline"] = pipeline
         default: break
         }
         let evidence = try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: evidencePayload))

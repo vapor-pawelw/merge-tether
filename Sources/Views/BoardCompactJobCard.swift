@@ -18,7 +18,7 @@ struct BoardCompactJobCard: View {
         guard let url = handoff.mergeRequestURL ?? metadata?.webURL ?? monitor.currentRequest(for: handoff)?.webURL else { return nil }
         return monitor.boardDisplayRequest(for: scopeTarget, url: url) ?? monitor.currentRequest(for: handoff)
     }
-    private var isDraft: Bool { currentRequest?.draft == true }
+    private var isDraft: Bool { currentRequest?.isDraft == true }
     private var finishedState: MergeRequestFinishedState? { .init(currentRequest) }
     private var isMuted: Bool {
         guard let url = currentRequest?.webURL ?? handoff.mergeRequestURL else { return isDraft }

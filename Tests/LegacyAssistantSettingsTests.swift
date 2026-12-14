@@ -12,7 +12,7 @@ struct LegacyAssistantSettingsTests {
         #expect(settings.codexVerificationModel == .luna)
     }
 
-    @Test(arguments: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"])
+    @Test(arguments: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra"])
     func availableReviewModelsRoundTripWithoutChangingSelection(_ modelID: String) throws {
         let model = try #require(CodexReviewModel.allCases.first { $0.rawValue == modelID })
         let data = Data("""
@@ -55,7 +55,7 @@ struct LegacyAssistantSettingsTests {
     }
 
     @Test func modelRecommendationsMatchTheRoleAndProvider() {
-        #expect(CodexReviewModel.recommendedForCoding == [.sol62, .astra62])
+        #expect(CodexReviewModel.recommendedForCoding.map(\.rawValue) == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"])
         #expect(CodexReviewModel.recommendedForVerification == [.luna, .terra, .sol62])
         #expect(ClaudeModel.recommendedForCoding == [.opus, .fable])
         #expect(ClaudeModel.recommendedForVerification == [.haiku, .sonnet, .opus])

@@ -213,7 +213,7 @@ struct ReviewingContext {
         let queued = queuedWorkflow || automaticIntent != nil || item.reviewingProgress == .queued
         let checking = item.reReviewReadiness == .checking || item.authorFeedbackStatus?.phase == .checking
             || item.reviewingProgress == .checking
-        let deferredReview = item.mergeRequest?.draft == true && !draftAutomationAllowed
+        let deferredReview = row.isDraft && !draftAutomationAllowed
             ? row.intents.first(where: \.isDeferredReview) : nil
         let observedReasons = row.evidenceMatchesCatalogContext ? item.evidence.reviewingAssessment?.reasons ?? [] : []
         func readyAction(_ action: NextStep) -> NextStep {

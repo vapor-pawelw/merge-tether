@@ -140,6 +140,34 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Automatyczna"}}
       }
     },
+    "newRequestsSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New review requests"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowe prośby o przegląd"}}
+      }
+    },
+    "activeAndNewSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New requests and MRs with automation on"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowe prośby i MR-y z włączoną automatyzacją"}}
+      }
+    },
+    "moveCardDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Move card down"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przenieś kartę w dół"}}
+      }
+    },
+    "moveCardUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Move card up"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przenieś kartę w górę"}}
+      }
+    },
     "promoteAttention": {
       "extractionState": "manual",
       "localizations": {

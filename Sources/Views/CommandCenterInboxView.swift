@@ -24,9 +24,17 @@ struct CommandCenterInboxView: View {
         let count = inbox.items.count
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(.Board.boardInboxButton).font(.title2.weight(.semibold))
-                if count > 0 || monitor.inboxRefreshState == .current {
-                    Text(.Board.boardInboxAccessibilityCount(count))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(.Board.boardInboxButton).font(.title2.weight(.semibold))
+                    if count > 0 || monitor.inboxRefreshState == .current {
+                        Text(count, format: .number)
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text(.Board.boardInboxAccessibilityCount(count)))
+                    }
+                }
+                if let updated = monitor.lastRefresh {
+                    Text(.Board.boardInboxTodosUpdated(updated.formatted(date: .abbreviated, time: .shortened)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -64,6 +72,22 @@ struct CommandCenterInboxView: View {
                 emptyState
             }
         } else {
+            if monitor.inboxRefreshState == .unavailable {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(.Board.boardInboxStale)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    retryButton.buttonStyle(.bordered).controlSize(.small)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .background(.orange.opacity(0.08))
+                Divider()
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
                     itemSection(.Board.boardInboxTriage, symbol: "tray.2", items: inbox.triage)
@@ -76,6 +100,14 @@ struct CommandCenterInboxView: View {
         }
     }
 
+    private var retryButton: some View {
+        HStack(spacing: 8) {
+            if monitor.isRefreshingInbox { ProgressView().controlSize(.small) }
+            Button(.Board.boardInboxRetry) { Task { await monitor.refreshManually() } }
+                .disabled(monitor.isRefreshingInbox)
+        }
+    }
+
     private var unavailableState: some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
@@ -83,8 +115,7 @@ struct CommandCenterInboxView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Text(.Board.boardInboxUnavailable).font(.title3.weight(.medium))
-            Button(.Board.boardInboxRetry) { Task { await monitor.refreshManually() } }
-                .buttonStyle(.borderedProminent)
+            retryButton.buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)

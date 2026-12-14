@@ -1,4 +1,5 @@
 import Foundation
+import MergeTetherRemote
 import Testing
 @testable import MergeTether
 
@@ -79,6 +80,64 @@ struct MRProgressPresentationTests {
             allowsRemoval: false, assistantReady: true, cliHoldKind: .rateLimited)
         #expect(!model.working && model.actionsBlocked)
         #expect(model.status == "Paused: CLI usage limit")
+    }
+
+    @Test(arguments: ["queued", "newWork", "switched", "deselected", "checking"])
+    func cardsAndDetailsUseTheSignInStateOfTheAgentThatWillDoTheWork(_ scenario: String) async throws {
+        let suite = "MRProgressPresentationTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .claude)
+        if scenario == "deselected" { settings.automation.selectedAssistant = nil }
+        let blocked: AutomationAssistant = scenario == "newWork" ? .claude : .codex
+        let dependencies = AssistantDependencyMonitor(probe: { provider in
+            let executable = URL(fileURLWithPath: "/in-memory/\(provider.rawValue)")
+            return provider == blocked ? .loginRequired(executable) : .ready(executable)
+        })
+        dependencies.refresh()
+        if scenario != "checking" {
+            for _ in 0..<1000 where dependencies.isChecking { await Task.yield() }
+        }
+        try #require(dependencies.isChecking == (scenario == "checking"))
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let host = "gitlab.example.test"
+        let glab = gitlab.service(host: host, username: "me")
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = glab.resolvedHost
+        let monitor = TodoMonitorService(settings: settings, glab: glab, assistantDependencies: dependencies)
+        defer { monitor.stopTimer() }
+
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        let job = presentation("review", state: scenario == "queued" ? .queued : .succeeded).row.latestJob
+        let intent = MRTodoIntent(id: UUID(), target: .init(host: host, username: "me", projectID: 1, iid: 2),
+            kind: .review, state: .pending, todoIDs: [], noteIDs: [], sourceEvents: [], request: request,
+            headSHA: try #require(request.sha), updatedAt: .now)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [intent],
+            attentionPresentation: .init(evidence: item, humanActionRequired: false))
+        try #require(monitor.scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: item.url) == intent.target)
+        let card = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@\(host)"), model: card)
+        let policy = MREffectivePolicySummary.presentation(row: row, monitor: monitor).0
+        var details = RemoteMRDetails(checkedAt: .now)
+        RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: .init())
+
+        let needsSignIn = scenario == "queued" || scenario == "newWork"
+        let paused = String(localized: .AutomationProgress.progressPausedLogin)
+        #expect((card.status == paused) == needsSignIn)
+        #expect((phone.presentation?.status == paused) == needsSignIn)
+        #expect(policy.cardClauses.contains(.loginRequired) == needsSignIn)
+        #expect(details.policy == policy.clauses.map { String(localized: $0.message) })
+        #expect(card.working == (scenario == "switched" || scenario == "checking"))
+        if scenario == "checking" { #expect(policy.cardClauses == [.requiresVerification]) }
+        if scenario == "newWork" {
+            #expect(phone.primaryCTA?.destination == .setup)
+            #expect(policy.settingsAction == .chooseCodingAgent)
+        }
+        #expect(gitlab.requests.isEmpty)
     }
 
     @Test func quietGlobalPollingKeepsTheIdleStatusStable() {

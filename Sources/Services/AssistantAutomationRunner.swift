@@ -238,6 +238,7 @@ enum AssistantAutomationRunner {
         var workflowEventKind: MergeWorkflowTrigger? = nil
         var workflowOriginKnown: Bool? = nil
         var reviewLaunchReasons: [ReviewLaunchReason]? = nil
+        var reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil
         var pipelineHandoffConfirmation: PipelineHandoffConfirmation? = nil
         var readOnlyReview: Bool? = nil
         var blockerDiagnosis: MergeBlockerDiagnosis? = nil
@@ -408,6 +409,7 @@ enum AssistantAutomationRunner {
         readOnlyReview: Bool = false,
         blockerDiagnosis: MergeBlockerDiagnosis? = nil,
         reviewLaunchReasons: [ReviewLaunchReason]? = nil,
+        reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil,
         retryRecovery: AssistantJobRecovery? = nil
     ) async throws -> Handoff {
         guard mrWorkflow != .draftReply else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
@@ -505,7 +507,7 @@ enum AssistantAutomationRunner {
         var pipelineDiagnosis: ForeignPipelineDiagnosis?
         var estimatedRepositoryBytes: Int64?
         var dependsOnAssignment = false
-        if foreignDiagnosis || jobCoordinator == nil || configurationSnapshot != nil || blockerDiagnosis != nil
+        if foreignDiagnosis || jobCoordinator == nil || configurationSnapshot != nil || blockerDiagnosis != nil || reviewAssignment != nil
             || (reviewRetry != nil && glab != nil) {
             let service = glab ?? GlabService()
             let snapshot: (request: GitLabMergeRequest, user: GitLabAuthenticatedUser)
@@ -516,6 +518,12 @@ enum AssistantAutomationRunner {
             }
             if let retryOwner = reviewRetry?.accountUserID, retryOwner != snapshot.user.id {
                 throw AssistantJobExecutor.ExecutionError.wrongAccount
+            }
+            if let reviewAssignment {
+                guard !manual, recordsReviewVerdict, mrWorkflow == .review,
+                      reviewAssignment.reviewerID == snapshot.user.id,
+                      reviewAssignment.permits(snapshot.request, target: target, settings: settings)
+                else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
             }
             guard manual || settings.effectiveAutomationScope.permits(snapshot.request, host: work.host, username: username) else {
                 throw AssistantJobExecutor.ExecutionError.disabledPermission
@@ -727,7 +735,7 @@ enum AssistantAutomationRunner {
             feedbackRecoveryRootID: feedbackRecoveryRootID, feedbackDecisionRevision: decisionContext,
             taskIntent: intent, foreignPipelineDiagnosis: pipelineDiagnosis,
             workflowEventKind: workflowEventKind, workflowOriginKnown: true,
-            reviewLaunchReasons: launchReasons,
+            reviewLaunchReasons: launchReasons, reviewAssignment: reviewAssignment,
             pipelineHandoffConfirmation: pipelineHandoffConfirmation,
             readOnlyReview: usesReadOnlyReview ? true : nil,
             blockerDiagnosis: blockerDiagnosis,
@@ -898,7 +906,8 @@ enum AssistantAutomationRunner {
                                     draftRepair: handoff.draftRepair, retryOf: handoff.id, automaticRetryIdentity: automaticRetryIdentity,
                                     feedbackRecoveryRootID: handoff.feedbackRecoveryRootID,
                                     taskIntent: handoff.taskIntent ?? (legacyTaskIntent(handoff) == .conflictResolution ? .conflictResolution : nil),
-                                    workflowEventKind: originatingTrigger, blockerDiagnosis: blocker, retryRecovery: recovery)
+                                    workflowEventKind: originatingTrigger, blockerDiagnosis: blocker,
+                                    reviewAssignment: manual ? nil : handoff.reviewAssignment, retryRecovery: recovery)
             for index in settings.workflowActivity.indices where settings.workflowActivity[index].assistantJobID == handoff.id {
                 settings.workflowActivity[index].assistantJobID = replacement.id
                 settings.workflowActivity[index].state = .waitingForAssistant

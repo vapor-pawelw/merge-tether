@@ -48,22 +48,33 @@ enum AssistantUsageRunner {
                     currentDirectory: currentDirectory, timeout: timeout, input: input, outputDirectory: outputDirectory,
                     requiredWorkerDirectories: requiredWorkerDirectories, onOutput: {
                         capture.set(AssistantUsageParser.parse($0.stdout, assistant: usage.assistant, model: usage.model))
-                        if let issue = AssistantCLIHealthIssue.parse($0, assistant: usage.assistant), healthCapture.recordFirst() {
-                            let observedAt = Date()
+                        if let issue = AssistantCLIHealthIssue.parse($0, assistant: usage.assistant),
+                           let observedAt = healthCapture.recordFirst() {
                             Task { @MainActor in health.record(issue, assistant: usage.assistant, executable: executable,
                                 startedAt: startedAt, observedAt: observedAt) }
                         }
-                    }, authorizeLaunch: authorizeLaunch, onStarted: { launchCapture.markStarted(onProcessActivity) })
+                    }, authorizeLaunch: {
+                        // Preflight can suspend while another invocation discovers a provider hold.
+                        if let hold = health.hold(for: usage.assistant) {
+                            launchCapture.preventLaunch(hold.issue.kind)
+                            return false
+                        }
+                        return authorizeLaunch?() ?? true
+                    }, onStarted: { launchCapture.markStarted(onProcessActivity) })
             }
+            let observedAt = healthCapture.observedAt ?? Date()
             await launchCapture.finish(onProcessActivity)
             var issue = AssistantCLIHealthIssue.parse(output, assistant: usage.assistant)
-            // `codex exec` reports failures as prose only; confirm an unrecognized one through Codex's account endpoints.
-            if issue == nil, usage.assistant == .codex, output.exitCode != 0 {
-                issue = await codexProbe(executable, environment)
+            // Account status can supply a missing reset. Keep the provider's error if the probe
+            // is inconclusive, and never let a slow response supersede a newer hold or recovery.
+            if usage.assistant == .codex, output.exitCode != 0,
+               issue == nil || (issue?.kind == .rateLimited && issue?.reportedReset == nil),
+               let confirmed = await codexProbe(executable, environment) {
+                if issue == nil || confirmed.reportedReset != nil { issue = confirmed }
             }
             if let issue {
                 await health.record(issue, assistant: usage.assistant, executable: executable, startedAt: startedAt,
-                    observedAt: Date())
+                    observedAt: observedAt)
             } else if AssistantCLIHealthIssue.confirmsSuccess(output, assistant: usage.assistant) {
                 await health.recordSuccess(assistant: usage.assistant, startedAt: startedAt)
             }
@@ -75,6 +86,7 @@ enum AssistantUsageRunner {
             if !launchCapture.started {
                 do { try await store.discard(id: usage.id) }
                 catch { Log.monitor.error("Could not discard an unstarted agent usage receipt") }
+                if let kind = launchCapture.preventedBy { throw AccessError.temporarilyUnavailable(kind) }
             } else {
                 await finish(usage.id, capture: capture, complete: false, store: store)
             }
@@ -94,8 +106,11 @@ enum AssistantUsageRunner {
     private final class LaunchCapture: @unchecked Sendable {
         private let lock = NSLock()
         private var didStart = false
+        private var blockedBy: AssistantCLIHealthIssue.Kind?
         private var startNotification: Task<Void, Never>?
         var started: Bool { lock.withLock { didStart } }
+        var preventedBy: AssistantCLIHealthIssue.Kind? { lock.withLock { blockedBy } }
+        func preventLaunch(_ kind: AssistantCLIHealthIssue.Kind) { lock.withLock { blockedBy = kind } }
 
         func markStarted(_ observer: (@MainActor @Sendable (Date?) -> Void)?) {
             lock.withLock {
@@ -123,12 +138,13 @@ enum AssistantUsageRunner {
 
     private final class HealthCapture: @unchecked Sendable {
         private let lock = NSLock()
-        private var recorded = false
-        func recordFirst() -> Bool {
+        private var firstObservation: Date?
+        var observedAt: Date? { lock.withLock { firstObservation } }
+        func recordFirst() -> Date? {
             lock.withLock {
-                guard !recorded else { return false }
-                recorded = true
-                return true
+                guard firstObservation == nil else { return nil }
+                firstObservation = Date()
+                return firstObservation
             }
         }
     }

@@ -1753,18 +1753,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Potwierdź, że uwzględniono lub wyjaśniono uwagi oraz że merge request jest gotowy do ponownego przeglądu."}}
       }
     },
-    "remote.boardAutomationOn": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automation on"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja włączona"}}
-      }
-    },
     "remote.boardAutomationOff": {
       "extractionState": "manual",
       "localizations": {

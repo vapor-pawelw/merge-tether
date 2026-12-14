@@ -22,7 +22,7 @@ struct MRCatalogStalenessTests {
         #expect(!h.monitor.hasCurrentOwnListing)
     }
 
-    @Test(arguments: ["fail-auth", "fail-owned", "fail-reviewing", "fail-explicit"])
+    @Test(arguments: ["fail-auth", "fail-owned", "fail-delegated", "fail-reviewing", "fail-explicit"])
     func initialCatalogWaitsForAllSourcesThenStaysSyncedAfterASoftFailure(_ failedSource: String) async throws {
         let h = try harness()
         defer { h.cleanUp() }
@@ -164,7 +164,7 @@ struct MRCatalogStalenessTests {
         #expect(monitor.hasSyncedCurrentCatalog)
     }
 
-    @Test(arguments: ["fail-auth", "fail-owned"])
+    @Test(arguments: ["fail-auth", "fail-owned", "fail-delegated"])
     func authoredCatalogSyncIsStickyOnlyAfterASuccessfulCurrentListing(_ failedSource: String) async throws {
         let h = try harness()
         defer { h.cleanUp() }
@@ -186,6 +186,31 @@ struct MRCatalogStalenessTests {
         #expect(!monitor.hasSyncedCurrentCatalog && monitor.requests.isEmpty)
         h.glab.currentUsername = "me"
         #expect(!monitor.hasSyncedCurrentCatalog)
+    }
+
+    @Test func aFailedAssigneeReadKeepsTheLastCompleteCatalogUntilGitLabConfirmsRemoval() async throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        let monitor = h.authoredMonitor()
+        let delegated = request(1, owned: false).replacingOccurrences(of: #""labels":[]"#,
+            with: #""assignees":[{"id":3,"username":"me","name":"Me"}],"labels":[]"#)
+        try h.write("owned.json", "[]")
+        try h.write("delegated.json", "[\(delegated)]")
+        try h.write("detail.json", delegated)
+        try await h.pollAuthored(monitor)
+        try #require(monitor.requests.map { $0.request.iid } == [1])
+        let lastCompleteRead = monitor.catalogReadStartedAt
+
+        try h.write("fail-delegated", "yes")
+        try await h.pollAuthored(monitor)
+
+        #expect(monitor.hasError && monitor.hasSyncedCurrentCatalog)
+        #expect(monitor.requests.map { $0.request.iid } == [1])
+        #expect(monitor.catalogReadStartedAt == lastCompleteRead)
+        h.gitlab.remove("fail-delegated")
+        try h.write("delegated.json", "[]")
+        try await h.pollAuthored(monitor)
+        #expect(!monitor.hasError && monitor.requests.isEmpty)
     }
 
     @Test func emptyAuthoredCatalogCompletesItsInitialSync() async throws {
@@ -397,6 +422,8 @@ struct MRCatalogStalenessTests {
             case let path where path.hasPrefix("/merge_requests?scope=created_by_me"):
                 try await gitlab.pause(ifPresent: "pause-owned", entered: "owned-started", until: "release-owned")
                 return gitlab.has("fail-owned") ? InMemoryGitLab.output(code: 2) : try gitlab.response("owned.json")
+            case let path where path.hasPrefix("/merge_requests?scope=all&state=opened&assignee_id="):
+                return gitlab.has("fail-delegated") ? InMemoryGitLab.output(code: 2) : try gitlab.response("delegated.json")
             case let path where path.hasPrefix("/merge_requests?scope=all"):
                 return gitlab.has("fail-reviewing") ? InMemoryGitLab.output(code: 2) : try gitlab.response("reviewing.json")
             case "/projects/1/merge_requests/3":
@@ -426,10 +453,49 @@ struct MRCatalogStalenessTests {
         let result = Harness(folder: folder, defaults: defaults, suite: suite, settings: settings, glab: glab, gitlab: gitlab, monitor: monitor)
         try result.write("user.json", #"{"id":3,"username":"me"}"#)
         try result.write("owned.json", "[\(request(1, owned: true))]")
+        try result.write("delegated.json", "[]")
         try result.write("reviewing.json", "[\(request(2, owned: false))]")
         try result.write("explicit.json", request(3, owned: false))
         try result.write("discussions.json", "[]")
         return result
+    }
+
+    @Test func aSparseReviewerListingOnlyStartsWorkAfterTheExactRequestConfirmsMembership() async throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try h.write("owned.json", "[]")
+        try h.write("reviewing.json", "[]")
+        try await h.poll()
+        let sparse = request(3, owned: false)
+        try h.write("reviewing.json", "[\(sparse)]")
+        try await h.poll()
+        let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 3)
+        #expect(h.settings.reviewAssignments.initialReview(for: target)?.reviewerID == 3)
+
+        h.settings.automation.applyPreset(.safe, for: .codex)
+        h.settings.save()
+        let original = try #require(h.gitlab.handler)
+        h.gitlab.handler = { call in
+            if call.endpoint.contains("/reviewers?") {
+                return InMemoryGitLab.output(#"[{"user":{"id":3,"username":"me"},"state":"unreviewed"}]"#)
+            }
+            if call.endpoint.hasSuffix("/approvals") {
+                return InMemoryGitLab.output(#"{"approved_by":[],"approvals_required":1,"approvals_left":1}"#)
+            }
+            return try await original(call)
+        }
+        var admissions = 0
+        let router = MergeRequestTodoRouter(settings: h.settings, glab: h.glab, canAutomate: { true },
+            launcher: { intent, _ in
+                #expect(intent.reviewAssignment?.reviewerID == 3)
+                admissions += 1
+                return UUID()
+            })
+        _ = await router.process([], host: host, username: "me", managed: [])
+        #expect(admissions == 0 && h.settings.mrActionIntents.isEmpty)
+        try h.write("explicit.json", sparse.replacingOccurrences(of: #""labels":[]"#,
+            with: #""reviewers":[{"id":3,"username":"me","name":"Me"}],"labels":[]"#))
+        _ = await router.process([], host: host, username: "me", managed: [])
+        #expect(admissions == 1)
     }
 
     @Test(arguments: [true, false])
@@ -497,6 +563,33 @@ struct MRCatalogStalenessTests {
         #expect(restartedSettings.mrLifecycleLedger.retainedRequests(host: host, username: "me").isEmpty)
         #expect(restartedSettings.mrLifecycleLedger.unreadCompletions(host: host, username: "me",
             showMerged: true, showClosed: true).first?.kind.rawValue == state)
+    }
+
+    @Test(arguments: ["authored", "assigned", "transferred"])
+    func anExactReadAfterAListOmissionUsesCurrentOwnershipForFeedback(_ ownership: String) async throws {
+        let h = try harness()
+        defer { h.cleanUp() }
+        let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 1)
+        h.settings.automation.scope[target] = .active
+        try await h.poll()
+        try #require(h.monitor.currentOpenItems.first { $0.id.iid == 1 }?.isAuthored == true)
+
+        try h.write("owned.json", "[]")
+        var detail = request(1, owned: ownership != "assigned")
+        if ownership != "authored" {
+            let assignee = ownership == "assigned" ? #"{"id":3,"username":"me","name":"Me"}"# :
+                #"{"id":8,"username":"other","name":"Other"}"#
+            detail = detail.replacingOccurrences(of: #""labels":[]"#, with: #""assignees":[\#(assignee)],"labels":[]"#)
+        }
+        try h.write("detail.json", detail)
+        try h.write("discussions.json", #"[{"id":"review","notes":[{"id":10,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Please handle this case."}]}]"#)
+
+        try await h.poll()
+
+        let item = try #require(h.monitor.currentOpenItems.first { $0.id.iid == 1 })
+        #expect(item.isAuthored == (ownership != "transferred"))
+        #expect(item.feedback.compactMap(\.id) == (ownership == "transferred" ? [] : [10]))
+        #expect(h.settings.mrLifecycleLedger.takeTransitions(host: host, username: "me").isEmpty)
     }
 
     @Test func aMissingManagedOwnListingRequiresAFreshStateReadAndDoesNotInferClosureOnFailure() async throws {

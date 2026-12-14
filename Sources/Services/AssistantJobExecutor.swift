@@ -762,6 +762,11 @@ enum AssistantJobExecutor {
         try validateConfiguration(handoff, automation: settings.automation)
         try validateIgnoredTarget(handoff, ignored: settings.ignoredMergeRequests)
         let work = handoff.key.work, project = request.webURL.gitLabProjectPath
+        if let assignment = handoff.reviewAssignment {
+            guard handoff.manual == false, handoff.workflow == .review, handoff.accountUserID == assignment.reviewerID,
+                  assignment.permits(request, target: handoff.key.automationTarget, settings: settings)
+            else { throw ExecutionError.disabledPermission }
+        }
         if handoff.retryRecovery?.action == .skipCheckstyleOnce {
             guard handoff.manual == true, handoff.taskIntent == .conflictResolution,
                   request.hasConflicts == true || request.mergeTrainConflict != nil else {

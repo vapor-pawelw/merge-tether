@@ -40,7 +40,8 @@ struct AssistantCLIHealthTests {
         let usage = AssistantUsageStore(file: folder.appendingPathComponent("usage.json"))
         let output = try await AssistantUsageRunner.run(URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", "printf '%s\\n' '{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_reached\"}}'; exit 1"],
-            environment: [:], usage: .init(role: .codingAgent, assistant: .codex), store: usage, healthStore: health)
+            environment: [:], usage: .init(role: .codingAgent, assistant: .codex), store: usage, healthStore: health,
+            codexProbe: { _, _ in nil })
         #expect(output.exitCode == 1)
         #expect(AssistantCLIHealthStore(defaults: defaults).hold(for: .codex)?.issue.kind == .rateLimited)
         do {
@@ -216,6 +217,64 @@ struct AssistantCLIHealthTests {
         }
         let next = try #require(health.hold(for: .codex)?.limitCheckAt)
         #expect(next > Date())
+    }
+
+    @MainActor @Test func aLimitDetectedDuringPreflightPreventsAnUnstartedRun() async throws {
+        let suite = "AssistantCLIHealthTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let health = AssistantCLIHealthStore(defaults: defaults)
+        let usage = AssistantUsageStore(file: folder.appendingPathComponent("usage.json"))
+        let executable = URL(fileURLWithPath: "/bin/sh")
+        do {
+            _ = try await AssistantUsageRunner.run(executable, arguments: ["-c", "exit 0"], environment: [:],
+                usage: .init(role: .verifier, assistant: .codex), store: usage, healthStore: health, beforeLaunch: {
+                    await health.record(.init(kind: .rateLimited), assistant: .codex, executable: executable, startedAt: .now)
+                }, authorizeLaunch: { Issue.record("A held provider must not reach the launch callback"); return true })
+            Issue.record("CLI was launched despite a provider hold")
+        } catch AssistantUsageRunner.AccessError.temporarilyUnavailable(.rateLimited) {}
+        let snapshot = try await usage.snapshot()
+        #expect(snapshot.total(for: .verifier).runs == 0)
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func codexLimitWithoutAResetKeepsTheHoldAndUsesAnAvailableAccountDeadline(_ hasDeadline: Bool) async throws {
+        let suite = "AssistantCLIHealthTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let health = AssistantCLIHealthStore(defaults: defaults)
+        let usage = AssistantUsageStore(file: folder.appendingPathComponent("usage.json"))
+        let reset = Date(timeIntervalSince1970: 2_000_000_000)
+        _ = try await AssistantUsageRunner.run(URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"echo '{"type":"turn.failed","error":{"code":"usage_limit_reached"}}'; exit 1"#],
+            environment: [:], usage: .init(role: .verifier, assistant: .codex), store: usage, healthStore: health,
+            codexProbe: { _, _ in hasDeadline ? .init(kind: .rateLimited, resetsAt: reset) : nil })
+
+        let restarted = AssistantCLIHealthStore(defaults: defaults)
+        let hold = try #require(restarted.hold(for: .codex))
+        #expect(hold.issue.kind == .rateLimited)
+        #expect(hold.limitCheckAt == (hasDeadline ? reset.addingTimeInterval(60) : nil))
+    }
+
+    @MainActor @Test func aSlowCodexProbeCannotReplaceANewerSignInHold() async throws {
+        let suite = "AssistantCLIHealthTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let health = AssistantCLIHealthStore(defaults: defaults)
+        let usage = AssistantUsageStore(file: folder.appendingPathComponent("usage.json"))
+        _ = try await AssistantUsageRunner.run(URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exit 1"], environment: [:], usage: .init(role: .verifier, assistant: .codex),
+            store: usage, healthStore: health, codexProbe: { executable, _ in
+                await health.record(.init(kind: .loginRequired), assistant: .codex, executable: executable, startedAt: .now)
+                return .init(kind: .rateLimited, resetsAt: .distantFuture)
+            })
+        #expect(health.hold(for: .codex)?.issue.kind == .loginRequired)
     }
 
     @MainActor @Test func unrecognizedCodexFailureIsConfirmedByTheAccountProbeButSuccessIsNot() async throws {

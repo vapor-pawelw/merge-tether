@@ -527,6 +527,38 @@ import MergeTetherRemote
         }
     }
 
+    @Test func phoneShowsTheMacGlobalPauseUntilAutomationResumesWithoutBlockingManualReads() throws {
+        let suite = "RemoteGlobalPauseTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.onboardingCompleted = false
+        settings.automation.applyPreset(.full, for: .codex)
+        try #require(settings.save())
+        let configured = settings.configuredAutomation
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: "gitlab.example.test", username: "me")
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = glab.resolvedHost
+        let session = UUID()
+        func board() -> RemoteBoard {
+            let monitor = TodoMonitorService(settings: settings, glab: glab)
+            defer { monitor.stopTimer() }
+            return RemoteBoardAdapter.board(monitor: monitor, session: session, account: "me@gitlab.example.test")
+        }
+
+        try #require(settings.setAutomationGloballyEnabled(false))
+        let paused = board()
+        #expect(paused.automationPaused == true)
+        #expect(settings.configuredAutomation == configured)
+        try #require(settings.setAutomationGloballyEnabled(true))
+        let resumed = board()
+        #expect(resumed.automationPaused == false)
+        #expect(paused.partial == resumed.partial)
+        #expect(gitlab.requests.isEmpty)
+    }
+
     @Test func aSafetyStorageFailureIsVisibleWithoutInvalidatingManualReadiness() throws {
         let suite = "RemoteStorageStatusTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

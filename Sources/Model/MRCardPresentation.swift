@@ -233,7 +233,7 @@ struct MRCardPresentation {
             refreshFailures: MRBoardProjector.attentionRefreshFailures(for: row, input: input),
             showsReadProgress: monitor.showsRefreshProgress(for: row.id),
             automaticMergeProgress: row.displayRequest.map { monitor.authoredMergeRequests.isMerging($0) } ?? false,
-            cliHoldKind: monitor.cliHealth.hold(for: row.latestJob?.key.assistant ?? monitor.settings.automation.assistant)?.issue.kind,
+            cliHoldKind: MREffectivePolicyPresentation.cliHold(for: row, monitor: monitor),
             assistant: input.automation.assistant, mergeStatus: mergeStatus,
             showsAutomaticMergePolicyHold: showsAutomaticMergePolicyHold,
             hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
@@ -241,7 +241,7 @@ struct MRCardPresentation {
     }
 
     var mergeStage: MergeStage? {
-        guard let request = row.displayRequest, request.isOpen, request.draft != true else { return nil }
+        guard let request = row.displayRequest, request.isOpen, !row.isDraft else { return nil }
         if automaticMergeProgress { return .merging }
         switch confirmedSubmission ?? (request.hasQueuedMerge ? .queued : .none) {
         case .inTrain: return .inTrain
@@ -293,7 +293,7 @@ struct MRCardPresentation {
         if conflict { return .working(.conflict, busy: busy || !activeJob) }
 
         if let cliHold, execution != .running, execution == .queued
-            || (allowsRemoval && [.runReview, .automaticReview, .verifying].contains(reviewing.nextStep))
+            || (allowsRemoval && [.runReview, .automaticReview, .verifying, .setupAgent].contains(reviewing.nextStep))
             || row.attentionIntents.contains(where: { ($0.kind == .review || $0.kind == .followUp) && $0.state == .pending }) {
             return .waitingOnCLI(cliHold, reads, hasActiveJob: activeJob)
         }
@@ -498,7 +498,7 @@ struct MRCardPresentation {
     }
     var actionLabel: LocalizedStringResource? {
         guard finishedState == nil else { return nil }
-        if waitingOnCLI && humanAction == nil { return nil }
+        if waitingOnCLI && humanAction == nil && reviewingContext.nextStep != .setupAgent { return nil }
         guard !actionsBlocked || preservesConfirmedAttention else { return nil }
         if humanAction == nil, allowsRemoval, reviewingContext.nextStep == .runReview, !assistantReady {
             return .Board.boardCompactSetupCli
@@ -513,12 +513,13 @@ struct MRCardPresentation {
         } else if row.displayRequest?.hasMergeConflict == true || (row.evidenceMatchesCatalogContext && item.hasConflict) {
             result.append(.init(title: .Board.boardCompactConflict, symbol: "arrow.triangle.branch"))
         }
-        if let pipeline = row.currentPipelineRequest?.headPipeline,
+        let pipeline = row.currentPipelineRequest?.headPipeline
+        if let pipeline,
            [.running, .pending, .created, .preparing, .waitingForResource].contains(pipeline.status) {
             result.append(.init(title: .Board.boardCompactPipelineRunning, symbol: "clock"))
         } else if automaticPipelineProgress {
             result.append(.init(title: .PipelineAutomation.pipelineHandling, symbol: "gearshape"))
-        } else if item.failedPipeline || item.mergeRequest?.headPipeline?.status == .failed {
+        } else if item.failedPipeline || pipeline?.status == .failed {
             result.append(.init(title: .Board.boardCompactPipelineFailed, symbol: "xmark.circle"))
         }
         if humanAction == nil, !busy, !allowsRemoval, item.draftCount > 0 {

@@ -197,6 +197,118 @@ struct InboxTodoStoreTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func switchingAccountsCancelsUndoAndNeverHidesTheNextAccountsTodo(_ returnToOriginal: Bool) async throws {
+        try await fixture { store, gitlab, _ in
+            try await fetch(store)
+            let todo = try #require(store.currentAccountTodos.first)
+            store.markDoneWithUndo(todo)
+            try #require(store.undoableTodo?.id == todo.id)
+
+            store.glab.currentUsername = "bob"
+            if returnToOriginal { store.glab.currentUsername = "alice" }
+            try await fetch(store)
+
+            #expect(store.undoableTodo == nil)
+            #expect(store.currentAccountTodos.map(\.id) == [todo.id])
+            #expect(!gitlab.requests.contains { $0.method == "POST" })
+            store.undoMarkDone()
+        }
+    }
+
+    @Test func routedAcknowledgementOutsideARefreshDoesNotFilterTheNextAccountsInbox() async throws {
+        try await fixture { store, _, _ in
+            try await fetch(store)
+            let todo = try #require(store.currentAccountTodos.first)
+            store.acknowledge([todo.id])
+            try #require(store.currentAccountTodos.isEmpty)
+
+            store.glab.currentUsername = "bob"
+            try await fetch(store)
+
+            #expect(store.currentAccountTodos.map(\.id) == [todo.id])
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aLateAcknowledgementCannotBlockOrUndoTheNextAccountsAction(_ guarded: Bool) async throws {
+        try await fixture { store, gitlab, _ in
+            try await fetch(store)
+            let todo = try #require(store.currentAccountTodos.first)
+            gitlab.handler = { request in
+                if request.method == "POST" {
+                    gitlab.write("sent")
+                    try await gitlab.waitFor("response")
+                    return InMemoryGitLab.output("{}")
+                }
+                return InMemoryGitLab.output(todoJSON)
+            }
+            let pending = Task {
+                if guarded { _ = await store.acknowledgeVisibleTodo(todo) { true } }
+                else { await store.markDone(todo, automatically: false) }
+            }
+            try await gitlab.waitFor("sent")
+            store.glab.currentUsername = "bob"
+            try await fetch(store)
+            #expect(store.currentAccountTodos.map(\.id) == [todo.id])
+            store.markDoneWithUndo(todo)
+            gitlab.write("response")
+            await pending.value
+
+            #expect(store.undoableTodo?.id == todo.id)
+            #expect(store.currentAccountTodos.isEmpty)
+            store.undoMarkDone()
+            #expect(store.currentAccountTodos.map(\.id) == [todo.id])
+            #expect(gitlab.requests.filter { $0.method == "POST" }.count == 1)
+        }
+    }
+
+    @Test(arguments: ["old-action", "phone", "undo", "pending-undo", "during-read", "during-post"])
+    func aNewEventReusingAnIDCannotBeAcknowledgedByThePreviousCard(_ change: String) async throws {
+        try await fixture { store, gitlab, _ in
+            try await fetch(store)
+            let previous = try #require(store.currentAccountTodos.first)
+            let next = todoJSON.replacingOccurrences(of: "10:00:00Z", with: "10:01:00Z")
+            gitlab.handler = { call in
+                if call.method == "POST" {
+                    if change == "during-post" {
+                        gitlab.write("sent")
+                        try await gitlab.waitFor("response")
+                    }
+                    return InMemoryGitLab.output("{}")
+                }
+                if change == "during-read" {
+                    gitlab.write("reading")
+                    try await gitlab.waitFor("release")
+                }
+                return InMemoryGitLab.output(next)
+            }
+            if change == "pending-undo" { store.markDoneWithUndo(previous) }
+            if change == "during-read" {
+                let read = Task { try await fetch(store) }
+                try await gitlab.waitFor("reading")
+                await store.markDone(previous, automatically: false)
+                gitlab.write("release")
+                try await read.value
+            } else if change == "during-post" {
+                let write = Task { await store.markDone(previous, automatically: false) }
+                try await gitlab.waitFor("sent")
+                try await fetch(store)
+                gitlab.write("response")
+                await write.value
+            } else {
+                try await fetch(store)
+                if change == "old-action" { await store.markDone(previous, automatically: false) }
+                if change == "phone" { _ = await store.acknowledgeVisibleTodo(previous) { true } }
+                if change == "undo" { store.markDoneWithUndo(previous) }
+            }
+            #expect(store.undoableTodo == nil)
+            #expect(store.currentAccountTodos.map(\.createdAt) == [previous.createdAt.addingTimeInterval(60)])
+            #expect(gitlab.requests.filter { $0.method == "POST" }.count == (change.hasPrefix("during-") ? 1 : 0))
+            store.undoMarkDone()
+        }
+    }
+
     @Test func acknowledgementDuringFetchCannotResurrectDoneTodo() async throws {
         try await fixture { store, gitlab, settings in
             try await fetch(store)

@@ -275,7 +275,8 @@ import MergeTetherRemote
         }
         var orderGroups: [String: RemoteBoardOrderGroup] = [:]
         if includesBoardOrder {
-            for (group, entries) in Dictionary(grouping: board.manualOrderEntries, by: \.group) {
+            for (moveGroup, entries) in Dictionary(grouping: board.manualOrderEntries, by: \.moveGroup) {
+                let group = moveGroup.group
                 let ids = entries.map { boardOrderCardID($0.target) }
                 let orderGroup = RemoteBoardOrderGroup(lane: group.reviewing ? .reviewed : .own,
                     automationEnabled: group.automationEnabled, pinned: group.pinned, cardIDs: ids)
@@ -442,6 +443,7 @@ import MergeTetherRemote
         }
         result.updatedAt = monitor.lastRefresh
         result.automationPaused = !monitor.settings.automaticActionsAllowed
+            || (!monitor.settings.automationGloballyEnabled && monitor.settings.configuredAutomationAvailable)
         let refreshing = monitor.isLoading || monitor.attention.isLoading || monitor.authoredMergeRequests.isLoading
         result.refreshing = refreshing ? true : nil
         result.partial = refreshing || monitor.boardRefreshState != .current || monitor.lastError != nil
@@ -873,7 +875,7 @@ import MergeTetherRemote
                 let request = board.displayRequest(projectID: proposal.target.projectID, iid: proposal.target.iid ?? 0, url: proposal.url)
                     ?? proposal.item?.mergeRequest
                 if let request, ProposalMRContext.matches(request, proposal: proposal) {
-                    projectInboxMetadata(request, onto: &card)
+                    projectInboxMetadata(request, isDraft: proposal.isDraft(using: request), onto: &card)
                 }
                 return card
             case .todo(let todo):
@@ -881,7 +883,7 @@ import MergeTetherRemote
                 if todo.targetType == .mergeRequest, let iid = todo.target.iid,
                    let url = todo.targetURL.gitLabTodoMergeRequestURL(host: entry.id.host, iid: iid),
                    let request = board.displayRequest(projectID: todo.project.id, iid: iid, url: url) {
-                    projectInboxMetadata(request, onto: &card)
+                    projectInboxMetadata(request, isDraft: request.isDraft(fallback: todo.isDraft), onto: &card)
                 }
                 return card
             case .job(let job):
@@ -893,8 +895,13 @@ import MergeTetherRemote
                     card.actions = [.init(id: "job:\(job.id)", kind: .retryJob, token: token,
                         codingProvider: job.key.assistant.rawValue)]
                 }
-                return jobProgress(card, job: job, intents: intents, conflictReceipts: conflictReceipts, workflows: workflows,
+                card = jobProgress(card, job: job, intents: intents, conflictReceipts: conflictReceipts, workflows: workflows,
                     processStarts: processStarts, exhaustedJobIDs: exhaustedJobIDs)
+                if let url, url.isGitLabMergeRequest(host: job.key.work.host, iid: job.key.work.iid),
+                   let request = board.displayRequest(projectID: job.key.work.projectID, iid: job.key.work.iid, url: url) {
+                    projectInboxMetadata(request, isDraft: request.isDraft, onto: &card)
+                }
+                return card
             }
         }
         return .init(hostSession: session, account: account, lanes: [
@@ -909,8 +916,8 @@ import MergeTetherRemote
         return assignees.map(\.remotePerson)
     }
 
-    private static func projectInboxMetadata(_ request: GitLabMergeRequest, onto card: inout RemoteCard) {
-        projectInboxMetadata(author: request.author, isDraft: request.isOpen && request.draft == true, onto: &card)
+    private static func projectInboxMetadata(_ request: GitLabMergeRequest, isDraft: Bool, onto card: inout RemoteCard) {
+        projectInboxMetadata(author: request.author, isDraft: request.isOpen && isDraft, onto: &card)
         card.presentation?.assignees = displayAssignees(for: request)
     }
 
@@ -1168,7 +1175,7 @@ import MergeTetherRemote
 
     static func detail(_ item: MergeRequestAttentionMonitor.ItemPresentation) -> String {
         var reasons: [LocalizedStringResource] = []
-        if item.mergeRequest?.draft == true { reasons.append(.Remote.remoteDraftMR) }
+        if item.section == .draftMergeRequests { reasons.append(.Remote.remoteDraftMR) }
         if item.hasConflict { reasons.append(.Remote.remoteConflict) }
         if item.needsDiscussion || !item.feedback.isEmpty { reasons.append(.Remote.remoteDiscussion) }
         if item.needsChanges { reasons.append(.Remote.remoteChanges) }

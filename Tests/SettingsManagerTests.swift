@@ -366,6 +366,36 @@ struct SettingsManagerTests {
         #expect(SettingsManager(defaults: defaults).assistantHandoffs.first?.execution?.state == .running)
     }
 
+    @Test func authenticatedUnrelatedSavesReuseTheAccountArchiveAndKeepScopeChangesDurable() throws {
+        let suite = "SettingsBoundHistoryWrites.\(UUID())"
+        let defaults = try #require(HistoryWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let account = GitLabAccountIdentity(host: "gitlab.example.test", username: "me", userID: 7)
+        let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: account.username,
+            projectID: 3, iid: 42)
+        settings.automation.applyPreset(.trusted, for: .codex)
+        #expect(settings.bindAuthenticatedAccount(account))
+        let archiveKey = "mergeRequestAccountRecords"
+        let archive = try #require(defaults.data(forKey: archiveKey))
+        defaults.writesByKey = [:]
+
+        settings.notificationsEnabled.toggle()
+        #expect(settings.save())
+        settings.lastSeenTodoIDs.insert(11)
+        #expect(settings.save())
+        #expect(defaults.writesByKey[archiveKey] == nil)
+        #expect(defaults.data(forKey: archiveKey) == archive)
+
+        settings.automation.scope[target] = .paused
+        #expect(settings.save())
+        #expect(defaults.writesByKey[archiveKey] == 1)
+        let restarted = SettingsManager(defaults: defaults)
+        #expect(restarted.bindAuthenticatedAccount(account))
+        #expect(!restarted.automation.scope.resolve(target).active)
+        #expect(restarted.lastSeenTodoIDs.contains(11))
+    }
+
     @Test func failedHistoryWriteIsRetriedAndNeverClearsThePersistenceHold() throws {
         let suite = "SettingsHistoryFailure.\(UUID())"
         let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))

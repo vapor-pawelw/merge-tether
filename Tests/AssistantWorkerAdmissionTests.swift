@@ -4,6 +4,47 @@ import Testing
 
 @MainActor
 struct AssistantWorkerAdmissionTests {
+    @Test(arguments: ["current", "unassigned", "late-unassigned", "different-user", "held", "disabled"])
+    func assignmentOnlyReviewChecksMembershipBeforeSpawning(_ change: String) async throws {
+        let f = try Fixture(assistant: .codex, scenario: "current")
+        defer { f.clean() }
+        let handler = try #require(f.gitlab.handler)
+        var loadingAssignment = true
+        f.gitlab.handler = { call in
+            let result = try await handler(call)
+            guard call.endpoint == "/projects/7/merge_requests/11" else { return result }
+            var payload = try #require(JSONSerialization.jsonObject(with: result.stdout) as? [String: Any])
+            let withdrawn = change == "unassigned" || (change == "late-unassigned" && f.baselineReads > 0)
+            payload["reviewers"] = !loadingAssignment && withdrawn ? [] : [
+                ["id": !loadingAssignment && change == "different-user" ? 9 : 1, "username": "me", "name": "Me"]
+            ]
+            return try InMemoryGitLab.json(payload)
+        }
+        let mr = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: f.host)
+        loadingAssignment = false
+        var job = f.handoff
+        let target = job.key.automationTarget
+        f.settings.reviewAssignments.observe([], host: f.host, username: "me", at: .now)
+        f.settings.reviewAssignments.observe([mr], host: f.host, username: "me", at: .now)
+        let assignment = try #require(f.settings.reviewAssignments.initialReview(for: target))
+        job.reviewAssignment = assignment
+        job.accountUserID = 1
+        job.workflowEventKind = nil
+        f.settings.assistantHandoffs = [job]
+        if change == "held" { f.settings.heldNewReviewTargets.insert(target) }
+        if change == "disabled" { f.settings.addNewReviewsToReviewed = false }
+        do {
+            _ = try await AssistantJobExecutor.execute(job, settings: f.settings, glab: f.glab,
+                pipelineWorkDetector: f.claims, detectCLI: { _ in .ready(f.cli) })
+            #expect(change == "current")
+        } catch {
+            #expect(change != "current")
+            #expect(error as? AssistantJobExecutor.ExecutionError == .disabledPermission)
+        }
+        #expect(FileManager.default.fileExists(atPath: f.cli.path + ".started") == (change == "current"))
+        if change == "late-unassigned" { #expect(f.baselineReads > 0) }
+    }
+
     @Test(arguments: AutomationAssistant.allCases)
     func reviewWorkerDoesNotStartWhileOurApprovalIsActive(_ assistant: AutomationAssistant) async throws {
         let fixture = try Fixture(assistant: assistant, scenario: "current")

@@ -90,6 +90,27 @@ struct AssistantAutomaticRetryCoordinatorTests {
         #expect(f.launches == 2 && f.settings.assistantAutomaticRetryAttempts.first?.attempt == 1)
     }
 
+    @Test func repeatedReadDeferralsBackOffWithoutExhaustingTheWorkerBudget() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        f.date = f.finished.addingTimeInterval(100)
+        f.result = .deferred
+        let coordinator = f.coordinator()
+        defer { coordinator.cancel() }
+        for (index, delay) in [15.0, 60, 300, 300].enumerated() {
+            coordinator.wake()
+            try await f.settle(coordinator)
+            #expect(f.launches == index + 1)
+            #expect(f.settings.assistantAutomaticRetryAttempts.isEmpty)
+            #expect(coordinator.pendingPlans.first?.dueAt == f.date.addingTimeInterval(delay))
+            f.date = f.date.addingTimeInterval(delay)
+        }
+        f.result = .started
+        coordinator.wake()
+        try await f.settle(coordinator)
+        #expect(f.settings.assistantAutomaticRetryAttempts.first?.attempt == 1)
+    }
+
     @Test func repeatedWakesAndAnActiveTaskDoNotCreateAnotherRunForTheMR() async throws {
         let f = try Fixture()
         defer { f.clean() }

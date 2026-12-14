@@ -68,6 +68,7 @@ enum WorkflowExecutionProjection {
                                     job: AssistantAutomationRunner.Handoff?) -> AssistantAutomationRunner.Handoff? {
         guard let id = stored.assistantJobID, let job, job.id == id, job.key.work.host == stored.host,
               job.key.username == stored.user.username,
+              job.accountUserID == nil || job.accountUserID == stored.user.id,
               job.key.work.projectID == stored.event.mergeRequest.projectID,
               job.key.work.iid == stored.event.mergeRequest.iid else { return nil }
         return job

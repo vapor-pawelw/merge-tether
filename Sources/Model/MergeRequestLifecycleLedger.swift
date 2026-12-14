@@ -190,10 +190,17 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         let iid: Int
     }
 
+    /// The badge is a reading preference. Clearing it must not discard a review awaiting admission.
+    struct InitialReview: Codable, Equatable, Sendable {
+        let reviewerID: Int
+        let observedAt: Date
+    }
+
     struct Entry: Codable, Sendable {
         let request: GitLabMergeRequest
         var newSince: Date?
         var confirmedAt: Date? = nil
+        var initialReview: InitialReview? = nil
     }
 
     private var listings: [Account: [ID: Entry]] = [:]
@@ -222,6 +229,12 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         listings[Account(host: host, username: username)].map { Array($0.values) }
     }
 
+    func initialReview(for target: MRAutomationScope.Target) -> InitialReview? {
+        guard let iid = target.iid else { return nil }
+        let account = Account(host: target.host, username: target.username)
+        return listings[account]?[ID(projectID: target.projectID, iid: iid)]?.initialReview
+    }
+
     func needsBaseline(host: String, username: String) -> Bool {
         baselinesEstablished?.contains(Account(host: host, username: username)) != true
     }
@@ -231,11 +244,12 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         let id = ID(projectID: request.projectID, iid: request.iid)
         let existing = listings[account]?[id]
         guard existing?.confirmedAt.map({ $0 > date }) != true else { return }
-        listings[account, default: [:]][id] = .init(request: request, newSince: existing?.newSince, confirmedAt: date)
+        listings[account, default: [:]][id] = .init(request: request, newSince: existing?.newSince, confirmedAt: date,
+            initialReview: existing?.initialReview)
     }
 
     mutating func observe(_ requests: [GitLabMergeRequest], host: String, username: String, at date: Date,
-                          previouslyVisible: Set<MRAutomationScope.Target> = []) {
+                          previouslyVisible: Set<MRAutomationScope.Target> = [], listedForReviewerID: Int? = nil) {
         let account = Account(host: host, username: username)
         let previous = listings[account]
         let establishingBaseline = needsBaseline(host: host, username: username)
@@ -254,7 +268,18 @@ struct ReviewAssignmentLedger: Codable, Sendable {
             } else {
                 newSince = date
             }
-            next[id] = .init(request: request, newSince: newSince)
+            // Only a new assignment after a successful baseline can stand in for a missing
+            // GitLab to-do. Upgrading or opening the app for the first time never replays history.
+            var initialReview = previous?[id]?.initialReview
+            // A reviewer-filtered summary can omit the reviewers field. Remember the candidate
+            // for a detail read. An explicit empty or contradictory list is never a nomination.
+            let reviewerID = request.reviewers == nil ? listedForReviewerID
+                : request.reviewers?.first(where: { $0.username == username })?.id
+            if !establishingBaseline, previous?[id] == nil, let reviewerID, reviewerID > 0,
+               listedForReviewerID == nil || listedForReviewerID == reviewerID {
+                initialReview = .init(reviewerID: reviewerID, observedAt: date)
+            }
+            next[id] = .init(request: request, newSince: newSince, initialReview: initialReview)
         }
         // A catalog read that started earlier cannot undo a confirmed manual add.
         for (id, entry) in previous ?? [:] where entry.confirmedAt.map({ $0 > date }) == true {

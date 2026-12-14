@@ -69,7 +69,8 @@ final class ReReviewCoordinator {
     // Delivery can clear the re-review check as soon as the request has been sent.
     private var discussionAssessments: [Context: (key: ReReviewKey, authorID: Int, assessment: ReReviewAssessment)] = [:]
     private var reReviewTasks: [Context: VerificationTask] = [:]
-    private var currentReviewerIDs: [Context: Set<Int>] = [:]
+    // Only assigned reviewers have an entry. Their latest activity fences an old request on the same head.
+    private var currentReviewerNoteIDs: [Context: [Int: Int]] = [:]
     @ObservationIgnored private var reReviewsInProgress: Set<Context> = []
     private var manualReReviewApprovals: [Context: ReReviewKey] = [:]
     private var runtimeScope: (host: String, username: String, revision: UInt64, scope: MRAutomationScope)?
@@ -115,13 +116,15 @@ final class ReReviewCoordinator {
         return result.assessment
     }
 
-    func status(for context: Context, authorID: Int?) -> Status {
+    func status(for context: Context, authorID: Int?, headSHA: String? = nil) -> Status {
         guard isCurrent(context) else { return .init() }
         let check = reReviewChecks[context]
-        let receipts = settings.reReviewReceipts.filter {
-            $0.key.host == context.host && $0.key.authorID == authorID
-                && $0.key.projectID == context.projectID && $0.key.iid == context.iid
-                && currentReviewerIDs[context]?.contains($0.key.reviewerID) == true
+        let receipts = settings.reReviewReceipts.filter { key, receipt in
+            guard key.host == context.host, key.authorID == authorID,
+                  key.projectID == context.projectID, key.iid == context.iid,
+                  let latestNoteID = currentReviewerNoteIDs[context]?[key.reviewerID] else { return false }
+            guard let headSHA else { return true }
+            return receipt.covers(noteID: latestNoteID, headSHA: headSHA)
         }.values
         return .init(state: check?.presentedState, fingerprint: check?.fingerprint,
             requested: receipts.contains { $0.requested == true }, unconfirmed: receipts.contains { $0.unconfirmed },
@@ -129,15 +132,20 @@ final class ReReviewCoordinator {
     }
 
     func currentStatus(for context: Context, request: GitLabMergeRequest?, fingerprint: String?, activeFingerprint: String? = nil, authorID: Int?) -> Status {
-        var result = status(for: context, authorID: authorID)
-        guard result.state?.hasConcreteConcerns == true || result.retryNotice != nil else { return result }
-        guard let request, let fingerprint, let activeFingerprint,
-              reReviewChecks[context]?.key == reReviewKey(request, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context) else {
+        guard let request, request.projectID == context.projectID, request.iid == context.iid,
+              let head = request.sha, !head.isEmpty else { return .init() }
+        var result = status(for: context, authorID: authorID, headSHA: head)
+        guard let check = reReviewChecks[context] else { return result }
+        // A refresh can temporarily leave the card without discussion digests. Keep a
+        // matching progress state, but require complete evidence for concrete concerns.
+        let complete = fingerprint != nil && activeFingerprint != nil
+        if !complete { result.retryNotice = nil }
+        guard complete || result.state?.hasConcreteConcerns != true,
+              let active = activeFingerprint ?? check.key.evidence.activeDiscussionContent?.rawValue,
+              check.key == reReviewKey(request, fingerprint: fingerprint ?? check.fingerprint, activeFingerprint: active, context: context) else {
             result.retryNotice = nil
-            if result.state?.hasConcreteConcerns == true {
-                result.state = nil
-                result.fingerprint = nil
-            }
+            result.state = nil
+            result.fingerprint = nil
             return result
         }
         return result
@@ -169,7 +177,7 @@ final class ReReviewCoordinator {
         reReviewTasks = [:]
         reReviewChecks = [:]
         discussionAssessments = [:]
-        currentReviewerIDs = [:]
+        currentReviewerNoteIDs = [:]
         manualReReviewApprovals = [:]
     }
 
@@ -246,7 +254,7 @@ final class ReReviewCoordinator {
         if let host = glab.resolvedHost, let username = glab.currentUsername {
             runtimeScope = (host, username, glab.accountRevision, scope)
         } else { runtimeScope = nil }
-        currentReviewerIDs = currentReviewerIDs.filter { isCurrent($0.key) }
+        currentReviewerNoteIDs = currentReviewerNoteIDs.filter { isCurrent($0.key) }
         let waiting = reReviewChecks.filter { $0.value.waitsForSharedAssessment }.keys
         for context in Set(reReviewTasks.keys).union(waiting) {
             guard manualReReviewApprovals[context] == nil else { continue }
@@ -265,14 +273,14 @@ final class ReReviewCoordinator {
     }
 
     func cancel(outsideScope scope: MRAutomationScope? = nil) {
-        let affected = Set(reReviewTasks.keys).union(reReviewChecks.keys).union(currentReviewerIDs.keys)
+        let affected = Set(reReviewTasks.keys).union(reReviewChecks.keys).union(currentReviewerNoteIDs.keys)
             .union(discussionAssessments.keys)
         for context in affected {
             if let scope, scope.resolve(context.target).active { continue }
             reReviewTasks.removeValue(forKey: context)?.task.cancel()
             reReviewChecks.removeValue(forKey: context)
             discussionAssessments.removeValue(forKey: context)
-            currentReviewerIDs.removeValue(forKey: context)
+            currentReviewerNoteIDs.removeValue(forKey: context)
             manualReReviewApprovals.removeValue(forKey: context)
             notify(context)
         }
@@ -396,11 +404,13 @@ final class ReReviewCoordinator {
         }
         let reviewers: [GitLabMergeRequestReviewer]
         let approvers: Set<Int>
+        let history: MergeRequestReviewHistory
         do {
             async let states = glab.fetchMergeRequestReviewers(projectID: request.projectID, iid: request.iid, host: host)
             async let approved = glab.fetchMergeRequestApproverIDs(projectID: request.projectID, iid: request.iid, host: host)
             (reviewers, approvers) = try await (states, approved)
-            observeCurrentReviewers(reviewers, context: context)
+            history = MergeRequestReviewHistory(reviewers: reviewers, discussions: discussions, authorID: user.id)
+            observeCurrentReviewers(reviewers, history: history, context: context)
             guard try await observeUncertainReceiptHead(head, for: request, context: context, user: user) else { return }
         } catch {
             markReviewerReadFailed()
@@ -408,7 +418,6 @@ final class ReReviewCoordinator {
         }
         let stillInScope = !Task.isCancelled && isCurrent(context) && runtimePermitsReReview(context)
             && settings.effectiveAutomationScope.permits(request, host: host, username: context.username)
-        let history = MergeRequestReviewHistory(reviewers: reviewers, discussions: discussions, authorID: user.id)
         var reconciledReceipt = false
         if stillInScope, settings.automation.hasAutomaticActionConsent, settings.automation.autoReReviewEnabled {
             for reviewer in reviewers where reviewer.state == .reviewStarted {
@@ -663,7 +672,7 @@ final class ReReviewCoordinator {
                       runtimePermitsReReview(context),
                       settings.effectiveAutomationScope.permits(current, host: host, username: context.username) else { return }
                 let liveReviewers = try await glab.fetchMergeRequestReviewers(projectID: request.projectID, iid: request.iid, host: host)
-                observeCurrentReviewers(liveReviewers, context: context)
+                observeCurrentReviewers(liveReviewers, history: history, context: context)
                 guard settings.automaticPublicWritesAllowed, !Task.isCancelled, isCurrent(context),
                       settings.automation.autoReReviewEnabled, !settings.pendingCommentReviews.contains(target),
                       settings.effectiveAutomationScope.permits(current, host: host, username: context.username),
@@ -709,7 +718,7 @@ final class ReReviewCoordinator {
                       settings.effectiveAutomationScope.permits(checkedMR, host: host, username: context.username) else { return }
                 guard settings.reReviewReceipts[receiptKey]?.covers(noteID: noteID, headSHA: head) != true else { continue }
                 let checkedReviewers = try await glab.fetchMergeRequestReviewers(projectID: request.projectID, iid: request.iid, host: host)
-                observeCurrentReviewers(checkedReviewers, context: context)
+                observeCurrentReviewers(checkedReviewers, history: history, context: context)
                 guard settings.automaticPublicWritesAllowed, !Task.isCancelled, isCurrent(context),
                       settings.automation == finalConfiguration, runtimePermitsReReview(context),
                       !settings.pendingCommentReviews.contains(target),
@@ -718,7 +727,7 @@ final class ReReviewCoordinator {
                       let checkedReviewer = checkedReviewers.first(where: { $0.user.id == reviewerID }),
                       !checkedApprovers.contains(reviewerID), checkedReviewer.state != .approved,
                       !excludedReviewers(context, key: key, discussions: checkedThreads, authorID: user.id).contains(reviewerID),
-                      currentReviewerIDs[context]?.contains(reviewerID) == true else { continue }
+                      currentReviewerNoteIDs[context]?[reviewerID] != nil else { continue }
                 if checkedReviewer.state == .unreviewed || checkedReviewer.state == .reviewStarted {
                     settings.reReviewReceipts[receiptKey] = ReReviewReceipt(noteID: noteID, requested: true, headSHA: head)
                     settings.save()
@@ -735,7 +744,7 @@ final class ReReviewCoordinator {
                         && self.reReviewKey(checkedMR, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context) == key
                         && !self.settings.pendingCommentReviews.contains(target)
                         && self.settings.effectiveAutomationScope.permits(checkedMR, host: host, username: context.username)
-                        && self.currentReviewerIDs[context]?.contains(reviewerID) == true
+                        && self.currentReviewerNoteIDs[context]?[reviewerID] != nil
                         && !self.excludedReviewers(context, key: key, discussions: checkedThreads, authorID: user.id).contains(reviewerID)
                 }
                 settings.reReviewReceipts[receiptKey]?.unconfirmed = false
@@ -792,11 +801,14 @@ final class ReReviewCoordinator {
                 ? reReviewChecks[context]?.assessment?.reviewerOptOutIDs(in: discussions, authorID: authorID) ?? [] : [])
     }
 
-    private func observeCurrentReviewers(_ reviewers: [GitLabMergeRequestReviewer], context: Context) {
+    private func observeCurrentReviewers(_ reviewers: [GitLabMergeRequestReviewer], history: MergeRequestReviewHistory, context: Context) {
         guard isCurrent(context), !Task.isCancelled else { return }
-        let ids = Set(reviewers.map(\.user.id))
-        guard currentReviewerIDs[context] != ids else { return }
-        currentReviewerIDs[context] = ids
+        let notes = reviewers.reduce(into: [Int: Int]()) { notes, reviewer in
+            let id = reviewer.user.id
+            notes[id] = max(history.activities[id]?.noteID ?? 0, 1)
+        }
+        guard currentReviewerNoteIDs[context] != notes else { return }
+        currentReviewerNoteIDs[context] = notes
         notify(context)
     }
 }

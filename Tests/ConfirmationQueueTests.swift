@@ -2813,7 +2813,8 @@ import MergeTetherRemote
         #expect(harness.log("approve.log").split(separator: "\n").count == 1)
     }
 
-    @Test func aRetargetSchedulesOneFreshReviewForTheSameHead() async throws {
+    @Test(arguments: [false, true])
+    func aRetargetSchedulesOneFreshReviewEvenWithASimultaneousPush(_ pushed: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         try harness.recordVerdict("no_objections", head: head, bindSemanticContext: true)
@@ -2827,16 +2828,18 @@ import MergeTetherRemote
         await poll()
         #expect(updates.isEmpty)
 
-        let changed = harness.log("request.json").replacingOccurrences(of: #""target_branch":"main""#, with: #""target_branch":"release""#)
+        var changed = harness.log("request.json").replacingOccurrences(of: #""target_branch":"main""#, with: #""target_branch":"release""#)
         try #require(changed != harness.log("request.json"))
+        if pushed { changed = changed.replacingOccurrences(of: head, with: String(repeating: "b", count: 40)) }
         try harness.write("request.json", changed)
         try harness.write("reviewing.json", "[\(changed)]")
         await poll()
         await poll()
 
         #expect(updates.count == 1)
-        #expect(updates.first?.context.contains("current diff") == true)
-        #expect(updates.first?.reviewUpdateReasons == [.targetChanged])
+        #expect(updates.first?.context.contains("entire current diff") == true)
+        #expect(updates.first?.context.contains("Do not review the code again") == false)
+        #expect(updates.first?.reviewUpdateReasons == (pushed ? [.headChanged, .targetChanged] : [.targetChanged]))
     }
 
     @Test func persistenceHoldStopsAutomaticApprovalButKeepsExplicitFreshApproval() async throws {

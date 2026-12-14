@@ -18,16 +18,14 @@ struct FollowUpAutomationHoldView: View {
                 || row.attentionIntents.contains(where: { $0.kind == .followUp }),
               let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url)
         else { return nil }
-        let provider = row.latestJob?.key.assistant ?? monitor.settings.automation.assistant
-        if row.latestJob?.execution?.state == .queued, let issue = monitor.cliHealth.hold(for: provider)?.issue {
-            return issue.kind == .loginRequired ? .loginRequired : .rateLimited
+        let cliHold = MREffectivePolicyPresentation.cliHold(for: row, monitor: monitor)
+        if row.latestJob?.execution?.state == .queued, let cliHold {
+            return cliHold == .loginRequired ? .loginRequired : .rateLimited
         }
         if let hold = monitor.settings.configuredAutomation.followUpAutomationHold(for: request, target: target,
             ignored: monitor.settings.ignoredMergeRequests.contains(target),
             requiresTodoRouting: row.attentionIntents.contains(where: { $0.kind == .followUp })) { return hold }
-        if let issue = monitor.cliHealth.hold(for: provider)?.issue {
-            return issue.kind == .loginRequired ? .loginRequired : .rateLimited
-        }
+        if let cliHold { return cliHold == .loginRequired ? .loginRequired : .rateLimited }
         if !monitor.selectedAssistantReady, !monitor.checkingSelectedAssistant { return .assistantUnavailable }
         if (row.stoppedJobNeedsAttention && row.latestJob?.workflow == .followUp)
             || row.attentionIntents.contains(where: { $0.kind == .followUp && $0.state == .failed }) {

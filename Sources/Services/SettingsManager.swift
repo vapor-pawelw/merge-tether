@@ -28,6 +28,7 @@ final class SettingsManager {
 
     func recordPersistenceFailure(_ key: String) { persistenceStore.recordFailure(key) }
     @ObservationIgnored private var lastSavedAutomation: AutomationSettings?
+    @ObservationIgnored private var lastSavedAutomationMirror: AutomationSettings?
     @ObservationIgnored var onAutomationChanged: ((AutomationSettings) -> Void)?
     @ObservationIgnored private var changedMRKeys: Set<String> = []
     @ObservationIgnored private var mrSettingsArchive = MRSettingsArchive()
@@ -670,15 +671,23 @@ final class SettingsManager {
         defaults.set(conversationDestination.rawValue, forKey: Key.conversationDestination)
         let previousAutomation = lastSavedAutomation ?? automation
         var storedAutomation = automation
+        let accountScope: MRAutomationScope?
         if !mrSettingsArchive.accountNames.isEmpty {
             storedAutomation.scope.mapAccountTargets { canonicalTarget($0, projectedFor: activeGitLabAccount) }
-            mrSettingsArchive.accountAutomationScope = storedAutomation.scope
+            accountScope = storedAutomation.scope
             storedAutomation.scope.mapAccountTargets(mirrorTarget)
-        }
-        let automationSaved = persistenceStore.save(storedAutomation, forKey: Key.automation)
-        if automationSaved, mrSettingsArchive.accountAutomationScope != nil {
-            mrSettingsArchive.mirrorFingerprints[Key.automation] = persistenceStore.savedFingerprint(forKey: Key.automation)
-            changedMRKeys.insert(Key.automation)
+        } else { accountScope = nil }
+        // Re-encoding a dictionary can change its fingerprint even when the policy hasn't changed.
+        // Keep the accepted mirror bytes so unrelated preferences don't rewrite the full MR history.
+        let automationSaved = persistenceStore.save(storedAutomation, forKey: Key.automation,
+            changed: lastSavedAutomationMirror != storedAutomation)
+        if automationSaved, let accountScope {
+            let fingerprint = persistenceStore.savedFingerprint(forKey: Key.automation)
+            if mrSettingsArchive.accountAutomationScope != accountScope || mrSettingsArchive.mirrorFingerprints[Key.automation] != fingerprint {
+                mrSettingsArchive.accountAutomationScope = accountScope
+                mrSettingsArchive.mirrorFingerprints[Key.automation] = fingerprint
+                changedMRKeys.insert(Key.automation)
+            }
         }
         persistenceStore.save(boardManualOrder, forKey: Key.boardManualOrder)
         persistenceStore.save(mrLifecycleLedger, forKey: Key.mrLifecycleLedger)
@@ -727,6 +736,7 @@ final class SettingsManager {
         }
         let accepted = automationSaved && recordsSaved && synchronized
         if accepted { acceptedAutomation = automation.ignoringGlobalSuspension }
+        lastSavedAutomationMirror = automationSaved && synchronized ? storedAutomation : nil
         if automationSaved && synchronized {
             lastSavedAutomation = automation
             if previousAutomation != automation { onAutomationChanged?(previousAutomation) }
@@ -1048,6 +1058,12 @@ extension SettingsManager {
                 if case .savePreference(let selected) = transfer, key != selected.key { return }
                 let changed = candidate != nil || changedMRKeys.contains(key)
                 let value = candidate ?? self[keyPath: path]
+                if !changed, !repartition, let previous = archive.mirrorFingerprints[key],
+                   previous == persistenceStore.savedFingerprint(forKey: key) {
+                    // This verifies the accepted bytes without splitting and re-projecting every stored job.
+                    if !persistenceStore.save(value, forKey: key, changed: false) { failedKeys.insert(key) }
+                    return
+                }
                 let canonical = mapped(split(value)) { canonicalTarget($0, projectedFor: activeGitLabAccount) }
                 let mirror: Value
                 if !archive.accountNames.isEmpty, let mirrorEntry {
@@ -1229,7 +1245,7 @@ extension SettingsManager {
         ordered(\.automationEvents, \.automationEvents, Key.automationEvents, target: \.target, scope: { MRSettingsKey($0.target) })
         ordered(\.mrActionIntents, \.mrActionIntents, Key.mrActionIntents, target: \.target, scope: { MRSettingsKey($0.target) })
         targetSet(\.routedMRTodoReceipts, \.routedMRTodoReceipts, Key.routedMRTodoReceipts, target: \.target)
-        let todoTargets = Dictionary(grouping: routedMRTodoReceipts) {
+        lazy var todoTargets = Dictionary(grouping: routedMRTodoReceipts) {
             let target = canonicalTarget($0.target, projectedFor: activeGitLabAccount)
             return TodoAutomationReceipt(host: target.host, username: target.username, accountUserID: target.userID, todoID: $0.event.id)
         }.compactMapValues { routes -> MRSettingsKey? in

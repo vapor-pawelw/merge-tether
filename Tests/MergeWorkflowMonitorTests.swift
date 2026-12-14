@@ -324,6 +324,78 @@ struct MergeWorkflowMonitorTests {
         #expect(event.reviewUpdateReasons == (push ? [.headChanged, .authorReplied] : [.authorReplied]))
     }
 
+    @Test(arguments: ["verified", "missing", "other-owner"])
+    func authorReplyNeedsNoSecondReviewOnlyAfterVerifiedCompletion(_ scenario: String) async throws {
+        let verified = scenario == "verified"
+        let suite = "AlreadyReviewedReply.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let host = "gitlab.example.test"
+        let user = GitLabAuthenticatedUser(id: 1, username: "owner")
+        let head = String(repeating: "a", count: 40)
+        let request = mergeRequest(13, sha: head, author: 2)
+            .replacingOccurrences(of: #""draft":false"#, with: #""draft":false,"diff_refs":{"head_sha":"\#(head)","base_sha":"base"}"#)
+        let current = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(request.utf8))
+        let root = #"{"id":100,"author":{"id":1},"system":false,"body":"Please check the fallback","resolvable":true,"resolved":false}"#
+        let reply = #"{"id":101,"author":{"id":2},"system":false,"body":"Added a regression test"}"#
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        gitlab.write("threads", #"[{"id":"mine","notes":[\#(root)]}]"#)
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return InMemoryGitLab.output("[\(request)]")
+            case let path where path.contains("/reviewers?"): return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)
+            case let path where path.contains("/discussions?"): return try gitlab.response("threads")
+            case let path where path.contains("/draft_notes?"): return InMemoryGitLab.output("[]")
+            case "/projects/7/merge_requests/13/approvals": return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case "/projects/7/merge_requests/13/raw_diffs": return InMemoryGitLab.output("diff --git a/A b/A\n+change\n")
+            case "/projects/7/merge_requests/13": return InMemoryGitLab.output(request)
+            default: return try gitlab.unexpected(call)
+            }
+        }
+        let glab = gitlab.service(host: host, username: user.username)
+        var events: [MergeWorkflowEvent] = []
+        func poll(_ history: [AssistantAutomationRunner.Handoff]) async {
+            let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
+            await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate],
+                reviewSLA: 3_600, reviewHistory: history) { events.append($0) }
+        }
+        await poll([])
+        #expect(events.isEmpty)
+
+        // The author responds and a separate review sees their reply before the next refresh.
+        gitlab.write("threads", #"[{"id":"mine","notes":[\#(root),\#(reply)]}]"#)
+        let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: gitlab.data("threads"))
+        let run = AssistantAutomationRunner.Handoff(id: UUID(),
+            key: .init(assistant: .codex, work: .init(host: host, projectID: 7, iid: 13),
+                       username: user.username, workspace: "", access: .gitLabRead),
+            title: "Review", prompt: "Review", createdAt: Date(), allowsPush: false,
+            execution: .init(state: .succeeded), workflow: .review, manual: true, expectedHeadSHA: head,
+            accountUserID: scenario == "other-owner" ? 9 : user.id)
+        defer { try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: run.id)) }
+        let verdict = ReviewVerdict(version: 1, host: host, projectID: 7, iid: 13, headSHA: head,
+            verdict: .noObjections, discussionFingerprint: ReviewVerdict.fingerprint(threads),
+            username: user.username, userID: user.id, runID: run.id, semanticContextFingerprint: current.semanticContextFingerprint)
+        try ReviewVerdictStore.saveAuthenticatedVerdict(verdict, in: directory)
+        if scenario != "missing" {
+            try await AssistantJobJournal.save(.init(result: .init(status: .succeeded, summary: "Reviewed"), output: ""),
+                for: run, reviewVerdict: verdict, reviewTarget: ReviewTargetBinding(current))
+        }
+        #expect((AssistantJobJournal.reviewVerdict(for: run) != nil) == verified)
+        await poll([run])
+        await poll([run])
+        #expect(events.flatMap(\.noteIDs) == (verified ? [] : [101]))
+
+        // Later feedback still requires exactly one new pass.
+        gitlab.write("threads", #"[{"id":"mine","notes":[\#(root),\#(reply),{"id":102,"author":{"id":2},"system":false,"body":"What about this edge case?"}]}]"#)
+        await poll([run])
+        await poll([run])
+        #expect(events.flatMap(\.noteIDs) == (verified ? [102] : [101, 102]))
+    }
+
     @Test(arguments: [false, true])
     func noFindingsReviewSchedulesNextPushEvenWhenGitLabShowsUnreviewed(_ legacyCheckpoint: Bool) async throws {
         let suite = "NoFindingsReview.\(UUID())"

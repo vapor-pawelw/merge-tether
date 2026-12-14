@@ -116,7 +116,10 @@ final class BoardAttentionPresenter {
                 add(.approval, item.mergeRequest?.sha ?? "approval")
             }
             if item.needsPipelineHandoff { add(.pipelineHandoff, String(item.mergeRequest?.headPipeline?.id ?? 0)) }
-            if item.failedPipeline && !item.needsPipelineHandoff { add(.pipeline, String(item.mergeRequest?.headPipeline?.id ?? 0)) }
+            if item.failedPipeline && !item.needsPipelineHandoff && !row.clearedPipelineFailure {
+                let currentID = row.evidenceMatchesCatalogContext ? row.currentPipelineRequest?.headPipeline?.id : nil
+                add(.pipeline, String(currentID ?? item.mergeRequest?.headPipeline?.id ?? 0))
+            }
             if item.hasConflict { add(.conflict, item.mergeRequest?.sha ?? "conflict") }
             if item.needsMerge { add(.merge, item.mergeRequest?.sha ?? "merge") }
             for note in item.feedback { add(.discussion, "\(note.id ?? 0):" + UserAttentionSnapshot.digest(note.body ?? "")) }

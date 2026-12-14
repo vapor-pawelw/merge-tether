@@ -228,6 +228,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Działania automatyczne wstrzymane z powodu zapisanych danych"}}
       }
     },
+    "policy.workerAudit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Automation paused until MergeTether checks the agent’s activity in GitLab."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja wstrzymana do czasu sprawdzenia działań agenta w GitLabie."}}
+      }
+    },
     "policy.verification": {
       "extractionState": "manual",
       "localizations": {

@@ -1,5 +1,25 @@
 import Foundation
 
+extension ReviewAssignmentLedger.InitialReview {
+    /// An assignment by itself only authorizes work while this exact assignment and
+    /// the opt-in to starting new reviews are both current.
+    @MainActor
+    fileprivate func canCheck(_ request: GitLabMergeRequest, target: MRAutomationScope.Target, settings: SettingsManager) -> Bool {
+        request.isOpen && request.projectID == target.projectID && request.iid == target.iid
+            && settings.reviewAssignments.initialReview(for: target) == self
+            && settings.addNewReviewsToReviewed && settings.automation.startNewReviewsAutomatically
+            && !settings.ignoredMergeRequests.contains(target) && !settings.intakeFilterHolds(target)
+            && !settings.heldNewReviewTargets.contains(target) && !settings.pendingCommentReviews.contains(target)
+            && !settings.owns(request, userID: reviewerID)
+    }
+
+    @MainActor
+    func permits(_ request: GitLabMergeRequest, target: MRAutomationScope.Target, settings: SettingsManager) -> Bool {
+        canCheck(request, target: target, settings: settings)
+            && request.reviewers?.contains(where: { $0.id == reviewerID && $0.username == target.username }) == true
+    }
+}
+
 /// Receives to-do events into durable MR work before acknowledging them in GitLab.
 /// An acknowledgement proves routing, never review or fix completion.
 @MainActor
@@ -70,6 +90,12 @@ final class MergeRequestTodoRouter {
         do { user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: username) }
         catch { return [] }
         guard isCurrentPass() else { return [] }
+        // Link interrupted admissions before considering a delayed to-do for the same review.
+        for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
+            && intent.reviewAssignment?.reviewerID == user.id && intent.jobID == nil && intent.state == .pending {
+            reattachAssignmentWorker(intent, request: intent.request)
+        }
+        guard isCurrentPass() else { return [] }
         var requests: [MRAutomationScope.Target: GitLabMergeRequest] = [:]
         for todo in todos {
             guard !Task.isCancelled, isCurrentPass(), todo.targetType == .mergeRequest, let iid = todo.target.iid,
@@ -89,7 +115,15 @@ final class MergeRequestTodoRouter {
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid) else { continue }
             guard !automatically || !settings.automation.scope.awaitsAssignmentClaim(request, target: target) else { continue }
             let priorReceipt = settings.routedMRTodoReceipts.first { $0.target == target && $0.event == todo.feedbackIdentity }
-            let persistedIntent = settings.mrActionIntents.first { $0.target == target && $0.sourceEvents.contains(todo.feedbackIdentity) }
+            let persistedIntent = settings.mrActionIntents.first { intent in
+                guard intent.target == target else { return false }
+                if intent.sourceEvents.contains(todo.feedbackIdentity) { return true }
+                // GitLab can deliver the original review to-do after the assignment has already
+                // started a review. A later request, or a request for a new revision, is distinct.
+                guard let assignment = intent.reviewAssignment, intent.jobID != nil, intent.headSHA == head,
+                      assignment.reviewerID == user.id, todo.actionName == .reviewRequested else { return false }
+                return todo.createdAt <= assignment.observedAt
+            }
             if priorReceipt != nil || persistedIntent != nil || settings.ignoredMergeRequests.contains(target) {
                 if await acknowledge(todo, target: target, request: request,
                     intentID: priorReceipt?.intentID ?? persistedIntent?.id, automatically: automatically) {
@@ -148,15 +182,37 @@ final class MergeRequestTodoRouter {
             }
             if await acknowledge(todo, target: target, request: request, intentID: intentID, automatically: automatically) { acknowledged.insert(todo.id) }
         }
+        // The last acknowledgement can finish after the account changes, even under the same login.
+        guard !Task.isCancelled, isCurrent(host, username), glab.accountRevision == revision else { return acknowledged }
         await synchronize(host: host, username: username, cachedRequests: requests)
         guard !Task.isCancelled, isCurrentPass() else { return acknowledged }
         for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
             && intent.state == .pending && intent.jobID == nil {
+            guard !Task.isCancelled, isCurrentPass() else { return acknowledged }
+            if let assignment = intent.reviewAssignment, !automatically || assignment.reviewerID != user.id { continue }
             if shouldRunAutomatically(intent.kind, request: intent.request, target: intent.target, workflowEventKind: intent.workflowEventKind), await canAutomate() {
                 await run(intent.id, manual: false)
             }
         }
         if automatically {
+            // A real to-do always gets the first chance to establish durable routing and consent.
+            for entry in settings.reviewAssignments.entries(host: host, username: username) ?? [] {
+                guard !Task.isCancelled, isCurrentPass() else { return acknowledged }
+                let request = entry.request
+                let target = MRAutomationScope.Target.mergeRequest(host: host, username: username,
+                    projectID: request.projectID, iid: request.iid)
+                guard let assignment = entry.initialReview, assignment.reviewerID == user.id,
+                      let head = request.sha, GlabService.isFullGitSHA(head),
+                      !todos.contains(where: {
+                          $0.project.id == request.projectID && $0.target.iid == request.iid &&
+                          ($0.actionName == .reviewRequested || $0.actionName == .approvalRequired)
+                      }) else { continue }
+                let candidate = MRTodoIntent(id: UUID(), target: target, kind: .review, state: .pending,
+                    todoIDs: [], noteIDs: [], sourceEvents: [], request: request, headSHA: head, updatedAt: .now,
+                    reviewAssignment: assignment)
+                guard canStartAssignment(candidate, request: request) else { continue }
+                await run(candidate, manual: false, newAssignment: true)
+            }
             for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
                 && intent.kind == .review && intent.state == .failed && intent.reviewRecoveryJobID == nil {
                 guard !Task.isCancelled, isCurrentPass() else { break }
@@ -185,15 +241,27 @@ final class MergeRequestTodoRouter {
                 && settings.assistantHandoffs.first(where: { $0.id == job.id })?.execution?.cancellationOrigin != .user
                 && request.projectID == work.projectID && request.iid == work.iid && request.webURL == job.mergeRequestURL
                 && shouldRunAutomatically(.review, request: request, target: intent.target, workflowEventKind: .reviewUpdate)
+                && intent.reviewAssignment?.permits(request, target: intent.target, settings: settings) != false
                 && !AssistantAutomationRunner.isWorking(on: work)
+                && !settings.assistantHandoffs.contains(where: { later in
+                    later.id != job.id && later.key.work == work && later.key.username == job.key.username
+                        && later.createdAt >= job.createdAt && later.expectedHeadSHA == request.sha
+                        && AssistantAutomationRunner.recordsReviewVerdict(for: later, history: settings.assistantHandoffs)
+                })
                 && !settings.workflowActivity.contains(where: { entry in
-                    entry.host == work.host && entry.user.username == job.key.username && entry.event.kind == .reviewUpdate
-                        && entry.event.mergeRequest.webURL == request.webURL && entry.event.mergeRequest.sha == request.sha
-                        && [.queued, .running, .waitingForAssistant].contains(entry.state)
+                    guard entry.host == work.host, entry.user.username == job.key.username, entry.event.kind == .reviewUpdate,
+                          entry.event.mergeRequest.webURL == request.webURL, entry.event.mergeRequest.sha == request.sha,
+                          [.queued, .running, .waitingForAssistant].contains(entry.state) else { return false }
+                    // A stored link remains waiting even after the job finishes. Missing or
+                    // mismatched evidence cannot prove that the linked worker stopped.
+                    let linked = entry.assistantJobID.flatMap { id in settings.assistantHandoffs.first { $0.id == id } }
+                    return !WorkflowExecutionProjection.hasTerminalExecution(entry, job: linked)
                 })
         }
         guard permits(intent.request), await canAutomate(), await AssistantJobJournal.loadKey(),
-              let user = try? await glab.fetchAuthenticatedUser(host: work.host, expectedUsername: job.key.username),
+              let user = try? await glab.fetchAuthenticatedUser(host: work.host, expectedUsername: job.key.username,
+                  expectedUserID: job.accountUserID),
+              intent.reviewAssignment == nil || intent.reviewAssignment?.reviewerID == user.id,
               let request = try? await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: work.host),
               !settings.owns(request, userID: user.id), let head = request.sha, GlabService.isFullGitSHA(head),
               permits(request),
@@ -268,15 +336,65 @@ final class MergeRequestTodoRouter {
             settings: settings, isReview: true, mrWorkflow: .review, manual: false, expectedHeadSHA: intent.headSHA,
             configurationSnapshot: configuration, glab: glab.freshSession(),
             taskIntent: .review(configuredInstructions: custom), workflowEventKind: .reviewUpdate,
-            preparedWorkflowReview: .init(jobID: id, user: user), reviewLaunchReasons: [.unverifiedReview])
+            preparedWorkflowReview: .init(jobID: id, user: user), reviewLaunchReasons: [.unverifiedReview],
+            reviewAssignment: intent.reviewAssignment)
         return job.id
     }
 
+    private func canStartAssignment(_ intent: MRTodoIntent, request: GitLabMergeRequest) -> Bool {
+        let target = intent.target
+        guard let assignment = intent.reviewAssignment, assignment.canCheck(request, target: target, settings: settings),
+              shouldRunAutomatically(.review, request: request, target: target),
+              !settings.mrActionIntents.contains(where: { $0.target == target && $0.kind == .review && $0.id != intent.id })
+        else { return false }
+        return !settings.assistantHandoffs.contains { job in
+            let work = job.key.work
+            return work.host == target.host && work.projectID == target.projectID && work.iid == target.iid
+                && (job.accountUserID == assignment.reviewerID || settings.handoffMatchesAccount(job, host: target.host, username: target.username))
+                && (job.workflow == .review || job.reviewModel != nil || job.execution?.state.isActive == true)
+        }
+    }
+
+    /// Assignment is weaker evidence than a specific review request. Never infer a first review
+    /// from a missing response, an old approval, a private draft, or an existing discussion.
+    private func needsInitialReview(_ intent: MRTodoIntent, request: GitLabMergeRequest) async -> Bool {
+        guard let assignment = intent.reviewAssignment, assignment.permits(request, target: intent.target, settings: settings),
+              let head = request.sha, GlabService.isFullGitSHA(head),
+              canStartAssignment(intent, request: request) else { return false }
+        let userID = assignment.reviewerID
+        let host = intent.target.host, project = request.projectID, iid = request.iid
+        do {
+            let reviewers = try await glab.fetchMergeRequestReviewers(projectID: project, iid: iid, host: host)
+            let matching = reviewers.filter { $0.user.id == userID || $0.user.username == intent.target.username }
+            guard matching.count == 1, let current = matching.first, current.user.id == userID,
+                  current.user.username == intent.target.username, current.state == .unreviewed, !Task.isCancelled,
+                  isCurrent(host, intent.target.username) else { return false }
+            async let approved = glab.hasCurrentApproval(projectID: project, iid: iid, host: host, userID: userID)
+            async let drafts = glab.fetchOwnDraftNotes(projectID: project, iid: iid, host: host, userID: userID)
+            async let discussions = glab.fetchMergeRequestDiscussions(projectID: project, iid: iid, host: host)
+            let (hasApproval, pending, threads) = try await (approved, drafts, discussions)
+            return !hasApproval && pending.isEmpty && threads.allSatisfy { discussion in
+                discussion.notes.allSatisfy { note in
+                    if note.system == true { return true }
+                    guard let author = note.author, author.id > 0 else { return false }
+                    return author.id != userID
+                }
+            }
+        } catch { return false }
+    }
+
     func run(_ id: UUID, manual: Bool, reviewIsConfirmed: (GitLabMergeRequest) -> Bool = { _ in true }) async {
+        guard let original = settings.mrActionIntents.first(where: { $0.id == id }) else { return }
+        await run(original, manual: manual, reviewIsConfirmed: reviewIsConfirmed)
+    }
+
+    private func run(_ original: MRTodoIntent, manual: Bool, newAssignment: Bool = false,
+                     reviewIsConfirmed: (GitLabMergeRequest) -> Bool = { _ in true }) async {
+        let id = original.id
         guard launching.insert(id).inserted else { return }
         defer { launching.remove(id) }
         guard manual || settings.automaticWritesAllowed else { return }
-        guard !Task.isCancelled, let original = settings.mrActionIntents.first(where: { $0.id == id }), original.state != .completed,
+        guard !Task.isCancelled, original.state != .completed,
               !original.isAwaitingFollowUpVerification,
               let iid = original.target.iid, isCurrent(original.target.host, original.target.username) else { return }
         let revision = glab.accountRevision
@@ -403,6 +521,24 @@ final class MergeRequestTodoRouter {
             var current = original
             current.request = request
             current.headSHA = head
+            if !manual, current.reviewAssignment != nil {
+                guard await needsInitialReview(current, request: request), !Task.isCancelled, isCurrentRun(),
+                      invocationConfiguration.preservingScope(from: settings.automation) == settings.automation,
+                      canStartAssignment(current, request: request) else { return }
+                if newAssignment {
+                    settings.automation.scope.adoptAutomatically(current.target)
+                    settings.automation.scope.rememberRepository(request.webURL.gitLabProjectPath, for: current.target)
+                    settings.mrActionIntents.append(current)
+                    guard settings.save(), settings.automaticWritesAllowed, isCurrentRun() else { return }
+                    onAcceptedIntent?(current)
+                } else {
+                    guard matchesCompletionSnapshot(original, job: originalJob) else { return }
+                    if original.headSHA != head {
+                        update(id) { $0.request = request; $0.headSHA = head }
+                        guard settings.automaticWritesAllowed, isCurrentRun() else { return }
+                    }
+                }
+            }
             let jobID: UUID
             if let launcher { jobID = try await launcher(current, manual) }
             else { jobID = try await launch(current, manual: manual, previous: originalJob) }
@@ -423,6 +559,16 @@ final class MergeRequestTodoRouter {
         } catch let failure as AssistantAutomationRunner.ReviewAdmissionReadFailure
             where !manual && original.kind == .review && original.state == .pending && original.jobID == nil {
             Log.monitor.debug("Could not admit the queued review: \(String(describing: failure.cause), privacy: .private)")
+        } catch AssistantAutomationRunner.HandoffError.mergeRequestBusy
+            where !manual && (original.kind == .review || original.kind == .followUp)
+                && original.state == .pending && original.jobID == nil {
+            // Another task owns the MR. The next poll rechecks this unstarted intent,
+            // including whether the feedback still needs a follow-up.
+            return
+        } catch AssistantJobExecutor.ExecutionError.headChanged
+            where !manual && original.reviewAssignment != nil && original.state == .pending && original.jobID == nil {
+            // The assignment is still eligible. Refresh and persist the new head before the next dispatch.
+            return
         } catch PipelineRefreshError.ownershipReserved {
             // Another task owns this pipeline. Wait without starting a worker
             // or presenting the lease race as a failed agent execution.
@@ -536,6 +682,7 @@ final class MergeRequestTodoRouter {
             settings.mrActionIntents[index].request = request
             settings.mrActionIntents[index].updatedAt = Date()
             settings.mrActionIntents[index].sourceTodo = todo
+            settings.mrActionIntents[index].reviewAssignment = nil
             settings.save()
             return settings.mrActionIntents[index].id
         }
@@ -572,14 +719,16 @@ final class MergeRequestTodoRouter {
         guard permits() else { return false }
         // Persist acceptance before the remote write. A failed acknowledgement
         // retries only this receipt, even if the worker finishes in the meantime.
-        settings.routedMRTodoReceipts.insert(.init(target: target, event: todo.feedbackIdentity, intentID: intentID))
-        settings.save()
+        let receipt = MRTodoRouteReceipt(target: target, event: todo.feedbackIdentity, intentID: intentID)
+        if !settings.routedMRTodoReceipts.contains(receipt) {
+            settings.routedMRTodoReceipts.insert(receipt)
+        }
         // Durable acceptance is required for both automatic routing and manual Add/handle.
-        guard permits() else { return false }
+        guard settings.save(), permits() else { return false }
         switch await glab.markAsDone(id: todo.id, host: target.host, shouldProceed: permits) {
         case .success:
-            settings.routedMRTodoReceipts.insert(.init(target: target, event: todo.feedbackIdentity, intentID: intentID))
-            settings.save()
+            // Acceptance is already durable. Re-inserting an unbound target here could
+            // project the old event onto a replacement account after the suspension.
             return true
         case .failure(let error): acknowledgementError = error; return false
         }
@@ -621,6 +770,24 @@ final class MergeRequestTodoRouter {
         }
     }
 
+    /// A restart between persisting the handoff and linking it must not start a second review.
+    @discardableResult
+    private func reattachAssignmentWorker(_ intent: MRTodoIntent, request: GitLabMergeRequest) -> Bool {
+        guard intent.state == .pending, intent.kind == .review, intent.jobID == nil,
+              let assignment = intent.reviewAssignment,
+              let recorded = settings.assistantHandoffs.last(where: { worker in
+                  worker.reviewAssignment == assignment && worker.manual == false && worker.workflow == .review
+                      && worker.key.automationTarget == intent.target && worker.mergeRequestURL == request.webURL
+                      && worker.expectedHeadSHA == intent.headSHA && worker.execution != nil
+                      && (worker.accountUserID == assignment.reviewerID || (worker.accountUserID == nil
+                          && settings.handoffMatchesAccount(worker, host: intent.target.host, username: intent.target.username)))
+              }) else { return false }
+        update(intent.id) {
+            $0.jobID = recorded.id; $0.request = request; $0.state = .running; $0.error = nil
+        }
+        return true
+    }
+
     private func synchronize(host: String, username: String,
                              cachedRequests: [MRAutomationScope.Target: GitLabMergeRequest],
                              only target: MRAutomationScope.Target? = nil) async {
@@ -629,7 +796,8 @@ final class MergeRequestTodoRouter {
         let revision = glab.accountRevision
         var requests: [MRAutomationScope.Target: GitLabMergeRequest] = [:]
         for job in settings.assistantHandoffs where job.execution?.state == .queued
-            && job.key.work.host == host && job.key.username == username && !job.selectedFollowUpNotes.isEmpty {
+            && job.key.work.host == host && job.key.username == username && !job.selectedFollowUpNotes.isEmpty
+            && settings.handoffMatchesAccount(job, host: host, username: username) {
             let work = job.key.work
             let jobTarget = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: work.projectID, iid: work.iid)
             guard target == nil || target == jobTarget else { continue }
@@ -667,6 +835,17 @@ final class MergeRequestTodoRouter {
                   request.projectID == original.target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid) else { continue }
             guard matchesCompletionSnapshot(original, job: job) else { continue }
+            if reattachAssignmentWorker(original, request: request) { continue }
+            if original.state == .pending, original.kind == .review, original.jobID == nil,
+               original.sourceEvents.isEmpty, original.todoIDs.isEmpty, !launching.contains(original.id),
+               let assignment = original.reviewAssignment, let reviewers = request.reviewers,
+               !reviewers.contains(where: { $0.id == assignment.reviewerID }) {
+                // Only discard an unstarted, assignment-only request on positive withdrawal evidence.
+                // A missing reviewers field or a failed read must keep the queue intact.
+                settings.mrActionIntents.removeAll { $0.id == original.id }
+                settings.save()
+                continue
+            }
             if original.state == .failed, let job, let reserved = original.reviewRecoveryJobID, reserved != job.id,
                let recovered = settings.assistantHandoffs.first(where: { $0.id == reserved }),
                recovered.createdAt > job.createdAt, recovered.key.work == job.key.work, recovered.key.username == username,
@@ -677,10 +856,14 @@ final class MergeRequestTodoRouter {
                 }
                 continue
             }
-            // Preserve current readiness so an adopted Draft can start naturally
-            // when the author marks it ready, without a second incoming event.
-            if original.request.draft != request.draft || original.request.sha != request.sha
-                || original.request.state != request.state {
+            // Admission uses the persisted request before it reads GitLab again. Draft status,
+            // ownership and workflow filters can all change without a new commit or to-do.
+            let previous = original.request
+            if previous.sha != request.sha || previous.state != request.state
+                || previous.draft != request.draft || previous.isDraft != request.isDraft
+                || previous.author != request.author || previous.assignees != request.assignees
+                || previous.webURL != request.webURL || previous.targetBranch != request.targetBranch
+                || previous.labels != request.labels || previous.headPipeline?.status != request.headPipeline?.status {
                 update(original.id) { $0.request = request }
             }
             var successfulPipeline = false
@@ -694,7 +877,7 @@ final class MergeRequestTodoRouter {
                 || (original.kind == .conflict && request.hasConflicts == false)
             if resolvedByState { update(original.id) { $0.state = .completed; $0.error = nil }; continue }
             if original.jobID != nil && job == nil {
-                update(original.id) { $0.state = .failed; $0.error = String(localized: .TodoRouting.todoRoutingMissingRun) }
+                observeFailure(original, reason: String(localized: .TodoRouting.todoRoutingMissingRun))
                 continue
             }
             if original.kind == .followUp, let job, !original.noteIDs.isEmpty,
@@ -713,7 +896,7 @@ final class MergeRequestTodoRouter {
             if let execution = job?.execution, [.failed, .blocked, .interrupted, .cancelled].contains(execution.state),
                !stoppedFollowUp {
                 let explanation = original.failureExplanation(currentHead: request.sha, execution: execution)
-                update(original.id) { $0.state = .failed; $0.error = explanation }
+                observeFailure(original, reason: explanation)
                 continue
             }
             var sameReviewedHead = false
@@ -744,7 +927,7 @@ final class MergeRequestTodoRouter {
                 }
             } else if stoppedFollowUp, let execution = job?.execution {
                 let explanation = original.failureExplanation(currentHead: request.sha, execution: execution)
-                update(original.id) { $0.state = .failed; $0.error = explanation }
+                observeFailure(original, reason: explanation)
             } else if job?.execution?.state == .succeeded {
                 let reason: LocalizedStringResource = switch original.kind {
                 case .followUp: .TodoRouting.todoRoutingFollowUpNeedsEvidence
@@ -752,10 +935,7 @@ final class MergeRequestTodoRouter {
                 case .review: .TodoRouting.todoRoutingReviewNeedsEvidence
                 default: .TodoRouting.todoRoutingNeedsRecheck
                 }
-                let error = String(localized: reason)
-                if original.state != .failed || original.error != error {
-                    update(original.id) { $0.state = .failed; $0.error = error }
-                }
+                observeFailure(original, reason: String(localized: reason))
             } else if original.isAwaitingFollowUpVerification && unboundFollowUp {
                 if followUpCompletion == .needsWork {
                     update(original.id) { $0.state = .pending; $0.error = nil }
@@ -764,6 +944,15 @@ final class MergeRequestTodoRouter {
                 }
             }
         }
+    }
+
+    private func observeFailure(_ intent: MRTodoIntent, reason: String?) {
+        guard intent.state != .failed || intent.error != reason else {
+            // Preserve a historic failure once, without making every poll look like a new attempt.
+            recordIntentEvent(intent, state: .failed)
+            return
+        }
+        update(intent.id) { $0.state = .failed; $0.error = reason }
     }
 
     private func failFollowUpVerification(_ id: UUID) {
@@ -776,6 +965,8 @@ final class MergeRequestTodoRouter {
     private func matchesCompletionSnapshot(_ original: MRTodoIntent, job: AssistantAutomationRunner.Handoff?) -> Bool {
         guard let current = settings.mrActionIntents.first(where: { $0.id == original.id }),
               current.jobID == original.jobID, current.headSHA == original.headSHA,
+              current.target == original.target, current.reviewAssignment == original.reviewAssignment,
+              current.sourceEvents == original.sourceEvents,
               current.reviewRecoveryJobID == original.reviewRecoveryJobID,
               current.noteIDs == original.noteIDs, current.state == original.state else { return false }
         let currentJob = original.jobID.flatMap { id in settings.assistantHandoffs.first { $0.id == id } }
@@ -938,10 +1129,11 @@ final class MergeRequestTodoRouter {
             access: access, work: work, username: intent.target.username, settings: settings, allowsPush: conflictPush,
             pipelineReservation: reservation,
             feedbackNoteIDs: intent.noteIDs.sorted(), feedbackTodos: intent.sourceEvents, isReview: intent.kind == .review,
-            mrWorkflow: workflow, manual: manual, expectedHeadSHA: foreignDiagnosis ? intent.headSHA : nil, jobCoordinator: jobCoordinator,
-            glab: foreignDiagnosis ? glab.freshSession() : nil, retryOf: retryOf, taskIntent: taskIntent,
+            mrWorkflow: workflow, manual: manual,
+            expectedHeadSHA: foreignDiagnosis || intent.reviewAssignment != nil ? intent.headSHA : nil, jobCoordinator: jobCoordinator,
+            glab: foreignDiagnosis || intent.reviewAssignment != nil ? glab.freshSession() : nil, retryOf: retryOf, taskIntent: taskIntent,
             foreignPipeline: foreignDiagnosis ? intent.request.headPipeline : nil, workflowEventKind: intent.workflowEventKind,
-            reviewLaunchReasons: intent.reviewLaunchReasons)
+            reviewLaunchReasons: intent.reviewLaunchReasons, reviewAssignment: manual ? nil : intent.reviewAssignment)
         transferred = true
         return job.id
     }

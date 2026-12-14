@@ -6,13 +6,14 @@ struct CommandCenterMRCard: View {
     let row: MergeRequestBoardSnapshot.Row
     let monitor: TodoMonitorService
     var allowsRemoval = false
+    var moveButtons: BoardCardMoveButtons? = nil
     var onAttention: ((CommandCenterMRDetailSection) -> Void)? = nil
     let onDetails: () -> Void
 
     private var isNewReview: Bool { monitor.isNewReviewAssignment(row) }
 
     var body: some View {
-        CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval,
+        CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval, moveButtons: moveButtons,
             onAttention: onAttention, onDetails: onDetails, onActivate: activate, isNewReview: isNewReview,
             presentation: .init(row: row, monitor: monitor, allowsRemoval: allowsRemoval))
     }
@@ -30,6 +31,7 @@ private struct CommandCenterMRCardContent: View {
     let row: MergeRequestBoardSnapshot.Row
     let monitor: TodoMonitorService
     var allowsRemoval = false
+    let moveButtons: BoardCardMoveButtons?
     var onAttention: ((CommandCenterMRDetailSection) -> Void)? = nil
     let onDetails: () -> Void
     let onActivate: () -> Void
@@ -173,7 +175,9 @@ private struct CommandCenterMRCardContent: View {
                 .contentShape(Rectangle())
         }
         .help(Text(verbatim: "\(row.displayTitle)\n\(row.displayURL.gitLabProjectPath)\n") + Text(actionTitle))
-        .accessibilityHint(Text(actionTitle))
+        .accessibilityHint(moveButtons == nil ? Text(actionTitle) :
+            Text(actionTitle) + Text(verbatim: ". ") + Text(.BoardActivity.reorderCard))
+        .accessibilityActions { moveButtons }
         statusBadges.zIndex(1)
     }
 
@@ -567,6 +571,10 @@ private struct CommandCenterMRCardContent: View {
                 Label { Text(.Board.boardDetails) } icon: { Image(systemName: "rectangle.expand.vertical") }
             }
         }
+        if let moveButtons {
+            moveButtons
+            Divider()
+        }
         MRCommonMenuItems(item: item, monitor: monitor, boardPin: cardPin, boardGitLabURL: row.displayURL,
             onRemove: allowsRemoval ? { monitor.removeReviewedMergeRequest(row.displayItem) } : nil,
             reviewAssignment: row.displayRequest)
@@ -618,7 +626,7 @@ struct BoardTodoRow: View {
               let url = todo.targetURL.gitLabTodoMergeRequestURL(host: scopeTarget.host, iid: iid) else { return nil }
         return monitor.boardDisplayRequest(for: scopeTarget, url: url)
     }
-    private var isDraft: Bool { displayRequest?.draft ?? todo.isDraft }
+    private var isDraft: Bool { displayRequest?.isDraft(fallback: todo.isDraft) ?? todo.isDraft }
 
     private var isMuted: Bool {
         guard todo.targetType == .mergeRequest, let iid = todo.target.iid, let url = canonicalMRURL else { return todo.isDraft }

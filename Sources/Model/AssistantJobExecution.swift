@@ -121,9 +121,24 @@ struct AssistantJobExecution: Codable, Equatable, Sendable {
            feedbackStatus.semanticContextFingerprint == currentRequest.semanticContextFingerprint {
             return true
         }
-        let matching = handoffs.filter {
+        let jobs = handoffs.filter {
             !$0.isObsoleteReminder && $0.key.work == work && $0.key.username == username
-                && !PipelineJobReconciliation.isObsolete($0, request: currentRequest)
+        }
+        guard let latest = relevantJobs(in: jobs, currentRequest: currentRequest).latest else { return false }
+        if let currentRequest, feedbackStatus?.reconciles(latest, request: currentRequest,
+            discussionFingerprint: discussionFingerprint) == true { return false }
+        guard let state = latest.execution?.state else { return true }
+        return state != .succeeded
+    }
+
+    /// The board and the merge gate must look past the same retired runs for this account and MR.
+    static func relevantJobs(in jobs: [AssistantAutomationRunner.Handoff], currentRequest: GitLabMergeRequest?)
+        -> (latest: AssistantAutomationRunner.Handoff?, obsoletePipelineJobIDs: Set<UUID>) {
+        var obsoletePipelineJobIDs: Set<UUID> = []
+        let matching = jobs.filter { job in
+            guard PipelineJobReconciliation.isObsolete(job, request: currentRequest) else { return true }
+            obsoletePipelineJobIDs.insert(job.id)
+            return false
         }
         let resolved = matching.filter { $0.execution?.state == .feedbackResolved }
         let latest = matching.lazy.filter { job in
@@ -135,11 +150,7 @@ struct AssistantJobExecution: Codable, Equatable, Sendable {
                 $0.createdAt > job.createdAt && notes.isSubset(of: $0.selectedFollowUpNotes)
             }
         }.max { $0.createdAt < $1.createdAt }
-        guard let latest else { return false }
-        if let currentRequest, feedbackStatus?.reconciles(latest, request: currentRequest,
-            discussionFingerprint: discussionFingerprint) == true { return false }
-        guard let state = latest.execution?.state else { return true }
-        return state != .succeeded
+        return (latest, obsoletePipelineJobIDs)
     }
 
     func recoverAfterRestart(now: Date = Date()) -> Self {

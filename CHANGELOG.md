@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Start a first review from a new GitLab reviewer assignment even when the review to-do is missing. Your review settings still apply. The first sync leaves existing assignments alone, and a delayed original request joins the same review.
+
+- Keep queued work through overlapping refreshes, temporary GitLab failures, restarts and history cleanup. A paused MR can resume eligible checks when re-enabled. Re-review checks account for target branch changes and verified replies.
+
+- Recover automatically when Codex reports a usage limit and its account status supplies the reset time. Choose **GPT-6.3 Astra** as the coding model without changing existing model selections.
+
+- Keep the previous Inbox and the time of its last successful refresh visible during a GitLab outage. Retry directly from the warning. Marking an item done no longer hides a newer update to the same to-do.
+
+- See current Draft status, pipeline results and automation holds on Mac and mobile. Move cards within their board section using the Mac context menu or VoiceOver actions.
+
 - Check reviewer feedback in smaller groups using the discussions already fetched from GitLab. The agent can inspect large diffs in sections, and MergeTether rechecks the discussion before starting follow-up work.
 
 - See elapsed time on merge request cards only while the agent process is running. Cards explain exhausted retries or the next eligible check, and failed reviewer-comment checks appear in the Event log.

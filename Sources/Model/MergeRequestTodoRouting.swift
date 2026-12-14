@@ -23,11 +23,13 @@ struct MRTodoIntent: Codable, Identifiable, Sendable {
     var workflowEventKind: MergeWorkflowTrigger? = nil
     /// The reserved job ID also records that this request has spent its recovery attempt.
     var reviewRecoveryJobID: UUID? = nil
+    var reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil
 
     var reviewLaunchReasons: [ReviewLaunchReason] {
         guard kind == .review else { return [] }
         let request = ReviewLaunchReason.requestReason(for: sourceTodo?.actionName ?? sourceEvents.last?.action)
-        return (state == .failed ? [.retryReview] : []) + [request ?? .noVerifiedReview]
+        let reason: ReviewLaunchReason = reviewAssignment == nil ? .noVerifiedReview : .reviewRequested
+        return (state == .failed ? [.retryReview] : []) + [request ?? reason]
     }
 
     func failureExplanation(currentHead: String?, execution: AssistantJobExecution? = nil) -> String? {
@@ -55,7 +57,7 @@ struct MRTodoIntent: Codable, Identifiable, Sendable {
     /// Accepted review requests remain tracked while their author finishes a Draft.
     var isDeferredReview: Bool {
         kind == .review && state == .pending && jobID == nil
-            && request.isOpen && request.draft == true
+            && request.isOpen && request.isDraft
     }
 
     /// Only candidates with a concrete meaning are proposed. Discussion events

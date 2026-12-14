@@ -70,7 +70,8 @@ extension TodoMonitorService {
         let user: GitLabAuthenticatedUser
         var request: GitLabMergeRequest
         do {
-            async let freshUser = glab.fetchAuthenticatedUser(host: job.key.work.host, expectedUsername: job.key.username)
+            async let freshUser = glab.fetchAuthenticatedUser(host: job.key.work.host, expectedUsername: job.key.username,
+                expectedUserID: job.accountUserID)
             async let freshRequest = glab.fetchMergeRequest(projectID: job.key.work.projectID,
                 iid: job.key.work.iid, host: job.key.work.host)
             (user, request) = try await (freshUser, freshRequest)
@@ -78,6 +79,9 @@ extension TodoMonitorService {
                 request.mergeTrainConflict = try await glab.fetchMergeTrainPreparationConflict(request, host: job.key.work.host)
             }
         } catch is CancellationError {
+            return retryWasStopped(job.id) ? .obsolete : .deferred
+        } catch let error as GlabError where error.isTransientReadFailure || error == .notAuthenticated {
+            // Only account and MR reads have happened. No worker has received this attempt.
             return retryWasStopped(job.id) ? .obsolete : .deferred
         }
         guard !retryWasStopped(job.id) else { return .obsolete }
@@ -89,6 +93,10 @@ extension TodoMonitorService {
         guard request.isOpen, let head = request.sha, GlabService.isFullGitSHA(head),
               let expected = job.expectedHeadSHA, GlabService.isFullGitSHA(expected) else { return .deferred }
         guard head == expected else { return .obsolete }
+        if let assignment = job.reviewAssignment {
+            guard assignment.reviewerID == user.id,
+                  assignment.permits(request, target: job.key.automationTarget, settings: settings) else { return .deferred }
+        }
         if job.taskIntent == .conflictResolution, !request.hasMergeConflict { return .obsolete }
         let origin = job.workflowEventKind ?? AssistantAutomationRunner.originatingWorkflowEvent(for: job, settings: settings)
         if origin == .blockerChange, job.taskIntent != .conflictResolution {
@@ -99,13 +107,23 @@ extension TodoMonitorService {
                 return .obsolete
             } catch AssistantJobExecutor.ExecutionError.contextUnavailable {
                 return .deferred
+            } catch let error as GlabError where error.isTransientReadFailure || error == .notAuthenticated {
+                return retryWasStopped(job.id) ? .obsolete : .deferred
+            } catch is CancellationError {
+                return retryWasStopped(job.id) ? .obsolete : .deferred
             }
             guard glab.accountRevision == revision, settings.automation == configuration,
                   !Task.isCancelled, !retryWasStopped(job.id) else { return retryWasStopped(job.id) ? .obsolete : .deferred }
         }
         if let priorID = job.pipelineReservation?.pipelineID ?? job.foreignPipelineDiagnosis?.pipelineID {
-            guard let pipeline = request.headPipeline, let currentID = pipeline.id else { return .deferred }
-            if currentID != priorID || pipeline.status == .success { return .obsolete }
+            guard priorID > 0, let pipeline = request.headPipeline, let currentID = pipeline.id,
+                  currentID >= priorID else { return .deferred }
+            if let diagnosis = job.foreignPipelineDiagnosis {
+                guard pipeline.projectID == diagnosis.projectID else { return .deferred }
+            } else if let project = pipeline.projectID {
+                guard project == request.projectID || project == request.sourceProjectID else { return .deferred }
+            }
+            if currentID > priorID || pipeline.status == .success { return .obsolete }
             guard pipeline.status == .failed else { return .deferred }
         }
         guard configuration.scope.permits(request, host: job.key.work.host, username: job.key.username),

@@ -19,16 +19,9 @@ struct MREffectivePolicySummary: View {
         -> (MREffectivePolicyPresentation, LocalizedStringResource?) {
         let target = monitor.scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url)
         let request = row.displayRequest
-        let sameContext = row.evidenceMatchesCatalogContext
         let status: AuthoredMergeRequestStatus?
-        if monitor.authoredMergeRequests.hasSyncedCurrentCatalog, sameContext, let request {
-            let context = MergeRequestDependencySummary.Context(request)
-            status = monitor.authoredMergeRequests.requests.first { status in
-                let candidate = status.request
-                guard candidate.projectID == row.id.projectID, candidate.iid == row.id.iid,
-                      MergeRequestDependencySummary.Context(candidate) == context else { return false }
-                return candidate.semanticContextFingerprint == request.semanticContextFingerprint && candidate.draft == request.draft
-            }
+        if monitor.authoredMergeRequests.hasSyncedCurrentCatalog, row.evidenceMatchesCatalogContext, let request {
+            status = monitor.authoredMergeRequests.requests.first { $0.matchesCurrentRequest(request) }
         } else {
             status = nil
         }
@@ -39,7 +32,7 @@ struct MREffectivePolicySummary: View {
         let input = MREffectivePolicyPresentation.Input(request: request, target: target, settings: monitor.settings,
             assistantReady: monitor.selectedAssistantReady || monitor.checkingSelectedAssistant,
             readState: readState, submission: submission,
-            cliHold: monitor.settings.automation.selectedAssistant.flatMap { monitor.cliHealth.hold(for: $0)?.issue.kind })
+            cliHold: MREffectivePolicyPresentation.cliHold(for: row, monitor: monitor))
         return (.init(input: input), status?.displayedSubmissionState.title)
     }
 }
@@ -118,6 +111,7 @@ extension MREffectivePolicyPresentation.Clause {
         case .publicationAfterChecks: "text.bubble"
         case .publicationManual, .approvalManual, .mergeManual, .deliveryManual: "hand.raised"
         case .mergeAfterChecks, .approvalAfterChecks, .requiresVerification: "checkmark.shield"
+        case .workerAuditPending: "hourglass"
         case .draftPaused, .scopePaused, .automationOff: "pause.fill"
         case .automationDecisionRequired: "questionmark.circle"
         case .privateWork: "lock"
@@ -130,7 +124,7 @@ extension MREffectivePolicyPresentation.Clause {
     /// Conditions that stop automatic work stand out from routine policy facts.
     var isHold: Bool {
         switch self {
-        case .savedDataHold, .assistantUnavailable, .loginRequired, .rateLimited, .automationDecisionRequired: true
+        case .savedDataHold, .assistantUnavailable, .loginRequired, .rateLimited, .workerAuditPending, .automationDecisionRequired: true
         default: false
         }
     }
@@ -156,6 +150,7 @@ extension MREffectivePolicyPresentation.Clause {
         case .automationDecisionRequired: .EffectivePolicy.policyAutomationDecision
         case .privateWork: .AutomationProfiles.privateWork
         case .savedDataHold: .EffectivePolicy.policySavedData
+        case .workerAuditPending: .EffectivePolicy.policyWorkerAudit
         case .requiresVerification: .EffectivePolicy.policyVerification
         case .assistantUnavailable: .EffectivePolicy.policyAssistant
         case .loginRequired: .EffectivePolicy.policyLogin

@@ -27,7 +27,7 @@ final class AssistantAutomaticRetryCoordinator {
     @ObservationIgnored private let launch: @MainActor (Handoff, AssistantAutomaticRetryIdentity) async throws -> LaunchResult
     @ObservationIgnored private var drainTask: Task<Void, Never>?
     @ObservationIgnored private var timerTask: Task<Void, Never>?
-    @ObservationIgnored private var deferredUntil: [UUID: Date] = [:]
+    @ObservationIgnored private var deferrals: [UUID: (until: Date, nextDelayIndex: Int)] = [:]
     @ObservationIgnored private var announcedPlans: Set<String> = []
     @ObservationIgnored private var announcedExhaustion: Set<UUID> = []
     @ObservationIgnored private var requested = false
@@ -107,7 +107,7 @@ final class AssistantAutomaticRetryCoordinator {
             for assessment in assessments {
                 switch assessment {
                 case .planned(var plan):
-                    if let hold = deferredUntil[plan.parentJobID] { plan.dueAt = max(plan.dueAt, hold) }
+                    if let hold = deferrals[plan.parentJobID] { plan.dueAt = max(plan.dueAt, hold.until) }
                     plans.append(plan)
                     if settings.automaticActionsAllowed,
                        jobs.first(where: { $0.id == plan.parentJobID }).map({ canRetry($0) }) == true,
@@ -128,6 +128,10 @@ final class AssistantAutomaticRetryCoordinator {
                         }
                     }
                 }
+            }
+            if !deferrals.isEmpty {
+                let pending = Set(plans.map(\.parentJobID))
+                deferrals = deferrals.filter { pending.contains($0.key) }
             }
             if pendingPlans != plans || exhaustedJobIDs != exhausted {
                 pendingPlans = plans
@@ -179,7 +183,11 @@ final class AssistantAutomaticRetryCoordinator {
                 message: String(localized: .AssistantRetry.assistantRetryStarted(reservation.attempt, AssistantAutomaticRetryPolicy.maximumRetries)))
         case .deferred:
             remove(reservation, restoring: previousIdentity)
-            deferredUntil[reservation.parentJobID] = now().addingTimeInterval(15)
+            // Stale or unavailable evidence should neither use a worker attempt nor cause
+            // a new round of GitLab reads and durable reservations every 15 seconds forever.
+            let delays = AssistantAutomaticRetryPolicy.delays
+            let step = deferrals[reservation.parentJobID]?.nextDelayIndex ?? 0
+            deferrals[reservation.parentJobID] = (now().addingTimeInterval(delays[step]), min(step + 1, delays.count - 1))
         case .obsolete:
             settings.assistantAutomaticRetryAttempts[index].state = .obsolete
             settings.assistantAutomaticRetryAttempts[index].finishedAt = now()

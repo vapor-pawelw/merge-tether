@@ -601,6 +601,55 @@ struct ReReviewCoordinatorTests {
     }
 
     @Test(arguments: [false, true])
+    func newHeadShowsOnlyItsOwnReReviewDecisionAndReceipts(_ unconfirmed: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let coordinator = f.coordinator()
+        defer { coordinator.reset() }
+        let key = ReReviewReceipt.Key(host: f.context.host, authorID: f.user.id, projectID: 1, iid: 2, reviewerID: 8)
+        f.settings.reReviewReceipts[key] = .init(noteID: 40, unconfirmed: unconfirmed,
+            requested: unconfirmed ? nil : true, headSHA: "head")
+        func currentStatus() throws -> ReReviewCoordinator.Status {
+            let fingerprint = try f.fingerprint()
+            return coordinator.currentStatus(for: f.context, request: try f.request(), fingerprint: fingerprint,
+                activeFingerprint: fingerprint, authorID: f.user.id)
+        }
+        func refresh() async throws {
+            await coordinator.refresh(for: try f.request(), feedback: try f.feedback(), draftCount: 0,
+                context: f.context, user: f.user)
+        }
+
+        try await refresh()
+        let original = try currentStatus()
+        #expect(original.requested == !unconfirmed && original.unconfirmed == unconfirmed)
+
+        f.gitlab.write("request", Fixture.requestJSON.replacingOccurrences(of: "head", with: "second"))
+        try await refresh()
+        let pending = try currentStatus()
+        let fingerprint = try f.fingerprint()
+        #expect(pending.state == .manual && pending.fingerprint == fingerprint)
+        #expect(!pending.requested && !pending.unconfirmed)
+
+        // The card can receive a new revision before its asynchronous reviewer check catches up.
+        f.gitlab.write("request", Fixture.requestJSON.replacingOccurrences(of: "head", with: "third"))
+        let changed = try currentStatus()
+        #expect(changed.state == nil && changed.fingerprint == nil)
+        #expect(!changed.requested && !changed.unconfirmed)
+
+        // Even back at the original commit, the old request did not cover later feedback.
+        f.gitlab.write("request", Fixture.requestJSON)
+        f.gitlab.write("discussions", Fixture.discussionsJSON
+            .replacingOccurrences(of: #""id":40"#, with: #""id":42"#)
+            .replacingOccurrences(of: #""id":41"#, with: #""id":43"#))
+        try await refresh()
+        let moreFeedback = try currentStatus()
+        #expect(moreFeedback.state == .manual)
+        #expect(!moreFeedback.requested && !moreFeedback.unconfirmed)
+        #expect(f.settings.reReviewReceipts[key]?.headSHA == "head")
+        #expect(f.gitlab.text("requested").isEmpty)
+    }
+
+    @Test(arguments: [false, true])
     func receiptDisplayUsesCurrentMembershipWithoutDeletingItsJournal(_ unconfirmed: Bool) async throws {
         let f = try Fixture()
         defer { f.close() }

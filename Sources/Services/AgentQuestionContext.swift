@@ -545,7 +545,8 @@ struct AgentQuestionContext: Encodable, Sendable {
         let reading: MREffectivePolicyPresentation.ReadState = current ? .current : .unavailable
         let input = MREffectivePolicyPresentation.Input(request: request, target: target, settings: settings,
             assistantReady: selectedAssistantReady, readState: reading,
-            submission: status?.displayedSubmissionState ?? (request?.hasQueuedMerge == true ? .queued : .none))
+            submission: status?.displayedSubmissionState ?? (request?.hasQueuedMerge == true ? .queued : .none),
+            cliHold: MREffectivePolicyPresentation.cliHold(for: row, monitor: self))
         let approval = current ? row.item.approvalProgress : nil
         let blockers = status.map { status in
             var blockers = status.blockers.map { String(describing: $0) }

@@ -267,6 +267,292 @@ import Testing
 
     private var target: MRAutomationScope.Target { .init(host: "gitlab.example.test", username: "me", projectID: 7, iid: 11) }
 
+    private func assignmentFixture(baseline: Bool = false) throws -> Fixture {
+        let f = try fixture()
+        f.settings.automation.applyPreset(.trusted, for: .codex)
+        let service = f.gitlab
+        let original = try #require(service.handler)
+        service.handler = { call in
+            if call.endpoint.contains("/reviewers") { return try service.response("reviewers") }
+            if call.endpoint.hasSuffix("/approvals") { return try service.response("approvals") }
+            return try await original(call)
+        }
+        service.write("reviewers", #"[{"user":{"id":1,"username":"me"},"state":"unreviewed"}]"#)
+        service.write("approvals", #"{"approved_by":[],"approvals_required":1,"approvals_left":1}"#)
+        service.write("mr", service.text("mr").replacingOccurrences(of: #""draft":false"#,
+            with: #""draft":false,"reviewers":[{"id":1,"username":"me","name":"Me"}]"#))
+        let mr = try JSONDecoder().decode(GitLabMergeRequest.self, from: service.data("mr"))
+        if !baseline {
+            f.settings.reviewAssignments.observe([], host: target.host, username: target.username, at: .now)
+        }
+        f.settings.reviewAssignments.observe([mr], host: target.host, username: target.username, at: .now)
+        #expect(f.settings.save())
+        return f
+    }
+
+    @Test(arguments: [false, true])
+    func newReviewerAssignmentStartsOnceEvenWithoutATodoAndAfterMarkingSeen(_ seen: Bool) async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        if seen {
+            let cleared = f.settings.reviewAssignments.markSeen(target)
+            #expect(cleared)
+            #expect(f.settings.save())
+        }
+        let settings = SettingsManager(defaults: f.defaults)
+        var launched: [UUID] = []
+        let router = MergeRequestTodoRouter(settings: settings, glab: f.glab, canAutomate: { true }, launcher: { intent, manual in
+            #expect(!manual && intent.kind == .review && intent.target == target)
+            #expect(intent.todoIDs.isEmpty && intent.sourceEvents.isEmpty)
+            #expect(intent.reviewLaunchReasons == [.reviewRequested])
+            #expect(SettingsManager(defaults: f.defaults).mrActionIntents.first?.id == intent.id)
+            launched.append(intent.id)
+            let jobID = UUID()
+            settings.assistantHandoffs.append(.init(id: jobID,
+                key: .init(assistant: .codex, work: .init(host: target.host, projectID: 7, iid: 11),
+                    username: "me", workspace: "", access: .configuredTools), title: "Review", prompt: "Review",
+                createdAt: .now, allowsPush: false, execution: .init(state: .running), workflow: .review,
+                expectedHeadSHA: intent.headSHA))
+            return jobID
+        })
+        for _ in 0..<2 {
+            let acks = await router.process([], host: target.host, username: target.username, managed: [])
+            #expect(acks.isEmpty)
+        }
+        #expect(launched.count == 1)
+        #expect(!f.gitlab.has("acks"))
+        #expect(settings.routedMRTodoReceipts.isEmpty)
+        #expect((settings.reviewAssignments.entries(host: target.host, username: target.username)?.first?.newSince != nil) == !seen)
+        // A delayed delivery of the original request is part of the same review.
+        let event = todo()
+        let acknowledged = await router.process([event], host: target.host, username: target.username, managed: [target])
+        #expect(acknowledged == [event.id])
+        #expect(settings.mrActionIntents.count == 1)
+        #expect(settings.routedMRTodoReceipts.first?.intentID == launched.first)
+        #expect(launched.count == 1)
+    }
+
+    @Test(arguments: ["baseline", "require-confirmation", "direct-add-off", "inactive", "ignored", "draft",
+                      "unassigned", "wrong-id", "already-reviewed", "approved", "draft-note", "prior-feedback",
+                      "unknown", "stopped", "cli", "other-account", "held", "manual-pass", "late-pause", "filter",
+                      "wrong-name", "unattributed-comment", "duplicate-identity"])
+    func assignmentAloneCannotBypassAnExistingHoldOrReplayAnOldReview(_ scenario: String) async throws {
+        let f = try assignmentFixture(baseline: scenario == "baseline"); defer { f.cleanup() }
+        switch scenario {
+        case "require-confirmation": f.settings.automation.requireReviewStartConfirmation = true
+        case "direct-add-off": f.settings.addNewReviewsToReviewed = false
+        case "inactive": f.settings.automation.scope[target] = .paused
+        case "ignored": f.settings.ignoredMergeRequests.insert(target)
+        case "held": f.settings.heldNewReviewTargets.insert(target)
+        case "filter":
+            let entries = f.settings.reviewAssignments.entries(host: target.host, username: target.username) ?? []
+            f.settings.reviewAssignments.incomingReviewFilter.observeAssignments(entries,
+                host: target.host, username: target.username, previous: [], enabled: true, excluding: [])
+            #expect(f.settings.intakeFilterHolds(target))
+        case "draft": f.gitlab.write("mr", f.gitlab.text("mr").replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#))
+        case "unassigned": f.gitlab.write("reviewers", "[]")
+        case "wrong-id": f.gitlab.write("reviewers", #"[{"user":{"id":9,"username":"me"},"state":"unreviewed"}]"#)
+        case "wrong-name": f.gitlab.write("reviewers", #"[{"user":{"id":1,"username":"another"},"state":"unreviewed"}]"#)
+        case "duplicate-identity": f.gitlab.write("reviewers", #"[{"user":{"id":1,"username":"me"},"state":"unreviewed"},{"user":{"id":9,"username":"me"},"state":"unreviewed"}]"#)
+        case "unattributed-comment": f.gitlab.write("discussions", #"[{"id":"d","notes":[{"id":12,"system":false,"body":"Comment"}]}]"#)
+        case "already-reviewed": f.gitlab.write("reviewers", #"[{"user":{"id":1,"username":"me"},"state":"reviewed"}]"#)
+        case "approved": f.gitlab.write("approvals", #"{"approved_by":[{"user":{"id":1}}],"approvals_required":1,"approvals_left":0}"#)
+        case "draft-note": f.gitlab.write("drafts", #"[{"id":12,"author_id":1,"note":"Pending review"}]"#)
+        case "prior-feedback": f.gitlab.write("discussions", #"[{"id":"d","notes":[{"id":12,"author":{"id":1},"system":false,"body":"Comment"}]}]"#)
+        case "unknown": f.gitlab.write("reviewers", "[")
+        case "stopped":
+            f.settings.assistantHandoffs.append(.init(id: UUID(),
+                key: .init(assistant: .codex, work: .init(host: target.host, projectID: 7, iid: 11),
+                    username: "me", workspace: "", access: .configuredTools), title: "Review", prompt: "Review",
+                createdAt: .now, allowsPush: false, execution: .init(state: .cancelled, cancellationOrigin: .user), workflow: .review))
+        case "other-account", "late-pause":
+            let handler = try #require(f.gitlab.handler)
+            f.gitlab.handler = { call in
+                if call.endpoint.contains("/reviewers") {
+                    if scenario == "late-pause" { f.settings.automation.scope[target] = .paused }
+                    else { f.glab.currentUsername = "other" }
+                }
+                return try await handler(call)
+            }
+        default: break
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { scenario != "cli" },
+            launcher: { _, _ in Issue.record("A held assignment must not create a worker"); return UUID() })
+        _ = await router.process([], host: target.host, username: target.username, managed: [], automatically: scenario != "manual-pass")
+        #expect(f.settings.mrActionIntents.isEmpty)
+        #expect(!f.gitlab.has("acks"))
+    }
+
+    @Test(arguments: [false, true])
+    func aBusyMergeRequestResumesOneUnstartedReviewAfterRestart(withTodo: Bool) async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        let original = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output("gitlab.example.test") }
+            if call.arguments == ["auth", "status"] {
+                return InMemoryGitLab.output(error: "Logged in to gitlab.example.test as me")
+            }
+            return try await original(call)
+        }
+        var admissions = 0
+        let busy = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true },
+            launcher: { _, _ in admissions += 1; throw AssistantAutomationRunner.HandoffError.mergeRequestBusy })
+        let events = withTodo ? [todo()] : []
+        _ = await busy.process(events, host: target.host, username: target.username, managed: [target])
+        let intent = try #require(f.settings.mrActionIntents.first)
+        #expect(admissions == 1 && intent.state == .pending && intent.jobID == nil)
+        #expect(f.settings.assistantHandoffs.isEmpty)
+        let restored = SettingsManager(defaults: f.defaults)
+        restored.glabPath = f.glab.glabPath
+        let coordinator = AssistantJobCoordinator(execute: { _, _ in
+            .init(result: .init(status: .succeeded, summary: "Review complete"), output: "")
+        })
+        let ready = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { true },
+            jobCoordinator: coordinator)
+        _ = await ready.process([], host: target.host, username: target.username, managed: [target])
+        await coordinator.waitForTermination()
+        let job = try #require(restored.assistantHandoffs.first)
+        #expect(restored.assistantHandoffs.count == 1 && restored.mrActionIntents.count == 1)
+        #expect(restored.mrActionIntents.first?.jobID == job.id && restored.mrActionIntents.first?.id == intent.id)
+        #expect(job.workflow == .review && job.manual == false && !job.allowsPush)
+        #expect(job.reviewAssignment == intent.reviewAssignment)
+        if !withTodo {
+            #expect(job.accountUserID == 1 && job.expectedHeadSHA == intent.headSHA)
+            #expect(job.reviewAssignment?.reviewerID == 1)
+        }
+        #expect(f.gitlab.requests.filter { $0.method == "POST" }.count == (withTodo ? 1 : 0))
+    }
+
+    @Test(arguments: ["open", "resolved", "paused", "uncertain"])
+    func aBusyAuthorFollowUpRechecksFeedbackAndPermissionBeforeStarting(_ scenario: String) async throws {
+        let f = try fixture(owned: true); defer { f.cleanup() }
+        f.settings.automation.applyPreset(.trusted, for: .codex)
+        try resolveThread(f, resolved: false)
+        let event = todo(action: .mentioned, linked: true)
+        var admissions = 0
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true },
+            launcher: { intent, manual in
+                #expect(!manual && intent.kind == .followUp && intent.noteIDs == [42])
+                admissions += 1
+                if scenario == "uncertain" { throw AssistantAutomationRunner.HandoffError.executionUnavailable }
+                throw AssistantAutomationRunner.HandoffError.mergeRequestBusy
+            })
+        let acknowledged = await router.process([event], host: target.host, username: target.username, managed: [])
+        #expect(acknowledged == [event.id] && admissions == 1)
+        let intent = try #require(f.settings.mrActionIntents.first)
+        #expect(intent.state == (scenario == "uncertain" ? .failed : .pending))
+        #expect(intent.jobID == nil)
+
+        let restored = SettingsManager(defaults: f.defaults)
+        if scenario == "resolved" { try resolveThread(f, resolved: true) }
+        if scenario == "paused" { restored.automation.scope[target] = .paused; #expect(restored.save()) }
+        let workerID = UUID()
+        var started: [UUID] = []
+        let ready = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { true },
+            launcher: { current, manual in
+                #expect(!manual && current.kind == .followUp && current.noteIDs == [42])
+                started.append(current.id)
+                return workerID
+            })
+        _ = await ready.process([], host: target.host, username: target.username, managed: [])
+        let current = try #require(restored.mrActionIntents.first)
+        #expect(current.id == intent.id && restored.mrActionIntents.count == 1)
+        #expect(started == (scenario == "open" ? [intent.id] : []))
+        let expected: MRTodoIntent.State = switch scenario {
+        case "open": .running
+        case "resolved": .completed
+        case "paused": .pending
+        default: .failed
+        }
+        #expect(current.state == expected)
+        #expect(current.jobID == (scenario == "open" ? workerID : nil))
+        #expect(f.gitlab.requests.filter { $0.method == "POST" }.count == 1)
+    }
+
+    @Test func aPushDuringAdmissionLeavesOnlyTheNewHeadQueuedForReview() async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        let replacement = String(repeating: "d", count: 40)
+        var admissions = 0
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true },
+            launcher: { intent, _ in
+                admissions += 1
+                if admissions == 1 {
+                    f.gitlab.write("mr", f.gitlab.text("mr").replacingOccurrences(of: intent.headSHA, with: replacement))
+                    throw AssistantJobExecutor.ExecutionError.headChanged
+                }
+                #expect(intent.headSHA == replacement)
+                #expect(SettingsManager(defaults: f.defaults).mrActionIntents.first?.headSHA == replacement)
+                return UUID()
+            })
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+        #expect(f.settings.mrActionIntents.first?.state == .pending)
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+        #expect(admissions == 2)
+        #expect(f.settings.mrActionIntents.count == 1)
+        #expect(f.settings.mrActionIntents.first?.state == .running)
+    }
+
+    @Test(arguments: [false, true])
+    func aRecordedAssignmentWorkerIsReattachedAfterAnInterruptionBeforeLinking(delayedTodo: Bool) async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        let mr = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("mr"))
+        let signal = try #require(f.settings.reviewAssignments.initialReview(for: target))
+        let intent = MRTodoIntent(id: UUID(), target: target, kind: .review, state: .pending,
+            todoIDs: [], noteIDs: [], sourceEvents: [], request: mr, headSHA: try #require(mr.sha), updatedAt: .now,
+            reviewAssignment: signal)
+        f.settings.mrActionIntents = [intent]
+        let jobID = UUID()
+        f.settings.assistantHandoffs = [.init(id: jobID,
+            key: .init(assistant: .codex, work: .init(host: target.host, projectID: 7, iid: 11),
+                username: "me", workspace: "", access: .configuredTools), title: "Review", prompt: "Review",
+            createdAt: .now, allowsPush: false, execution: .init(state: .queued), mergeRequestURL: mr.webURL,
+            workflow: .review, manual: false, expectedHeadSHA: mr.sha, reviewAssignment: signal)]
+        #expect(f.settings.save())
+        let restored = SettingsManager(defaults: f.defaults)
+        let router = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { false },
+            launcher: { _, _ in Issue.record("Reconciliation must not launch another job"); return UUID() })
+        _ = await router.process(delayedTodo ? [todo()] : [], host: target.host, username: target.username, managed: [target])
+        #expect(restored.mrActionIntents.first?.jobID == jobID)
+        #expect(restored.mrActionIntents.first?.state == .running)
+        #expect(restored.mrActionIntents.first?.reviewAssignment == signal)
+        #expect(restored.mrActionIntents.count == 1)
+        if delayedTodo { #expect(restored.routedMRTodoReceipts.first?.intentID == intent.id) }
+        #expect(restored.assistantHandoffs.count == 1)
+    }
+
+    @Test(arguments: ["withdrawn", "unavailable", "reassigned"])
+    func pendingAssignmentWithoutAWorkerRequiresCurrentMembership(_ scenario: String) async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        let mr = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("mr"))
+        let signal = try #require(f.settings.reviewAssignments.initialReview(for: target))
+        f.settings.mrActionIntents = [.init(id: UUID(), target: target, kind: .review, state: .pending,
+            todoIDs: [], noteIDs: [], sourceEvents: [], request: mr, headSHA: try #require(mr.sha), updatedAt: .now,
+            reviewAssignment: signal)]
+        var object = try #require(JSONSerialization.jsonObject(with: f.gitlab.data("mr")) as? [String: Any])
+        object["reviewers"] = scenario == "unavailable" ? nil : []
+        if scenario == "reassigned" { object["reviewers"] = [["id": 9, "username": "me", "name": "Me"]] }
+        try JSONSerialization.data(withJSONObject: object).store(in: f.gitlab, as: "mr")
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true },
+            launcher: { _, _ in Issue.record("No live assignment authorizes a worker"); return UUID() })
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+        #expect(f.settings.mrActionIntents.isEmpty == (scenario != "unavailable"))
+        #expect(f.settings.assistantHandoffs.isEmpty)
+    }
+
+    @Test func incompleteReviewerStateWaitsForFreshEvidenceAndTheRealRequestWins() async throws {
+        let f = try assignmentFixture(); defer { f.cleanup() }
+        var launched: [MRTodoIntent] = []
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true },
+            launcher: { intent, _ in launched.append(intent); return UUID() })
+        f.gitlab.write("reviewers", "[")
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+        #expect(launched.isEmpty && f.settings.mrActionIntents.isEmpty)
+        f.gitlab.write("reviewers", #"[{"user":{"id":1,"username":"me"},"state":"unreviewed"}]"#)
+        let event = todo()
+        _ = await router.process([event], host: target.host, username: target.username, managed: [])
+        #expect(launched.count == 1 && launched.first?.sourceEvents == [event.feedbackIdentity])
+        #expect(launched.first?.reviewAssignment == nil)
+    }
+
     private func completedFollowUp(_ fixture: Fixture, withReply: Bool = true) throws {
         let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: fixture.gitlab.data("mr"))
         let jobID = UUID()
@@ -379,6 +665,41 @@ import Testing
         #expect(f.settings.assistantHandoffs[0].execution?.state == .feedbackResolved)
         #expect(f.settings.mrActionIntents[0].state == .completed)
         #expect(launches == 0)
+    }
+
+    @Test func resolvingAThreadUnderAReusedLoginCannotRetireAnotherAccountsQueuedJob() async throws {
+        let f = try fixture(owned: true); defer { f.cleanup() }
+        try completedFollowUp(f)
+        try resolveThread(f, resolved: true)
+        f.settings.assistantHandoffs[0].execution = .init(state: .queued)
+        let previous = GitLabAccountIdentity(host: target.host, username: target.username, userID: 1)
+        let replacement = GitLabAccountIdentity(host: target.host, username: target.username, userID: 8)
+        try #require(f.settings.bindAuthenticatedAccount(previous))
+        try #require(f.settings.bindAuthenticatedAccount(replacement))
+        try #require(f.settings.assistantHandoffs.first?.accountUserID == previous.userID)
+        f.glab.ownershipSettings = f.settings
+        f.settings.treatAssignedMergeRequestsAsOwn = true
+        let original = try #require(f.gitlab.handler)
+        let oldRequest = f.gitlab.text("mr")
+        f.gitlab.write("mr", oldRequest.replacingOccurrences(of: #""draft":false"#,
+            with: #""draft":false,"assignees":[{"id":8,"username":"me","name":"New owner"}]"#))
+        f.gitlab.handler = { call in
+            if call.endpoint == "/user" { return InMemoryGitLab.output(#"{"id":8,"username":"me"}"#) }
+            return try await original(call)
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { false })
+        await router.refreshCompletionEvidence(host: target.host, username: target.username)
+        #expect(f.gitlab.requests.isEmpty)
+        #expect(f.settings.assistantHandoffs.first?.execution?.state == .queued)
+        #expect(f.settings.mrActionIntents.first?.state == .running)
+
+        f.gitlab.handler = original
+        f.gitlab.write("mr", oldRequest)
+        f.glab.resetAccountIdentity()
+        try #require(f.settings.bindAuthenticatedAccount(previous))
+        await router.refreshCompletionEvidence(host: target.host, username: target.username)
+        #expect(f.settings.assistantHandoffs.first?.execution?.state == .feedbackResolved)
+        #expect(f.settings.mrActionIntents.first?.state == .completed)
     }
 
     @Test func queuedFollowUpWithAnOpenThreadKeepsWaiting() async throws {
@@ -506,6 +827,64 @@ import Testing
         _ = await router.process([], host: target.host, username: target.username, managed: [target])
         #expect(launches == 1)
         #expect(f.settings.mrActionIntents.first?.state == .running)
+    }
+
+    @Test func queuedReviewResumesWhenGitLabClearsItsDraftStatusWithoutANewCommit() async throws {
+        let f = try fixture(); defer { f.cleanup() }
+        f.settings.automation.reviewRequested.isEnabled = true
+        let ready = f.gitlab.text("mr")
+        f.gitlab.write("mr", ready.replacingOccurrences(of: #""draft":false"#,
+            with: #""draft":false,"detailed_merge_status":"draft_status""#))
+        var launched: [UUID] = []
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true }, launcher: { intent, _ in
+            launched.append(intent.id)
+            return UUID()
+        })
+
+        #expect(await router.process([todo()], host: target.host, username: target.username, managed: [target]) == [10])
+        let pending = try #require(f.settings.mrActionIntents.first)
+        try #require(pending.state == .pending && pending.request.isDraft && launched.isEmpty)
+        #expect(pending.isDeferredReview)
+        f.gitlab.write("mr", ready)
+
+        _ = await router.process([], host: target.host, username: target.username, managed: [target])
+
+        #expect(launched == [pending.id])
+        #expect(f.settings.mrActionIntents.first?.state == .running)
+        #expect(f.gitlab.requests.filter { $0.method == "POST" }.count == 1)
+    }
+
+    @Test func queuedPipelineRechecksUpdatedLabelsAndTargetBranchAfterRestart() async throws {
+        let f = try fixture(owned: true); defer { f.cleanup() }
+        f.settings.automation.autoClaimPipelineFailures = true
+        f.settings.automation.workflowRules[.pipelineFailure].mode = .assistant
+        f.settings.automation.workflowRules[.pipelineFailure].requiredLabel = "ci"
+        f.settings.automation.workflowRules[.pipelineFailure].targetBranches = "integration"
+        var request = try #require(JSONSerialization.jsonObject(with: f.gitlab.data("mr")) as? [String: Any])
+        request["head_pipeline"] = ["id": 99, "project_id": 7, "status": "failed", "sha": String(repeating: "a", count: 40)]
+        try JSONSerialization.data(withJSONObject: request).store(in: f.gitlab, as: "mr")
+        let initial = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { false })
+        let event = todo(action: .buildFailed, suffix: "/pipelines")
+        #expect(await initial.process([event], host: target.host, username: target.username, managed: []) == [event.id])
+        let restored = SettingsManager(defaults: f.defaults)
+        let pending = try #require(restored.mrActionIntents.first)
+        var launched: [UUID] = []
+        let router = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { true }, launcher: { intent, _ in
+            launched.append(intent.id)
+            return UUID()
+        })
+        request["labels"] = ["ci"]
+        try JSONSerialization.data(withJSONObject: request).store(in: f.gitlab, as: "mr")
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+        #expect(launched.isEmpty)
+
+        request["target_branch"] = "integration"
+        try JSONSerialization.data(withJSONObject: request).store(in: f.gitlab, as: "mr")
+        _ = await router.process([], host: target.host, username: target.username, managed: [])
+
+        #expect(launched == [pending.id])
+        #expect(restored.mrActionIntents.first?.state == .running)
+        #expect(f.gitlab.requests.filter { $0.method == "POST" }.map(\.endpoint) == ["/todos/10/mark_as_done"])
     }
 
     @Test func pausedDraftMentionRemainsUnreadWithoutPaidSemanticAssessment() async throws {
@@ -767,6 +1146,7 @@ import Testing
         await router.refreshCompletionEvidence(host: target.host, username: target.username)
         #expect(f.settings.automationEvents == [original])
         #expect(f.settings.mrActionIntents[0].state == .failed)
+        #expect(f.settings.mrActionIntents[0].updatedAt == intent.updatedAt)
     }
 
     @Test func aConcurrentManualRetryDoesNotMakeAnAutomaticReconciliationManual() async throws {
@@ -989,6 +1369,32 @@ import Testing
         let afterRestart = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { false })
         _ = await afterRestart.process([event], host: target.host, username: target.username, managed: [target])
         #expect(restored.mrActionIntents.count == 1)
+    }
+
+    @Test func lateAcknowledgementCannotCopyAReceiptToAnotherAccountWithTheSameLogin() async throws {
+        let f = try fixture(); defer { f.cleanup() }
+        let previous = GitLabAccountIdentity(host: target.host, username: target.username, userID: 1)
+        let replacement = GitLabAccountIdentity(host: target.host, username: target.username, userID: 8)
+        try #require(f.settings.bindAuthenticatedAccount(previous))
+        let handler = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            if call.method == "POST" {
+                try #require(f.settings.routedMRTodoReceipts.count == 1)
+                f.glab.resetAccountIdentity()
+                try #require(f.settings.bindAuthenticatedAccount(replacement))
+            }
+            return try await handler(call)
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { false })
+        let event = todo()
+        _ = await router.process([event], host: target.host, username: target.username, managed: [target])
+        #expect(f.gitlab.requests.filter { $0.method == "POST" }.count == 1)
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.bindAuthenticatedAccount(replacement))
+        #expect(restored.routedMRTodoReceipts.count == 1)
+        #expect(!restored.routedMRTodoReceipts.contains { $0.target == target })
+        try #require(restored.bindAuthenticatedAccount(previous))
+        #expect(restored.routedMRTodoReceipts.contains { $0.target == target && $0.event == event.feedbackIdentity })
     }
 
     @Test func acknowledgedReviewResumesAfterItsPrelaunchReadFails() async throws {
@@ -1384,7 +1790,7 @@ import Testing
         #expect(f.settings.mrActionIntents.first?.headSHA == request.sha)
     }
 
-    @Test(arguments: ["enabled", "paused", "overridden", "stopped"])
+    @Test(arguments: ["enabled", "paused", "overridden", "stopped", "older", "newer", "missing", "linked", "other-owner"])
     func rejectedReviewGetsOneRecoveryAfterItsDraftIsPublished(_ scenario: String) async throws {
         let f = try fixture(); defer { f.cleanup() }
         f.settings.automation.reviewRequested.isEnabled = true
@@ -1405,6 +1811,19 @@ import Testing
         f.settings.mrActionIntents = [intent]
         if scenario == "paused" { f.settings.automation.scope[target] = .paused }
         if scenario == "overridden" { f.settings.automation.workflowRules[.reviewUpdate].mode = .notify }
+        if scenario == "other-owner" { f.settings.assistantHandoffs[0].accountUserID = 8 }
+        if ["older", "newer", "missing", "linked"].contains(scenario) {
+            let linked = scenario == "linked" ? job.id : UUID()
+            let date = job.createdAt.addingTimeInterval(scenario == "newer" ? 1 : -1)
+            let event = MergeWorkflowEvent(kind: .reviewUpdate, mergeRequest: request, identity: "re-review", context: "Re-review")
+            f.settings.workflowActivity = [.init(id: "re-review", event: event, createdAt: date,
+                host: target.host, user: .init(id: 1, username: target.username), state: .waitingForAssistant, assistantJobID: linked)]
+            if linked != job.id, scenario != "missing" {
+                f.settings.assistantHandoffs.append(.init(id: linked, key: job.key, title: "Re-review", prompt: "Re-review",
+                    createdAt: date, allowsPush: false, execution: .init(state: .succeeded), taskPrompt: "Re-review",
+                    mergeRequestURL: request.webURL, workflow: .review, manual: false, expectedHeadSHA: request.sha))
+            }
+        }
         var launched: [String] = []
         var replacementID: UUID?
         func poll() async {
@@ -1428,8 +1847,9 @@ import Testing
         await poll()
 
         let currentHead = try #require(request.sha)
-        #expect(launched == (scenario == "enabled" ? [currentHead] : []))
-        #expect(f.settings.mrActionIntents.first?.jobID == (scenario == "enabled" ? replacementID : job.id))
+        let recovers = ["enabled", "older", "linked"].contains(scenario)
+        #expect(launched == (recovers ? [currentHead] : []))
+        #expect(f.settings.mrActionIntents.first?.jobID == (recovers ? replacementID : job.id))
         #expect(!f.gitlab.has("acks"))
     }
 

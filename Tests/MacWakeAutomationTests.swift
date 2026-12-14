@@ -4,7 +4,12 @@ import Testing
 
 @MainActor
 struct MacWakeAutomationTests {
-    @Test func repeatedWakeDuringRefreshSchedulesOneAdditionalRead() async throws {
+    enum RefreshTrigger: CaseIterable, Sendable {
+        case wake, remoteChange, force, timer
+    }
+
+    @Test(arguments: RefreshTrigger.allCases)
+    func overlappingChangesScheduleOneAdditionalReadButTimerTicksJoinTheCurrentRead(_ trigger: RefreshTrigger) async throws {
         let suite = "WakeRefresh.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -37,16 +42,24 @@ struct MacWakeAutomationTests {
         defer { monitor.stopTimer() }
         let refresh = Task { await monitor.refreshNow() }
         try await gitlab.waitFor("reading")
-        await monitor.refreshAfterSystemWake()
-        await monitor.refreshAfterSystemWake()
+        for _ in 0..<2 {
+            switch trigger {
+            case .wake: await monitor.refreshAfterSystemWake()
+            case .remoteChange: monitor.authoredMergeRequests.workflow.onRemoteChange?()
+            case .force: await monitor.forceRefreshFromGitLab()
+            case .timer: await monitor.refreshNow()
+            }
+        }
+        await Task.yield()
         #expect(reads == 1)
         gitlab.write("release")
         await refresh.value
-        #expect(reads == 2)
+        let expected = trigger == .timer ? 1 : 2
+        #expect(reads == expected)
 
         monitor.stopTimer()
         await monitor.refreshAfterSystemWake()
-        #expect(reads == 2)
+        #expect(reads == expected)
     }
 
     @Test func powerAssertionTracksRunsPowerSourceAndPreference() {

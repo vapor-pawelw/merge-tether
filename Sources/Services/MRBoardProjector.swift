@@ -520,8 +520,8 @@ struct MRBoardProjector {
             (MergeRequestAttentionMonitor.Item.ID(projectID: $0.element.request.projectID, iid: $0.element.request.iid), $0.offset)
         }, uniquingKeysWith: min)
         let own = items.filter(\.isAuthored).enumerated().sorted {
-            let left = (draftsLast && $0.element.mergeRequest?.draft == true ? 1 : 0, ranks[$0.element.id] ?? Int.max, $0.offset)
-            let right = (draftsLast && $1.element.mergeRequest?.draft == true ? 1 : 0, ranks[$1.element.id] ?? Int.max, $1.offset)
+            let left = (draftsLast && $0.element.mergeRequest?.isDraft == true ? 1 : 0, ranks[$0.element.id] ?? Int.max, $0.offset)
+            let right = (draftsLast && $1.element.mergeRequest?.isDraft == true ? 1 : 0, ranks[$1.element.id] ?? Int.max, $1.offset)
             return left < right
         }.map(\.element)
         let reviewed = items.filter { !$0.isAuthored }

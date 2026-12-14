@@ -52,6 +52,64 @@ struct MergeRequestBoardSnapshotTests {
         #expect(card.presentation?.assignees == [.init(name: "Assigned Person", username: "assigned")])
     }
 
+    @Test(arguments: [false, true])
+    func detailedMergeStatusControlsDraftPresentationForBoardAndInbox(_ isDraft: Bool) throws {
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
+        {"project_id":1,"iid":42,"author":{"id":7,"username":"author","name":"Author"},"title":"MR",
+         "web_url":"https://\(host)/g/p/-/merge_requests/42","state":"opened","draft":false,
+         "sha":"head","detailed_merge_status":"\(isDraft ? "draft_status" : "mergeable")",
+         "source_branch":"feature","target_branch":"main","labels":[]}
+        """.utf8))
+        var catalog = item(42)
+        catalog.mergeRequest = request
+        let intent = MRTodoIntent(id: UUID(), target: .init(host: host, username: "me", projectID: 1, iid: 42),
+            kind: .review, state: .pending, todoIDs: [1], noteIDs: [], sourceEvents: [], request: request,
+            headSHA: "head", updatedAt: Date())
+        let board = MergeRequestBoardSnapshot(own: [], reviewed: [catalog], todos: [], attention: [],
+            handoffs: [], host: host, username: "me", intents: [intent])
+        let row = try #require(board.reviewed.first)
+        #expect(row.isDraft == isDraft)
+        let context = ReviewingContext(row: row, assistantReady: true)
+        #expect((context.status == .waitingForReady) == isDraft)
+        let model = MRCardPresentation(row: row, reviewingContext: context, allowsRemoval: true,
+            assistantReady: true, automaticMergeProgress: true)
+        #expect((model.mergeStage == .merging) == !isDraft)
+        let remote = RemoteBoardAdapter.project(board: board, other: [], session: UUID(), account: "me@\(host)")
+        #expect(remote.cards.first?.presentation?.isDraft == isDraft)
+        #expect(RemoteBoardAdapter.detail(catalog).contains(String(localized: .Remote.remoteDraftMR)) == isDraft)
+
+        var configuration = AutomationSettings()
+        configuration.applyPreset(.full, for: .codex)
+        for action in [ActionName.reviewRequested, .unknown("new_event")] {
+            let inbox = MergeRequestBoardSnapshot(own: [], reviewed: [], todos: [todo(1, action: action)],
+                attention: [], handoffs: [], host: host, username: "me", automation: configuration, displayRequests: [request])
+            let cards = inbox.otherCards(jobs: [], host: host, username: "me", pinnedCards: [])
+            #expect(cards.first?.activityGroup == (isDraft ? .inactive : .regular))
+            let remote = RemoteBoardAdapter.project(board: inbox, other: cards, session: UUID(), account: "me@\(host)")
+            #expect(remote.cards.first?.presentation?.isDraft == isDraft)
+        }
+    }
+
+    @Test func draftSortingKeepsAReadyMRAboveADraftWithFresherMergeChecks() throws {
+        func catalog(_ iid: Int, status: String) throws -> MergeRequestAttentionMonitor.Item {
+            var value = item(iid)
+            value.mergeRequest = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
+            {"project_id":1,"iid":\(iid),"author":{"id":7,"username":"me","name":"Me"},"title":"MR",
+             "web_url":"\(value.url)","state":"opened","draft":false,"detailed_merge_status":"\(status)",
+             "sha":"head","source_branch":"feature","target_branch":"main","labels":[]}
+            """.utf8))
+            return value
+        }
+        let draft = try catalog(42, status: "draft_status")
+        let ready = try catalog(43, status: "mergeable")
+        let request = try #require(draft.mergeRequest)
+        let status = AuthoredMergeRequestStatus(request: request, approvals: nil, discussionsResolved: true,
+            projectRequiresResolvedDiscussions: false, autoMergeEnabled: true)
+        let rows = MRBoardProjector.browserItems(openItems: [draft, ready], authored: [status],
+            host: host, username: "me", ownCatalogIsAuthoritative: true, draftsLast: true, treatAssignedMergeRequestsAsOwn: true)
+        #expect(rows.own.map(\.id) == [ready.id, draft.id])
+    }
+
     @Test func draftFlipDoesNotRebindThePrivateActionCheckpoint() throws {
         let json = """
         {"project_id":1,"iid":42,"author":{"id":3,"username":"me","name":"Me"},"title":"MR",
@@ -139,22 +197,29 @@ struct MergeRequestBoardSnapshotTests {
         #expect(cards.first?.activityGroup == (["closed", "merged"].contains(state) ? .finished : .inactive))
     }
 
-    @Test(arguments: ["draft", "merged", "closed"])
+    @Test(arguments: ["draft", "draft_status", "merged", "closed"])
     func jobOnlyCardsGroupUsingSharedDisplayMetadata(_ state: String) throws {
+        let isDraft = state == "draft" || state == "draft_status"
         let json = """
         {"project_id":1,"iid":42,"author":{"id":7,"username":"author","name":"Author"},"title":"MR",
-         "web_url":"https://\(host)/g/p/-/merge_requests/42","state":"\(state == "draft" ? "opened" : state)","draft":\(state == "draft"),
+         "web_url":"https://\(host)/g/p/-/merge_requests/42","state":"\(isDraft ? "opened" : state)","draft":\(state == "draft"),
+         "detailed_merge_status":"\(state == "draft_status" ? "draft_status" : "mergeable")",
          "source_branch":"feature","target_branch":"main","labels":[]}
         """
         let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
         var configuration = AutomationSettings()
         configuration.applyPreset(.full, for: .codex)
-        let run = job(42, state: .failed)
+        var run = job(42, state: .failed)
+        if isDraft { run.mergeRequestURL = request.webURL }
         let board = MergeRequestBoardSnapshot(own: [], reviewed: [], todos: [], attention: [], handoffs: [run],
             host: host, username: "me", automation: configuration, displayRequests: [request])
         let cards = board.otherCards(jobs: [run], host: host, username: "me", pinnedCards: [])
         #expect(cards.count == 1)
-        #expect(cards.first?.activityGroup == (state == "draft" ? .inactive : .finished))
+        #expect(cards.first?.activityGroup == (isDraft ? .inactive : .finished))
+        if isDraft {
+            let remote = RemoteBoardAdapter.project(board: board, other: cards, session: UUID(), account: "me@\(host)")
+            #expect(remote.cards.first?.presentation?.isDraft == true)
+        }
     }
 
     @Test(arguments: [false, true])

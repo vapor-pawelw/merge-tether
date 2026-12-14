@@ -744,6 +744,45 @@ struct MRHumanActionTests {
         #expect((MRHumanAction(row: snapshot, assistantReady: true) == nil) == checkingReconciliation)
     }
 
+    @Test(arguments: ["claimed", "unclaimed", "handedOff", "assignmentOwnershipDisabled"])
+    func followUpReconciliationUsesCurrentAssignmentOwnership(_ scenario: String) throws {
+        let target = MRAutomationScope.Target(host: "gitlab.example.test", username: "me", projectID: 1, iid: 2)
+        let me = #"{"id":3,"username":"me","name":"Me"}"#
+        let other = #"{"id":9,"username":"other","name":"Other"}"#
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data("""
+        {"project_id":1,"iid":2,"author":\(scenario == "handedOff" ? me : other),
+         "assignees":[\(scenario == "handedOff" ? other : me)],"title":"Example",
+         "web_url":"https://gitlab.example.test/group/repo/-/merge_requests/2","state":"opened",
+         "draft":false,"sha":"head","source_branch":"feature","target_branch":"main","labels":[]}
+        """.utf8))
+        var item = item()
+        item.mergeRequest = request
+        // A previous personal-catalog entry cannot override the current ownership policy.
+        item.isAuthored = true
+        item.observedDiscussionFingerprint = "discussion"
+        item.authorFeedbackStatus = .init(head: "head", fingerprint: "discussion",
+            semanticContextFingerprint: request.semanticContextFingerprint, readOnlyReconciliation: true,
+            phase: .checking, pendingDraftCount: 1)
+        let intent = MRTodoIntent(id: UUID(), target: target, kind: .followUp, state: .failed,
+            todoIDs: [], noteIDs: [42], sourceEvents: [], request: request,
+            headSHA: "old-head", error: "Earlier attempt", updatedAt: Date())
+        var configuration = AutomationSettings()
+        configuration.applyPreset(.trusted, for: .codex)
+        configuration.scope.treatsAssignedRequestsAsOwn = scenario != "assignmentOwnershipDisabled"
+        if scenario != "unclaimed" { configuration.scope.claimAssignment(for: target) }
+        let board = MergeRequestBoardSnapshot(own: [item], reviewed: [], todos: [], attention: [item],
+            handoffs: [], host: target.host, username: target.username, intents: [intent], automation: configuration,
+            treatAssignedMergeRequestsAsOwn: configuration.scope.treatsAssignedRequestsAsOwn)
+        let row = try #require(board.own.first)
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: false, assistantReady: true)
+        #expect(row.isCheckingReadOnlyReconciliation == (scenario == "claimed"))
+        #expect(model.working == (scenario == "claimed"))
+        #expect(row.isReconciling(intent) == (scenario == "claimed"))
+        #expect(row.hasIndependentStoppedWork == (scenario != "claimed"))
+        #expect((MRHumanAction(row: row, assistantReady: true) == nil) == (scenario == "claimed"))
+    }
+
     @Test func oneDraftUsesSingularLanguage() throws {
         var item = item()
         item.drafts = attentionFixtureDrafts(1)

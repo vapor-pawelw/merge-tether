@@ -143,9 +143,8 @@ struct MRDisplayMetadataTests {
     }
     @Test(arguments: ["ready", "closed", "merged"])
     func aFreshAttentionObservationReplacesOlderUnmanagedLoaderMetadata(_ state: String) async throws {
-        try await withPollingMonitor { monitor, settings, directory in
-            let current = try request(state: state == "ready" ? "opened" : state)
-            try JSONEncoder().encode(current).write(to: directory.appending(path: "request.json"))
+        let current = try request(state: state == "ready" ? "opened" : state)
+        try await withPollingMonitor(listing: current) { monitor, settings, gitlab in
             monitor.recordBoardDisplayRequest(try request(draft: true), for: target, url: url,
                 accountRevision: monitor.glab.accountRevision, readStartedAt: .distantPast)
             try #require(monitor.boardDisplayRequest(for: target, url: url)?.draft == true)
@@ -156,24 +155,23 @@ struct MRDisplayMetadataTests {
             #expect(!settings.automation.scope.isManaged(target))
             #expect(settings.mrLifecycleLedger.targets(host: target.host, username: target.username).isEmpty)
             #expect(settings.assistantHandoffs.isEmpty && settings.mrActionIntents.isEmpty)
+            #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
         }
     }
 
     @Test func anOlderAttentionReadCannotOverwriteANewerLoaderRead() async throws {
-        try await withPollingMonitor { monitor, _, directory in
-            try JSONEncoder().encode(request()).write(to: directory.appending(path: "request.json"))
-            try Data().write(to: directory.appending(path: "pause-list"))
-            defer { try? Data().write(to: directory.appending(path: "release-list")) }
+        try await withPollingMonitor(listing: request()) { monitor, _, gitlab in
+            gitlab.write("pause-list")
+            defer { gitlab.write("release-list") }
             monitor.attention.refresh(host: target.host, username: target.username, todos: [])
-            let entered = directory.appending(path: "list-entered")
             let deadline = ContinuousClock.now + .seconds(5)
-            while !FileManager.default.fileExists(atPath: entered.path), ContinuousClock.now < deadline {
+            while !gitlab.has("list-entered"), ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            try #require(FileManager.default.fileExists(atPath: entered.path))
+            try #require(gitlab.has("list-entered"))
             monitor.recordBoardDisplayRequest(try request(draft: true), for: target, url: url,
                 accountRevision: monitor.glab.accountRevision, readStartedAt: Date())
-            try Data().write(to: directory.appending(path: "release-list"))
+            gitlab.write("release-list")
             try await settle(monitor.attention)
             #expect(monitor.boardDisplayRequest(for: target, url: url)?.draft == true)
         }
@@ -185,46 +183,42 @@ struct MRDisplayMetadataTests {
         try #require(!attention.isLoading && !attention.hasError)
     }
 
-    private func withPollingMonitor(_ body: (TodoMonitorService, SettingsManager, URL) async throws -> Void) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    private func withPollingMonitor(listing: GitLabMergeRequest,
+                                    _ body: (TodoMonitorService, SettingsManager, InMemoryGitLab) async throws -> Void) async throws {
         let suite = "MRDisplayPollingTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
-        let executable = directory.appending(path: "glab")
-        try Data("""
-        #!/bin/sh
-        set -eu
-        cd "$(dirname "$0")"
-        case "$*" in
-          'config get host') printf '%s' '\(target.host)'; exit 0 ;;
-          'auth status') printf '%s' 'Logged in to \(target.host) as \(target.username)'; exit 0 ;;
-        esac
-        case "$*" in *--method*|*--raw-field*|*--field*) exit 200 ;; esac
-        case "$2" in
-          /user) printf '%s' '{"id":3,"username":"me"}' ;;
-          /merge_requests\\?scope=created_by_me*) printf '%s' '[]' ;;
-          /merge_requests\\?scope=all*)
-            cp request.json listed-request.json
-            if [ -f pause-list ]; then
-              touch list-entered
-              while [ ! -f release-list ]; do sleep 0.01; done
-            fi
-            printf '['; cat listed-request.json; printf ']' ;;
-          /projects/1/merge_requests/2) cat request.json ;;
-          */approval_state) printf '%s' '{"rules":[]}' ;;
-          /projects/1) printf '%s' '{"default_branch":"main"}' ;;
-          *) printf '%s' '[]' ;;
-        esac
-        """.utf8).write(to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close(); defaults.removePersistentDomain(forName: suite) }
+        let payload = String(decoding: try JSONEncoder().encode(listing), as: UTF8.self)
+        let glab = gitlab.service(host: target.host, username: target.username)
+        gitlab.handler = { call in
+            if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output(target.host) }
+            if call.arguments == ["auth", "status"] {
+                return InMemoryGitLab.output(error: "Logged in to \(target.host) as \(target.username)")
+            }
+            guard call.method == "GET", !call.arguments.contains("--field"), !call.arguments.contains("--raw-field")
+            else { return try gitlab.unexpected(call) }
+            switch call.endpoint {
+            case "/user": return InMemoryGitLab.output(#"{"id":3,"username":"me"}"#)
+            case let path where path.hasPrefix("/merge_requests?scope=created_by_me"),
+                 let path where path.contains("&assignee_id=3&"):
+                return InMemoryGitLab.output("[]")
+            case let path where path.contains("&reviewer_id=3&"):
+                // The two catalogs load concurrently. Only the reviewer read owns this snapshot.
+                try await gitlab.pause(ifPresent: "pause-list", entered: "list-entered", until: "release-list")
+                return InMemoryGitLab.output("[\(payload)]")
+            case "/projects/1/merge_requests/2": return InMemoryGitLab.output(payload)
+            case "/projects/1/merge_requests/2/approval_state": return InMemoryGitLab.output(#"{"rules":[]}"#)
+            case "/projects/1": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
+            case "/projects/1/merge_requests?state=opened&scope=all&per_page=100": return InMemoryGitLab.output("[]")
+            case let path where path.hasPrefix("/projects/1/merge_requests/2/"): return InMemoryGitLab.output("[]")
+            default: return try gitlab.unexpected(call)
+            }
+        }
         let settings = SettingsManager(defaults: defaults)
         settings.resolvedHost = target.host
-        settings.glabPath = executable
-        let glab = GlabService()
-        glab.currentUsername = target.username
+        settings.glabPath = glab.glabPath
         let monitor = TodoMonitorService(settings: settings, glab: glab)
-        try await body(monitor, settings, directory)
+        try await body(monitor, settings, gitlab)
     }
-
 }

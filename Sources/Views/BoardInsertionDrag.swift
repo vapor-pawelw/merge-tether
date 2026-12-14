@@ -2,6 +2,24 @@ import MergeTetherRemote
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// A new review can be shown at the top even though its automation is paused.
+enum ManualBoardSection: Hashable {
+    case automated, newRequests, automatedAndNew
+
+    init(hasAutomation: Bool, hasPromotedReview: Bool) {
+        if !hasPromotedReview { self = .automated }
+        else { self = hasAutomation ? .automatedAndNew : .newRequests }
+    }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .automated: .BoardActivity.activeSection
+        case .newRequests: .BoardActivity.newRequestsSection
+        case .automatedAndNew: .BoardActivity.activeAndNewSection
+        }
+    }
+}
+
 /// The source stays in this board. The pasteboard only advertises an app-local drag.
 @MainActor final class BoardDragSession<Source> {
     private(set) var source: Source?

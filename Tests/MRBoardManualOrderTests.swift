@@ -48,6 +48,30 @@ struct MRBoardManualOrderTests {
         #expect(manual(original, order, pins: [1, 2]).reviewed.map(\.id.iid) == [7])
     }
 
+    @Test func aNewReviewCannotBeDraggedIntoAnotherSectionOrAccount() throws {
+        let group = MRBoardManualOrder.Group(reviewing: true, automationEnabled: false, pinned: false)
+        let new = MRBoardManualOrder.Entry(target: target(1), group: group, needsAttention: true, isNew: true)
+        let paused = MRBoardManualOrder.Entry(target: target(2), group: group, needsAttention: false)
+        let foreign = MRBoardManualOrder.Entry(target: target(3, username: "other"), group: group, needsAttention: true, isNew: true)
+        let peer = MRBoardManualOrder.Entry(target: target(4), group: group, needsAttention: false, isNew: true)
+        let drag = BoardCardDrag(entry: new, accountRevision: 1)
+        let entries = [new, peer, paused, foreign]
+        let moves = BoardCardDrag.neighbors(in: entries)
+        #expect(moves[new.target]?.up == nil && moves[new.target]?.down == peer.target)
+        #expect(moves[peer.target]?.up == new.target && moves[peer.target]?.down == nil)
+        #expect(moves[paused.target] == nil && moves[foreign.target] == nil)
+        #expect(BoardCardDrag.neighbors(in: [new, paused, foreign]).isEmpty)
+        #expect(drag.destination(beside: peer.target, insertion: .after, in: entries) == peer.target)
+        #expect(drag.destination(beside: paused.target, insertion: .after, in: entries) == nil)
+        #expect(drag.destination(beside: foreign.target, insertion: .after, in: entries) == nil)
+        var order = MRBoardManualOrder()
+        let moved = order.move(new.target, to: paused.target, in: entries)
+        #expect(!moved)
+        var seen = new
+        seen.isNew = false
+        #expect(drag.destination(beside: paused.target, insertion: .after, in: [seen, paused]) == nil)
+    }
+
     @Test func aNewAttentionStatusPromotesOnceAndRemainsInItsSectionAndPinGroup() throws {
         var order = MRBoardManualOrder()
         func frame(_ attention: Set<Int> = []) throws -> MergeRequestBoardSnapshot {
@@ -111,7 +135,7 @@ struct MRBoardManualOrderTests {
             showsAutomationOn: true,
             activity: { $0.manualOrderEntry?.group.automationEnabled == true ? .regular : .inactive },
             hasHumanAction: { $0.needsAttention })
-        #expect(headers.map(\.id) == [.automationOn(startingAt: own[0].id), .card(own[0].id), .automationOff])
+        #expect(headers.map(\.id) == [.manualSection(.automated, startingAt: own[0].id), .card(own[0].id), .automationOff])
     }
 
     @Test func phoneAcceptsTheMacOrderAgainWhenAttentionOrDragChangesIt() throws {
@@ -155,6 +179,9 @@ struct MRBoardManualOrderTests {
         let settled = board(own: [], reviewed: reviewed, paused: [9]).applyingManualOrder(order, host: host,
             username: username, pinnedCards: [], newReviews: [target(9)])
         #expect(settled.reviewed.map(\.id.iid) == [8, 9, 7])
+        let entries = CommandCenterBoardView.laneEntries(settled.reviewed, automationOffExpanded: false,
+            showsAutomationOn: true, activity: { _ in .regular }, hasHumanAction: { _ in false })
+        #expect(entries.first?.id == .manualSection(.automatedAndNew, startingAt: reviewed[1].id))
     }
 
     private func target(_ iid: Int, username: String = "me") -> MRAutomationScope.Target {
