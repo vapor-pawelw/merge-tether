@@ -11,7 +11,7 @@
 #   number; this helper never derives one.
 #
 # CHANGELOG promotion and the annotated tag belong to
-# scripts/release-interactive.sh. This helper creates no commits or tags.
+# scripts/publish-release.sh. This helper creates no commits or tags.
 
 set -euo pipefail
 
@@ -68,5 +68,5 @@ PYTHON
 
 echo
 echo "==> Done. Review with: git diff ${PROJECT_FILE}"
-echo "    Publish through scripts/release-interactive.sh --version ${VERSION}; it promotes the"
+echo "    Publish through scripts/publish-release.sh --version ${VERSION}; it promotes the"
 echo "    changelog and pushes the annotated tag the Release workflow expects."

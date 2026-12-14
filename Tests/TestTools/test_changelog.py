@@ -27,7 +27,7 @@ class ChangelogTests(unittest.TestCase):
     def test_single_unreleased_section_precedes_released_versions(self):
         unreleased = [line for line in self.headings if line.startswith("## Unreleased")]
         self.assertEqual(len(unreleased), 1, "release promotion requires exactly one Unreleased heading")
-        self.assertRegex(unreleased[0], UNRELEASED, "release-interactive.sh matches '## Unreleased' exactly")
+        self.assertRegex(unreleased[0], UNRELEASED, "publish-release.sh matches '## Unreleased' exactly")
         self.assertEqual(self.headings[0], unreleased[0])
 
     def test_release_headings_use_the_version_date_format_read_by_release_tooling(self):

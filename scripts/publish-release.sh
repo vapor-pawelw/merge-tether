@@ -273,7 +273,7 @@ require_full_verification() {
   fi
   echo "No passing full verification for ${commit}; running scripts/run-tests.py --full..."
   if ! python3 "${REPO_ROOT}/scripts/run-tests.py" --full; then
-    echo "Full verification failed; nothing was committed, tagged or pushed." >&2
+    echo "Full verification failed; stopping before publication." >&2
     return 1
   fi
   if ! evidence="$(has_full_verification "$commit")"; then
@@ -306,6 +306,25 @@ wait_for_release_run_id() {
   done
 
   return 1
+}
+
+verify_release_workflow() {
+  local source_repo="$1" release_repo="$2" tag="$3" version="$4"
+  local run_id expected_build
+  run_id="$(wait_for_release_run_id "$source_repo" "$tag" || true)"
+  if [[ -z "$run_id" ]]; then
+    echo "Could not find the '${RELEASE_WORKFLOW_NAME}' run for tag ${tag} in ${source_repo}." >&2
+    return 1
+  fi
+  echo "Watching workflow run $run_id..." >&2
+  gh run watch "$run_id" --repo "$source_repo" --exit-status >&2 || return 1
+  expected_build="$(gh run view "$run_id" --repo "$source_repo" --json number --jq '.number')" || return 1
+  if [[ ! "$expected_build" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Could not read the successful workflow's build number." >&2
+    return 1
+  fi
+  echo "Verifying GitHub release assets in ${release_repo}..." >&2
+  verify_release_asset "$release_repo" "$tag" "$version" "$expected_build"
 }
 
 # Verify the release record itself, then the required per-platform inventory.
@@ -689,34 +708,8 @@ main() {
   fi
 
   echo "Changelog commit ${changelog_commit} pushed. Waiting for GitHub Actions run..."
-  local run_id
-  run_id="$(wait_for_release_run_id "$source_repo" "$tag" || true)"
-  if [[ -z "$run_id" ]]; then
-    echo "Could not find the '${RELEASE_WORKFLOW_NAME}' run for tag ${tag}." >&2
-    echo "Check manually with: gh run list --workflow \"${RELEASE_WORKFLOW_NAME}\" --repo ${source_repo}" >&2
-    report_incomplete_release
-    exit 1
-  fi
-
-  echo "Watching workflow run $run_id..."
-  if ! gh run watch "$run_id" --repo "$source_repo" --exit-status; then
-    report_incomplete_release
-    exit 1
-  fi
-
-  local expected_build
-  expected_build="$(gh run view "$run_id" --repo "$source_repo" --json number --jq '.number')" || {
-    report_incomplete_release
-    exit 1
-  }
-  if [[ ! "$expected_build" =~ ^[1-9][0-9]*$ ]]; then
-    echo "Could not read the successful workflow's build number." >&2
-    report_incomplete_release
-    exit 1
-  fi
-  echo "Verifying GitHub release assets in ${release_repo}..."
   local release_url
-  if ! release_url="$(verify_release_asset "$release_repo" "$tag" "$version" "$expected_build")"; then
+  if ! release_url="$(verify_release_workflow "$source_repo" "$release_repo" "$tag" "$version")"; then
     report_incomplete_release
     exit 1
   fi
@@ -752,4 +745,6 @@ main() {
   echo "- Homebrew sha256: ${cask_sha}"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

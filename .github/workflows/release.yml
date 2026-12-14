@@ -320,33 +320,19 @@ jobs:
           path: homebrew-tap
 
       - name: Update cask formula
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SHA: ${{ steps.sha.outputs.sha256 }}
+          ASSET_URL: ${{ steps.release.outputs.asset_url }}
         run: |
-          VERSION="${{ steps.release.outputs.version }}"
-          SHA="${{ steps.sha.outputs.sha256 }}"
-          ASSET_URL="${{ steps.release.outputs.asset_url }}"
-          cp dist/homebrew/mergetether.rb homebrew-tap/Casks/mergetether.rb
-          sed -i "s/version \".*\"/version \"$VERSION\"/" homebrew-tap/Casks/mergetether.rb
-          sed -i "s/sha256 \".*\"/sha256 \"$SHA\"/" homebrew-tap/Casks/mergetether.rb
-          sed -i "s|url \".*\".*|url \"$ASSET_URL\"|" homebrew-tap/Casks/mergetether.rb
-          cat homebrew-tap/Casks/mergetether.rb
+          python3 scripts/update-homebrew-cask.py dist/homebrew/mergetether.rb homebrew-tap \
+            "$VERSION" "$SHA" "$ASSET_URL"
 
       - name: Commit and push cask update
         working-directory: homebrew-tap
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          python3 - <<'PYTHON'
-          import json
-          from pathlib import Path
-
-          path = Path("cask_renames.json")
-          renames = json.loads(path.read_text()) if path.exists() else {}
-          for token, target in renames.items():
-              if target == "gitlab-todos":
-                  renames[token] = "mergetether"
-          renames["gitlab-todos"] = "mergetether"
-          path.write_text(json.dumps(renames, indent=2, sort_keys=True) + "\n")
-          PYTHON
           git rm --ignore-unmatch Casks/gitlab-todos.rb
           git add Casks/mergetether.rb cask_renames.json
           if git diff --cached --quiet; then exit 0; fi

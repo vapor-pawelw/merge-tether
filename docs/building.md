@@ -359,7 +359,7 @@ identifier to keep that installation's preferences and permissions.
 
 ## Release builds
 
-`Project.swift` supplies shared `MARKETING_VERSION` (`2.0.0`) and `CURRENT_PROJECT_VERSION` (`1`) defaults. Both app targets bind their Info.plist version fields to these settings. The release script passes the selected version and build number to every build/archive without rewriting source files or signed bundles. Regenerate the project deliberately when integrating this project configuration. The local `sync-version-from-tag.sh vX.Y.Z` helper updates the shared `MARKETING_VERSION` while preserving both plist bindings; it changes `CURRENT_PROJECT_VERSION` only with an explicit `--build-number N`. Distribution build numbers come from the Release workflow run number. The helper does not touch `CHANGELOG.md`, commit or tag; `release-interactive.sh` owns changelog promotion and the annotated tag.
+`Project.swift` supplies shared `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` defaults. Both app targets bind their Info.plist version fields to these settings. The release build passes the selected version and build number to every build/archive without rewriting source files or signed bundles. The local `sync-version-from-tag.sh vX.Y.Z` helper updates the shared `MARKETING_VERSION` while preserving both plist bindings. It changes `CURRENT_PROJECT_VERSION` only with an explicit `--build-number N`. Distribution build numbers come from the Release workflow run number. `release.sh` uses the helper to prepare the version. `publish-release.sh` owns changelog promotion and the annotated tag.
 
 `scripts/build-release.sh --help` lists the options. Run it through the pinned toolchain. Its default is a signed, notarized **macOS** release. The GitHub workflow uses `--platform macos --no-relay`. For private builds with your own relay, use `--platform all --ios-sideload` with `--relay-config FILE`. Distribution credentials must already be installed and valid. The script does not issue certificates or create a notary credential profile.
 
@@ -398,7 +398,7 @@ These outputs go under `release/unsigned`, with `distributable=false` in their m
 
 ### Release workflow configuration
 
-For an explicitly approved macOS release without Apple notarization, set the repository variable `MERGETETHER_MACOS_AD_HOC_TAG` to the exact release tag. The workflow signs that build ad hoc, records the notarization status in the manifest, and still requires the Sparkle keys. For a local build of this kind, pass `--platform macos --no-relay --macos-ad-hoc` to the release helper. macOS may require **Open Anyway** in **System Settings → Privacy & Security** on first launch. [Apple's first-launch instructions](https://support.apple.com/en-us/102445)
+For a macOS release without Apple notarization, run `scripts/release.sh` with `--ad-hoc`. The command sets `MERGETETHER_MACOS_AD_HOC_TAG` to the exact release tag before publication. The workflow signs that build ad hoc, records the notarization status in the manifest and still requires the Sparkle keys. To build the same kind of package locally, pass `--platform macos --no-relay --macos-ad-hoc` to `scripts/build-release.sh`. macOS may require **Open Anyway** in **System Settings → Privacy & Security** on first launch. [Apple's first-launch instructions](https://support.apple.com/en-us/102445)
 
 Pushing a `v*` tag triggers the Release workflow. Configure these GitHub secrets for Developer ID signing and notarization:
 
@@ -414,6 +414,20 @@ Configure repository variables `APPLE_TEAM_ID` and `MACOS_RELEASE_IDENTITY` (the
 
 The `update-cask` job of the Release workflow publishes the `mergetether` cask and registers the previous token as an upgrade alias. It runs only when the repository variable `HOMEBREW_TAP_ENABLED` is `true` and then needs the `HOMEBREW_TAP_TOKEN` secret with push access to the tap. It downloads the published DMG with HTTP failure detection and retries, and refuses to update the cask unless its SHA-256 matches the digest recorded by the build job.
 
+### Publish a release from `main`
+
+Use the release command from a clean `main` with GitHub CLI authenticated for repository configuration and push access to the source repository and Homebrew tap. Add at least one entry under `## Unreleased` before publishing a new version.
+
+```bash
+./scripts/release.sh --version X.Y.Z --ad-hoc --yes
+```
+
+Omit `--ad-hoc` for a release with Apple notarization. `release.sh` prepares the version in `Project.swift`, runs or reuses full verification for the prepared commit, pushes `main` and calls `publish-release.sh`. Once the workflow publishes the macOS assets, it checks the downloaded DMG against `release-manifest.json` and updates the Homebrew tap with the local GitHub CLI credentials. The command can update the cask with the `update-cask` job disabled. Set `MERGETETHER_HOMEBREW_TAP_REPO=owner/repo` when using a different tap.
+
+If the tag already exists on origin, rerunning the command checks that tag's workflow and release assets and resumes Homebrew. It also checks that the cask will not move back to an older version. Investigate a failed workflow on GitHub before retrying.
+
+`scripts/publish-release.sh --version X.Y.Z --yes` is the lower-level publication command for an already prepared `main`. It requires local HEAD to match the remote branch and a passing, clean `--full` report for HEAD. The command runs `python3 scripts/run-tests.py --full` when the report is missing. It promotes Unreleased notes, commits and pushes them, pushes an annotated tag, then verifies a published release for the successful workflow run with both macOS archives, `appcast.xml` and a matching distributable manifest. A pushed tag or draft release alone produces a nonzero result and inspection instructions. Set `MERGETETHER_HOMEBREW_TAP_REPO` when calling this command directly to wait for an independently updated cask.
+
 ### Mac in-app updates
 
 The release build embeds the public Sparkle key and the repository's `releases/latest/download/appcast.xml` HTTPS URL. The workflow signs and verifies the feed and the final release ZIP. It attaches the feed alongside the archives in a draft release, then publishes the complete release as Latest. The feed links to the version-specific ZIP, and its internal version is the increasing Release workflow run number. Keep published feed and ZIP assets together.
@@ -421,5 +435,3 @@ The release build embeds the public Sparkle key and the repository's `releases/l
 The Mac app checks for updates in the background when enabled under **Settings → General**. A download and preparation happen with the app open. The restart action waits for active automation so it can finish and save its results. After relaunch, the app opens the bundled **What's New** for the installed version. A prepared update can also install on ordinary Quit.
 
 Local builds opt into an update feed by supplying `TUIST_MERGETETHER_UPDATE_FEED` and `TUIST_MERGETETHER_UPDATE_PUBLIC_KEY` together when generating through `mise`. Use an isolated HTTPS feed and signing key for update verification. Confirm the first build can find, stage, install and relaunch into a higher build, and check the What's New content and the relay origin after relaunch. Install the first Sparkle-enabled public release through the DMG or Homebrew to receive future updates.
-
-`scripts/release-interactive.sh` is a **publication command**: it promotes Unreleased notes, commits and pushes them, and pushes an annotated tag. Run it only when publication is explicitly requested. Before any commit, tag or push, HEAD must equal the remote branch head, `CHANGELOG.md` must have no local edits, and `.test-results` must hold a passing, clean `--full` report for HEAD; when none exists the script runs `python3 scripts/run-tests.py --full` and stops on failure. With `--yes`, a branch other than `main` or any uncommitted change is a hard failure rather than a confirmation. If the changelog push fails, the local changelog commit is removed. Noninteractive invocation requires both `--version X.Y.Z` and `--yes`. Every published release requires both macOS archives and the signed `appcast.xml`. It waits for the workflow and verifies a matching, published release record, its repository/tag URL, exactly one nonempty copy of each required asset, and a matching distributable `release-manifest.json` with the selected version, successful workflow run number, artifact inventory and SHA-256 evidence. A draft release, missing asset, missing release or pushed tag alone is incomplete and exits nonzero with a release URL and inspection command. Inspect the existing tag/run before retrying; do not restart publication by pushing the tag again. Optional Homebrew verification remains controlled by `MERGETETHER_HOMEBREW_TAP_REPO`.

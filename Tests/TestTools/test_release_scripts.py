@@ -23,7 +23,7 @@ class ReleaseScriptFixture(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         (self.root / "scripts").mkdir()
-        for name in ["build-release.sh", "package-ios-ipa.sh", "release-interactive.sh", "sync-version-from-tag.sh"]:
+        for name in ["build-release.sh", "package-ios-ipa.sh", "publish-release.sh", "sync-version-from-tag.sh"]:
             shutil.copyfile(REPO / "scripts" / name, self.root / "scripts" / name)
         shutil.copyfile(REPO / "Project.swift", self.root / "Project.swift")
         self.env = dict(os.environ, PATH=f"{self.bin}:/usr/bin:/bin", HOME=str(self.root),
@@ -571,7 +571,7 @@ else: sys.exit('unexpected gh fixture call: ' + repr(a))
         (self.root / "CHANGELOG.md").write_text("## Unreleased\n\n- A release fixture.\n\n## 1.1.0\n")
         for name in ["git", "gh"]:
             (self.root / f"{name}-calls.jsonl").unlink(missing_ok=True)
-        return self.run_script("release-interactive.sh", "--version", "9.8.7", "--yes")
+        return self.run_script("publish-release.sh", "--version", "9.8.7", "--yes")
 
     def calls(self, tool):
         return [json.loads(line) for line in (self.root / f"{tool}-calls.jsonl").read_text().splitlines()]
@@ -678,13 +678,13 @@ else: sys.exit('unexpected gh fixture call: ' + repr(a))
                 self.assertIn("The public release contains iOS assets", result.stderr)
 
     def test_publication_refuses_ios_before_git_mutation(self):
-        result = self.run_script("release-interactive.sh", "--version", "9.8.7", "--yes", "--platform", "all")
+        result = self.run_script("publish-release.sh", "--version", "9.8.7", "--yes", "--platform", "all")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Public releases support macOS only", result.stderr)
         self.assertFalse((self.root / "git-calls.jsonl").exists())
 
     def test_noninteractive_version_is_required_before_any_git_mutation(self):
-        result = self.run_script("release-interactive.sh", "--yes")
+        result = self.run_script("publish-release.sh", "--yes")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--version", result.stderr)
         self.assertFalse((self.root / "git-calls.jsonl").exists())
@@ -774,7 +774,7 @@ class VersionSyncTests(ReleaseScriptFixture):
         self.assertIn(f'"CURRENT_PROJECT_VERSION": "{original_build}"', project)
         self.assertEqual(project.count('"CFBundleShortVersionString": .string("$(MARKETING_VERSION)")'), 2)
         self.assertEqual(project.count('"CFBundleVersion": .string("$(CURRENT_PROJECT_VERSION)")'), 2)
-        self.assertIn("release-interactive.sh", result.stdout)
+        self.assertIn("publish-release.sh", result.stdout)
 
     def test_sync_leaves_changelog_promotion_to_the_release_script(self):
         before = (self.root / "CHANGELOG.md").read_bytes()
@@ -794,6 +794,129 @@ class VersionSyncTests(ReleaseScriptFixture):
                 result = self.run_script("sync-version-from-tag.sh", *arguments)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((self.root / "Project.swift").read_bytes(), original)
+
+
+class ReleaseDriverTests(ReleaseScriptFixture):
+    def setUp(self):
+        super().setUp()
+        for name in ("release.sh", "update-homebrew-cask.py"):
+            shutil.copyfile(REPO / "scripts" / name, self.root / "scripts" / name)
+        self.source_remote = self.root / "source.git"
+        self.tap_remote = self.root / "tap.git"
+        self.git("init", "-q", "-b", "main")
+        self.git("init", "-q", "--bare", "-b", "main", str(self.source_remote))
+        self.git("init", "-q", "--bare", "-b", "main", str(self.tap_remote))
+        self.git("config", "--global", "user.name", "Release Fixture")
+        self.git("config", "--global", "user.email", "release@example.test")
+        for remote, repository in ((self.source_remote, "source"), (self.tap_remote, "tap")):
+            self.git("config", "--global", f"url.{remote}.insteadOf", f"https://github.com/fixture/{repository}.git")
+        self.git("remote", "add", "origin", "https://github.com/fixture/source.git")
+        self.env["MERGETETHER_HOMEBREW_TAP_REPO"] = "fixture/tap"
+        (self.root / ".gitignore").write_text("*.git/\nbin/\n.test-results/\n*.jsonl\n")
+        (self.root / "CHANGELOG.md").write_text("## Unreleased\n\n- A release fixture.\n")
+        template = self.root / "dist/homebrew/mergetether.rb"
+        template.parent.mkdir(parents=True)
+        shutil.copyfile(REPO / "dist/homebrew/mergetether.rb", template)
+        publisher = self.root / "scripts/publish-release.sh"
+        publisher.rename(publisher.with_name("publisher-library.sh"))
+        publisher.write_text("""#!/usr/bin/env bash
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  source "$(dirname "${BASH_SOURCE[0]}")/publisher-library.sh"
+  return
+fi
+set -e
+printf '%s\\n' "$*" >> publisher.jsonl
+[[ -z "${PUBLISHER_FAIL:-}" ]] || exit 1
+[[ "$(git rev-parse HEAD)" == "$(git ls-remote origin refs/heads/main | cut -f 1)" ]]
+git tag v9.8.7
+git push -q origin v9.8.7
+""")
+        (self.root / "scripts/run-tests.py").write_text("""
+import json, pathlib, subprocess
+report = pathlib.Path('.test-results/run-driver-fixture/report.json')
+report.parent.mkdir(parents=True, exist_ok=True)
+report.write_text(json.dumps({'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+                              'dirty': False, 'exit_code': 0, 'selection': {'mode': 'full'}}))
+""")
+        self.executable("mise", "import pathlib\npathlib.Path('mise.jsonl').touch()\n")
+        self.executable("gh", """
+import hashlib, json, os, pathlib, sys
+a = sys.argv[1:]
+with pathlib.Path('gh.jsonl').open('a') as f: f.write(json.dumps(a) + '\\n')
+if a == ['auth', 'status', '--hostname', 'github.com'] or a[:2] == ['variable', 'set']: pass
+elif a[:2] == ['variable', 'list']: print('MERGETETHER_SPARKLE_PUBLIC_KEY')
+elif a[:2] == ['secret', 'list']: print('MERGETETHER_SPARKLE_PRIVATE_KEY')
+elif a[:2] == ['run', 'list']: print('42')
+elif a[:2] == ['run', 'watch']: pass
+elif a[:2] == ['run', 'view']: print('456')
+elif a[:2] == ['release', 'view']:
+    print(json.dumps({'tagName': 'v9.8.7', 'isDraft': False,
+                      'url': 'https://github.com/fixture/release/releases/tag/v9.8.7',
+                      'assets': [{'name': name, 'size': 1} for name in ('MergeTether.dmg', 'MergeTether.zip', 'appcast.xml')]}))
+elif a[:2] == ['release', 'download']:
+    folder = pathlib.Path(a[a.index('--dir') + 1])
+    dmg = b'fixture disk image'
+    digest = hashlib.sha256(dmg).hexdigest()
+    if 'MergeTether.dmg' in a:
+        (folder / 'MergeTether.dmg').write_bytes(b'wrong' if os.environ.get('BAD_DMG') else dmg)
+    (folder / 'release-manifest.json').write_text(json.dumps({
+        'version': '9.8.7', 'build': '456', 'distributable': True,
+        'artifacts': [{'name': name, 'sha256': digest} for name in ('MergeTether.dmg', 'MergeTether.zip')]}))
+else: sys.exit('unexpected gh fixture call: ' + repr(a))
+""")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Initial release fixture")
+        self.git("push", "-q", "origin", "main")
+        self.git("push", "-q", str(self.tap_remote), "main")
+        self.git("commit", "-qm", "Local unpublished commit", "--allow-empty")
+
+    def git(self, *args):
+        return subprocess.check_output(["/usr/bin/git", *args], cwd=self.root, env=self.env, text=True).strip()
+
+    def release(self, *args):
+        return self.run_script("release.sh", "--version", "9.8.7", "--ad-hoc", "--yes", *args)
+
+    def test_driver_prepares_local_main_publishes_and_updates_the_tap(self):
+        result = self.release()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "publisher.jsonl").read_text().splitlines(), ["--version 9.8.7 --yes"])
+        self.assertIn('"MARKETING_VERSION": "9.8.7"', self.git("show", "HEAD:Project.swift"))
+        calls = [json.loads(line) for line in (self.root / "gh.jsonl").read_text().splitlines()]
+        self.assertIn(["variable", "set", "MERGETETHER_MACOS_AD_HOC_TAG", "--repo", "fixture/source", "--body", "v9.8.7"], calls)
+        cask = self.git("--git-dir", str(self.tap_remote), "show", "main:Casks/mergetether.rb")
+        self.assertIn('version "9.8.7"', cask)
+        self.assertIn(f'sha256 "{hashlib.sha256(b"fixture disk image").hexdigest()}"', cask)
+        self.assertIn('url "https://github.com/fixture/release/releases/download/v9.8.7/MergeTether.dmg"', cask)
+        renames = self.git("--git-dir", str(self.tap_remote), "show", "main:cask_renames.json")
+        self.assertEqual(json.loads(renames)["gitlab-todos"], "mergetether")
+
+    def test_driver_can_resume_tap_after_checksum_failure_without_republishing(self):
+        initial_tap = self.git("--git-dir", str(self.tap_remote), "rev-parse", "main")
+        self.env["BAD_DMG"] = "1"
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SHA-256", result.stdout + result.stderr)
+        self.assertEqual(self.git("--git-dir", str(self.tap_remote), "rev-parse", "main"), initial_tap)
+        del self.env["BAD_DMG"]
+        result = self.release()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "publisher.jsonl").read_text().splitlines(), ["--version 9.8.7 --yes"])
+
+    def test_driver_leaves_tap_untouched_if_publisher_fails(self):
+        initial_tap = self.git("--git-dir", str(self.tap_remote), "rev-parse", "main")
+        self.env["PUBLISHER_FAIL"] = "1"
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "publisher.jsonl").exists())
+        self.assertEqual(self.git("--git-dir", str(self.tap_remote), "rev-parse", "main"), initial_tap)
+
+    def test_driver_requires_explicit_ad_hoc_when_apple_configuration_is_missing(self):
+        initial_head = self.git("rev-parse", "HEAD")
+        result = self.run_script("release.sh", "--version", "9.8.7", "--yes")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("APPLE_TEAM_ID", result.stdout + result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), initial_head)
+        self.assertFalse((self.root / "publisher.jsonl").exists())
 
 
 class ReleaseWorkflowTests(ReleaseScriptFixture):
