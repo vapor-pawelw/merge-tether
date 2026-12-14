@@ -39,7 +39,7 @@ enum CodexReviewModel: String, AgentModel, Codable, Sendable {
     case luna = "gpt-6-luna"
     case luna56 = "gpt-5.6-luna"
 
-    static let recommendedForCoding: [Self] = [.sol62, .astra63, .astra62]
+    static let recommendedForCoding: [Self] = [.sol62, .astra63]
     static let recommendedForVerification: [Self] = [.luna, .terra, .sol62]
 
     var name: String {

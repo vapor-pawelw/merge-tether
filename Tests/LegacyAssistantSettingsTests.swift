@@ -55,7 +55,7 @@ struct LegacyAssistantSettingsTests {
     }
 
     @Test func modelRecommendationsMatchTheRoleAndProvider() {
-        #expect(CodexReviewModel.recommendedForCoding.map(\.rawValue) == ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"])
+        #expect(CodexReviewModel.recommendedForCoding == [.sol62, .astra63])
         #expect(CodexReviewModel.recommendedForVerification == [.luna, .terra, .sol62])
         #expect(ClaudeModel.recommendedForCoding == [.opus, .fable])
         #expect(ClaudeModel.recommendedForVerification == [.haiku, .sonnet, .opus])
@@ -68,5 +68,12 @@ struct LegacyAssistantSettingsTests {
         #expect(ClaudeModel.fable.pickerOptions(recommended: recommended, showAll: true) == ClaudeModel.allCases)
         #expect(CodexReviewModel.sol62.pickerOptions(recommended: CodexReviewModel.recommendedForCoding, showAll: true)
             == CodexReviewModel.allCases)
+    }
+
+    @Test(arguments: [CodexReviewModel.recommendedForCoding, CodexReviewModel.recommendedForVerification])
+    func gpt62AstraIsHiddenByDefaultAndRemainsSelectable(recommended: [CodexReviewModel]) {
+        #expect(!CodexReviewModel.sol62.pickerOptions(recommended: recommended, showAll: false).contains(.astra62))
+        #expect(CodexReviewModel.sol62.pickerOptions(recommended: recommended, showAll: true).contains(.astra62))
+        #expect(CodexReviewModel.astra62.pickerOptions(recommended: recommended, showAll: false) == recommended + [.astra62])
     }
 }

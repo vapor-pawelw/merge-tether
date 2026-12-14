@@ -10,7 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Keep queued work through overlapping refreshes, temporary GitLab failures, restarts and history cleanup. A paused MR can resume eligible checks when re-enabled. Re-review checks account for target branch changes and verified replies.
 
-- Recover automatically when Codex reports a usage limit and its account status supplies the reset time. Choose **GPT-6.3 Astra** as the coding model without changing existing model selections.
+- Recover automatically when Codex reports a usage limit and its account status supplies the reset time.
+
+- Set the coding and re-review verification models directly below the agent picker in **Settings → Agent**. **Open conversations in** is at the bottom of the tab. Codex recommends **GPT-6.2 Sol** and **GPT-6.3 Astra** for coding. **GPT-6.2 Astra** is available under **Show non-recommended models** for both roles, and existing selections are kept.
 
 - Keep the previous Inbox and the time of its last successful refresh visible during a GitLab outage. Retry directly from the warning. Marking an item done no longer hides a newer update to the same to-do.
 

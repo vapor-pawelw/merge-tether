@@ -119,7 +119,7 @@ Choose **No coding agent**, **Codex**, or **Claude** in **Settings → Agent**. 
 
 The coding and verification pickers show recommendations for their respective roles. Select **Show non-recommended models** to see all models supported by MergeTether for that agent in both pickers. A selected model stays visible in its picker until you choose another one.
 
-GPT-6.3 Astra is available in the Codex coding model picker. Existing model choices carry over. Usage history reports tokens for this model and leaves the cost unavailable until a matching rate is configured.
+The recommended Codex coding models are GPT-6.2 Sol and GPT-6.3 Astra. GPT-6.2 Astra is available under **Show non-recommended models** for both roles. Existing model choices carry over. Usage history reports GPT-6.3 Astra tokens and leaves the cost unavailable until a matching rate is configured.
 
 The CLI requirement applies even when automatic re-review verification is off. Desktop installation does not establish CLI readiness. Dependency checks run independently of GitLab polling. An action that needs an agent offers to open the agent settings when the CLI is unavailable. Affected merge requests show a hold with a setup and resume action. Manual publication and other GitLab actions that do not require an agent remain available.
 

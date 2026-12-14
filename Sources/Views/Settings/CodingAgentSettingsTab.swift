@@ -22,8 +22,6 @@ struct CodingAgentSettingsTab: View {
             if page == .settings {
                 Form {
                     provider
-                    conversationDestination
-                    powerSettings
                     if let assistant = editor.draft.selectedAssistant {
                         assistantModelFields(assistant)
                         Section {
@@ -31,7 +29,9 @@ struct CodingAgentSettingsTab: View {
                                 .toggleStyle(.checkbox)
                         }
                     }
+                    powerSettings
                     WorkerExecutionTimeoutSettingsView(policy: $editor.draft.workerExecutionTimeout, repositories: timeoutRepositories)
+                    conversationDestination
                 }
                 .formStyle(.grouped)
                 SettingsPolicyFooter(monitor: monitor, editor: editor)
