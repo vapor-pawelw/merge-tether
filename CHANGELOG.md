@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- GitHub refresh diagnostics identify failed steps in the latest PR refresh, including checks that fail after GitHub responds successfully.
 - Give agents private instructions for one GitLab MR or GitHub PR on Mac, iPhone and iPad. **Extra context** opens the saved instructions. During a review or verification, you can restart the active task with the changes or save them for later.
 - GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.

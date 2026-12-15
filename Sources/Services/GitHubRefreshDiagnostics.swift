@@ -4,6 +4,16 @@ import Foundation
 /// error categories, never CLI arguments, response bodies or raw stderr.
 @MainActor
 final class GitHubRefreshDiagnostics {
+    enum Catalog: String, CaseIterable {
+        case inbox = "PR catalog and details"
+        case owned = "Owned PRs"
+    }
+
+    private struct CatalogResult {
+        let finishedAt: Date
+        let failures: [String: Int]
+    }
+
     private struct Operation {
         let label: String
         let startedAt: Date
@@ -19,13 +29,19 @@ final class GitHubRefreshDiagnostics {
     private var revision: UInt64?
     private var active: [UUID: Operation] = [:]
     private var failures: [Failure] = []
+    private var catalogs: [Catalog: CatalogResult] = [:]
 
-    func begin(_ label: String, revision: UInt64, now: Date = .now) -> UUID {
+    private func useRevision(_ revision: UInt64) {
         if self.revision != revision {
             self.revision = revision
             active.removeAll()
             failures.removeAll()
+            catalogs.removeAll()
         }
+    }
+
+    func begin(_ label: String, revision: UInt64, now: Date = .now) -> UUID {
+        useRevision(revision)
         let id = UUID()
         active[id] = .init(label: label, startedAt: now)
         return id
@@ -53,8 +69,36 @@ final class GitHubRefreshDiagnostics {
         }
     }
 
+    func recordCatalog(_ catalog: Catalog, revision: UInt64, failures: [String], now: Date = .now) {
+        useRevision(revision)
+        let counts = failures.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        catalogs[catalog] = .init(finishedAt: now, failures: counts)
+    }
+
+    func catalogLines(revision: UInt64) -> [String] {
+        guard self.revision == revision else { return [] }
+        return Catalog.allCases.flatMap { catalog -> [String] in
+            guard let result = catalogs[catalog] else { return [] }
+            let header = "\(catalog.rawValue) at \(result.finishedAt.ISO8601Format())"
+            if result.failures.isEmpty { return ["\(header) — No failures"] }
+            let details = result.failures.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                .prefix(8).map { "  \($0.key) (\($0.value))" }
+            return [header] + details
+        }
+    }
+
+    static func catalogRead<Value: Sendable>(_ label: String, read: @MainActor () async throws -> Value) async
+        -> (value: Value?, failure: String?) {
+        do { return (try await read(), nil) }
+        catch { return (nil, "\(label) — \(reason(error))") }
+    }
+
     static func reason(_ error: any Error) -> String {
         switch error {
+        case is CancellationError: "Read cancelled or deferred"
+        case is DecodingError: "Invalid stored or remote data"
+        case let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileReadCorruptFile:
+            "Could not read local data"
         case ProcessRunner.RunError.launchFailed: "Could not start gh"
         case ProcessRunner.RunError.outputCaptureFailed: "Could not read gh output"
         case ProcessRunner.RunError.timedOut, CodeHostError.timedOut: "Timed out"

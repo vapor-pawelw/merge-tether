@@ -571,8 +571,11 @@ final class TodoMonitorService {
             "PR catalog and details: running=\(attention.isLoading), synced=\(attention.hasSyncedCurrentCatalog), failed=\(attention.hasError)",
             "Owned PRs: running=\(authoredMergeRequests.isLoading), synced=\(authoredMergeRequests.hasSyncedCurrentCatalog), failed=\(authoredMergeRequests.hasError)"
         ]
-        let reads = glab.githubRefreshDiagnostics.lines(revision: glab.accountRevision, now: now)
-        return (lines + ["", "GitHub reads"] + (reads.isEmpty ? ["No active or failed reads recorded for this session."] : reads))
+        let diagnostics = glab.githubRefreshDiagnostics
+        let catalogs = diagnostics.catalogLines(revision: glab.accountRevision)
+        let reads = diagnostics.lines(revision: glab.accountRevision, now: now)
+        return (lines + ["", "Latest PR refresh results"] + (catalogs.isEmpty ? ["No PR refresh results recorded for this session."] : catalogs)
+            + ["", "GitHub reads"] + (reads.isEmpty ? ["No active or failed reads recorded for this session."] : reads))
             .joined(separator: "\n")
     }
 

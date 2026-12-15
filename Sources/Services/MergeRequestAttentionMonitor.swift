@@ -741,11 +741,17 @@ final class MergeRequestAttentionMonitor {
             } catch {
                 if isCurrent(account, revision: revision) {
                     hasError = true
+                    recordCatalogResult(["Verify PR catalog account — \(GitHubRefreshDiagnostics.reason(error))"], revision: revision)
                     for id in attentionRecords.keys { attentionRecords[id]?.evidence.reviewingProgress = nil }
                     clearApprovalProgress()
                 }
             }
         }
+    }
+
+    private func recordCatalogResult(_ failures: [String], revision: UInt64) {
+        guard glab.provider == .gitHub else { return }
+        glab.githubRefreshDiagnostics.recordCatalog(.inbox, revision: revision, failures: failures)
     }
 
     private func resetAccountState(for account: Account) {
@@ -850,6 +856,7 @@ final class MergeRequestAttentionMonitor {
         } catch {
             if isCurrent(account, revision: key.revision) {
                 hasError = true
+                recordCatalogResult(["Verify PR catalog account — \(GitHubRefreshDiagnostics.reason(error))"], revision: key.revision)
                 clearApprovalProgress()
             }
         }
@@ -1046,6 +1053,7 @@ final class MergeRequestAttentionMonitor {
         let owned: [GitLabMergeRequest]?
         let assigned: [GitLabMergeRequest]?
         let listed: [GitLabMergeRequest]
+        var catalogFailures: [String] = []
         if let id = feedbackDecision {
             let request = try await glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: host)
             guard boardFilter.includes(request.webURL), request.projectID == id.projectID, request.iid == id.iid,
@@ -1055,9 +1063,15 @@ final class MergeRequestAttentionMonitor {
             assigned = nil
             listed = [request]
         } else {
-            async let authored = try? glab.fetchOwnedMergeRequests(userID: user.id, host: host)
-            async let reviewing = try? glab.fetchReviewAssignedMergeRequests(userID: user.id, host: host)
-            (owned, assigned) = await (authored, reviewing)
+            async let authored = GitHubRefreshDiagnostics.catalogRead("List owned PRs for the inbox") {
+                try await glab.fetchOwnedMergeRequests(userID: user.id, host: host)
+            }
+            async let reviewing = GitHubRefreshDiagnostics.catalogRead("List review assignments") {
+                try await glab.fetchReviewAssignedMergeRequests(userID: user.id, host: host)
+            }
+            let (ownedRead, reviewRead) = await (authored, reviewing)
+            (owned, assigned) = (ownedRead.value, reviewRead.value)
+            catalogFailures = [ownedRead.failure, reviewRead.failure].compactMap { $0 }
             listed = (owned ?? []) + (assigned ?? [])
         }
         guard isCurrent(account, revision: revision) else { return }
@@ -1187,7 +1201,7 @@ final class MergeRequestAttentionMonitor {
         var explicit: [GitLabMergeRequest] = []
         var recordedReviews: [GitLabMergeRequest] = []
         var removedHiddenAssignments: Set<MRAutomationScope.Target> = []
-        var explicitFetchFailed = false
+        var trackedFailures: [String] = []
         for target in lookupTargets.sorted(by: { ($0.projectID, $0.iid ?? 0) < ($1.projectID, $1.iid ?? 0) }) {
             let hidden = isIgnored(target)
             let cleanupOnly = !trackedLookupTargets.contains(target)
@@ -1212,9 +1226,12 @@ final class MergeRequestAttentionMonitor {
                     && !transientTargets.contains(target) && !historyCleanupTargets.contains(target)
                     && !approvalTargets.contains(target)) { continue }
             let requestReadStartedAt = Date()
-            guard let request = try? await glab.fetchMergeRequest(projectID: target.projectID, iid: iid, host: host) else {
+            let trackedRead = await GitHubRefreshDiagnostics.catalogRead("Read tracked PR") {
+                try await glab.fetchMergeRequest(projectID: target.projectID, iid: iid, host: host)
+            }
+            guard let request = trackedRead.value else {
                 if hidden || supplementaryRead { continue }
-                explicitFetchFailed = true
+                if let failure = trackedRead.failure { trackedFailures.append(failure) }
                 if var previous = previousCatalog[id] {
                     previous.approvalProgress = nil
                     retainedCatalog[id] = previous
@@ -1229,7 +1246,7 @@ final class MergeRequestAttentionMonitor {
             guard request.projectID == target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid),
                   [.opened, .closed, .merged].contains(request.state) else {
-                if !hidden && !supplementaryRead { explicitFetchFailed = true }
+                if !hidden && !supplementaryRead { trackedFailures.append("Read tracked PR — Unexpected identity or state") }
                 continue
             }
             if needsWorkspaceRead, request.isOpen {
@@ -1259,7 +1276,7 @@ final class MergeRequestAttentionMonitor {
                         readStartedAt: requestReadStartedAt)
                     guard isCurrent(account, revision: revision) else { return }
                     guard confirmed else {
-                        if !supplementaryRead { explicitFetchFailed = true }
+                        if !supplementaryRead { trackedFailures.append("Check tracked PR state — Could not confirm closure or merge") }
                         continue
                     }
                 }
@@ -1351,7 +1368,6 @@ final class MergeRequestAttentionMonitor {
         var results: [Item] = []
         var authoredUnansweredFeedback: [Item.ID: Bool] = [:]
         var reReviewCandidates: [(GitLabMergeRequest, ReReviewFeedback, Int)] = []
-        var failed = feedbackDecision == nil && (owned == nil || assigned == nil)
         let ordered = candidates.values.sorted { ($0.id.projectID, $0.id.iid) < ($1.id.projectID, $1.id.iid) }
         // Limit simultaneous glab processes while still checking the entire list.
         for start in stride(from: 0, to: ordered.count, by: 4) {
@@ -1361,7 +1377,7 @@ final class MergeRequestAttentionMonitor {
             let reviewRevisions = Dictionary(uniqueKeysWithValues: batch.map {
                 ($0.id, settings?.commentReviewRevision(for: commentReviewTarget($0.id, account: account)) ?? 0)
             })
-            await withTaskGroup(of: (Item, Bool, ReReviewFeedback?, [GitLabMergeRequestDiscussion]?, Set<Int>,
+            await withTaskGroup(of: (Item, [String], ReReviewFeedback?, [GitLabMergeRequestDiscussion]?, Set<Int>,
                                      GitLabMergeRequest?, Date?, ApprovalBaselineRead?).self) { group in
                 for item in batch {
                     let approvedHead = approvedHeads[item.id]
@@ -1391,9 +1407,10 @@ final class MergeRequestAttentionMonitor {
                         updated.approvalProgress = if item.mergeRequest != nil {
                             try? await glab.fetchMergeRequestApprovalProgress(projectID: item.id.projectID, iid: item.id.iid, host: host)
                         } else { nil }
-                        let drafts = try? await glab.fetchOwnDraftNotes(
-                            projectID: item.id.projectID, iid: item.id.iid, host: host, userID: user.id
-                        )
+                        let draftRead = await GitHubRefreshDiagnostics.catalogRead("Read private review drafts") {
+                            try await glab.fetchOwnDraftNotes(projectID: item.id.projectID, iid: item.id.iid, host: host, userID: user.id)
+                        }
+                        let drafts = draftRead.value
                         if let drafts { updated.drafts = drafts }
                         if let drafts, !drafts.isEmpty {
                             ReviewVerdictStore.rememberDrafts(drafts, host: host, projectID: item.id.projectID,
@@ -1453,11 +1470,13 @@ final class MergeRequestAttentionMonitor {
                         }
                         let hasDrafts = !(drafts ?? item.drafts).isEmpty
                         let discussionReadStartedAt = Date()
-                        let discussions = if item.mergeRequest != nil || item.authoredRequest != nil || hasDrafts {
-                            try? await glab.fetchMergeRequestDiscussions(
-                                projectID: item.id.projectID, iid: item.id.iid, host: host
-                            )
-                        } else { nil as [GitLabMergeRequestDiscussion]? }
+                        let discussionRead: (value: [GitLabMergeRequestDiscussion]?, failure: String?) = if item.mergeRequest != nil
+                            || item.authoredRequest != nil || hasDrafts {
+                            await GitHubRefreshDiagnostics.catalogRead("Read PR discussions") {
+                                try await glab.fetchMergeRequestDiscussions(projectID: item.id.projectID, iid: item.id.iid, host: host)
+                            }
+                        } else { (nil, nil) }
+                        let discussions = discussionRead.value
                         // The list endpoint can report a discussion blocker after the last thread is resolved.
                         let rechecksDiscussionBlock = feedbackDecision == nil && item.isAuthored
                             && item.mergeRequest.map(Self.reportsDiscussionBlock) == true
@@ -1554,12 +1573,17 @@ final class MergeRequestAttentionMonitor {
                             }
                         }
                         let feedback = discussions.map { ReReviewFeedback(discussions: $0, authorID: user.id) }
-                        return (updated, drafts != nil && (!(item.isAuthored || hasDrafts) || discussions != nil),
+                        var detailFailures = [draftRead.failure].compactMap { $0 }
+                        if (item.isAuthored || hasDrafts), discussions == nil {
+                            detailFailures.append(discussionRead.failure ?? "Read PR discussions — Missing PR details")
+                        }
+                        return (updated, detailFailures,
                             feedback, discussions, contextDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead)
                     }
                 }
-                for await (var item, success, feedback, discussions, workerDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
+                for await (var item, detailFailures, feedback, discussions, workerDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
                     guard isCurrent(account, revision: revision) else { return }
+                    let success = detailFailures.isEmpty
                     settings?.observeCommentReview(item.drafts.filter { publishedDrafts[item.id]?.contains($0) != true },
                         for: commentReviewTarget(item.id, account: account), revision: reviewRevisions[item.id] ?? 0)
                     item.requiresCommentReview = commentReviewPending(item.id, account: account)
@@ -1718,13 +1742,15 @@ final class MergeRequestAttentionMonitor {
                         applyReReviewPresentation(&item, unanswered: feedback?.hasUnansweredFeedback != false)
                     }
                     results.append(item)
-                    failed = failed || !success
+                    catalogFailures.append(contentsOf: detailFailures)
                 }
             }
         }
         guard isCurrent(account, revision: revision) else { return }
         if feedbackDecision == nil {
-            hasError = failed || explicitFetchFailed
+            catalogFailures.append(contentsOf: trackedFailures)
+            hasError = !catalogFailures.isEmpty
+            recordCatalogResult(catalogFailures, revision: revision)
             hasOwnListing = owned != nil
         }
         let openIDs = Set(currentListed.filter { $0.state == .opened }.map {
@@ -1826,7 +1852,7 @@ final class MergeRequestAttentionMonitor {
             await requestReReviewsIfReady(for: request, feedback: feedback, draftCount: draftCount,
                                           account: account, user: user)
         }
-        if owned != nil, assigned != nil, !explicitFetchFailed {
+        if owned != nil, assigned != nil, trackedFailures.isEmpty {
             syncedCatalogRevision = revision
             if feedbackDecision == nil, automaticResume == nil {
                 onIssueCatalogRefreshed?(openItems.compactMap(\.mergeRequest))

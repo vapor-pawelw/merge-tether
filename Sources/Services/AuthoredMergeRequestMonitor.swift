@@ -306,8 +306,20 @@ final class AuthoredMergeRequestMonitor {
         // read fails. Keep completion time separate for normal refresh cadence.
         let readStartedAt = Date()
         let host = account.host
-        let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: account.username)
-        let listed = try await glab.fetchOwnedMergeRequests(userID: user.id, host: host)
+        let user: GitLabAuthenticatedUser
+        let listed: [GitLabMergeRequest]
+        var catalogStage = "Verify owned PR account"
+        do {
+            user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: account.username)
+            catalogStage = "List owned PRs"
+            listed = try await glab.fetchOwnedMergeRequests(userID: user.id, host: host)
+        } catch {
+            if glab.provider == .gitHub, isCurrent(account, revision: revision) {
+                glab.githubRefreshDiagnostics.recordCatalog(.owned, revision: revision,
+                    failures: ["\(catalogStage) — \(GitHubRefreshDiagnostics.reason(error))"])
+            }
+            throw error
+        }
         guard isCurrent(account) else { return }
 
         let owned = listed.filter {
@@ -316,7 +328,7 @@ final class AuthoredMergeRequestMonitor {
         guard EvidenceContext.sameAccountRevision(revision, glab.accountRevision) else { return }
         onObservedMergeRequests?(owned, readStartedAt)
         var results: [AuthoredMergeRequestStatus] = []
-        var actionFailed = false
+        var actionFailures: [String] = []
         for summary in owned {
             guard isCurrent(account) else { return }
             let detailReadStartedAt = Date()
@@ -387,7 +399,7 @@ final class AuthoredMergeRequestMonitor {
                         status.submissionState = submissionState(for: request, account: account)
                     }
                 } catch {
-                    actionFailed = true
+                    actionFailures.append("Automatic merge — \(GitHubRefreshDiagnostics.reason(error))")
                     status.submissionState = submissionState(for: request, account: account)
                     Log.monitor.error("Automatic merge failed: \(String(describing: error), privacy: .private)")
                 }
@@ -405,7 +417,10 @@ final class AuthoredMergeRequestMonitor {
         requests = results
         syncedCatalogRevision = revision
         catalogReadStartedAt = readStartedAt
-        hasError = actionFailed
+        hasError = !actionFailures.isEmpty
+        if glab.provider == .gitHub {
+            glab.githubRefreshDiagnostics.recordCatalog(.owned, revision: revision, failures: actionFailures)
+        }
         lastRefresh = Date()
         if automaticMergeTarget == nil {
             let isWatchingWorkflow = !settings.automation.workflowRules.enabled.isEmpty

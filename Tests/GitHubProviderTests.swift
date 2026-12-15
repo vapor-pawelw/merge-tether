@@ -73,15 +73,19 @@ struct GitHubProviderTests {
         let failed = diagnostics.begin("PR details", revision: 1, now: date)
         let pending = diagnostics.begin("PR details", revision: 1, now: date.addingTimeInterval(1))
         diagnostics.finish(failed, revision: 1, error: CodeHostError.timedOut, now: date.addingTimeInterval(5))
+        diagnostics.recordCatalog(.inbox, revision: 1, failures: ["Read private review drafts — Timed out"], now: date)
         let current = diagnostics.lines(revision: 1, now: date.addingTimeInterval(6))
         #expect(current.first == "In progress: PR details (1 active, oldest 5 s)")
         #expect(current.last?.contains("Timed out (5 s)") == true)
         #expect(diagnostics.lines(revision: 2).isEmpty)
+        #expect(diagnostics.catalogLines(revision: 1).last == "  Read private review drafts — Timed out (1)")
+        #expect(diagnostics.catalogLines(revision: 2).isEmpty)
 
         let next = diagnostics.begin("Notifications", revision: 2, now: date)
         diagnostics.finish(pending, revision: 2, error: CodeHostError.notAuthenticated, now: date)
         diagnostics.finish(next, revision: 2, error: CancellationError(), now: date)
         #expect(diagnostics.lines(revision: 2).isEmpty)
+        #expect(diagnostics.catalogLines(revision: 1).isEmpty)
     }
 
     @Test func commentReferencesAreReversibleAndDoNotCollide() throws {

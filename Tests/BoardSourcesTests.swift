@@ -196,6 +196,45 @@ struct BoardSourcesTests {
         #expect(hub.searches.last == "is:pr is:open author:@me")
     }
 
+    @Test func gitHubReportNamesTheStepThatMakesAnOtherwiseSyncedInboxUnavailable() async throws {
+        defer { cleanup() }
+        let connections = try await setup()
+        let monitor = connections.gitHub
+        defer {
+            monitor.stopTimer()
+            hub.transformPull = nil
+        }
+        let account = try #require(monitor.glab.boardAccount)
+        try #require(connections.applyBoardSources([account: .all]))
+        connections.settings.onboardingCompleted = true
+        hub.additionalEndpoint = { endpoint, _, _ in
+            guard endpoint == "notifications?all=false&per_page=100" else { throw InMemoryGitHub.Failure.unexpected }
+            return [[]] as [[InMemoryGitHub.JSON]]
+        }
+        var review = hub.review(80)
+        review["comments"] = ["totalCount": 1]
+        let inconsistentReviews = hub.connection([review])
+        hub.transformPull = { $0["reviews"] = inconsistentReviews }
+
+        await monitor.refreshManually()
+
+        try #require(monitor.lastRefresh != nil && monitor.lastError == nil && monitor.attention.hasSyncedCurrentCatalog)
+        #expect(monitor.inboxRefreshState == .unavailable)
+        let report = monitor.gitHubRefreshReport()
+        #expect(report.contains("Read private review drafts — Invalid or incomplete GitHub response (1)"))
+        #expect(!report.contains(hub.url.absoluteString))
+        #expect(report.contains("No active or failed reads recorded for this session."))
+
+        hub.transformPull = nil
+        await monitor.refreshManually()
+
+        #expect(!monitor.attention.hasError)
+        let recovered = monitor.gitHubRefreshReport()
+        #expect(recovered.contains("PR catalog and details at"))
+        #expect(recovered.contains("No failures"))
+        #expect(!recovered.contains("Read private review drafts"))
+    }
+
     @Test func reviewRequestedInAnExcludedOrganizationDoesNotReachTheBoardNotificationsOrAutomation() async throws {
         defer { cleanup() }
         var delivered = 0
