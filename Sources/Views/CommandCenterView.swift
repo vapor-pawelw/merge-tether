@@ -73,6 +73,7 @@ struct CommandCenterView: View {
                 monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible(active.contains($0.provider)) }
             }
             .onDisappear { monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(false) } }
+            .environment(\.showsRepositoryService, monitor.showsRepositoryService)
     }
 
     private func windowPresentation(_ display: ConnectedBoard) -> some View {

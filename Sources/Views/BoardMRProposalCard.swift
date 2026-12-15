@@ -64,7 +64,7 @@ struct BoardMRProposalCard: View {
         VStack(alignment: .leading, spacing: 8) {
             metadataHeader
             VStack(alignment: .leading, spacing: 4) {
-                BoardMRReferenceLine(iid: proposal.target.iid, projectID: proposal.target.projectID,
+                BoardMRReferenceLine(iid: proposal.target.iid, projectID: proposal.target.projectID, service: monitor.provider,
                     repositoryPath: proposal.url.gitLabProjectPath,
                     draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 BoardCardButton(gitLabURL: proposal.url, onActivate: { showingDetails = true }) {
@@ -152,7 +152,8 @@ struct BoardMRProposalCard: View {
                 metadataHeader
                 Text(verbatim: proposal.title).font(.title3).textSelection(.enabled)
                 if let iid = proposal.target.iid {
-                    BoardMRReferenceLine(iid: iid, projectID: proposal.target.projectID, dependencies: proposal.item?.dependencies,
+                    BoardMRReferenceLine(iid: iid, projectID: proposal.target.projectID, service: monitor.provider,
+                        dependencies: proposal.item?.dependencies,
                         draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 }
                 Text(verbatim: proposal.url.gitLabProjectPath).foregroundStyle(.secondary)

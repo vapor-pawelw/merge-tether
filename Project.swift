@@ -113,7 +113,7 @@ let project = Project(
                       "Sources/Views/StatusFlowLayout.swift", "Sources/Views/PersonLabel.swift", "Sources/Views/BoardAssigneesBadge.swift",
                       "Sources/Views/BoardBadgePopover.swift", "Sources/Views/CopyMergeRequestLinkButton.swift",
                       "Sources/Views/CommentAuthorshipControl.swift",
-                      "Sources/Views/CodingProviderIcon.swift",
+                      "Sources/Views/CodingProviderIcon.swift", "Sources/Views/CodeHostGlyph.swift",
                       "Sources/Views/ExtraContextMarkdown.swift", "Sources/Views/DraftRegenerationSheet.swift",
                       "Sources/Views/MergeRequestDescription.swift", "Sources/Views/MRDetailSection.swift",
                       "Sources/Views/MergeRequestAttentionCallout.swift",

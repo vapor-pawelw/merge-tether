@@ -171,7 +171,7 @@ private struct CommandCenterMRCardContent: View {
         let actionTitle: LocalizedStringResource = isNewReview ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
         HStack(spacing: 0) { author }
         cardActions.zIndex(1)
-        BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
+        BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID, service: monitor.provider,
             repositoryPath: row.displayURL.gitLabProjectPath, contentOpacity: contentOpacity,
             draftTint: isDraft && finishedState == nil ? draftBadgeTint : nil)
         BoardCardButton(gitLabURL: row.displayURL, onActivate: onActivate) {
@@ -660,15 +660,15 @@ struct BoardTodoRow: View {
             metadataHeader
             VStack(alignment: .leading, spacing: iid == nil ? 3 : 4) {
                 if let iid {
-                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, repositoryPath: repositoryPath,
-                        draftTint: isDraft ? .secondary : nil)
+                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, service: monitor.provider,
+                        repositoryPath: repositoryPath, draftTint: isDraft ? .secondary : nil)
                 }
                 BoardCardButton(gitLabURL: todo.targetURL, onActivate: { showingDetails = true }) {
                     if let title {
                         BoardCardTitle(title: title, repositoryPath: repositoryPath, titleColor: isMuted ? .secondary : .primary)
                     } else {
                         ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername,
-                            repositoryPath: iid == nil ? repositoryPath : nil)
+                            repositoryPath: iid == nil ? repositoryPath : nil, service: monitor.provider)
                             .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
                             .multilineTextAlignment(.leading).lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -714,7 +714,8 @@ struct BoardTodoRow: View {
                     .font(.title3).foregroundStyle(.primary)
                 Text(verbatim: todo.displayTitle).font(.headline).textSelection(.enabled)
                 if todo.targetType == .mergeRequest, let iid = todo.target.iid {
-                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, draftTint: isDraft ? .secondary : nil)
+                    BoardMRReferenceLine(iid: iid, projectID: todo.project.id, service: monitor.provider,
+                        draftTint: isDraft ? .secondary : nil)
                 }
                 Text(verbatim: todo.project.pathWithNamespace).foregroundStyle(.secondary)
                 Text(todo.createdAt, format: .dateTime)

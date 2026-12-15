@@ -72,7 +72,7 @@ struct CommandCenterAddMergeRequestView: View {
                 Picker(selection: $selectedProjectID) {
                     Text(.Menu.menuMrNoRepository).tag(RepositoryID?.none)
                     ForEach(repositories) { repository in
-                        Text(verbatim: repository.name).tag(Optional(repository.id))
+                        repositoryOption(repository).tag(Optional(repository.id))
                     }
                 } label: { Text(.Menu.menuMrRepository) }
             }
@@ -161,6 +161,17 @@ struct CommandCenterAddMergeRequestView: View {
     private struct RepositoryChoice: Identifiable {
         let id: RepositoryID
         let name: String
+        let service: CodeHost
+    }
+
+    @ViewBuilder private func repositoryOption(_ repository: RepositoryChoice) -> some View {
+        if monitor.showsRepositoryService {
+            Label { Text(verbatim: repository.name) } icon: { CodeHostGlyph.image(for: repository.service) }
+                .labelStyle(.titleAndIcon)
+                .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(repository.name, service: repository.service))
+        } else {
+            Text(verbatim: repository.name)
+        }
     }
     private var repositories: [RepositoryChoice] {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -185,8 +196,7 @@ struct CommandCenterAddMergeRequestView: View {
             }
         }
         return names.map {
-            RepositoryChoice(id: .init(host: host, projectID: $0.key), name: monitor.boardServices.count > 1
-                ? monitor.provider.name + " · " + $0.value : $0.value)
+            RepositoryChoice(id: .init(host: host, projectID: $0.key), name: $0.value, service: monitor.provider)
         }.sorted { ($0.name, $0.id.projectID) < ($1.name, $1.id.projectID) }
     }
 }

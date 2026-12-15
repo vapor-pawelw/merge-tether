@@ -444,7 +444,7 @@ private struct CommandCenterMRDetailContent: View {
                 }
             }
             headerActions
-            BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID,
+            BoardMRReferenceLine(iid: item.id.iid, projectID: item.id.projectID, service: monitor.provider,
                 repositoryPath: row.displayURL.gitLabProjectPath, draftTint: row.isDraft && finishedState == nil ? .secondary : nil)
             Text(verbatim: row.displayTitle).font(.title2.weight(.semibold))
                 .multilineTextAlignment(.leading).lineLimit(3).fixedSize(horizontal: false, vertical: true)
@@ -546,7 +546,7 @@ private struct CommandCenterMRDetailContent: View {
                 Spacer()
             }
             if let dependencies = item.dependencies, dependencies.hasPresentation {
-                MRDependencyRow(summary: dependencies, projectID: item.id.projectID)
+                MRDependencyRow(summary: dependencies, projectID: item.id.projectID, service: monitor.provider)
             }
             if let reason = dependencyHoldReason {
                 Text(reason).font(.callout).foregroundStyle(.secondary)

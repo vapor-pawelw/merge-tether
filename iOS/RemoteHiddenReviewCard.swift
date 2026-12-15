@@ -24,7 +24,7 @@ struct RemoteHiddenReviewCard: View {
             people
             actions.fixedSize()
             HStack(spacing: 8) {
-                reference.opacity(opacity)
+                reference
                 Spacer(minLength: 0)
                 RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
                     readOnly: true)
@@ -61,11 +61,16 @@ struct RemoteHiddenReviewCard: View {
     }
 
     private var reference: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        let service = model.showsRepositoryService && !card.repositoryName.isEmpty ? card.service : nil
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if let service { CodeHostGlyph(service: service).accessibilityHidden(true) }
             Text(verbatim: card.repositoryName)
                 .fontWeight(.medium).lineLimit(1).truncationMode(.middle).foregroundStyle(.tint)
+                .opacity(opacity)
+                .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(card.repositoryName, service: service))
             if let iid = card.mergeRequestIID {
                 Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
+                    .opacity(opacity)
             }
         }
         .font(.caption).foregroundStyle(.secondary)

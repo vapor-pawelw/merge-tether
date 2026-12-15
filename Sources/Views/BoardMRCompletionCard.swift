@@ -29,7 +29,7 @@ struct BoardMRCompletionCard: View {
         VStack(alignment: .leading, spacing: sectionSpacing) {
             metadata
             VStack(alignment: .leading, spacing: 4) {
-                BoardMRReferenceLine(iid: completion.target.iid, projectID: completion.target.projectID,
+                BoardMRReferenceLine(iid: completion.target.iid, projectID: completion.target.projectID, service: monitor.provider,
                     repositoryPath: completion.url.gitLabProjectPath)
                 BoardCardButton(gitLabURL: completion.url, onActivate: openDetails) {
                     BoardCardTitle(title: completion.title, repositoryPath: completion.url.gitLabProjectPath)
@@ -61,7 +61,7 @@ struct BoardMRCompletionCard: View {
                     metadata
                     Text(verbatim: completion.title).font(.title3).textSelection(.enabled)
                     if let iid = completion.target.iid {
-                        BoardMRReferenceLine(iid: iid, projectID: completion.target.projectID)
+                        BoardMRReferenceLine(iid: iid, projectID: completion.target.projectID, service: monitor.provider)
                     }
                     Text(verbatim: completion.url.gitLabProjectPath).foregroundStyle(.secondary).textSelection(.enabled)
                     Text(completion.kind == .merged ? .MRLifecycle.completionMerged : .MRLifecycle.completionClosed)

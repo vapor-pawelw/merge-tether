@@ -32,7 +32,7 @@ struct BoardHiddenAssignmentCard: View {
             }
             .fixedSize()
             HStack(spacing: 8) {
-                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
+                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID, service: monitor.provider,
                     repositoryPath: repositoryPath, contentOpacity: contentOpacity)
                 Spacer(minLength: 0)
                 BoardApprovalProgressBadge(progress: approvals, reviewers: request?.reviewers,
@@ -119,7 +119,7 @@ struct BoardHiddenReviewCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID,
+                BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID, service: monitor.provider,
                     repositoryPath: review.url.gitLabProjectPath)
                 Link(destination: review.url) {
                     BoardCardTitle(title: review.title, repositoryPath: review.url.gitLabProjectPath)

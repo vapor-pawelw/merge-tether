@@ -146,6 +146,7 @@ extension TodoMonitorService {
     var provider: CodeHost { glab.provider }
     var enabledServices: [TodoMonitorService] { connections?.enabled ?? [self] }
     var boardServices: [TodoMonitorService] { connections?.boardServices ?? [self] }
+    var showsRepositoryService: Bool { boardServices.count > 1 }
     var visibleServices: [TodoMonitorService] { connections?.visible ?? [self] }
     var sessionEnabled: Bool { connections == nil || settings.isEnabled(provider) }
     var signedIn: Bool {

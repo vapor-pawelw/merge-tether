@@ -636,7 +636,8 @@ struct RemoteCardView: View {
     private var repositoryReference: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if !card.project.isEmpty {
-                RemoteRepositoryLabel(name: card.repositoryName, path: card.project, contentOpacity: contentOpacity)
+                RemoteRepositoryLabel(name: card.repositoryName, path: card.project,
+                    service: actionsModel?.showsRepositoryService == true ? card.service : nil, contentOpacity: contentOpacity)
             }
             if let iid = card.mergeRequestIID {
                 Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize().opacity(contentOpacity)
@@ -910,18 +911,23 @@ private struct RemoteStepChain: View {
 private struct RemoteRepositoryLabel: View {
     let name: String
     let path: String
+    let service: CodeHost?
     let contentOpacity: Double
     @State private var showingPath = false
 
     var body: some View {
         Button { showingPath = true } label: {
-            Text(verbatim: name)
-                .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(.tint)
-                .opacity(contentOpacity)
-                .contentShape(.interaction, CardControlHitArea(anchor: .bottom))
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let service { CodeHostGlyph(service: service) }
+                Text(verbatim: name)
+                    .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.tint)
+                    .opacity(contentOpacity)
+            }
+            .contentShape(.interaction, CardControlHitArea(anchor: .bottom))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(name, service: service))
         .accessibilityHint(Text(.Remote.remoteShowRepositoryPath))
         .popover(isPresented: $showingPath) {
             Text(verbatim: path).font(.callout.monospaced()).textSelection(.enabled)

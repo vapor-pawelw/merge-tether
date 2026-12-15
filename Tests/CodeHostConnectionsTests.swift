@@ -18,6 +18,7 @@ struct CodeHostConnectionsTests {
         #expect(OnboardingView.Step.services.isSkippable && OnboardingView.Step.signIn.isSkippable)
         let connections = CodeHostConnections(settings: settings, start: false)
         #expect(connections.enabled.count == (legacy ? 1 : 0))
+        #expect(!connections.primary.showsRepositoryService)
         if !legacy {
             #expect(connections.primary.needsServiceSetup)
             let empty = RemoteConnectedBoard(connections.primary, filter: .gitHub)
@@ -58,6 +59,7 @@ struct CodeHostConnectionsTests {
         let account = try #require(service.boardAccount)
         #expect(connections.applyBoardSources([account: .all]))
         #expect(!connections.primary.needsServiceSetup)
+        #expect(!connections.primary.showsRepositoryService)
         #expect(OnboardingView.canContinueSetup(monitor: connections.primary, hostname: github.host.uppercased()))
         #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: "edited.test"))
         #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: "https://github.com"))
@@ -101,7 +103,10 @@ struct CodeHostConnectionsTests {
         lab.authStatus = .authenticated
         let labAccount = try #require(lab.boardAccount)
         let hubAccount = try #require(hub.boardAccount)
+        #expect(connections.applyBoardSources([labAccount: .all]))
+        #expect(!connections.primary.showsRepositoryService)
         #expect(connections.applyBoardSources([labAccount: .all, hubAccount: .all]))
+        #expect(connections.primary.showsRepositoryService)
         let left = MRAutomationScope.Target.mergeRequest(host: one.host, username: one.username, projectID: 7, iid: 13)
         let right = MRAutomationScope.Target.mergeRequest(host: two.host, username: two.username, projectID: 7, iid: 13)
         #expect(settings.accountReadyForWrites(left) && settings.accountReadyForWrites(right))
@@ -109,6 +114,7 @@ struct CodeHostConnectionsTests {
         let profile = settings.automation
         connections.filter(.gitLab)
         #expect(connections.visible.map(\.provider) == [.gitLab])
+        #expect(connections.primary.showsRepositoryService)
         #expect(connections.monitor(for: github.url) === connections.gitHub)
         #expect(connections.monitor(for: URL(string: "https://lab.example.test/org/example/pull/13")!) == nil)
         #expect(try settings.workerService(host: github.host, requestURL: github.url).provider == .gitHub)
@@ -129,6 +135,7 @@ struct CodeHostConnectionsTests {
         await connections.setEnabled(false, for: .gitLab)
         #expect(settings.accountReadyForWrites(right) && !settings.accountReadyForWrites(left))
         #expect(connections.visible.map(\.provider) == [.gitHub])
+        #expect(!connections.primary.showsRepositoryService)
         #expect(connections.gitHub.signedIn)
         #expect(settings.automation == profile)
     }

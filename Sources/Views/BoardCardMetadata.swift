@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var showsRepositoryService = false
+}
+
 struct BoardCardTitle: View {
     let title: String
     let repositoryPath: String
@@ -32,14 +36,15 @@ struct BoardCardActionIcon: View {
 struct BoardMRReferenceLine: View {
     let iid: Int?
     let projectID: Int
+    let service: CodeHost
     var repositoryPath = ""
     var dependencies: MergeRequestDependencySummary?
     var contentOpacity = 1.0
     var draftTint: Color? = nil
 
     @ViewBuilder var body: some View {
-        let reference = MRDependencyRow(summary: dependencies, projectID: projectID, iid: iid, repositoryPath: repositoryPath,
-            contentOpacity: contentOpacity)
+        let reference = MRDependencyRow(summary: dependencies, projectID: projectID, service: service, iid: iid,
+            repositoryPath: repositoryPath, contentOpacity: contentOpacity)
         if let draftTint {
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 reference
@@ -115,10 +120,10 @@ struct BoardCardAuthor: View {
 
 /// One wrapping line keeps the repository, MR number and predecessor links together.
 struct MRDependencyRow: View {
-    @Environment(\.gitLabPersonSourceURL) private var sourceURL
-    private var service: CodeHost { sourceURL?.requestProvider ?? .gitLab }
+    @Environment(\.showsRepositoryService) private var showsRepositoryService
     let summary: MergeRequestDependencySummary?
     let projectID: Int
+    let service: CodeHost
     var iid: Int? = nil
     var repositoryPath = ""
     var contentOpacity = 1.0
@@ -131,8 +136,11 @@ struct MRDependencyRow: View {
         VStack(alignment: .leading, spacing: 3) {
             if let iid, summary?.predecessors.isEmpty != false {
                 let numberLabel = service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid))
+                let pathLabel = CodeHostGlyph.repositoryAccessibilityLabel(repositoryPath,
+                    service: showsRepositoryService ? service : nil)
                 referenceLine(Text(verbatim: "\(service.numberPrefix)\(iid)"))
-                    .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(repositoryPath), \(numberLabel)"))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(pathLabel), \(numberLabel)"))
             } else {
                 let description = description
                 if !description.characters.isEmpty || !repositoryName.isEmpty {
@@ -148,14 +156,16 @@ struct MRDependencyRow: View {
     }
 
     @ViewBuilder private func referenceLine(_ reference: Text, hasReference: Bool = true) -> some View {
-        let label = service == .gitHub ? "GitHub · " + repositoryName : repositoryName
-        let repository = Text(verbatim: label).foregroundStyle(Color.accentColor)
+        let repository = Text(verbatim: repositoryName).foregroundStyle(Color.accentColor)
         let separator = Text(verbatim: repositoryName.isEmpty || !hasReference ? "" : " ")
         let reference = reference.monospacedDigit().foregroundStyle(.secondary)
-        let line = Text("\(repository)\(separator)\(reference)")
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            .opacity(contentOpacity)
+        let line = HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if showsRepositoryService && !repositoryName.isEmpty { CodeHostGlyph(service: service) }
+            Text("\(repository)\(separator)\(reference)")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(contentOpacity)
+        }
 
         if repositoryPath.isEmpty {
             line.help(dependencyHelp ?? Text(verbatim: ""))
