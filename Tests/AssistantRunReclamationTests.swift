@@ -189,6 +189,50 @@ struct AssistantRunReclamationTests {
         #expect(exists(clone) && exists(fakeClass) && exists(untrackedWork) && exists(unknown))
     }
 
+    @Test(arguments: [AssistantJobExecution.State.succeeded, .blocked, .failed, .interrupted, .cancelled, .queued, .running])
+    func reclaimsRunPrivateBuildsAndPubCachesWithoutACheckout(_ state: AssistantJobExecution.State) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        var job = fixture.job
+        job.execution?.state = state
+        job.execution?.finishedAt = .now
+        let cache = try fixture.directory("tmp/flutter-pub/hosted/pub.dev")
+        let legacy = try fixture.directory("tmp/flutter-pub-test/hosted-hashes")
+        let build = try fixture.directory("tmp/mergetether-build/test-results")
+        for directory in [cache, legacy, build] { try Data([1]).write(to: directory.appending(path: "generated")) }
+        let unknown = try fixture.directory("tmp/flutter-public-notes")
+        let unrelated = try fixture.directory("tmp/flutter-pub-notes")
+        try Data([2]).write(to: unrelated.appending(path: "work.patch"))
+        let external = fixture.home.appending(path: "keep")
+        try Data([3]).write(to: external)
+        try FileManager.default.createSymbolicLink(at: build.appending(path: "link"), withDestinationURL: external)
+        let link = fixture.run.appending(path: "tmp/flutter-pub-link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.home)
+
+        // when
+        await AssistantRunReclamation.reclaimGeneratedFiles(after: job, storage: fixture.storage)
+
+        // then
+        for directory in [cache, legacy, build] { #expect(exists(directory) == state.isActive) }
+        #expect(exists(unknown) && exists(unrelated) && exists(link))
+        #expect(try Data(contentsOf: external) == Data([3]))
+    }
+
+    @Test func explicitCleanupFindsAnIdleRunContainingOnlyAPubCache() async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let cache = try fixture.directory("tmp/flutter-pub.123/hosted/example.test")
+        let jobs = [fixture.job]
+        // when
+        let selected = AssistantRunReclamation.clearableRuns(in: jobs, storage: fixture.storage)
+        let cleared = await AssistantRunReclamation.clearSelectedRuns(selected, storage: fixture.storage) { jobs }
+        // then
+        #expect(cleared == 1)
+        #expect(!exists(cache))
+    }
+
     @Test func rejectsOrphanRunAndFilesystemIndirections() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }

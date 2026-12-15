@@ -164,6 +164,10 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("Never repeat a completed commit or push"))
         #expect(instructions.contains("Do not install tools, change global runtime versions or Docker contexts"))
         #expect(instructions.contains("reset or delete containers, recreate VMs, or change service settings"))
+        #expect(instructions.contains("MERGETETHER_BUILD_DIR") && instructions.contains("PUB_CACHE"))
+        #expect(instructions.contains("docker image inspect") && instructions.contains("docker image rm"))
+        #expect(instructions.contains("pre-existing or shared") && instructions.contains("never prune"))
+        #expect(instructions.contains("same Docker context and daemon") && instructions.contains("stopped containers"))
         #expect(instructions.contains("Do not stop other work, bypass checks or security controls, or request interactive passwords"))
         #expect(instructions.contains("does not authorize replaying GitLab writes or expanding task permissions"))
         #expect(instructions.contains("Informational acknowledgements are performed by MergeTether"))
@@ -332,6 +336,8 @@ struct AssistantJobInvocationTests {
         try invocation.prepareEvidenceDirectories()
         let environment = invocation.childEnvironment(["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin"])
         #expect(environment["TMPDIR"] == invocation.temporaryDirectory.path)
+        #expect(environment["MERGETETHER_BUILD_DIR"] == invocation.temporaryDirectory.appending(path: "mergetether-build").path)
+        #expect(environment["PUB_CACHE"] == invocation.temporaryDirectory.appending(path: "flutter-pub").path)
         #expect(environment["JAVA_TOOL_OPTIONS"]?.contains("-Djava.io.tmpdir=") == true)
         let child = try await ProcessRunner.run(URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", "test -n \"$TMPDIR\" && printf writable > \"$TMPDIR/probe\""],

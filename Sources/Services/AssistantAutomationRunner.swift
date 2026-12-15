@@ -323,8 +323,14 @@ enum AssistantAutomationRunner {
         }
     }
 
-    private static let coordinator = AssistantJobCoordinator(cleanupAfterSuccess: { handoff, _ in
-        await AssistantRunReclamation.reclaimGeneratedFiles(after: handoff)
+    private static let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { handoff, settings in
+        await AssistantRunReclamation.reclaimGeneratedFiles(after: handoff) {
+            guard settings.automaticActionsAllowed else { return false }
+            let owners = settings.assistantHandoffs.filter {
+                $0.id == handoff.id || $0.execution?.workingDirectory == handoff.execution?.workingDirectory
+            }
+            return owners.count == 1 && owners.first?.id == handoff.id && owners.first?.execution == handoff.execution
+        }
     })
     static var onJobFinished: ((Handoff) -> Void)? {
         get { coordinator.onFinished }

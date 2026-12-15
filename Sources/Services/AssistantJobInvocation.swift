@@ -4,6 +4,8 @@ import Foundation
 /// remains in their task instructions and the app's live policy/evidence checks.
 /// `pushPermitted` only selects the defense-in-depth Git push guard; it is not OS isolation.
 struct AssistantJobInvocation {
+    static let buildDirectoryName = "mergetether-build"
+    static let pubCacheName = "flutter-pub"
     let workspace: URL
     let evidenceRoot: URL
     var pushPermitted = false
@@ -20,6 +22,8 @@ struct AssistantJobInvocation {
         var environment = base
         environment[InstallationStorage.environmentKey] = evidenceRoot.deletingLastPathComponent().path
         for key in ["TMPDIR", "TMP", "TEMP"] { environment[key] = temporaryDirectory.path }
+        environment["MERGETETHER_BUILD_DIR"] = temporaryDirectory.appending(path: Self.buildDirectoryName).path
+        environment["PUB_CACHE"] = temporaryDirectory.appending(path: Self.pubCacheName).path
         // Java on macOS does not derive java.io.tmpdir from TMPDIR. Quotes are
         // parsed by the JVM itself and preserve Application Support paths.
         let javaTemporaryDirectory = temporaryDirectory.path.replacingOccurrences(of: "\\", with: "\\\\")

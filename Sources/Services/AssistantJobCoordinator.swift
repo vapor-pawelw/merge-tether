@@ -16,7 +16,7 @@ final class AssistantJobCoordinator {
         }
     }
     typealias Executor = @MainActor (Handoff, SettingsManager) async throws -> Outcome
-    typealias SuccessCleanup = @MainActor (Handoff, SettingsManager) async -> Void
+    typealias CompletionCleanup = @MainActor (Handoff, SettingsManager) async -> Void
     typealias CapacityProbe = @MainActor () -> Int64?
 
     private struct Repository: Hashable {
@@ -42,7 +42,7 @@ final class AssistantJobCoordinator {
     private var settingsByJob: [UUID: SettingsManager] = [:]
     private var repositorySizes: [Repository: RepositorySize] = [:]
     private let execute: Executor
-    private let cleanupAfterSuccess: SuccessCleanup
+    private let cleanupAfterCompletion: CompletionCleanup
     private let availableDiskBytes: CapacityProbe
     private let pipelineWorkDetector: ExistingPipelineWorkDetector
     private let maximumConcurrentJobs: Int
@@ -55,7 +55,7 @@ final class AssistantJobCoordinator {
     init(maximumConcurrentJobs: Int = 4, healthStore: AssistantCLIHealthStore? = nil,
          availableDiskBytes: CapacityProbe? = nil,
          pipelineWorkDetector: ExistingPipelineWorkDetector = .init(),
-         cleanupAfterSuccess: @escaping SuccessCleanup = { _, _ in },
+         cleanupAfterCompletion: @escaping CompletionCleanup = { _, _ in },
          execute: @escaping Executor = AssistantJobExecutor.execute) {
         self.maximumConcurrentJobs = min(4, max(1, maximumConcurrentJobs))
         self.healthStore = healthStore ?? .shared
@@ -67,7 +67,7 @@ final class AssistantJobCoordinator {
             self.availableDiskBytes = Self.workspaceVolumeFreeBytes
         }
         self.pipelineWorkDetector = pipelineWorkDetector
-        self.cleanupAfterSuccess = cleanupAfterSuccess
+        self.cleanupAfterCompletion = cleanupAfterCompletion
         self.execute = execute
         observeHealth()
     }
@@ -277,10 +277,10 @@ final class AssistantJobCoordinator {
                     settings.save()
                 }
             }
-            if !terminating, !Task.isCancelled,
+            if !terminating, !Task.isCancelled, settings.automaticActionsAllowed,
                let finished = settings.assistantHandoffs.first(where: { $0.id == handoff.id }),
-               finished.execution?.state == .succeeded {
-                await cleanupAfterSuccess(finished, settings)
+               finished.execution?.state.isActive == false, finished.execution?.pendingWorkerAudit == nil {
+                await cleanupAfterCompletion(finished, settings)
             }
             releaseRunningJob(handoff.id)
             work[handoff.id] = nil

@@ -325,6 +325,17 @@ enum AssistantJobExecutor {
             A writable private temporary directory is supplied in TMPDIR, TMP and TEMP, and in JAVA_TOOL_OPTIONS
             as java.io.tmpdir. Preserve that JVM option when invoking Maven or Gradle; if a wrapper overrides it,
             pass -Djava.io.tmpdir with TMPDIR explicitly. Do not disable tests to work around temporary-file failures.
+            Put disposable verification output in MERGETETHER_BUILD_DIR (create it if needed) and use the private
+            PUB_CACHE for Flutter. Keep checkouts, local edits, patches, logs and evidence outside those two paths.
+            After checks, including failures, remove only generated files you created, including build products left in
+            the checkout. Preserve source, undelivered changes, proof and anything pre-existing or shared.
+            Before pulling or building a Docker image, record the local daemon ID, context, image IDs and tags.
+            Use docker image inspect on the exact reference before and after, use unique run tags where possible
+            and run disposable test containers with --rm. After verification, on the same Docker context and daemon,
+            check all running and stopped containers, tags, IDs and concurrent users again. Only for a new, unchanged,
+            exclusively run-owned image (including a Flutter test image), use docker image rm --no-prune on the exact
+            reference without force. Never remove a pre-existing image or tag, never prune, and leave volumes alone.
+            If ownership or exclusive use is uncertain, leave it in place and mention it in the summary.
             This is an empty scratch directory, not an existing repository. If you need source code, read the live source project
             (project ID \(request.sourceProjectID ?? request.projectID)) with \(provider.executable), obtain its clone URL, and clone it beneath this directory.
             Fetch the exact current MR head \(request.sha ?? "(read from live MR)") without updating other local branches.

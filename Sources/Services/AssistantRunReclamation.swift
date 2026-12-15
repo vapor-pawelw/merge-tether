@@ -52,13 +52,13 @@ enum AssistantRunReclamation {
         return !discoverRepositories(in: run, limit: 1).isEmpty
     }
 
-    /// Called by the queue after it persists a successful completion and before it admits more work.
+    /// Keep the queue's disk reservation until the worker has released its private build products.
     @MainActor
-    static func reclaimGeneratedFiles(after handoff: Handoff, storage: InstallationStorage = .current) async {
-        guard let candidate = candidate(handoff, storage: storage, finishedBy: Date()),
-              candidate.state == .succeeded else { return }
+    static func reclaimGeneratedFiles(after handoff: Handoff, storage: InstallationStorage = .current,
+                                      authorize: @escaping @MainActor @Sendable () -> Bool = { true }) async {
+        guard let candidate = candidate(handoff, storage: storage, finishedBy: Date(), explicitlySelected: true) else { return }
         let task = Task.detached(priority: .utility) {
-            await reclaim(candidate, trimLogsAt: nil, anchors: [], authorize: { !Task.isCancelled })
+            await reclaim(candidate, trimLogsAt: nil, anchors: []) { !Task.isCancelled && authorize() }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
@@ -94,7 +94,8 @@ enum AssistantRunReclamation {
                   !isClearing(job.key.work), !AssistantAutomationRunner.isWorking(on: job.key.work),
                   let candidate = candidate(job, storage: storage, finishedBy: now, explicitlySelected: true),
                   let run = AssistantRunDirectory.open(candidate.path),
-                  run.child("cli-output") != nil || !discoverRepositories(in: run, limit: 1).isEmpty else { return nil }
+                  run.child("cli-output") != nil || !temporaryBuilds(in: run).isEmpty
+                    || !discoverRepositories(in: run, limit: 1).isEmpty else { return nil }
             return candidate
         }
     }
@@ -157,11 +158,8 @@ enum AssistantRunReclamation {
             if logs.removeContents() { logs.removeIfEmpty() }
             else { complete = false }
         }
-        if let tmp = run.child("tmp") {
-            reclaimJavaTemporaryFiles(in: tmp)
-            tmp.removeIfEmpty()
-        }
-        return complete
+        let reclaimed = await reclaimTemporaryFiles(in: run, authorize: authorize)
+        return complete && reclaimed
     }
 
     /// Resolve at click time because an agent can create or lose its checkout after the menu is drawn.
@@ -197,7 +195,7 @@ enum AssistantRunReclamation {
         if let trimLogsAt, await authorize() {
             trimExpiredRawLogs(in: run, finishedAt: candidate.finishedAt, now: trimLogsAt)
         }
-        if let tmp = run.child("tmp"), await authorize() { reclaimJavaTemporaryFiles(in: tmp) }
+        _ = await reclaimTemporaryFiles(in: run, authorize: authorize)
         for directory in discoverRepositories(in: run) {
             guard await authorize() else { return }
             guard let repository = await AssistantRunRepository.inspect(directory, in: run) else { continue }
@@ -236,6 +234,37 @@ enum AssistantRunReclamation {
                 Log.monitor.error("Could not compact an expired assistant run log")
             }
         }
+    }
+
+    private static func temporaryBuilds(in run: AssistantRunDirectory) -> [AssistantRunDirectory] {
+        guard let tmp = run.child("tmp") else { return [] }
+        let pub = AssistantJobInvocation.pubCacheName
+        let pubFolders = ["hosted", "hosted-hashes", "git", "global_packages", "_temp", "active_roots", "bin", "log"]
+        return (tmp.names() ?? []).compactMap { name in
+            if name == AssistantJobInvocation.buildDirectoryName, let build = tmp.child(name),
+               build.entry(".git") == nil { return build }
+            // Older workers used mktemp suffixes. A similar name alone does not identify a package cache.
+            guard name == pub || name.hasPrefix(pub + "-") || name.hasPrefix(pub + ".") || name.hasPrefix(pub + "_"),
+                  let cache = tmp.child(name), let names = cache.names(),
+                  names.allSatisfy({ pubFolders.contains($0) || ["README.md", ".DS_Store"].contains($0) }),
+                  names.isEmpty || pubFolders.contains(where: { cache.child($0) != nil }) else { return nil }
+            return cache
+        }
+    }
+
+    private static func reclaimTemporaryFiles(in run: AssistantRunDirectory,
+                                               authorize: @MainActor @Sendable () -> Bool) async -> Bool {
+        guard let tmp = run.child("tmp") else { return true }
+        guard !Task.isCancelled, await authorize(), !hasProcess(in: run.path) else { return false }
+        reclaimJavaTemporaryFiles(in: tmp)
+        var complete = true
+        for directory in temporaryBuilds(in: run) {
+            guard !Task.isCancelled, await authorize(), !hasProcess(in: run.path) else { return false }
+            if directory.removeContents() { directory.removeIfEmpty() }
+            if directory.isCurrent { complete = false }
+        }
+        tmp.removeIfEmpty()
+        return complete
     }
 
     private static func reclaimJavaTemporaryFiles(in tmp: AssistantRunDirectory) {

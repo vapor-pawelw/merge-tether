@@ -636,6 +636,30 @@ import Testing
         #expect(settings.assistantHandoffs.last?.execution?.state == .queued)
     }
 
+    @Test(arguments: [AssistantJobExecution.State.blocked, .failed])
+    func cleansUpAfterAnUnsuccessfulWorkerBeforeReleasingItsReservation(_ state: AssistantJobExecution.State) async throws {
+        // given
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let original = job()
+        settings.assistantHandoffs = [original]
+        var cleaned: [UUID] = []
+        let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { finished, _ in
+            #expect(finished.execution?.state == state)
+            #expect(finished.execution?.finishedAt != nil)
+            cleaned.append(finished.id)
+        }, execute: { _, _ in
+            if state == .failed { throw CocoaError(.fileReadUnknown) }
+            return .init(result: .init(status: .blocked, summary: "Stopped"), output: "")
+        })
+        // when
+        #expect(coordinator.schedule(original, settings: settings))
+        await coordinator.waitForTermination()
+        // then
+        #expect(cleaned == [original.id])
+        #expect(!coordinator.isWorking(on: original.key.work))
+    }
+
     @Test func diskReservationsKeepAnotherJobQueuedUntilCapacityReturns() async throws {
         let (settings, name, defaults) = try fixture()
         defer { defaults.removePersistentDomain(forName: name) }
@@ -651,7 +675,7 @@ import Testing
         var cleaning = false
         var started: [UUID] = []
         let coordinator = AssistantJobCoordinator(healthStore: health, availableDiskBytes: { available },
-            cleanupAfterSuccess: { handoff, _ in
+            cleanupAfterCompletion: { handoff, _ in
                 if handoff.id == firstID {
                     cleaning = true
                     for await _ in cleanupGate { break }

@@ -173,6 +173,10 @@ The same bounded read recovery applies before automatic approval and workflow ad
 
 When an assigned check needs an installed, configured local runtime that is stopped, workers may start it through its service CLI and verify readiness before reporting a blocker. For an active OrbStack Docker context, they check `orbctl status` and `docker info`, bound startup to 60 seconds, then reconcile local Git state before retrying the failed check once. They do not install tools, change global runtime versions or Docker contexts, edit global hooks, relax checks, reset services, or replay remote writes. Coding-agent GUI integration remains outside the headless task.
 
+Workers get a private `PUB_CACHE` for Flutter and a `MERGETETHER_BUILD_DIR` path for disposable verification output. MergeTether cleans those directories after a worker finishes, including failed checks. Keep source changes and evidence outside them. The agent also removes build products it created elsewhere in the checkout.
+
+Docker cleanup is best effort. Before pulling or building an image, the agent checks the local daemon and existing image IDs and tags. After testing, it may remove the exact new reference only on the same daemon and only when it can confirm exclusive ownership and no container or other worker needs it. Shared or pre-existing images stay in place. The agent reports uncertain cases and never forces removal or runs a global prune.
+
 ### Full review
 
 Choose **Full review** in the MR card menu on Mac to review the entire current change. A previous approval still limits new findings after an automatic reset. Full review uses the selected Codex or Claude CLI and your existing GitLab sign-in. MergeTether supplies the same `mergetether` tool to either provider. The tool exposes `--help`, `context`, `diff`, `discussions`, `file show`, `work-item show` and `change show`. With a known accepted revision, `diff --approved` provides the approved MR diff for comparison. Repository files are read at the source commit under review. Work items and other changes can be read in the current project and other active repositories configured in Scope on the same GitLab host.
