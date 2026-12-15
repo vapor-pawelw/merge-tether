@@ -205,7 +205,7 @@ enum MRIssueAssessor {
         guard !entries.isEmpty, entries.count <= maximumRequests, Set(targets).count == targets.count
         else { throw Failure.invalidEvidence }
         let assistant = configuration.assistant
-        let model = assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+        let model = configuration.verificationModel(for: assistant)
         let thinking = configuration.verificationThinking.rawValue
         let payload = try JSONEncoder().encode(entries)
         guard payload.count <= maximumPayloadBytes else { throw Failure.invalidEvidence }
@@ -261,7 +261,13 @@ enum MRIssueAssessor {
             } : nil, purpose: .issueAssessment)
         let environment = AgentProcessEnvironment.readOnly(AssistantCLI.environment)
         let result: Response
-        if assistant == .codex {
+        if assistant == .opencode {
+            let raw = try await OpenCodeCLI.run(executable: executable, model: model,
+                schema: schema, input: Data((prompt + "\n\n").utf8) + payload,
+                environment: environment, directory: folder, timeout: 90, usage: usage, authorizeLaunch: shouldProceed)
+            guard raw.count <= 100_000 else { throw Failure.invalidEvidence }
+            result = try JSONDecoder().decode(Response.self, from: raw)
+        } else if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json"), resultURL = folder.appending(path: "result.json")
             try Data(schema.utf8).write(to: schemaURL)
             let arguments = ["exec", "--json", "--ignore-user-config", "--ignore-rules", "--ephemeral",

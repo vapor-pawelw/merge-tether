@@ -14,7 +14,10 @@ final class CodingAgentSettingsEditor {
     }
 
     var hasChanges: Bool { draft != saved }
-    var canApply: Bool { hasChanges && !draft.workerExecutionTimeout.hasInvalidOverrides }
+    var invalidOpenCodeModel: Bool {
+        draft.selectedAssistant == .opencode && !OpenCodeCLI.validModel(draft.openCodeModel)
+    }
+    var canApply: Bool { hasChanges && !draft.workerExecutionTimeout.hasInvalidOverrides && !invalidOpenCodeModel }
 
     func update(from settings: SettingsManager) {
         let preferences = settings.acceptedAutomation.codingAgentPreferences
@@ -59,7 +62,7 @@ final class CodingAgentSettingsEditor {
     func finishAssistantSetup(_ assistant: AutomationAssistant, monitor: TodoMonitorService, navigation: SettingsNavigation = .shared) {
         guard monitor.settings.acceptedAutomation.selectedAssistant == assistant,
               monitor.settings.automation.selectedAssistant == assistant else { return }
-        if let hold = monitor.cliHealth.hold(for: assistant), hold.issue.kind == .loginRequired {
+        if assistant != .opencode, let hold = monitor.cliHealth.hold(for: assistant), hold.issue.kind == .loginRequired {
             _ = monitor.cliHealth.clear(assistant, expectedID: hold.id)
         }
         navigation.codingAgentConfigured()
@@ -94,7 +97,9 @@ struct CodingAgentSettingsTab: View {
             if page == .settings {
                 Form {
                     provider
-                    if let assistant = editor.draft.selectedAssistant {
+                    if editor.draft.selectedAssistant == .opencode {
+                        Section { OpenCodeModelField(model: $editor.draft.openCodeModel) }
+                    } else if let assistant = editor.draft.selectedAssistant {
                         assistantModelFields(assistant)
                         Section {
                             Toggle(isOn: $showAllModels) { Text(.Settings.settingsCodingAgentShowNonRecommendedModels) }
@@ -133,10 +138,12 @@ struct CodingAgentSettingsTab: View {
 
     private var pendingChanges: some View {
         let invalid = editor.draft.workerExecutionTimeout.hasInvalidOverrides
-        let hasError = editor.saveFailed || invalid
+        let hasError = editor.saveFailed || invalid || editor.invalidOpenCodeModel
         let message: LocalizedStringResource
         if invalid {
             message = .WorkerTimeout.invalidOverrides
+        } else if editor.invalidOpenCodeModel {
+            message = .Settings.settingsOpenCodeModelRequired
         } else if editor.saveFailed {
             message = .Settings.settingsAssistantSaveFailed
         } else {
@@ -274,5 +281,18 @@ struct CodingAgentSettingsTab: View {
             }
         }
         return repositories.values.sorted { ($0.label, $0.host, $0.entityID) < ($1.label, $1.host, $1.entityID) }
+    }
+}
+
+
+struct OpenCodeModelField: View {
+    @Binding var model: String
+
+    var body: some View {
+        TextField(.Settings.settingsOpenCodeModel, text: $model, prompt: Text(verbatim: "provider/model"))
+            .autocorrectionDisabled()
+        Text(.Settings.settingsOpenCodeModelHelp)
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }

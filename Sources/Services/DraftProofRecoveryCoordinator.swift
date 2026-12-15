@@ -531,8 +531,7 @@ final class DraftProofRecoveryCoordinator {
     private func prepare(_ input: Request) async throws -> Prepared {
         let snapshot = input.snapshot
         let (live, files, head) = try await retryEvidenceReads(input) { try await readCurrentEvidence(input) }
-        let model = input.configuration.assistant == .codex
-            ? input.configuration.codexVerificationModel.rawValue : input.configuration.claudeVerificationModel.rawValue
+        let model = input.configuration.verificationModel(for: input.configuration.assistant)
         guard await AssistantJobJournal.loadKey() else { throw EvidenceAuthenticationUnavailable() }
         guard current(input) else { throw CancellationError() }
         let assessment: DraftProofRecoveryVerifier.Assessment
@@ -727,7 +726,7 @@ final class DraftProofRecoveryCoordinator {
     private func verdictContextKey(_ snapshot: Snapshot, origin: FollowUpVerification, configuration: AutomationSettings,
                                    stoppedRepairRevision: String, workRevision: String?) throws -> String {
         let epoch = retryGeneration(work: snapshot.work, username: snapshot.user.username) ?? Data()
-        let model = configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+        let model = configuration.verificationModel(for: configuration.assistant)
         // Publication policy and unrelated scope adoption do not alter a claim's truth.
         return AICommentAssessmentStore.digest("draft-verdict-v1|\(snapshot.host)|\(snapshot.user.id)|\(origin.username)"
             + "|\(snapshot.request.sha ?? "")|\(snapshot.branchHead)|\(snapshot.request.draftProofRecoveryContextFingerprint)"
@@ -815,7 +814,7 @@ final class DraftProofRecoveryCoordinator {
     private func priorAttempts(snapshot: Snapshot, origin: FollowUpVerification, configuration: AutomationSettings, key: String) -> [Attempt] {
         var attempts = storedAttempts(work: snapshot.work, username: snapshot.user.username)
         guard retryGeneration(work: snapshot.work, username: snapshot.user.username) == nil else { return attempts }
-        let model = configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+        let model = configuration.verificationModel(for: configuration.assistant)
         for record in FollowUpVerificationStore.recoveryRecords(work: snapshot.work, username: snapshot.user.username,
             settings: settings, in: directory) {
             guard attempts.first(where: { $0.id == record.attemptID })?.context == nil,

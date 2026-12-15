@@ -3,12 +3,14 @@ import Foundation
 enum AutomationAssistant: String, CaseIterable, Codable, Sendable, Identifiable {
     case codex
     case claude
+    case opencode
     var id: String { rawValue }
 
     var displayName: LocalizedStringResource {
         switch self {
         case .codex: .Settings.settingsAutomationAssistantCodex
         case .claude: .Settings.settingsAutomationAssistantClaude
+        case .opencode: .Settings.settingsAutomationAssistantOpenCode
         }
     }
 }
@@ -184,6 +186,7 @@ struct CodingAgentPreferences: Equatable, Sendable {
     var codexReviewThinking: CodexReviewThinking
     var claudeCodingModel: ClaudeModel
     var claudeCodingThinking: CodexReviewThinking
+    var openCodeModel: String
     var codexVerificationModel: CodexReviewModel
     var claudeVerificationModel: ClaudeModel
     var verificationThinking: VerificationThinking
@@ -225,12 +228,13 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     var codexReviewThinking: CodexReviewThinking = .high
     var claudeCodingModel: ClaudeModel = .opus
     var claudeCodingThinking: CodexReviewThinking = .high
+    var openCodeModel = ""
     var workerExecutionTimeout = WorkerExecutionTimeout()
     var codingAgentPreferences: CodingAgentPreferences {
         get {
             .init(selectedAssistant: selectedAssistant, codexReviewModel: codexReviewModel,
                 codexReviewThinking: codexReviewThinking, claudeCodingModel: claudeCodingModel,
-                claudeCodingThinking: claudeCodingThinking, codexVerificationModel: codexVerificationModel,
+                claudeCodingThinking: claudeCodingThinking, openCodeModel: openCodeModel, codexVerificationModel: codexVerificationModel,
                 claudeVerificationModel: claudeVerificationModel, verificationThinking: verificationThinking,
                 workerExecutionTimeout: workerExecutionTimeout)
         }
@@ -240,6 +244,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
             codexReviewThinking = newValue.codexReviewThinking
             claudeCodingModel = newValue.claudeCodingModel
             claudeCodingThinking = newValue.claudeCodingThinking
+            openCodeModel = newValue.openCodeModel
             codexVerificationModel = newValue.codexVerificationModel
             claudeVerificationModel = newValue.claudeVerificationModel
             verificationThinking = newValue.verificationThinking
@@ -363,11 +368,27 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         assistant == .codex ? codexReviewThinking : claudeCodingThinking
     }
 
+    func verificationModel(for assistant: AutomationAssistant) -> String {
+        switch assistant {
+        case .codex: codexVerificationModel.rawValue
+        case .claude: claudeVerificationModel.rawValue
+        case .opencode: openCodeModel
+        }
+    }
+
+    func codingModel(for assistant: AutomationAssistant) -> String {
+        switch assistant {
+        case .codex: codexReviewModel.rawValue
+        case .claude: claudeCodingModel.rawValue
+        case .opencode: openCodeModel
+        }
+    }
+
     /// Identifies the coding policy so a changed model or effort invalidates cached repair outcomes.
     var codingPolicy: String {
-        assistant == .codex
-            ? "\(assistant.rawValue)|\(codexReviewModel.rawValue)|\(codexReviewThinking.rawValue)"
-            : "\(assistant.rawValue)|\(claudeCodingModel.rawValue)|\(claudeCodingThinking.rawValue)"
+        let model = codingModel(for: assistant)
+        let policy = "\(assistant.rawValue)|\(model)"
+        return assistant == .opencode ? policy : policy + "|\(codingThinking(for: assistant).rawValue)"
     }
 
     // Job permissions describe what a worker may do. A job the user starts needs the permission and a chosen
@@ -446,6 +467,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         codexReviewThinking = (try? values.decode(CodexReviewThinking.self, forKey: .codexReviewThinking)) ?? codexReviewThinking
         claudeCodingModel = (try? values.decode(ClaudeModel.self, forKey: .claudeCodingModel)) ?? claudeCodingModel
         claudeCodingThinking = (try? values.decode(CodexReviewThinking.self, forKey: .claudeCodingThinking)) ?? claudeCodingThinking
+        openCodeModel = try values.decodeIfPresent(String.self, forKey: .openCodeModel) ?? ""
         workerExecutionTimeout = (try? values.decode(WorkerExecutionTimeout.self, forKey: .workerExecutionTimeout)) ?? .init()
         assistantWorkspace = try values.decodeIfPresent(String.self, forKey: .assistantWorkspace) ?? assistantWorkspace
         autoMergeEnabled = try values.decodeIfPresent(Bool.self, forKey: .autoMergeEnabled) ?? false
@@ -598,6 +620,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         try values.encodeIfPresent(codexReviewThinking, forKey: .codexReviewThinking)
         try values.encodeIfPresent(claudeCodingModel, forKey: .claudeCodingModel)
         try values.encodeIfPresent(claudeCodingThinking, forKey: .claudeCodingThinking)
+        try values.encode(openCodeModel, forKey: .openCodeModel)
         try values.encodeIfPresent(assistantDefaultsVersion, forKey: .assistantDefaultsVersion)
         try values.encodeIfPresent(scope, forKey: .scope)
         try values.encodeIfPresent(workerExecutionTimeout, forKey: .workerExecutionTimeout)
@@ -626,7 +649,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         case allowAssistantTools, assistantToolProjects, packageDecision, workflowRules, allowAutomaticPublicActions
         case autoApprovalThreshold
         case autoMergeProjects, allowConflictPush, allowFollowUpPush, conflictPushProjects, autoReReviewEnabled, publishDraftsWithoutConfirmation, publishAIRepliesWithoutConfirmation, autoApproveEnabled, autoResolveOwnReviewThreads
-        case codexReviewModel, codexReviewThinking, claudeCodingModel, claudeCodingThinking, assistantDefaultsVersion, scope
+        case codexReviewModel, codexReviewThinking, claudeCodingModel, claudeCodingThinking, openCodeModel, assistantDefaultsVersion, scope
         case workerExecutionTimeout
         case autoVerifyReReview, codexVerificationModel, claudeVerificationModel, verificationThinking, aiCommentCriteria
         case autoResolveAcceptedFeedback, publicationRestrictions, publicationPolicyMode, hasIndependentPublicationRules, baselinePreset, projectPermissionsVersion, autoClaimPipelineFailures, startNewReviewsAutomatically, selectedPreset

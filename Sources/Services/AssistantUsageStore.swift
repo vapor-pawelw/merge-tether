@@ -182,7 +182,7 @@ fileprivate struct AssistantUsageReceipt: Codable, Sendable {
     private var estimateIssue: AssistantUsageEstimateIssue? {
         guard finished else { return nil }
         if measurement?.estimatedUSD != nil { return complete ? nil : .incompleteUsage }
-        if assistant == .codex, measurement?.tokens != nil { return .unpricedModel }
+        if assistant != .claude, measurement?.tokens != nil { return .unpricedModel }
         return .missingUsage
     }
 }

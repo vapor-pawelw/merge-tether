@@ -230,7 +230,8 @@ struct AutomationAssistantPicker: View {
                         Text(status.message(for: candidate)).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if available.contains(candidate) {
-                        Label(.Settings.settingsAutomationAssistantDetected, systemImage: "checkmark.circle")
+                        Label(candidate == .opencode ? .Settings.settingsOpenCodeStatusReady : .Settings.settingsAutomationAssistantDetected,
+                              systemImage: "checkmark.circle")
                             .foregroundStyle(.green)
                     } else {
                         Label(.Settings.settingsAutomationAssistantMissing, systemImage: "minus.circle")

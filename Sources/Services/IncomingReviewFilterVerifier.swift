@@ -10,8 +10,7 @@ enum IncomingReviewFilterVerifier {
         init(criteria: String, automation: AutomationSettings) {
             self.criteria = criteria
             assistant = automation.selectedAssistant
-            model = automation.selectedAssistant == .claude ? automation.claudeVerificationModel.rawValue
-                : automation.codexVerificationModel.rawValue
+            model = automation.verificationModel(for: automation.selectedAssistant ?? .codex)
             thinking = automation.verificationThinking
         }
     }
@@ -132,7 +131,12 @@ enum IncomingReviewFilterVerifier {
         let usage = AssistantUsageRunner.Context(role: .verifier, assistant: assistant, model: configuration.model)
         let thinking = configuration.thinking.rawValue
         let result: Response
-        if assistant == .codex {
+        if assistant == .opencode {
+            let raw = try await OpenCodeCLI.run(executable: executable, model: configuration.model,
+                schema: schema, input: Data((prompt + "\n\n").utf8) + data,
+                environment: environment, directory: folder, timeout: 120, usage: usage)
+            result = try JSONDecoder().decode(Response.self, from: raw)
+        } else if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json")
             let outputURL = folder.appending(path: "result.json")
             try Data(schema.utf8).write(to: schemaURL)

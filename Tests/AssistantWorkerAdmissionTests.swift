@@ -351,6 +351,7 @@ struct AssistantWorkerAdmissionTests {
             defaults = try #require(UserDefaults(suiteName: suite))
             settings = SettingsManager(defaults: defaults)
             settings.automation.applyPreset(.full, for: assistant)
+            if assistant == .opencode { settings.automation.openCodeModel = "fixture/test" }
             if scenario == "reply-assessment" { settings.automation.publicationMode = .aiReplies }
             settings.automation.workflowRules[.reviewUpdate].mode = scenario.hasSuffix("no-rule") ? .off : .assistant
             settings.automation.workflowRules[.reviewUpdate].requiredLabel = "eligible"
@@ -386,6 +387,9 @@ struct AssistantWorkerAdmissionTests {
                 if "\(scenario)" != "manual-missing-result":
                     json.dump(result,open(args[args.index('--output-last-message')+1],'w'))
                 print(json.dumps({'type':'turn.completed'}))
+            elif args[0]=='run':
+                assert '--standalone' in args and args[args.index('--model')+1]=='fixture/test'
+                \(OpenCodeCLITests.emitResult)
             else:
                 print(json.dumps({'is_error':False,'structured_output':result}))
             if "\(scenario)" == "manual-workspace-loss":

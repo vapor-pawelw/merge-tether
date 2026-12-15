@@ -24,12 +24,11 @@ struct AgentQuestionCLI {
         let thinking: VerificationThinking
 
         init(assistant: AutomationAssistant, settings: AutomationSettings) {
-            if assistant == .codex {
-                model = settings.codexVerificationModel.rawValue
-                modelName = settings.codexVerificationModel.name
-            } else {
-                model = settings.claudeVerificationModel.rawValue
-                modelName = settings.claudeVerificationModel.name
+            model = settings.verificationModel(for: assistant)
+            modelName = switch assistant {
+            case .codex: settings.codexVerificationModel.name
+            case .claude: settings.claudeVerificationModel.name
+            case .opencode: settings.openCodeModel
             }
             thinking = settings.verificationThinking
         }
@@ -52,7 +51,7 @@ struct AgentQuestionCLI {
     }
 
     struct Turn: Sendable {
-        let session: UUID
+        let session: UUID?
         let reply: Reply
         var priorReplies: [Reply] = []
         var steeredIDs: Set<UUID> = []
@@ -141,6 +140,8 @@ struct AgentQuestionCLI {
             if let session { arguments += ["resume", session.uuidString.lowercased()] }
             arguments.append("-")
             return arguments
+        case .opencode:
+            return (try? OpenCodeCLI.arguments(model: configuration.model, access: .evidenceOnly)) ?? []
         case .claude:
             var arguments = ["--print", "--restricted", "--safe-mode", "--tools", "", "--permission-mode", "dontAsk",
                 "--permission-prompts", "none", "--setting-sources", "", "--settings", #"{"disableAllHooks":true}"#,
@@ -172,10 +173,16 @@ struct AgentQuestionCLI {
         let schemaURL: URL? = assistant == .codex ? directory.appending(path: "reply-schema-\(UUID()).json") : nil
         defer { if let schemaURL { try? FileManager.default.removeItem(at: schemaURL) } }
         if let schemaURL { try Data(schema.utf8).write(to: schemaURL, options: .atomic) }
-        let environment = AgentProcessEnvironment.readOnly(AssistantCLI.environment)
-        let output = try await ProcessRunner.run(executable,
-            arguments: arguments(for: assistant, session: session, configuration: configuration, schemaURL: schemaURL),
-            environment: environment, currentDirectory: directory, timeout: TimeInterval(timeoutSeconds), input: input)
+        var environment = AgentProcessEnvironment.readOnly(AssistantCLI.environment)
+        var prompt = input
+        let args = arguments(for: assistant, session: session, configuration: configuration, schemaURL: schemaURL)
+        if assistant == .opencode {
+            guard !args.isEmpty else { throw OpenCodeCLI.Failure.modelRequired }
+            environment = try OpenCodeCLI.environment(environment, access: .evidenceOnly)
+            prompt = OpenCodeCLI.prompt(Data((instructions + "\n\n").utf8) + input, schema: schema)
+        }
+        let output = try await ProcessRunner.run(executable, arguments: args, environment: environment,
+            currentDirectory: directory, timeout: TimeInterval(timeoutSeconds), input: prompt)
         guard output.exitCode == 0 else { throw Failure.nonzeroExit }
         guard output.stdout.count <= 2_000_000 else { throw Failure.invalidResponse }
         return try decode(output.stdout, assistant: assistant, expectedSession: session)
@@ -203,6 +210,9 @@ struct AgentQuestionCLI {
             session = events.first { $0.type == "thread.started" }?.thread_id
             let text = events.last { $0.type == "item.completed" && $0.item?.type == "agent_message" }?.item?.text
             response = try decodeMessage(text)
+        case .opencode:
+            let data = try OpenCodeCLI.response(output, access: .evidenceOnly)
+            return .init(session: nil, reply: try validated(decoder.decode(Reply.self, from: data)))
         case .claude:
             struct Result: Decodable {
                 let result: String?

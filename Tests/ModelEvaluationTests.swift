@@ -6,7 +6,7 @@ import Testing
 struct ModelEvaluationTests {
     private final class FixtureBundleToken: NSObject {}
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func capturesProductionRequestsForSyntheticScenarios(_ assistant: AutomationAssistant) async throws {
         let fixture = try #require(Bundle(for: FixtureBundleToken.self).url(forResource: "ModelEvaluation", withExtension: "json"))
         let cases = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [[String: Any]])

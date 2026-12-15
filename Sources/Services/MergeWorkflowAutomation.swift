@@ -785,9 +785,9 @@ final class MergeWorkflowAutomation {
             update(entry.id, .skipped)
             return
         }
-        let readsInCodex = settingsBeforeLaunch.assistant == .codex
+        let agentReadsEvidence = [.codex, .opencode].contains(settingsBeforeLaunch.assistant)
             && [.reviewUpdate, .newDiscussion].contains(event.kind)
-        let evidence = readsInCodex ? "" : await glab.mergeWorkflowEvidence(
+        let evidence = agentReadsEvidence ? "" : await glab.mergeWorkflowEvidence(
             projectID: latest.projectID, iid: latest.iid, host: entry.host,
             noteIDs: event.kind == .newDiscussion ? feedbackIDs : event.noteIDs, jobID: event.jobID
         )
@@ -877,7 +877,7 @@ final class MergeWorkflowAutomation {
 
             Fallback if needed: \(event.kind.instructions)
             """
-        let access: AssistantAutomationRunner.Access = if readsInCodex {
+        let access: AssistantAutomationRunner.Access = if agentReadsEvidence {
             .gitLabRead
         } else if settingsBeforeLaunch.permitsAssistantTools(project: latest.webURL.gitLabProjectPath) {
             .configuredTools
@@ -890,7 +890,7 @@ final class MergeWorkflowAutomation {
         case .blockerChange, .stackDependencyMerged: nil
         }
         let isolation = mrWorkflow == .followUp ? "\n\n\(AssistantAutomationRunner.isolatedFixInstructions)" : ""
-        let suppliedEvidence = readsInCodex ? "" : glab.provider.evidenceBlock(evidence)
+        let suppliedEvidence = agentReadsEvidence ? "" : glab.provider.evidenceBlock(evidence)
         let bindLaunchSnapshot = event.kind == .reviewUpdate || blocker != nil || entry.pipelineClaimAssessment != nil
             || failureAfterInfrastructureRetry != nil
         if let failureAfterInfrastructureRetry, let handoff {

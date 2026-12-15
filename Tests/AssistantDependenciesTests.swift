@@ -23,7 +23,7 @@ struct AssistantDependenciesTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         let cli = folder.appending(path: assistant.rawValue)
-        try Data("#!/bin/sh\ncase \"$*\" in\n  --version) echo version-1 ;;\n  'auth status') echo '{\"loggedIn\":true}' ;;\n  *) echo 'exec --output-schema --ignore-user-config --ignore-rules --dangerously-bypass-approvals-and-sandbox --print --tools --safe-mode --dangerously-skip-permissions --output-format --json-schema' ;;\nesac\n".utf8).write(to: cli)
+        try Data("#!/bin/sh\ncase \"$*\" in\n  --version) echo 'opencode v2.5.1' ;;\n  'run --help') echo '--standalone --format --model --agent --auto --title --archived' ;;\n  'auth status') echo '{\"loggedIn\":true}' ;;\n  *) echo 'exec --output-schema --ignore-user-config --ignore-rules --dangerously-bypass-approvals-and-sandbox --print --tools --safe-mode --dangerously-skip-permissions --output-format --json-schema' ;;\nesac\n".utf8).write(to: cli)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
 
         let status = await AssistantCLI.check(assistant, candidates: [cli])
@@ -57,7 +57,7 @@ struct AssistantDependenciesTests {
         #expect(status == .missingCLI)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func loginFailureCannotBeTreatedAsReady(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -76,6 +76,10 @@ struct AssistantDependenciesTests {
         let bundled = AssistantCLI.candidates(for: .codex, desktopURL: app, home: home)
         #expect(bundled.first == app.appending(path: "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"))
         #expect(bundled.contains(home.appending(path: ".local/bin/codex")))
+        let openCodeApp = URL(fileURLWithPath: "/Applications/OpenCode.app")
+        let openCode = AssistantCLI.candidates(for: .opencode, desktopURL: openCodeApp, home: home)
+        #expect(openCode.first == openCodeApp.appending(path: "Contents/Resources/opencode-cli"))
+        #expect(openCode.contains(home.appending(path: ".opencode/bin/opencode")))
     }
 
     @MainActor @Test func setupCannotCommitWhenTheCLIHasNotSignedIn() async {
@@ -179,8 +183,12 @@ struct AssistantDependenciesTests {
     func installationGuidesUseOfficialDocumentation(_ assistant: AutomationAssistant) {
         let guide = AssistantCLI.installationGuide(for: assistant)
         #expect(guide.scheme == "https")
-        #expect(guide.host == (assistant == .codex ? "learn.chatgpt.com" : "code.claude.com"))
-        #expect(guide.path == (assistant == .codex ? "/docs/codex/cli" : "/docs/en/setup"))
+        let expected = switch assistant {
+        case .codex: "https://learn.chatgpt.com/docs/codex/cli#install-codex"
+        case .claude: "https://code.claude.com/docs/en/setup#install-claude-code"
+        case .opencode: "https://opencode.ai/docs/"
+        }
+        #expect(guide.absoluteString == expected)
     }
 
     @MainActor @Test func recheckingAfterExternalInstallationUpdatesReadiness() async {

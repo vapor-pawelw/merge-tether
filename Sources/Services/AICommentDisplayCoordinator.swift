@@ -166,8 +166,7 @@ import Observation
               settings.automaticWritesAllowed, settings.automation.selectedAssistant == assistant,
               settings.automation.verificationThinking == thinking,
               settings.automation.scope.permits(context.request, host: target.host, username: target.username) else { return false }
-        return model == (assistant == .codex ? settings.automation.codexVerificationModel.rawValue
-                         : settings.automation.claudeVerificationModel.rawValue)
+        return model == settings.automation.verificationModel(for: assistant)
     }
 
     private func makeCoordinator() -> AICommentOriginCoordinator {
@@ -240,7 +239,7 @@ import Observation
 
     private func drain() {
         let configuration = settings.automation
-        let model = configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+        let model = configuration.verificationModel(for: configuration.assistant)
         for target in Array(queued.keys) {
             let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: target.projectID, iid: target.iid ?? 0)
             guard scans[target] == nil, !coordinator.isChecking(work: work), !publicationIsChecking(work),

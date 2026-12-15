@@ -266,26 +266,27 @@ struct DraftProofRecoveryTests {
             result={'drafts':[{'draftID':12,'state':'valid','reason':'Exact current source and reply verified.',
                               'summary':'Current proof supports this reply.','coveredFeedbackNoteID':10}]}
             if args[0]=='exec': json.dump(result,open(args[args.index('-o')+1],'w'))
+            elif args[0]=='run': \(OpenCodeCLITests.emitResult)
             else: print(json.dumps({'is_error':False,'structured_output':result}))
             """.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         var input = DraftProofRecoveryVerifier.Input(snapshot: f.snapshot, origin: f.proof)
         do {
-            _ = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture", executable: script)
+            _ = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script)
             Issue.record("A Draft requires the controller's explicit current policy")
         } catch DraftProofRecoveryVerifier.Failure.invalidEvidence { }
         #expect(!FileManager.default.fileExists(atPath: script.path + ".started"))
         let target = MRAutomationScope.Target(host: f.work.host, username: "me", projectID: 1, iid: 2)
         f.settings.automation.scope.setManualChoice(.forceOn, for: target)
         input.configuration = f.settings.automation
-        let result = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture", executable: script)
+        let result = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script)
         #expect(result.drafts.first?.state == .valid)
         #expect(result.drafts.first?.coveredFeedbackNoteID == 10)
         try FileManager.default.removeItem(atPath: script.path + ".started")
         f.settings.automation.scope.setManualChoice(.paused, for: target)
         input.configuration = f.settings.automation
         do {
-            _ = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture", executable: script)
+            _ = try await DraftProofRecoveryVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script)
             Issue.record("Force off must block the provider before launch")
         } catch DraftProofRecoveryVerifier.Failure.invalidEvidence { }
         #expect(!FileManager.default.fileExists(atPath: script.path + ".started"))
@@ -2689,7 +2690,7 @@ struct DraftProofRecoveryTests {
         #expect(f.receipts().isEmpty)
     }
 
-    @Test(arguments: AutomationAssistant.allCases, VerificationThinking.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude], VerificationThinking.allCases)
     func headlessClaimVerifierReceivesTheCurrentHeadInsteadOfTheHistoricalHead(_ assistant: AutomationAssistant, _ thinking: VerificationThinking) async throws {
         let f = try Fixture()
         defer { f.clean() }

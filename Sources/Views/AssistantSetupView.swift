@@ -17,7 +17,8 @@ struct AssistantSetupView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(.Settings.settingsAssistantSetupTitle(String(localized: setup.assistant.displayName)))
                 .font(.headline)
-            Text(.Settings.settingsAssistantSetupBody).foregroundStyle(.secondary)
+            Text(setup.assistant == .opencode ? .Settings.settingsOpenCodeSetupBody : .Settings.settingsAssistantSetupBody)
+                .foregroundStyle(.secondary)
             if setup.isWorking {
                 HStack { ProgressView().controlSize(.small); Text(.Settings.settingsAssistantSetupChecking) }
             } else if let status = setup.status {
@@ -77,7 +78,7 @@ extension AssistantDependencyStatus {
     func message(for assistant: AutomationAssistant) -> LocalizedStringResource {
         let name = String(localized: assistant.displayName)
         switch self {
-        case .ready: return .Settings.settingsAssistantStatusReady(name)
+        case .ready: return assistant == .opencode ? .Settings.settingsOpenCodeStatusReady : .Settings.settingsAssistantStatusReady(name)
         case .missingCLI: return .Settings.settingsAssistantStatusCli(name)
         case .invalidCLI: return .Settings.settingsAssistantStatusInvalid(name)
         case .loginRequired: return .Settings.settingsAssistantStatusLogin(name)

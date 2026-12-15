@@ -16,7 +16,7 @@ final class AssistantCLILimitRecovery {
     private var observationID: UUID?
 
     init(health: AssistantCLIHealthStore,
-         check: @escaping @MainActor (AutomationAssistant, URL) async -> AssistantCLIHealthCheck = AssistantCLI.checkUsageLimit,
+         check: @escaping @MainActor (AutomationAssistant, URL) async -> AssistantCLIHealthCheck,
          onRecovered: @escaping @MainActor (AutomationAssistant) -> Void) {
         self.health = health
         self.check = check

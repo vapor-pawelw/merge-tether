@@ -18,7 +18,7 @@ RELAY_PREFIXES = ("Services/RemoteRelay/", "prototypes/remote-relay/")
 
 # These groups include callers, not only the suite named after the edited type.
 GROUPS = {
-    "usage": ["AssistantUsageTests", "AssistantUsageStoreTests", "AssistantUsageRunnerTests",
+    "usage": ["OpenCodeCLITests", "AssistantUsageTests", "AssistantUsageStoreTests", "AssistantUsageRunnerTests",
               "AssistantJobSnapshotTests", "AssistantJobInvocationTests"],
     "presentation": ["MRBoardGroupingTests", "MRHumanActionTests", "MRProgressPresentationTests", "NewReviewIntakeTests",
                      "MergeRequestBoardSnapshotTests", "InboxSnapshotTests", "RemoteBoardAdapterTests",

@@ -54,7 +54,11 @@ struct ReadOnlyReviewJob {
         defer { session.stop() }
         try AssistantJobJournal.prepare(handoff.id)
         let assistant = handoff.key.assistant
-        let model = assistant == .codex ? (handoff.reviewModel ?? handoff.codingModel)?.rawValue : handoff.claudeCodingModel?.rawValue
+        let model: String? = switch assistant {
+        case .codex: (handoff.reviewModel ?? handoff.codingModel)?.rawValue
+        case .claude: handoff.claudeCodingModel?.rawValue
+        case .opencode: handoff.configurationSnapshot?.openCodeModel ?? configuration.openCodeModel
+        }
         let ignoredFindings = try await IgnoredReviewFindings.loadForReview(for: work, userID: user.id, in: ignoredFindingsDirectory)
         let prompt = Self.instructions + "\n\nExisting private draft bodies to avoid repeating:\n"
             + String(baselineDrafts.compactMap(\.note).joined(separator: "\n").prefix(12_000))
@@ -63,9 +67,16 @@ struct ReadOnlyReviewJob {
         try Data(ReadOnlyReviewResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
         let args = try Self.arguments(for: assistant, model: model, helper: helper,
             schema: invocation.schemaURL, result: invocation.resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)
-        let output = try await AssistantUsageRunner.run(executable, arguments: args,
-            environment: Self.environment(endpoint: endpoint, temporaryDirectory: invocation.temporaryDirectory),
-            currentDirectory: invocation.workspace, timeout: timeout, input: Data(prompt.utf8),
+        let access = OpenCodeCLI.Access.review(helper: helper)
+        var environment = Self.environment(endpoint: endpoint, temporaryDirectory: invocation.temporaryDirectory)
+        var input = Data(prompt.utf8)
+        if assistant == .opencode {
+            environment["XDG_CONFIG_HOME"] = AssistantCLI.environment["XDG_CONFIG_HOME"]
+            environment = try OpenCodeCLI.environment(environment, access: access)
+            input = OpenCodeCLI.prompt(input, schema: ReadOnlyReviewResult.schema)
+        }
+        let output = try await AssistantUsageRunner.run(executable, arguments: args, environment: environment,
+            currentDirectory: invocation.workspace, timeout: timeout, input: input,
             outputDirectory: invocation.workspace.appendingPathComponent("cli-output"),
             requiredWorkerDirectories: [invocation.temporaryDirectory],
             usage: .init(role: .codingAgent, assistant: assistant, model: model,
@@ -89,6 +100,8 @@ struct ReadOnlyReviewJob {
                 throw ProcessRunner.WorkerInterruption(reason: .resultUnavailable, output: output)
             }
             data = result
+        } else if assistant == .opencode {
+            data = try OpenCodeCLI.response(output.stdout, access: access)
         } else {
             data = output.stdout
         }
@@ -173,6 +186,9 @@ struct ReadOnlyReviewJob {
 
     static func arguments(for assistant: AutomationAssistant, model: String?, helper: URL, schema: URL, result: URL,
                           thinking: CodexReviewThinking?) throws -> [String] {
+        if assistant == .opencode {
+            return try OpenCodeCLI.arguments(model: model ?? "", access: .review(helper: helper))
+        }
         var args: [String]
         if assistant == .codex {
             let encoder = JSONEncoder()

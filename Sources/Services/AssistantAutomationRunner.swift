@@ -377,14 +377,12 @@ enum AssistantAutomationRunner {
     }
 
     static func desktopApplication(_ assistant: AutomationAssistant) -> URL? {
-        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID(for: assistant))
-    }
-
-    private static func bundleID(for assistant: AutomationAssistant) -> String {
-        switch assistant {
+        let bundleID = switch assistant {
         case .codex: "com.openai.codex"
         case .claude: "com.anthropic.claudefordesktop"
+        case .opencode: "ai.opencode.desktop"
         }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
     }
 
     @discardableResult

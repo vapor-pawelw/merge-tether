@@ -331,10 +331,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "USD estimates do not measure subscription payments. Codex uses standard short-context API rates from 8 Nov 2026, excluding cache-write premiums, tools and tier/context adjustments. Claude uses the CLI estimate."
+            "value": "USD estimates do not measure subscription payments. Codex uses standard short-context API rates from 8 Nov 2026, excluding cache-write premiums, tools and tier/context adjustments. Claude and OpenCode use estimates reported by the CLI."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Szacunki w USD nie uwzględniają opłat abonamentowych. Dla Codexa stosuje się standardowe stawki API dla krótkiego kontekstu z 8 listopada 2026 r., bez dopłat za zapis w pamięci podręcznej, narzędzi i korekt zależnych od poziomu usługi lub kontekstu. Dla Claude’a używany jest szacunek CLI."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Szacunki w USD nie uwzględniają opłat abonamentowych. Dla Codexa stosuje się standardowe stawki API dla krótkiego kontekstu z 8 listopada 2026 r., bez dopłat za zapis w pamięci podręcznej, narzędzi i korekt zależnych od poziomu usługi lub kontekstu. Dla Claude’a i OpenCode używane są szacunki z CLI."}}
       }
     },
     "assistantUsageScopeHelp": {
@@ -695,6 +695,23 @@
           }
         },
         "pl": {"stringUnit": {"state": "translated", "value": "Grupuj użycie według"}}
+      }
+    },
+    "assistantUsageOpenCodeCLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode CLI"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode CLI"
+          }
+        }
       }
     },
     "assistantUsageCodexCLI": {

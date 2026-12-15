@@ -16,6 +16,7 @@ enum AssistantCLI {
     static var environment: [String: String] {
         var environment = ["HOME": NSHomeDirectory(), "PATH": "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin"]
         for key in ["USER", "LOGNAME", "LANG", "LC_ALL", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME",
+                    "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_DB",
                     "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR",
                     "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE", "SSH_AUTH_SOCK"] {
             if let value = ProcessInfo.processInfo.environment[key] { environment[key] = value }
@@ -39,12 +40,21 @@ enum AssistantCLI {
         // A bundled CLI is still an executable CLI, never a GUI dependency.
         // Prefer it when present so an older package-manager binary does not
         // shadow the compatible runtime used by the installed Codex app.
-        let bundled = assistant == .codex ? [
+        let bundledPaths: [String] = switch assistant {
+        case .codex: [
             "Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
             "Contents/Resources/codex-cli/bin/codex",
             "Contents/Resources/codex",
-        ].compactMap { desktopURL?.appending(path: $0) } : []
-        return bundled + [home.appending(path: ".local/bin/\(assistant.rawValue)")]
+        ]
+        case .claude: []
+        case .opencode: ["Contents/Resources/opencode-cli", "Contents/MacOS/opencode-cli"]
+        }
+        let bundled = bundledPaths.compactMap { desktopURL?.appending(path: $0) }
+        let local = [home.appending(path: ".local/bin/\(assistant.rawValue)")]
+        let openCode = assistant == .opencode
+            ? [home.appending(path: ".opencode/bin/opencode"), home.appending(path: ".bun/bin/opencode")]
+            : []
+        return bundled + local + openCode
             + ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map {
                 URL(fileURLWithPath: $0).appending(path: assistant.rawValue)
             }
@@ -56,17 +66,28 @@ enum AssistantCLI {
             guard !Task.isCancelled else { return failure }
             do {
                 let version = try await ProcessRunner.run(candidate, arguments: ["--version"], environment: environment, timeout: 5)
-                let help = try await ProcessRunner.run(candidate, arguments: assistant == .codex ? ["exec", "--help"] : ["--help"],
+                let helpArguments: [String] = switch assistant {
+                case .codex: ["exec", "--help"]
+                case .claude: ["--help"]
+                case .opencode: ["run", "--help"]
+                }
+                let help = try await ProcessRunner.run(candidate, arguments: helpArguments,
                                                        environment: environment, timeout: 5)
                 let text = String(decoding: help.stdout, as: UTF8.self)
-                guard version.exitCode == 0, help.exitCode == 0,
-                      assistant == .codex ? (text.contains("--output-schema") && text.contains("--ignore-user-config")
-                        && text.contains("--ignore-rules") && text.contains("--dangerously-bypass-approvals-and-sandbox"))
-                        : (text.contains("--json-schema") && text.contains("--tools") && text.contains("--safe-mode")
-                            && text.contains("--dangerously-skip-permissions")) else {
+                let compatible = switch assistant {
+                case .codex: ["--output-schema", "--ignore-user-config", "--ignore-rules",
+                              "--dangerously-bypass-approvals-and-sandbox"].allSatisfy(text.contains)
+                case .claude: ["--json-schema", "--tools", "--safe-mode",
+                               "--dangerously-skip-permissions"].allSatisfy(text.contains)
+                case .opencode: OpenCodeCLI.supports(version: String(decoding: version.stdout, as: UTF8.self), help: text)
+                }
+                guard version.exitCode == 0, help.exitCode == 0, compatible else {
                     failure = .invalidCLI
                     continue
                 }
+                // Provider credentials may come from a saved connection, an API key
+                // or a local server. A generic login-status probe cannot verify them.
+                if assistant == .opencode { return .ready(candidate) }
                 let auth = try await ProcessRunner.run(candidate, arguments: assistant == .codex ? ["login", "status"] : ["auth", "status"],
                                                        environment: environment, timeout: 10)
                 guard auth.exitCode == 0 else { failure = .loginRequired(candidate); continue }
@@ -87,6 +108,9 @@ enum AssistantCLI {
         if assistant == .codex {
             return await CodexAccountProbe.check(executable: executable, environment: environment)
         }
+        // OpenCode errors are tied to the selected model and provider. An
+        // unrelated probe cannot establish that the held provider has recovered.
+        guard assistant == .claude else { return .unavailable }
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -109,6 +133,7 @@ enum AssistantCLI {
         switch assistant {
         case .codex: URL(string: "https://learn.chatgpt.com/docs/codex/cli#install-codex")!
         case .claude: URL(string: "https://code.claude.com/docs/en/setup#install-claude-code")!
+        case .opencode: URL(string: "https://opencode.ai/docs/")!
         }
     }
 

@@ -104,8 +104,8 @@ struct SettingsView: View {
     }
 
     private func tabIcon(_ tab: SettingsNavigation.Tab) -> Image {
-        guard tab == .codingAgent, let provider = monitor.settings.automation.selectedAssistant?.glyph,
-              let glyph = NSImage(named: .init(provider.assetName)) else {
+        guard tab == .codingAgent, let asset = monitor.settings.automation.selectedAssistant?.glyph.assetName,
+              let glyph = NSImage(named: .init(asset)) else {
             return Image(systemName: tab.symbol)
         }
         // The native toolbar scales custom images to its icon slot.

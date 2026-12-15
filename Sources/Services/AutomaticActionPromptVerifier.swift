@@ -10,8 +10,7 @@ enum AutomaticActionPromptVerifier {
 
         init(_ settings: AutomationSettings) {
             assistant = settings.selectedAssistant
-            model = assistant == .claude ? settings.claudeVerificationModel.rawValue
-                : settings.codexVerificationModel.rawValue
+            model = settings.verificationModel(for: assistant ?? .codex)
             thinking = settings.verificationThinking
         }
     }
@@ -131,6 +130,12 @@ enum AutomaticActionPromptVerifier {
         let thinking = configuration.thinking.rawValue
         let result: Result
         switch assistant {
+        case .opencode:
+            let response = try await OpenCodeCLI.run(executable: executable, model: configuration.model,
+                schema: schema, input: Data((prompt + "\n\n").utf8) + data,
+                environment: environment, directory: directory, timeout: 180, usage: usage)
+            guard response.count <= 16_384 else { throw Failure.invalidOutput }
+            result = try JSONDecoder().decode(Result.self, from: response)
         case .codex:
             let schemaURL = directory.appending(path: "schema.json")
             let resultURL = directory.appending(path: "result.json")

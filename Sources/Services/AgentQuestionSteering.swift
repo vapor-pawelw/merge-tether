@@ -11,7 +11,8 @@ extension AgentQuestionCLI {
         }
 
         static func select(_ assistant: AutomationAssistant, codexHome: URL) -> Self? {
-            guard assistant == .codex else { return .claude }
+            if assistant == .claude { return .claude }
+            guard assistant == .codex else { return nil }
             let credential = codexHome.appending(path: "auth.json")
             let target = credential.resolvingSymlinksInPath()
             guard (try? target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }

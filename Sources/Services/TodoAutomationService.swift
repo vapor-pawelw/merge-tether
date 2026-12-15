@@ -57,7 +57,7 @@ final class TodoAutomationService {
         let allowTools: Bool
 
         var access: AssistantAutomationRunner.Access {
-            if assistant == .codex { return .gitLabRead }
+            if assistant == .codex || assistant == .opencode { return .gitLabRead }
             return allowTools ? .configuredTools : .preparation
         }
     }

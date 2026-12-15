@@ -70,7 +70,11 @@ struct IncomingReviewFilterSettingsSection: View {
     @ViewBuilder private var agentStatus: some View {
         let automation = monitor.settings.automation
         if let assistant = automation.selectedAssistant {
-            let model = assistant == .codex ? automation.codexVerificationModel.name : automation.claudeVerificationModel.name
+            let model = switch assistant {
+            case .codex: automation.codexVerificationModel.name
+            case .claude: automation.claudeVerificationModel.name
+            case .opencode: automation.openCodeModel
+            }
             Text(.ReviewIntake.reviewIntakeVerifier(String(localized: assistant.displayName), model))
                 .foregroundStyle(.secondary)
         }

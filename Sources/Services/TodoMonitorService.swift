@@ -256,8 +256,7 @@ final class TodoMonitorService {
                 projectID: request.projectID, iid: request.iid)
             guard configuration.canClassifyIncomingNotices, configuration.scope.permits(request, host: host, username: user.username),
                   !self.settings.ignoredMergeRequests.contains(target) else { return .uncertain }
-            let model = configuration.assistant == .codex
-                ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+            let model = configuration.verificationModel(for: configuration.assistant)
             self.assessingMentionNoteIDs.insert(noteID)
             defer { self.assessingMentionNoteIDs.remove(noteID) }
             let disposition = await MRNoticeClassifier.classify(request: request, discussions: discussions,
@@ -278,8 +277,18 @@ final class TodoMonitorService {
             inbox: todoStore, providers: assistantDependencies, health: cliHealth, residualLookup: residualLookup)
     }()
     private var timer: Timer?
-    @ObservationIgnored private(set) lazy var assistantLimitRecovery = AssistantCLILimitRecovery(health: cliHealth) { [weak self] assistant in
-        self?.assistantCLIHealthDidRecover(assistant)
+    @ObservationIgnored private(set) lazy var assistantLimitRecovery = makeAssistantLimitRecovery()
+
+    private func makeAssistantLimitRecovery() -> AssistantCLILimitRecovery {
+        AssistantCLILimitRecovery(health: cliHealth, check: { [weak self] assistant, executable in
+            if assistant == .opencode, let model = self?.settings.automation.openCodeModel {
+                let result = await OpenCodeCLI.checkModel(executable: executable, model: model)
+                return self?.settings.automation.openCodeModel == model ? result : .unavailable
+            }
+            return await AssistantCLI.checkUsageLimit(assistant, executable: executable)
+        }, onRecovered: { [weak self] assistant in
+            self?.assistantCLIHealthDidRecover(assistant)
+        })
     }
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored private var refreshAfterLoad = false
@@ -1811,6 +1820,7 @@ final class TodoMonitorService {
             || previous.isGloballySuspended != current.isGloballySuspended
             || previous.codexVerificationModel != current.codexVerificationModel
             || previous.claudeVerificationModel != current.claudeVerificationModel
+            || previous.openCodeModel != current.openCodeModel
             || previous.verificationThinking != current.verificationThinking {
             incomingReviewFilter.configurationChanged()
         }

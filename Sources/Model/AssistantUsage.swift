@@ -40,6 +40,7 @@ extension AutomationAssistant {
         switch self {
         case .codex: .AssistantUsage.assistantUsageCodexCLI
         case .claude: .AssistantUsage.assistantUsageClaudeCLI
+        case .opencode: .AssistantUsage.assistantUsageOpenCodeCLI
         }
     }
 }
@@ -79,7 +80,46 @@ struct AssistantUsageMeasurement: Codable, Equatable, Sendable {
 
 enum AssistantUsageParser {
     static func parse(_ data: Data, assistant: AutomationAssistant, model: String?) -> AssistantUsageMeasurement {
-        assistant == .codex ? codex(data, model: model) : claude(data)
+        switch assistant {
+        case .codex: codex(data, model: model)
+        case .claude: claude(data)
+        case .opencode: openCode(data)
+        }
+    }
+
+    private static func openCode(_ data: Data) -> AssistantUsageMeasurement {
+        var input = 0, cached = 0, output = 0
+        var cost = 0.0
+        var found = false
+        var complete = false
+        var failed = false
+        let decoder = JSONDecoder()
+        for line in data.split(separator: 10) {
+            guard let event = try? decoder.decode(OpenCodeCLI.Event.self, from: Data(line)) else {
+                failed = true
+                continue
+            }
+            if event.type == "error" { failed = true }
+            if event.type == "step_start" { complete = false }
+            guard event.type == "step_finish", let part = event.part else { continue }
+            complete = part.reason == "stop"
+            guard let tokens = part.tokens,
+                  [tokens.input, tokens.output, tokens.reasoning, tokens.cache.read, tokens.cache.write]
+                    .allSatisfy({ $0 >= 0 && $0 <= Int(Int32.max) }),
+                  let amount = part.cost, amount.isFinite, amount >= 0 else {
+                failed = true
+                continue
+            }
+            found = true
+            input += tokens.input + tokens.cache.read + tokens.cache.write
+            cached += tokens.cache.read
+            output += tokens.output + tokens.reasoning
+            cost += amount
+        }
+        let tokens = found ? AssistantTokenUsage(input: input, cachedInput: cached, output: output) : nil
+        // Some custom providers report zero when the model has no pricing data.
+        return .init(tokens: tokens, estimatedUSD: cost.isFinite && cost > 0 ? cost : nil,
+            pricingVersion: nil, terminalComplete: complete && !failed)
     }
 
     private static func codex(_ data: Data, model: String?) -> AssistantUsageMeasurement {

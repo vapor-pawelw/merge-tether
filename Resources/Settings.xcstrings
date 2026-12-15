@@ -933,8 +933,8 @@
     "settings.assistant.useHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs agent tasks through Codex CLI or Claude CLI."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania asystenta przez Codex CLI lub Claude CLI."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs agent tasks through Codex, Claude or OpenCode CLI."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania asystenta przez Codex CLI, Claude CLI lub OpenCode CLI."}}
       }
     },
     "settings.assistant.applyNotice": {
@@ -1414,6 +1414,108 @@
           }
         },
         "pl": {"stringUnit": {"state": "translated", "value": "Claude"}}
+      }
+    },
+    "settings.automation.assistant.open.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode"
+          }
+        }
+      }
+    },
+    "settings.open.code.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode model"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model OpenCode"
+          }
+        }
+      }
+    },
+    "settings.open.code.model.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a model from opencode models for coding and verification. Connect its provider in OpenCode Desktop or the CLI. A #variant suffix selects a reasoning variant when the model supports it."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz model z listy opencode models do zadań i weryfikacji. Połącz jego dostawcę w OpenCode Desktop lub CLI. Sufiks #wariant wybiera tryb rozumowania, jeśli model go obsługuje."
+          }
+        }
+      }
+    },
+    "settings.open.code.model.required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an OpenCode model in provider/model format."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wpisz model OpenCode w formacie dostawca/model."
+          }
+        }
+      }
+    },
+    "settings.open.code.setup.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MergeTether checks for OpenCode 2.5.1 or later in the 2.x series. Connect the model provider in OpenCode before running a task."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MergeTether sprawdza dostępność OpenCode w wersji 2.5.1 lub nowszej z serii 2.x. Przed uruchomieniem zadania połącz dostawcę modelu w OpenCode."
+          }
+        }
+      }
+    },
+    "settings.open.code.status.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenCode CLI detected"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykryto OpenCode CLI"
+          }
+        }
       }
     },
     "settings.automation.assistant.codex": {

@@ -94,7 +94,14 @@ enum MRNoticeClassifier {
         let usageMergeRequest = AssistantUsageMergeRequest(host: host, username: user.username,
             projectID: request.projectID,
             iid: request.iid, title: request.title, url: request.webURL.absoluteString)
-        if assistant == .codex {
+        if assistant == .opencode {
+            let raw = try await OpenCodeCLI.run(executable: executable, model: model,
+                schema: schema, input: Data((prompt + "\n\n").utf8) + encoded,
+                environment: environment, directory: folder, timeout: 120,
+                usage: .init(role: .verifier, assistant: assistant, model: model,
+                    mergeRequest: usageMergeRequest, purpose: .noticeClassification))
+            result = try JSONDecoder().decode(Result.self, from: raw)
+        } else if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json"), resultURL = folder.appending(path: "result.json")
             try Data(schema.utf8).write(to: schemaURL)
             output = try await AssistantUsageRunner.run(executable, arguments: ["exec", "--json", "--ignore-user-config", "--ignore-rules",

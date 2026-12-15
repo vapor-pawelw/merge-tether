@@ -11,6 +11,7 @@ struct ReadOnlyReviewJobTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsManager(defaults: defaults)
         settings.automation.applyPreset(.safe, for: assistant)
+        if assistant == .opencode { settings.automation.openCodeModel = "fixture/test" }
         let host = "review-tool.example.test"
         let gitlab = InMemoryGitLab()
         defer { gitlab.close() }
@@ -113,6 +114,11 @@ struct ReadOnlyReviewJobTests {
             if values[0] == 'exec':
                 pathlib.Path(values[values.index('--output-last-message') + 1]).write_text(json.dumps(result))
                 print(json.dumps({"type": "turn.completed"}))
+            elif values[0] == 'run':
+                config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+                assert config['mcp']['servers']['mergetether']['command'] == [\(helperValue), '--review-mcp']
+                assert values[values.index('--agent') + 1] == 'mergetether'
+                \(OpenCodeCLITests.emitResult)
             else:
                 print(json.dumps({"is_error": False, "structured_output": result}))
             if "\(scenario)" == "tmp-deleted":

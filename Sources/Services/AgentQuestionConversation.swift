@@ -187,7 +187,8 @@ final class AgentQuestionConversation {
         let privateSession = transport?.usesPrivateCodexSession == true
         let migratingSession = owner.assistant == .codex && (transcript?.privateCodexSession == true) != privateSession
         let savedSession = migratingSession ? nil : transcript?.session
-        let history = migratingSession && transcript?.session != nil ? migrationHistory() : nil
+        let history = owner.assistant == .opencode || (migratingSession && transcript?.session != nil)
+            ? migrationHistory() : nil
         pending = Task {
             defer { if requestID == id { cancel() } }
             await previous?.value
@@ -226,7 +227,6 @@ final class AgentQuestionConversation {
                         throw AgentQuestionCLI.Failure.invalidResponse
                     }
                     session = response.turn.session
-                    priorConversation = nil
                     transcript?.session = session
                     transcript?.privateCodexSession = privateSession
                     let answered = steering?.included ?? Set(batch.map(\.id))
@@ -235,6 +235,7 @@ final class AgentQuestionConversation {
                         if let text = reply.answer { append(answerMessage(text, response: response)) }
                     }
                     append(answerMessage(answer, response: response))
+                    priorConversation = owner.assistant == .opencode ? migrationHistory() : nil
                     batch = unansweredMessages
                 }
             } catch {
@@ -274,8 +275,10 @@ final class AgentQuestionConversation {
 
         var turn = first
         var followUp = prompt
-        followUp.snapshot = nil
-        followUp.priorConversation = nil
+        if first.session != nil {
+            followUp.snapshot = nil
+            followUp.priorConversation = nil
+        }
         var iids = prompt.mentionedIIDs
         updateQuestions(in: &followUp, steering: steering)
         let requestedIIDs = (followUp.mentionedIIDs + (first.reply.mergeRequestIIDs ?? [])).filter { !iids.contains($0) }

@@ -464,7 +464,22 @@ enum AssistantJobExecutor {
             workerEnvironment = access.environment(endpoint: endpoint)
         }
         let childEnvironment = invocation.childEnvironment(workerEnvironment)
-        if handoff.key.assistant == .codex {
+        if handoff.key.assistant == .opencode {
+            let model = handoff.configurationSnapshot?.openCodeModel ?? settings.automation.openCodeModel
+            output = try await AssistantUsageRunner.run(executable,
+                arguments: OpenCodeCLI.arguments(model: model, access: .tools),
+                environment: OpenCodeCLI.environment(childEnvironment, access: .tools),
+                currentDirectory: folder, timeout: workerTimeout.seconds,
+                input: OpenCodeCLI.prompt(input, schema: AssistantJobResult.schema),
+                outputDirectory: folder.appendingPathComponent("cli-output"),
+                requiredWorkerDirectories: [invocation.temporaryDirectory],
+                usage: .init(role: .codingAgent, assistant: .opencode, model: model, mergeRequest: usageMergeRequest),
+                beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
+                onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
+            capturedOutput = output
+            try OpenCodeCLI.checkExit(output)
+            result = try AssistantJobResult.codex(OpenCodeCLI.response(output.stdout, access: .tools))
+        } else if handoff.key.assistant == .codex {
             try Data(AssistantJobResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
             let arguments = invocation.codexArguments(model: handoff.codingModel ?? handoff.reviewModel,
                 thinking: handoff.codingThinking ?? handoff.reviewThinking)
@@ -673,6 +688,7 @@ enum AssistantJobExecutor {
                 let model = switch handoff.key.assistant {
                 case .codex: (handoff.codingModel ?? handoff.reviewModel)?.rawValue ?? "default"
                 case .claude: handoff.claudeCodingModel?.rawValue ?? "default"
+                case .opencode: handoff.configurationSnapshot?.openCodeModel ?? "default"
                 }
                 do {
                     let account = user.account(on: work.host)
@@ -754,6 +770,10 @@ enum AssistantJobExecutor {
         guard handoff.manual == true || (automation.hasAutomaticActionConsent
             && handoff.configurationSnapshot?.preservingScope(from: automation) == automation) else {
             throw ExecutionError.disabledPermission
+        }
+        if handoff.key.assistant == .opencode,
+           !OpenCodeCLI.validModel(handoff.configurationSnapshot?.openCodeModel ?? automation.openCodeModel) {
+            throw OpenCodeCLI.Failure.modelRequired
         }
     }
 

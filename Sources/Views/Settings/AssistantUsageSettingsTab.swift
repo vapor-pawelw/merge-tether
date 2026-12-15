@@ -349,6 +349,7 @@ private struct AssistantUsageProviderChart: View {
     @Binding var granularity: AssistantUsageGranularity
     private var codexLabel: String { String(localized: .AssistantUsage.assistantUsageCodexCLI) }
     private var claudeLabel: String { String(localized: .AssistantUsage.assistantUsageClaudeCLI) }
+    private var openCodeLabel: String { String(localized: .AssistantUsage.assistantUsageOpenCodeCLI) }
     private var xDomain: ClosedRange<Date> {
         (data.buckets.first?.start ?? Date())...(data.buckets.last?.end ?? Date())
     }
@@ -404,6 +405,12 @@ private struct AssistantUsageProviderChart: View {
                         y: .value(String(localized: .AssistantUsage.assistantUsageEstimatedUSD), bucket.claude.estimatedUSD), width: .ratio(0.85))
                     .foregroundStyle(by: .value(String(localized: .AssistantUsage.assistantUsageProvider), claudeLabel))
                 }
+                if bucket.overall.costUnavailable != true && bucket.openCode.hasKnownEstimate {
+                    BarMark(x: .value(String(localized: .AssistantUsage.assistantUsageTime), bucket.start,
+                        unit: calendarComponent, calendar: chartCalendar),
+                        y: .value(String(localized: .AssistantUsage.assistantUsageEstimatedUSD), bucket.openCode.estimatedUSD), width: .ratio(0.85))
+                    .foregroundStyle(by: .value(String(localized: .AssistantUsage.assistantUsageProvider), openCodeLabel))
+                }
                 if bucket.overall.unknownCostRuns > 0 || bucket.overall.costUnavailable == true {
                     RuleMark(x: .value(String(localized: .AssistantUsage.assistantUsageTime), midpoint(bucket)))
                         .foregroundStyle(.orange.opacity(0.7))
@@ -412,7 +419,7 @@ private struct AssistantUsageProviderChart: View {
                 }
             }
         }
-        .chartForegroundStyleScale(domain: [codexLabel, claudeLabel], range: [Color.blue, Color.teal])
+        .chartForegroundStyleScale(domain: [codexLabel, claudeLabel, openCodeLabel], range: [Color.blue, Color.teal, Color.purple])
         .chartYAxisLabel(String(localized: .AssistantUsage.assistantUsageEstimatedUSD))
         .chartXScale(domain: xDomain)
         .chartXAxis {
@@ -496,6 +503,7 @@ private struct AssistantUsageBucketTooltip: View {
             Divider()
             amountRow(.AssistantUsage.assistantUsageCodexCLI, total: bucket.codex)
             amountRow(.AssistantUsage.assistantUsageClaudeCLI, total: bucket.claude)
+            amountRow(.AssistantUsage.assistantUsageOpenCodeCLI, total: bucket.openCode)
         }
         .frame(maxWidth: 310, alignment: .leading).textSelection(.enabled)
     }

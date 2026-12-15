@@ -170,7 +170,7 @@ struct AICommentOriginTests {
         #expect(AICommentOriginAssessor.declaredAttribution(for: note(body: body)) == nil)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func mixedBatchesKeepDeclaredAndUncertainAuthorshipSeparate(_ assistant: AutomationAssistant) async throws {
         let directory = try folder(); defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appending(path: "provider")
@@ -821,7 +821,7 @@ struct AICommentOriginTests {
         #expect(AICommentAssessmentStore.assessment(for: note(), host: target.host, projectID: 7, iid: 13, in: directory) == nil)
     }
 
-    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    @Test(arguments: [AutomationAssistant.codex, .claude], [false, true])
     func assessorKeepsFullCLIExecutionAndAReadOnlyUntrustedContentRole(_ assistant: AutomationAssistant, custom: Bool) async throws {
         let directory = try folder(); defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appending(path: "provider")
@@ -855,7 +855,7 @@ struct AICommentOriginTests {
         #expect(result.notes.first?.confidence == .veryHigh)
     }
 
-    @Test(arguments: AutomationAssistant.allCases, [VerificationThinking.low, .medium])
+    @Test(arguments: [AutomationAssistant.codex, .claude], [VerificationThinking.low, .medium])
     func assessorUsesSelectedLowerThinking(_ assistant: AutomationAssistant, _ thinking: VerificationThinking) async throws {
         let directory = try folder(); defer { try? FileManager.default.removeItem(at: directory) }
         let executable = directory.appending(path: "provider")

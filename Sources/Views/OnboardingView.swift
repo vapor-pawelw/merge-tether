@@ -13,6 +13,7 @@ struct OnboardingView: View {
     @State private var automationEnabled = false
     @State private var automationChoice = AutomationPreset.safe
     @State private var assistant: AutomationAssistant?
+    @State private var openCodeModel: String
     @State private var assistantSetup: AutomationAssistant?
 
     init(monitor: TodoMonitorService, crashReporting: CrashReporting) {
@@ -22,6 +23,7 @@ struct OnboardingView: View {
         _availableSteps = State(initialValue: Step.allCases.filter { $0 != .crashReporting || crashReporting.needsConsent })
         let automation = monitor.settings.automation
         _assistant = State(initialValue: automation.selectedAssistant)
+        _openCodeModel = State(initialValue: automation.openCodeModel)
         _step = State(initialValue: Self.startingStep(hasCompletedSetup: monitor.settings.onboardingCompleted,
             cliAvailable: !monitor.enabledServices.isEmpty && monitor.enabledServices.allSatisfy { $0.glab.executableURL != nil }))
     }
@@ -86,7 +88,8 @@ struct OnboardingView: View {
                 CrashReportingExplanation()
             case .automation:
                 AutomationPackageStep(
-                    monitor: monitor, enabled: $automationEnabled, assistant: $assistant, selection: $automationChoice
+                    monitor: monitor, enabled: $automationEnabled, assistant: $assistant,
+                    openCodeModel: $openCodeModel, selection: $automationChoice
                 )
             case .commentAuthorship:
                 CommentAuthorshipStep()
@@ -118,7 +121,8 @@ struct OnboardingView: View {
         case .sources: sources.hasSelection(in: monitor)
         case .automation:
             monitor.settings.automation.packageDecision != .undecided || !automationEnabled
-                || assistant.map(monitor.availableAssistants.contains) == true
+                || (assistant.map(monitor.availableAssistants.contains) == true
+                    && (assistant != .opencode || OpenCodeCLI.validModel(openCodeModel)))
         case .notifications, .launchAtLogin, .crashReporting, .commentAuthorship, .done: true
         }
     }
@@ -191,6 +195,7 @@ struct OnboardingView: View {
     private func finish() {
         var updated = monitor.settings.automation
         updated.completeOnboardingAutomation(with: automationEnabled ? automationChoice : nil, assistant: assistant)
+        if updated.selectedAssistant == .opencode { updated.openCodeModel = openCodeModel }
         monitor.settings.automation = updated
         monitor.settings.onboardingCompleted = true
         monitor.applySettings()

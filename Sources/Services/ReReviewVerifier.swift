@@ -723,7 +723,12 @@ enum ReReviewVerifier {
             mergeRequest: usageMergeRequest, purpose: input.usagePurpose ?? .reReview,
             correlationID: input.usageCorrelationID)
         let environment = await AgentProcessEnvironment.verifier(provider: input.target?.url.requestProvider ?? .gitLab, host: input.target?.host)
-        if assistant == .codex {
+        if assistant == .opencode {
+            let raw = try await OpenCodeCLI.run(executable: executable, model: model,
+                schema: request.schema, input: Data((prompt + "\n\n").utf8) + request.evidence,
+                environment: environment, directory: folder, timeout: timeout, usage: usage)
+            assessment = try JSONDecoder().decode(ReReviewAssessment.self, from: raw)
+        } else if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json")
             let outputURL = folder.appending(path: "result.json")
             try Data(request.schema.utf8).write(to: schemaURL)

@@ -57,13 +57,15 @@ struct AgentQuestionTests {
         #expect(pasteboard.string(forType: .string) == "paragraph with a comment.\n\nSecond")
     }
 
-    @Test(arguments: [AutomationAssistant.codex, .claude])
+    @Test(arguments: AutomationAssistant.allCases)
     func resumesOnlyTheRequestedSessionWithRestrictedTooling(_ assistant: AutomationAssistant) throws {
         let session = UUID()
         let schema = URL(fileURLWithPath: "/tmp/question-schema.json")
-        let configuration = AgentQuestionCLI.Configuration(assistant: assistant, settings: .init())
+        var settings = AutomationSettings()
+        settings.openCodeModel = "fixture/test"
+        let configuration = AgentQuestionCLI.Configuration(assistant: assistant, settings: settings)
         let arguments = AgentQuestionCLI.arguments(for: assistant, session: session, configuration: configuration, schemaURL: schema)
-        #expect(arguments.contains(session.uuidString.lowercased()))
+        #expect(arguments.contains(session.uuidString.lowercased()) == (assistant != .opencode))
         #expect(!arguments.contains("--last"))
         #expect(!arguments.contains("--dangerously-bypass-approvals-and-sandbox"))
         #expect(!arguments.contains("--dangerously-skip-permissions"))
@@ -81,6 +83,10 @@ struct AgentQuestionTests {
             #expect(arguments[snapshot + 1] == "off")
             let tools = try #require(arguments.firstIndex(of: "--tools"))
             #expect(arguments[tools + 1].isEmpty)
+        case .opencode:
+            #expect(arguments.contains("--standalone") && arguments.contains("mergetether"))
+            #expect(arguments.contains("fixture/test"))
+            #expect(!arguments.contains("--session"))
         }
     }
 

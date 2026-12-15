@@ -55,9 +55,22 @@ enum DraftRegenerationGenerator {
                                                 attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        let model = assistant == .codex ? input.configuration.codexReviewModel.rawValue : input.configuration.claudeCodingModel.rawValue
+        let model = input.configuration.codingModel(for: assistant)
         let effort = input.configuration.codingThinking(for: assistant).rawValue
         let resultURL = folder.appending(path: "result.json")
+        let provider = request.webURL.requestProvider
+        let environment = AgentProcessEnvironment.verifier(provider: provider, host: input.host)
+        let prompt = instructions(for: provider, host: input.host)
+        let usage = AssistantUsageRunner.Context(role: .codingAgent, assistant: assistant, model: model,
+            mergeRequest: .init(host: input.host, projectID: request.projectID, iid: request.iid,
+                title: request.title, url: request.webURL.absoluteString))
+        if assistant == .opencode {
+            let raw = try await OpenCodeCLI.run(executable: executable, model: model,
+                schema: String(decoding: schema, as: UTF8.self), input: Data((prompt + "\n\n").utf8) + data,
+                environment: environment, directory: folder, timeout: 180, usage: usage)
+            guard raw.count <= 700_000 else { throw InvalidProposalResponse() }
+            return try JSONDecoder().decode(Result.self, from: raw).drafts
+        }
         let arguments: [String]
         if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json")
@@ -72,13 +85,8 @@ enum DraftRegenerationGenerator {
                 "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#, "--setting-sources", "",
                 "--no-session-persistence", "--output-format", "json", "--json-schema", String(decoding: schema, as: UTF8.self)]
         }
-        let provider = request.webURL.requestProvider
-        let environment = AgentProcessEnvironment.verifier(provider: provider, host: input.host)
-        let prompt = instructions(for: provider, host: input.host)
         let output = try await AssistantUsageRunner.run(executable, arguments: arguments, environment: environment,
-            currentDirectory: folder, timeout: 180, input: Data((prompt + "\n\n" + String(decoding: data, as: UTF8.self)).utf8),
-            usage: .init(role: .codingAgent, assistant: assistant, model: model, mergeRequest: .init(host: input.host,
-                projectID: request.projectID, iid: request.iid, title: request.title, url: request.webURL.absoluteString)))
+            currentDirectory: folder, timeout: 180, input: Data((prompt + "\n\n").utf8) + data, usage: usage)
         guard output.exitCode == 0, !Task.isCancelled else { throw InvalidProposalResponse() }
         if assistant == .codex {
             guard let bytes = try? resultURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= 700_000 else {

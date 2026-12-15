@@ -49,7 +49,7 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("Follow applicable user skills and workflow instructions for reply wording"))
     }
 
-    @MainActor @Test(arguments: AutomationAssistant.allCases, ["reviewer", "author", "assignee", "co-assignee"])
+    @MainActor @Test(arguments: [AutomationAssistant.codex, .claude], ["reviewer", "author", "assignee", "co-assignee"])
     func bothWorkersReceiveBoundedRequiredRuntimeRecoveryWithoutExtraPermissions(_ assistant: AutomationAssistant, _ role: String) async throws {
         // given
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -188,7 +188,7 @@ struct AssistantJobInvocationTests {
         }
     }
 
-    @MainActor @Test(arguments: AutomationAssistant.allCases,
+    @MainActor @Test(arguments: [AutomationAssistant.codex, .claude],
                      ["current", "context-changed", "removed", "edited-source", "other-mr", "other-account", "read-failure"])
     func workersReceiveOnlyCurrentlyApplicableIgnoredConcerns(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

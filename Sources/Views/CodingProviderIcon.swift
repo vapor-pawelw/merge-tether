@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum CodingProviderGlyph: String, CaseIterable, Sendable {
-    case codex, claude
+    case codex, claude, opencode
 
-    var assetName: String {
+    var assetName: String? {
         switch self {
         case .codex: "ChatGPTGlyph"
         case .claude: "ClaudeGlyph"
+        case .opencode: nil
         }
     }
 }
@@ -34,8 +35,8 @@ struct CodingProviderIcon: View {
 
     var body: some View {
         Group {
-            if let glyph = provider ?? selectedProvider {
-                Image(glyph.assetName)
+            if let name = (provider ?? selectedProvider)?.assetName {
+                Image(name)
                     .resizable()
                     .scaledToFit()
             } else {

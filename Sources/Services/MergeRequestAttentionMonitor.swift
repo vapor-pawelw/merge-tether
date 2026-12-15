@@ -457,8 +457,7 @@ final class MergeRequestAttentionMonitor {
                       settings.automation.hasAutomaticActionConsent,
                       settings.automation.selectedAssistant == assistant, settings.publicationPolicy(for: projected).requiresAI,
                       settings.automation.scope.resolve(projected).active else { return false }
-                let configured = assistant == .codex ? settings.automation.codexVerificationModel.rawValue
-                    : settings.automation.claudeVerificationModel.rawValue
+                let configured = settings.automation.verificationModel(for: assistant)
                 return model == configured && settings.automation.verificationThinking == thinking
             }, criteriaOverride: { settings?.automation.aiCommentCriteriaOverride },
             legacyUsernames: { settings?.unambiguousLegacyUsernames(for: $0) ?? [$0.username] },
@@ -3314,8 +3313,7 @@ final class MergeRequestAttentionMonitor {
               settings.automation == configuration, settings.publicationPolicy(for: target) == policy, !Task.isCancelled,
               !hasActiveWorker(for: .init(projectID: request.projectID, iid: request.iid), account: account),
               displayAIOriginCoordinator?.isChecking(work: work) != true else { return }
-        let model = configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue
-            : configuration.claudeVerificationModel.rawValue
+        let model = configuration.verificationModel(for: configuration.assistant)
         aiOriginCoordinator.schedule(target: target.forAccount(user.account(on: account.host)), notes: unknown,
             assistant: configuration.assistant, model: model, thinking: configuration.verificationThinking)
     }

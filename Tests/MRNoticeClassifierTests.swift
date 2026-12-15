@@ -6,7 +6,7 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct MRNoticeClassifierTests {
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func nondefaultPortUsesExactSelectedHostForPromptAndUsage(_ assistant: AutomationAssistant) async throws {
         let host = "GitLab.Port.Example.Test:8443"
         let projectID = assistant == .codex ? 934_771 : 934_772
@@ -132,7 +132,7 @@ struct MRNoticeClassifierTests {
         #expect(settings.canClassifyIncomingNotices == ["full", "enabled-agent"].contains(configuration))
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func informationalMentionUsesLiveReadToolsAndExactSelectedContext(_ assistant: AutomationAssistant) async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

@@ -33,7 +33,8 @@ struct AssistantCLIHealthIssue: Codable, Equatable, Sendable {
             let message = error["message"] as? String ?? object["result"] as? String
                 ?? (object["errors"] as? [String])?.joined(separator: "\n") ?? ""
             // Documented structured status first; wording is only a fallback.
-            let structured: Kind? = switch object["api_error_status"] as? Int {
+            let status = object["api_error_status"] as? Int ?? (assistant == .opencode ? error["status"] as? Int : nil)
+            let structured: Kind? = switch status {
             case 401?: .loginRequired
             case 429?: .rateLimited
             default: nil
@@ -59,6 +60,9 @@ struct AssistantCLIHealthIssue: Codable, Equatable, Sendable {
 
     static func confirmsSuccess(_ output: ProcessRunner.Output, assistant: AutomationAssistant) -> Bool {
         guard output.exitCode == 0, parse(output, assistant: assistant) == nil else { return false }
+        if assistant == .opencode {
+            return AssistantUsageParser.parse(output.stdout, assistant: assistant, model: nil).terminalComplete == true
+        }
         for line in String(decoding: output.stdout.suffix(131_072), as: UTF8.self).split(separator: "\n").reversed() {
             guard let value = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
             if assistant == .codex {
@@ -72,12 +76,12 @@ struct AssistantCLIHealthIssue: Codable, Equatable, Sendable {
     private static func classify(code: String, message: String) -> Kind? {
         let message = message.lowercased().replacingOccurrences(of: "’", with: "'")
         if ["authentication_error", "authentication_failed", "invalid_api_key", "token_expired", "refresh_token_reused",
-                "oauth_org_not_allowed", "cloud_credential_error"].contains(code)
+                "oauth_org_not_allowed", "cloud_credential_error", "provider.auth"].contains(code)
             || ["please log in again", "please login again", "not logged in", "please run /login", "please run 'codex login'",
                 "failed to refresh token", "your access token has expired", "your authentication token has expired"].contains(where: message.contains) {
             return .loginRequired
         }
-        if ["rate_limit_error", "rate_limit_exceeded", "rate_limit", "usage_limit_reached", "insufficient_quota", "billing_error"].contains(code)
+        if ["rate_limit_error", "rate_limit_exceeded", "rate_limit", "usage_limit_reached", "insufficient_quota", "billing_error", "provider.rate-limit"].contains(code)
             || ["you've hit your usage limit", "you have hit your usage limit", "you've hit your limit", "you've hit your session limit", "usage limit reached",
                 "you are out of extra usage", "you're out of extra usage", "credit balance is too low"].contains(where: message.contains) {
             return .rateLimited

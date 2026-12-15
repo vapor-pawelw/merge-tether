@@ -23,7 +23,7 @@ open MergeTether.xcworkspace
 
 Build and run the `MergeTether` scheme from Xcode. MergeTether is a regular Dock application with a resizable main window. Closing the window keeps background monitoring active until the app is quit.
 
-The Mac uses the authenticated CLI for each enabled service. You can complete setup without connecting either service. Agent automation additionally requires a compatible, signed-in Codex CLI or Claude CLI.
+The Mac uses the authenticated CLI for each enabled service. You can complete setup without connecting either service. Agent automation additionally requires a compatible CLI and a configured model provider. MergeTether supports Codex, Claude and OpenCode.
 
 ## Local relay configuration
 
@@ -330,7 +330,7 @@ leave the executable unset. Paths to installed CLIs in settings tests are only
 persistence fixtures. Assistant CLI tests likewise inject local scripts/probes.
 Real shell/Python processes remain in adapter tests to cover pipe capture, exit
 codes, timeouts, cancellation and descendant cleanup. Tests require no live account or installed service CLI.
-Debug test hosts reject direct launches of `gh`, `glab`, `codex` and `claude` outside the temporary fixture directory, including symlinked
+Debug test hosts reject direct launches of `gh`, `glab`, `codex`, `claude` and `opencode` outside the temporary fixture directory, including symlinked
 paths. The runner also marks its isolated HOME explicitly to permit classifier
 fixtures installed there. Discovery does not probe installed service CLIs or a login
 shell in a test host, and assistant discovery considers only its isolated HOME

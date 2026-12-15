@@ -29,10 +29,11 @@ struct ReReviewVerifierTests {
             import json,pathlib,sys
             args=sys.argv[1:]
             prompt=sys.stdin.read()
-            if args[0]!='exec': prompt=args[args.index('-p')+1]+'\\n'+prompt
+            if args[0] not in ('exec','run'): prompt=args[args.index('-p')+1]+'\\n'+prompt
             pathlib.Path(__file__+'.prompt').write_text(prompt)
             result=json.load(open(pathlib.Path(__file__).with_name('result.json')))
             if args[0]=='exec': json.dump(result,open(args[args.index('-o')+1],'w'))
+            elif args[0]=='run': \(OpenCodeCLITests.emitResult)
             else: print(json.dumps({'is_error':False,'structured_output':result}))
             """.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
@@ -41,7 +42,7 @@ struct ReReviewVerifierTests {
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
             title: "Read transaction details", diff: "Scoped adapter change", discussions: discussions)
         // when
-        let result = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture", executable: script, retryWait: { _ in })
+        let result = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
         // then
         #expect(result.notes.first?.manualDecision == expected.notes.first?.manualDecision)
         #expect(result.automaticWorkNoteIDs == [20])
@@ -62,7 +63,7 @@ struct ReReviewVerifierTests {
         #expect((state["enum"] as? [String])?.contains("rejected") == true)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func rejectedOutcomeKeepsItsPublishedExplanationAndAcceptanceThroughProviderDecoding(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -96,7 +97,7 @@ struct ReReviewVerifierTests {
     }
 
     @MainActor
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func monitorAuthorFeedbackOwnsThreeProviderAttemptsWhileStandaloneReReviewRetainsTwo(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -183,7 +184,7 @@ struct ReReviewVerifierTests {
         #expect(standaloneAttempts == "2")
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func coveredSummaryProofSurvivesProviderDecodingAndRemainsSeparateFromPublicationPermission(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -233,7 +234,7 @@ struct ReReviewVerifierTests {
         #expect((fields["required"] as? [String])?.contains("reviewSummaryCoverage") == true)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func independentlyActionableReportsAndConcreteDuplicatesRetainTheirOwnReplyThroughProviderDecoding(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -264,7 +265,7 @@ struct ReReviewVerifierTests {
         #expect(Set(findings.filter { $0.state == .needsReply }.map(\.id)) == [20, 40])
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func aPrivateCodeQuestionSurvivesProviderDecodingWithoutStartingAnotherCLI(_ assistant: AutomationAssistant) async throws {
         // given
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -306,7 +307,7 @@ struct ReReviewVerifierTests {
         #expect(evidence.contains(runID.uuidString) && evidence.contains("The prior hypothesis was checked"))
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func crossThreadReplyProofSurvivesProviderDecodingAndRedaction(_ assistant: AutomationAssistant) async throws {
         // given
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -343,7 +344,7 @@ struct ReReviewVerifierTests {
         #expect(schema.contains("publishedReplyNoteID"))
     }
 
-    @Test(arguments: AutomationAssistant.allCases, ["exact", "missingIDs", "wrongID", "restored", "editedSource"])
+    @Test(arguments: [AutomationAssistant.codex, .claude], ["exact", "missingIDs", "wrongID", "restored", "editedSource"])
     func ignoredConcernVerdictsRemainBoundToCurrentSourceAndActiveDecision(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -428,7 +429,7 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    @Test(arguments: [AutomationAssistant.codex, .claude], [false, true])
     func completedBlockedRunProofMustNameAnExactSuppliedAttempt(_ assistant: AutomationAssistant, wrongRun: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -469,7 +470,7 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func externalSignoffInstructionsSeparateLaterDeploymentFromExplicitMergeConditions(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -520,7 +521,7 @@ struct ReReviewVerifierTests {
         #expect((note["reason"] as? String)?.contains("independent regression evidence") == true)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func explicitInformationalAcknowledgementProofSurvivesVerifierSanitization(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -556,7 +557,7 @@ struct ReReviewVerifierTests {
         #expect((fields["required"] as? [String])?.contains("informationalPurpose") == true)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func summaryAssessmentInstructionsUseRelatedThreadEvidenceWithoutDiscardingDistinctRequests(_ assistant: AutomationAssistant) async throws {
         // given
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -607,7 +608,7 @@ struct ReReviewVerifierTests {
         #expect(received.flatMap(\.notes).compactMap(\.id) == [10, 20, 21, 30])
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func noFindingsReviewStaysInformationalAlongsideActionableGeneralComments(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -665,7 +666,7 @@ struct ReReviewVerifierTests {
             authorID: 3).map(\.noteIDs) == [[10]])
     }
 
-    @Test(arguments: AutomationAssistant.allCases, VerificationThinking.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude], VerificationThinking.allCases)
     func verifierCanReadTheTargetWithFullCLIToolsWhileItsRoleStaysReadOnly(_ assistant: AutomationAssistant, _ thinking: VerificationThinking) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -758,7 +759,7 @@ struct ReReviewVerifierTests {
         #expect(supplied.flatMap(\.notes).compactMap(\.id) == [10, 11])
     }
 
-    @Test(arguments: AutomationAssistant.allCases, ["description", "diff", "discussions", "unavailableLiveEvidence", "moderateDiff"])
+    @Test(arguments: [AutomationAssistant.codex, .claude], ["description", "diff", "discussions", "unavailableLiveEvidence", "moderateDiff"])
     func oversizedInlineEvidenceUsesTheMRTargetInsteadOfCreatingAFalseBlocker(_ assistant: AutomationAssistant, _ oversizedField: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -841,7 +842,7 @@ struct ReReviewVerifierTests {
         #expect(instructions.contains("A failed live read remains uncertain; intentional omission alone does not"))
     }
 
-    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    @Test(arguments: [AutomationAssistant.codex, .claude], [false, true])
     func verifierUsesAResolvedFindingReplyForItsActiveReviewOverview(_ assistant: AutomationAssistant, stoppedAttempt: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -919,7 +920,7 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func verifierOmitsTheEntireResolvedDiscussion(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -952,7 +953,7 @@ struct ReReviewVerifierTests {
         #expect(assessment.readinessBlockers.map(\.noteID) == [110])
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func readsStructuredResultAndRedactsEvidenceBeforeSendingIt(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -1012,7 +1013,7 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func incompleteProviderResultGetsOneRetryWithCompleteCoverage(_ assistant: AutomationAssistant) async throws {
         try await withRetryFixture(alwaysIncomplete: false) { script, input, counter in
             let delays = RetryDelays()
@@ -1027,7 +1028,7 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    @Test(arguments: [AutomationAssistant.codex, .claude], [false, true])
     func largerAssessmentsRequestSmallerGroupsWithTheFullDiscussionContext(_ assistant: AutomationAssistant, wrongNote: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -1092,7 +1093,7 @@ struct ReReviewVerifierTests {
         #expect(requested.sorted() == ids)
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func cancellationDuringRetryWaitPreventsAnotherProviderInvocation(_ assistant: AutomationAssistant) async throws {
         try await withRetryFixture(alwaysIncomplete: false) { script, input, counter in
             await #expect(throws: CancellationError.self) {
@@ -1109,7 +1110,7 @@ struct ReReviewVerifierTests {
         func record(_ delay: Duration) { values.append(delay) }
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
+    @Test(arguments: [AutomationAssistant.codex, .claude])
     func consistentlyIncompleteProviderStopsAfterTwoAttempts(_ assistant: AutomationAssistant) async throws {
         try await withRetryFixture(alwaysIncomplete: true) { script, input, counter in
             await #expect(throws: ReReviewAssessment.ValidationError.self) {

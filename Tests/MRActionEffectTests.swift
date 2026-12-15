@@ -6,9 +6,10 @@ import Testing
 struct MRActionEffectTests {
     private static let aiSymbols: Set<String> = ["sparkles", "sparkle.magnifyingglass"]
 
-    @MainActor @Test(arguments: AutomationAssistant.allCases)
+    @MainActor @Test(arguments: [AutomationAssistant.codex, .claude])
     func providerGlyphIsBundledAsASquareTemplate(_ assistant: AutomationAssistant) throws {
-        let glyph = try #require(NSImage(named: .init(assistant.glyph.assetName)))
+        let asset = try #require(assistant.glyph.assetName)
+        let glyph = try #require(NSImage(named: .init(asset)))
         #expect(glyph.isTemplate)
         #expect(glyph.size.width == glyph.size.height)
     }

@@ -111,8 +111,7 @@ private struct VerifierConfiguration: Encodable {
 
     init(_ configuration: AutomationSettings) {
         assistant = configuration.assistant
-        model = configuration.assistant == .codex
-            ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue
+        model = configuration.verificationModel(for: configuration.assistant)
         thinking = configuration.verificationThinking
     }
 }
@@ -769,8 +768,7 @@ final class AuthorFeedbackCoordinator {
             if !bypass, let updated = assessmentAfterPublication(input, evidenceKey: evidenceKey) {
                 assessment = updated
             } else {
-                let model = input.configuration.assistant == .codex
-                    ? input.configuration.codexVerificationModel.rawValue : input.configuration.claudeVerificationModel.rawValue
+                let model = input.configuration.verificationModel(for: input.configuration.assistant)
                 let prior = Self.priorInput(priorPass(for: input.target), revisions: revisions, diffDigest: diffDigest)
                 verificationInput.priorAssessment = prior
                 let result = try await verify(verificationInput, input.configuration.assistant, model)

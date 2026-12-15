@@ -18,10 +18,12 @@ struct AssistantUsageChartBucket: Identifiable, Sendable {
     let end: Date
     var codex = AssistantUsageTotal()
     var claude = AssistantUsageTotal()
+    var openCode = AssistantUsageTotal()
     var id: Date { start }
     var overall: AssistantUsageTotal {
         var total = codex
         total.add(claude)
+        total.add(openCode)
         return total
     }
 }
@@ -49,8 +51,11 @@ extension AssistantUsageSnapshot {
         for entry in entries where Self.contains(entry.date, in: range) && entry.date >= windowStart {
             guard let bounds = calendar.dateInterval(of: component, for: entry.date) else { continue }
             var bucket = byBucket[bounds.start] ?? .init(start: bounds.start, end: bounds.end)
-            if entry.assistant == .codex { bucket.codex.add(entry.total) }
-            else { bucket.claude.add(entry.total) }
+            switch entry.assistant {
+            case .codex: bucket.codex.add(entry.total)
+            case .claude: bucket.claude.add(entry.total)
+            case .opencode: bucket.openCode.add(entry.total)
+            }
             byBucket[bounds.start] = bucket
         }
         var result = AssistantUsageChartData(totalBucketCount: count)

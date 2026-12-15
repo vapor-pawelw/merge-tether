@@ -120,6 +120,16 @@ private struct AssistantCLIProviderHealthBanner: View {
                     executable: executable, expectedID: expectedHold.id))
                 return
             }
+            if provider == .opencode, let expectedHold {
+                let model = monitor.settings.automation.openCodeModel
+                let startedAt = Date()
+                let result = await OpenCodeCLI.checkModel(executable: executable, model: model)
+                guard monitor.settings.automation.openCodeModel == model else { return }
+                if case .held(let issue) = result, monitor.cliHealth.hold(for: provider)?.id == expectedHold.id {
+                    monitor.cliHealth.record(issue, assistant: provider, executable: executable, startedAt: startedAt)
+                }
+                guard case .available = result else { actionFailed = true; return }
+            }
             monitor.assistantDependencies.refresh(force: true)
             if let expectedHold, !monitor.cliHealth.clear(provider, expectedID: expectedHold.id) { return }
             monitor.assistantCLIHealthDidRecover(provider)

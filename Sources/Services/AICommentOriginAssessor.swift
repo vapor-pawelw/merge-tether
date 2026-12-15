@@ -239,7 +239,13 @@ enum AICommentOriginAssessor {
         let usageMergeRequest = AssistantUsageMergeRequest(host: target.host, username: target.username,
             projectID: target.projectID,
             iid: target.iid!, url: nil)
-        if assistant == .codex {
+        if assistant == .opencode {
+            result = try await OpenCodeCLI.run(executable: executable, model: model,
+                schema: String(decoding: schemaData, as: UTF8.self), input: Data((prompt + "\n\n").utf8) + data,
+                environment: processEnvironment, directory: folder, timeout: 90,
+                usage: .init(role: .verifier, assistant: assistant, model: model,
+                    mergeRequest: usageMergeRequest, purpose: .commentOrigin))
+        } else if assistant == .codex {
             let schemaURL = folder.appending(path: "schema.json"), resultURL = folder.appending(path: "result.json")
             try schemaData.write(to: schemaURL)
             output = try await AssistantUsageRunner.run(executable, arguments: ["exec", "--json", "--ignore-user-config", "--ignore-rules", "--ephemeral",

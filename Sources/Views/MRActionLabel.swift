@@ -62,6 +62,7 @@ extension AutomationAssistant {
         switch self {
         case .codex: .codex
         case .claude: .claude
+        case .opencode: .opencode
         }
     }
 }

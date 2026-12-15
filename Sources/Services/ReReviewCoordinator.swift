@@ -208,7 +208,7 @@ final class ReReviewCoordinator {
         evidence.semanticContext = request.semanticContextDigest
         return .init(evidence: evidence, settingsRevision: [ReReviewVerifier.policyVersion,
             configuration.assistant.rawValue, configuration.autoVerifyReReview.description,
-            configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue,
+            configuration.verificationModel(for: configuration.assistant),
             configuration.verificationThinking.rawValue,
             settings.feedbackSuggestionDecisions.revision(for: context.target),
             settings.reviewParticipationPreferences.revision(host: context.host, username: context.username)])
@@ -529,7 +529,7 @@ final class ReReviewCoordinator {
                 reReviewTasks.removeValue(forKey: context)?.task.cancel()
                 reReviewChecks[context] = ReReviewCheck(key: key, fingerprint: fingerprint, state: .checking)
                 let assistant = settings.automation.assistant
-                let model = assistant == .codex ? settings.automation.codexVerificationModel.rawValue : settings.automation.claudeVerificationModel.rawValue
+                let model = settings.automation.verificationModel(for: assistant)
                 let thinking = settings.automation.verificationThinking
                 let verificationID = UUID()
                 let task = Task { [weak self] in

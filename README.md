@@ -6,7 +6,7 @@
 
 **A native macOS board for GitHub pull requests and GitLab merge requests.**
 
-See which reviews need you, what’s blocking your merges, and what Codex or Claude can take off your plate.
+See which reviews need you, what’s blocking your merges, and what Codex, Claude or OpenCode can take off your plate.
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)](#get-started)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
@@ -49,7 +49,7 @@ Run the `MergeTether` scheme in Xcode. For downloadable builds, check the featur
 
 GitHub Releases and Homebrew distribute the Mac app. The public build runs the board and inbox on the Mac. For iPhone or iPad pairing, build both apps with your own relay.
 
-The board works without a coding agent. To run agent actions or automation, select **Codex** or **Claude** during onboarding or in **Settings → Agent** and sign in to the selected CLI.
+The board works without a coding agent. To run agent actions or automation, select **Codex**, **Claude** or **OpenCode** during onboarding or in **Settings → Agent**. OpenCode uses the provider you connect in OpenCode Desktop or its CLI and the model you select in MergeTether. [CLI setup](docs/automation.md#cli-setup-and-execution)
 
 ## Delegate a review or a follow-up
 

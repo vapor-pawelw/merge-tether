@@ -16,11 +16,13 @@ enum DraftReplyRepair {
         let codingThinking: CodexReviewThinking
         /// Absent for Codex and for repairs recorded before Claude models were selectable.
         var claudeCodingModel: ClaudeModel?
+        var openCodeModel: String?
         var automaticRecoveryOf: UUID? = nil
         var workRevision: String? = nil
 
         private var policy: String {
-            "|\(assistant.rawValue)|\(codingModel.rawValue)|\(codingThinking.rawValue)"
+            if assistant == .opencode { return "|opencode|\(openCodeModel ?? "")" }
+            return "|\(assistant.rawValue)|\(codingModel.rawValue)|\(codingThinking.rawValue)"
                 + (claudeCodingModel.map { "|\($0.rawValue)" } ?? "")
         }
         var lineage: String {
@@ -39,7 +41,8 @@ enum DraftReplyRepair {
             return FollowUpVerificationStore.recoveryWorkRevision(work: work, username: origin.username, settings: settings) == workRevision
         }
         func matchesCodingPolicy(_ configuration: AutomationSettings) -> Bool {
-            codingModel == configuration.codexReviewModel
+            if assistant == .opencode { return openCodeModel == configuration.openCodeModel }
+            return codingModel == configuration.codexReviewModel
                 && codingThinking == configuration.codingThinking(for: assistant)
                 && claudeCodingModel == (assistant == .claude ? configuration.claudeCodingModel : nil)
         }
@@ -94,6 +97,7 @@ enum DraftReplyRepair {
             assistant: configuration.assistant, codingModel: configuration.codexReviewModel,
             codingThinking: configuration.codingThinking(for: configuration.assistant),
             claudeCodingModel: configuration.assistant == .claude ? configuration.claudeCodingModel : nil,
+            openCodeModel: configuration.assistant == .opencode ? configuration.openCodeModel : nil,
             automaticRecoveryOf: snapshot.automaticRepairRecoveryOf, workRevision: snapshot.assessedWorkRevision)
         return result.matches(snapshot, configuration: configuration) ? result : nil
     }

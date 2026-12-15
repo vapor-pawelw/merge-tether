@@ -4,6 +4,7 @@ struct AutomationPackageStep: View {
     let monitor: TodoMonitorService
     @Binding var enabled: Bool
     @Binding var assistant: AutomationAssistant?
+    @Binding var openCodeModel: String
     @Binding var selection: AutomationPreset
 
     var body: some View {
@@ -29,6 +30,7 @@ struct AutomationPackageStep: View {
                         onRefresh: monitor.refreshAvailableAssistants,
                         statuses: monitor.assistantDependencies.statuses
                     )
+                    if assistant == .opencode { OpenCodeModelField(model: $openCodeModel) }
                     VStack(alignment: .leading, spacing: 8) {
                         AutomationPackagePicker(selection: $selection)
                         AutomationPresetDescription(preset: selection)
