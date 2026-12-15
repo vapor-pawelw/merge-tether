@@ -455,6 +455,17 @@ final class MRDiscussionStore {
         return loadedRevision == nil || loadedRevision == accountRevision
     }
 
+    func publicationPreview(target requested: MRDiscussionTarget, request: GitLabMergeRequest?,
+                            accountRevision: UInt64) -> DraftPublicationPreview? {
+        // A failed refresh leaves the previous conversation on screen. Compare that
+        // version with the mandatory live read instead of silently adopting the board's.
+        guard target == requested, loadedRevision == accountRevision, hasLoaded,
+              let authenticatedUserID, let request, request.projectID == requested.projectID,
+              request.iid == requested.iid, request.webURL == requested.url else { return nil }
+        return .init(target: requested, accountRevision: accountRevision, userID: authenticatedUserID,
+                     request: request, discussions: discussions)
+    }
+
     func citationContext(target requested: MRDiscussionTarget, request: GitLabMergeRequest?,
                          accountRevision: UInt64) -> MRCommentCitation.Context? {
         presentation.citationContext(target: requested, request: request, accountRevision: accountRevision) {

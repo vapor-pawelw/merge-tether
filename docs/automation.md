@@ -260,7 +260,9 @@ For an MR you review, the agent also receives the card's review action and reaso
 
 The Mac Event log keeps the redacted text and draft reference of newly published comments from MergeTether, including manual publications. The saved text is available when GitLab cannot supply the note or its text has changed. A matching public note links the receipt to that GitLab discussion. The Event log on Mac, iPhone and iPad marks manual entries initiated from a paired phone or tablet with **Mobile**.
 
-**Draft publication stopped** records why a manual publication on Mac was blocked or failed. Ask the agent can use that event to explain why an attempt stopped even when a later attempt succeeded.
+On Mac, **Details** checks the discussion shown when you selected **Publish** against the server. If the board is behind, a matching live check can still confirm your selection. If the discussion has changed, review the latest comments before trying again. MergeTether can repeat the initial checks once after a temporary connection error. It never automatically repeats an unconfirmed submission as part of that attempt.
+
+The publication controls show how many comments the service confirmed. If publication stops, the reason stays visible after the progress indicator disappears. **Draft publication stopped** in the Event log also records the reason so **Ask the agent** can explain an earlier attempt.
 
 For questions about the app, it searches the automation guide shipped with the app first, using control names and the topics requested by the agent. If the guide leaves a gap, it retrieves public MergeTether source on GitHub using the installed release version when available. Development and unmatched builds use `main`, with a notice in the answer. Source and MR context go to the selected CLI provider.
 

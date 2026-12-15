@@ -1,6 +1,55 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "draftPublication.confirmed.%lld.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Publication confirmed for %1$lld of %2$lld."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Potwierdzono publikację %1$lld z %2$lld."}}
+      }
+    },
+    "draftPublication.reviewCompleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Comment review complete."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przegląd komentarzy zakończony."}}
+      }
+    },
+    "draftPublication.draftsRemaining": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review the remaining private drafts to continue."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przejrzyj pozostałe prywatne szkice, aby kontynuować."}}
+      }
+    },
+    "draftPublication.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Another action is in progress. Wait for it to finish and check the remaining drafts."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwa inna operacja. Poczekaj na jej zakończenie i sprawdź pozostałe szkice."}}
+      }
+    },
+    "draftPublication.sessionChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The connection changed. Refresh and check your account and drafts before trying again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Połączenie się zmieniło. Odśwież widok i sprawdź konto oraz szkice przed kolejną próbą."}}
+      }
+    },
+    "draftPublication.reviewChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The request or discussion changed. Review the updates before finishing comment review."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zgłoszenie lub dyskusja się zmieniły. Sprawdź zmiany przed zakończeniem przeglądu komentarzy."}}
+      }
+    },
+    "draftPublication.reviewCheckFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t verify that comment review is complete. Refresh and check the discussion."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić zakończenia przeglądu komentarzy. Odśwież widok i sprawdź dyskusję."}}
+      }
+    },
     "draftPublication.select": {
       "extractionState": "manual",
       "localizations": {

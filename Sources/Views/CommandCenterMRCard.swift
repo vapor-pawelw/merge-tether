@@ -41,6 +41,7 @@ private struct CommandCenterMRCardContent: View {
     @State private var pendingApproval: BoardApprovalProgressBadge.Action?
     @State private var finishingCommentReview = false
     @State private var retryError: String?
+    @State private var publicationResult: DraftPublicationResult?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     private let contentTopInset: CGFloat = 12
@@ -134,6 +135,11 @@ private struct CommandCenterMRCardContent: View {
             }
         }
         .onChange(of: row.latestJob?.id) { _, _ in retryError = nil }
+        .onChange(of: monitor.glab.accountRevision) { _, _ in publicationResult = nil }
+        .onChange(of: item.url) { _, _ in publicationResult = nil }
+        .onChange(of: monitor.attention.confirmationStates[item.id]) { _, state in
+            if state?.isBusy == true { publicationResult = nil }
+        }
         .controlSize(.small)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding([.leading, .bottom, .trailing], 16)
@@ -210,7 +216,9 @@ private struct CommandCenterMRCardContent: View {
                     .font(.subheadline).foregroundStyle(isMuted ? Color.secondary : Color.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                if let message = monitor.attention.confirmationStates[item.id]?.failureMessage {
+                if let publicationResult {
+                    DraftPublicationNotice(result: publicationResult) { self.publicationResult = nil }
+                } else if let message = monitor.attention.confirmationStates[item.id]?.failureMessage {
                     Label { Text(message) } icon: {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(isMuted ? Color.secondary : Color.orange)
                     }
@@ -474,7 +482,12 @@ private struct CommandCenterMRCardContent: View {
                         guard confirmMRAction(.publishComments, title: .CommentReview.commentReviewPublishAll,
                             detail: String(localized: .Menu.menuConfirmPublishHelp)) else { return }
                         let displayed = item
-                        start { await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed) }
+                        let revision = monitor.glab.accountRevision
+                        publicationResult = nil
+                        start {
+                            let result = await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed)
+                            if monitor.glab.accountRevision == revision { publicationResult = result }
+                        }
                     }
                 case nil:
                     primary(action.actionLabel) { openAttention(.drafts) }

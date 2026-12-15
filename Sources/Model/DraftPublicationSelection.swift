@@ -1,5 +1,44 @@
 import Foundation
 
+/// The immutable conversation shown alongside this selection when the user clicked Publish.
+struct DraftPublicationPreview: Sendable {
+    let target: MRDiscussionTarget
+    let accountRevision: UInt64
+    let userID: Int
+    let request: GitLabMergeRequest
+    let discussions: [GitLabMergeRequestDiscussion]
+}
+
+/// One explicit action. Only confirmed submissions count, even if a draft later disappears.
+struct DraftPublicationResult: Equatable, Sendable {
+    enum Outcome: Equatable, Sendable {
+        case completed, draftsRemaining, reviewPending, stopped(LocalizedStringResource)
+    }
+
+    let confirmed: Int
+    let selected: Int
+    let outcome: Outcome
+
+    var needsAttention: Bool {
+        switch outcome {
+        case .completed, .draftsRemaining: false
+        case .reviewPending, .stopped: true
+        }
+    }
+
+    var message: String {
+        let detail: LocalizedStringResource = switch outcome {
+        case .completed: .DraftPublication.draftPublicationReviewCompleted
+        case .draftsRemaining: .DraftPublication.draftPublicationDraftsRemaining
+        case .reviewPending: .CommentReview.commentReviewPending
+        case .stopped(let reason): reason
+        }
+        guard selected > 0 else { return String(localized: detail) }
+        let count = String(localized: .DraftPublication.draftPublicationConfirmed(confirmed, selected))
+        return count + " " + String(localized: detail)
+    }
+}
+
 struct DraftPublicationRisk: Identifiable, Equatable, Sendable {
     let id: Int
     let discussionID: String?
@@ -82,6 +121,9 @@ struct DraftPublicationSelection {
 struct DraftPublicationSession {
     var selection = DraftPublicationSelection()
     private var isOpen = false
+    private var submissionID: UUID?
+    private(set) var publishing: [GitLabDraftNote]?
+    private(set) var result: DraftPublicationResult?
 
     /// Duplicates of a published reply start unchecked; the user may still pick one deliberately.
     mutating func open(with drafts: [GitLabDraftNote], accountAvailable: Bool = true, duplicateIDs: Set<Int> = []) {
@@ -92,7 +134,30 @@ struct DraftPublicationSession {
             : DraftPublicationSelection()
     }
 
+    mutating func beginPublication(_ drafts: [GitLabDraftNote]) -> UUID? {
+        guard isOpen, submissionID == nil, !drafts.isEmpty else { return nil }
+        let id = UUID()
+        submissionID = id
+        publishing = drafts
+        result = nil
+        return id
+    }
+
+    mutating func finishPublication(_ id: UUID, with outcome: DraftPublicationResult) {
+        guard submissionID == id else { return }
+        submissionID = nil
+        publishing = nil
+        result = outcome
+    }
+
+    mutating func dismissResult() { result = nil }
     mutating func draftsChanged(_ drafts: [GitLabDraftNote]) { selection.reconcile(with: drafts) }
     mutating func clearSelection() { selection = DraftPublicationSelection() }
-    mutating func close() { clearSelection(); isOpen = false }
+    mutating func reset() {
+        clearSelection()
+        submissionID = nil
+        publishing = nil
+        result = nil
+    }
+    mutating func close() { self = .init() }
 }

@@ -1,8 +1,66 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import MergeTether
 
 struct DraftPublicationSelectionTests {
+    @MainActor @Test func aNarrowPublicationNoticeWrapsTheFailureReason() {
+        let result = DraftPublicationResult(confirmed: 0, selected: 3,
+            outcome: .stopped(.CommentReview.commentReviewPublicationUnconfirmed))
+        let notice = DraftPublicationNotice(result: result, dismiss: {})
+        let narrow = NSHostingView(rootView: notice.frame(width: 260)).fittingSize
+        let wide = NSHostingView(rootView: notice.frame(width: 720)).fittingSize
+        #expect(narrow.height > wide.height && wide.height > 0)
+    }
+
+    @Test func theResultStaysVisibleWhenPollingChangesTheSelectionDuringPublication() throws {
+        var session = DraftPublicationSession()
+        let drafts = [draft(11), draft(12), draft(14)]
+        session.open(with: drafts)
+        let attempt = session.beginPublication(drafts)
+        let id = try #require(attempt)
+        session.draftsChanged([drafts[2]])
+        let duplicate = session.beginPublication([drafts[2]])
+        #expect(duplicate == nil)
+        #expect(session.publishing == drafts)
+        let result = DraftPublicationResult(confirmed: 2, selected: 3,
+            outcome: .stopped(.CommentReview.commentReviewPublicationUnconfirmed))
+        session.finishPublication(id, with: result)
+        session.draftsChanged([])
+        #expect(session.publishing == nil)
+        #expect(session.result == result && result.needsAttention)
+        #expect(result.message.contains("2") && result.message.contains("3"))
+        #expect(result.message.contains(String(localized: .CommentReview.commentReviewPublicationUnconfirmed)))
+        session.dismissResult()
+        #expect(session.result == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aLateResultCannotReplaceAnotherAccountOrWindowsAttempt(close: Bool) throws {
+        var session = DraftPublicationSession()
+        let drafts = [draft(11)]
+        session.open(with: drafts)
+        let previous = session.beginPublication(drafts)
+        let previousID = try #require(previous)
+        if close {
+            session.close()
+            session.open(with: drafts)
+        } else {
+            session.reset()
+            #expect(session.selection.selectedDrafts(from: drafts).isEmpty)
+            session.selection.setSelected(true, draft: drafts[0])
+        }
+        let current = session.beginPublication(drafts)
+        let currentID = try #require(current)
+        session.finishPublication(previousID, with: .init(confirmed: 1, selected: 1, outcome: .completed))
+        #expect(session.publishing == drafts && session.result == nil)
+        session.finishPublication(currentID, with: .init(confirmed: 0, selected: 1,
+            outcome: .stopped(.CommentReview.commentReviewPublicationDiscussionChanged)))
+        #expect(session.result?.needsAttention == true)
+        _ = session.beginPublication(drafts)
+        #expect(session.result == nil)
+    }
+
     @Test(arguments: ["/merge", "Reply\n  /approve", "```\n/close\n```", "Reply\r\n\t/merge"])
     func manualPreviewWarnsAboutPotentialCommandsWithoutBlockingSelection(_ body: String) throws {
         let note = draft(11, text: body)

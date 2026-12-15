@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Fixed an intermittent stop when publishing selected comments on Mac while the board was refreshing. Details now checks the discussion you saw against the server and shows how many publications were confirmed and why any stopped.
 - Connect GitHub.com or GitHub Enterprise with `gh` alongside GitLab. Filter one Mac or phone board by service, handle unread notifications, review pull requests and use the same automation profile for both accounts.
 - Choose either service, both or **Skip** during setup. The empty board links directly to **Settings → Connections**. Upgrading keeps the existing GitLab connection.
 - Choose personal repositories, GitHub organizations and GitLab groups, or **Everything** per account. The Mac and phone board, notifications and new automation use those sources. Existing connected accounts keep **Everything**. New accounts start empty. Confirm during setup or choose **Apply** in **Settings → Connections**.

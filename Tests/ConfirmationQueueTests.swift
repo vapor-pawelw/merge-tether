@@ -1503,7 +1503,7 @@ import MergeTetherRemote
             baseline: [], current: [draft], context: .init(host: host, username: "me", userID: 3, projectID: 1, iid: 2),
             runID: UUID(), headSHA: head, in: harness.folder.appending(path: "comment-origins"))
         harness.settings.automation.publishDraftsWithoutConfirmation = true
-        await harness.monitor.publishDrafts(of: item.id, automatic: true, checkedDraftIDs: [11])
+        await harness.monitor.publishCheckedDrafts(of: item.id, checkedDraftIDs: [11])
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
     }
 
@@ -1544,6 +1544,150 @@ import MergeTetherRemote
         return try [11, 14].map { id in try #require(drafts.first { $0.id == id }) }
     }
 
+    @Test(arguments: ["olderBoard", "missingBoardRead", "newFeedback", "failedDetailsRefresh"])
+    func publicationChecksTheDiscussionSeenInDetailsAgainstTheLiveRequest(_ scenario: String) async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        if scenario == "missingBoardRead" {
+            harness.gitlab.write("fail-discussion-read")
+            await harness.monitor.refreshPendingDrafts()
+            harness.gitlab.remove("fail-discussion-read")
+            #expect(harness.monitor.currentOpenItems.first?.commentReviewSnapshot == nil)
+        }
+        try harness.write("discussions.json", #"[{"id":"human","notes":[{"id":40,"author":{"id":9,"username":"alice"},"body":"Please check retries","system":false}]}]"#)
+        let details = MRDiscussionStore(verifyAuthorKind: { _, _ in .regular }, loadOrigins: { _, _ in ([:], .empty) })
+        defer { details.cancel() }
+        await details.refresh(target: manualTarget, glab: harness.glab)
+        try #require(details.hasLoaded && details.authenticatedUserID == 3)
+        #expect(details.discussionFingerprint != item.commentReviewSnapshot?.discussionFingerprint)
+        if scenario == "failedDetailsRefresh" {
+            harness.gitlab.write("fail-discussion-read")
+            await details.refresh(target: manualTarget, glab: harness.glab)
+            harness.gitlab.remove("fail-discussion-read")
+            try #require(details.hasError && details.hasLoaded)
+        }
+        #expect(details.publicationPreview(target: manualTarget, request: item.mergeRequest,
+            accountRevision: harness.glab.accountRevision &+ 1) == nil)
+        let preview = try #require(details.publicationPreview(target: manualTarget, request: item.mergeRequest,
+            accountRevision: harness.glab.accountRevision))
+        let blocked = scenario == "newFeedback" || scenario == "failedDetailsRefresh"
+        if blocked {
+            // The board is now newer. A user who saw the old text must review this edit.
+            try harness.write("discussions.json", harness.log("discussions.json").replacingOccurrences(of: "retries", with: "timeouts"))
+            await harness.monitor.refreshPendingDrafts()
+        }
+        let result = await harness.monitor.publishDrafts(item.drafts, for: manualTarget, preview: preview)
+
+        #expect(result.confirmed == (blocked ? 0 : 3))
+        #expect(result.outcome == (blocked ? .stopped(.CommentReview.commentReviewPublicationDiscussionChanged) : .completed))
+        #expect(harness.gitlab.requests.filter { $0.method == "PUT" }.count == (blocked ? 0 : 3))
+        #expect(harness.monitor.currentOpenItems.first?.drafts == (blocked ? item.drafts : []))
+        #expect(harness.settings.pendingCommentReviews.isEmpty == !blocked)
+    }
+
+    @Test(arguments: ["recovered", "newFeedback", "editedDraft", "unavailable", "rateLimited"])
+    func transientReadBeforeTheFirstWriteRechecksTheEntireSelectionOnce(_ scenario: String) async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let handle = try #require(harness.gitlab.handler)
+        var checks = 0
+        harness.gitlab.handler = { request in
+            if request.endpoint.hasSuffix("/approvals") {
+                checks += 1
+                if checks == 1 || scenario == "unavailable" {
+                    if scenario == "newFeedback" {
+                        try harness.write("discussions.json", #"[{"id":"new","notes":[{"id":99,"author":{"id":9},"body":"New question","system":false}]}]"#)
+                    }
+                    if scenario == "editedDraft" {
+                        try harness.write("drafts.json", self.manualDrafts.replacingOccurrences(of: "Second selected comment", with: "/merge"))
+                    }
+                    return InMemoryGitLab.output(error: scenario == "rateLimited" ? "HTTP 429" : "HTTP 503", code: 1)
+                }
+            }
+            return try await handle(request)
+        }
+
+        let result = await harness.monitor.publishDrafts(item.drafts, for: manualTarget)
+
+        let expected: DraftPublicationResult.Outcome = switch scenario {
+        case "recovered": .completed
+        case "newFeedback": .stopped(.CommentReview.commentReviewPublicationDiscussionChanged)
+        case "editedDraft": .stopped(.CommentReview.commentReviewPublicationDraftsChanged)
+        default: .stopped(.CommentReview.commentReviewPublicationReadFailed)
+        }
+        #expect(result.outcome == expected)
+        #expect(result.confirmed == (scenario == "recovered" ? 3 : 0))
+        #expect(harness.gitlab.requests.filter { $0.method == "PUT" }.count == result.confirmed)
+        #expect(harness.settings.pendingCommentReviews.isEmpty == (scenario == "recovered"))
+        if scenario == "unavailable" { #expect(checks == 2) }
+        if scenario == "rateLimited" { #expect(checks == 1) }
+    }
+
+    @Test func aLostPublishResponseKeepsTheLockUntilReadbackAndNeverRetriesTheWrite() async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let handle = try #require(harness.gitlab.handler)
+        harness.gitlab.handler = { request in
+            let response = try await handle(request)
+            if request.endpoint.hasSuffix("/11/publish") {
+                harness.gitlab.write("pause-selected-read")
+                return InMemoryGitLab.output(error: "connection reset", code: 1)
+            }
+            return response
+        }
+        let pending = Task { await harness.monitor.publishDrafts(item.drafts, for: manualTarget) }
+        defer { pending.cancel(); harness.gitlab.write("release-selected-read") }
+        try await harness.gitlab.waitFor("selected-read-entered")
+        try #require(harness.monitor.confirmationStates[item.id] == .publishing)
+        let second = await harness.monitor.publishDrafts(item.drafts, for: manualTarget)
+        #expect(second.outcome == .stopped(.DraftPublication.draftPublicationBusy))
+        harness.gitlab.write("release-selected-read")
+        let result = await pending.value
+        #expect(result == .init(confirmed: 0, selected: 3, outcome: .stopped(.CommentReview.commentReviewPublicationUnconfirmed)))
+        #expect(harness.monitor.confirmationStates[item.id] == .failed)
+        #expect(harness.gitlab.requests.filter { $0.method == "PUT" }.count == 1)
+        #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [12, 14])
+        #expect(!harness.settings.pendingCommentReviews.isEmpty)
+    }
+
+    @Test(arguments: ["shortDelay", "stale", "edited", "new"])
+    func aDelayedDraftListAfterConfirmedWritesCannotOfferThoseDraftsAgain(_ scenario: String) async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let handle = try #require(harness.gitlab.handler)
+        var afterWrites = 0
+        harness.gitlab.handler = { request in
+            if request.method == "GET", request.endpoint.contains("/draft_notes?"), harness.log("selected.log").contains("/14/publish") {
+                afterWrites += 1
+                if scenario == "new" {
+                    return InMemoryGitLab.output(#"[{"id":15,"author_id":3,"note":"A new private draft"}]"#)
+                }
+                if scenario == "edited" {
+                    return InMemoryGitLab.output(#"[{"id":11,"author_id":3,"note":"Different text"}]"#)
+                }
+                if scenario == "stale" || afterWrites <= 2 { return InMemoryGitLab.output(self.manualDrafts) }
+            }
+            return try await handle(request)
+        }
+
+        let result = await harness.monitor.publishDrafts(item.drafts, for: manualTarget)
+
+        let remainingIDs: [Int] = scenario == "edited" ? [11] : scenario == "new" ? [15] : []
+        let expected: DraftPublicationResult.Outcome = switch scenario {
+        case "shortDelay": .completed
+        case "stale": .reviewPending
+        default: .draftsRemaining
+        }
+        #expect(result == .init(confirmed: 3, selected: 3, outcome: expected))
+        #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == remainingIDs)
+        #expect(harness.settings.pendingCommentReviews.isEmpty == (scenario == "shortDelay"))
+        #expect(harness.gitlab.requests.filter { $0.method == "PUT" }.count == 3)
+    }
+
     @Test func detailsCheckboxesPublishOnlyTheRemainingCheckedDraftAndIgnoreLaterArrivals() async throws {
         // given
         let harness = try await manualHarness(); defer { harness.cleanUp() }
@@ -1571,8 +1715,9 @@ import MergeTetherRemote
         for draft in item.drafts where draft.id != 14 { selection.setSelected(false, draft: draft) }
         #expect(selection.selectedDrafts(from: item.drafts).count == 1)
         // when
-        await harness.monitor.publishDrafts(of: item.id, boardSnapshot: item)
+        let result = await harness.monitor.publishDrafts(of: item.id, boardSnapshot: item)
         // then
+        #expect(result == .init(confirmed: 3, selected: 3, outcome: .completed))
         #expect(harness.log("publish.log").isEmpty)
         #expect(harness.log("selected.log").split(separator: "\n").count == 3)
         #expect(harness.monitor.currentOpenItems.first?.drafts.isEmpty == true)
@@ -1591,8 +1736,9 @@ import MergeTetherRemote
         try await harness.poll()
         let current = try #require(harness.monitor.currentItems.first)
 
-        await harness.monitor.publishDrafts(of: current.id, boardSnapshot: scenario == "changed" ? displayed : current)
+        let result = await harness.monitor.publishDrafts(of: current.id, boardSnapshot: scenario == "changed" ? displayed : current)
 
+        #expect(result.outcome == .stopped(.CommentReview.commentReviewPublicationDraftsChanged))
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
         #expect(harness.monitor.confirmationStates[current.id] == .changed)
     }
@@ -1658,7 +1804,8 @@ import MergeTetherRemote
         try await harness.gitlab.waitFor("selected-read-entered")
         harness.settings.assistantHandoffs.append(worker)
         try harness.write("release-selected-read", "yes")
-        await pending.value
+        let result = await pending.value
+        #expect(result.outcome == .stopped(.CommentReview.commentReviewPublicationWorkerActive))
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
         #expect(harness.monitor.confirmationStates[item.id] == .changed)
     }
@@ -1676,6 +1823,49 @@ import MergeTetherRemote
             let blocked = harness.settings.automationEvents.first { $0.action == .publication && $0.state == .blocked }
             #expect((blocked?.message?.isEmpty == false) == incoming)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func aCatalogReadBetweenManualWritesOnlyAllowsAlreadyCheckedDiscussionChanges(incoming: Bool) async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        try harness.write("published-discussions.json", #"""
+            [{"id":"human","notes":[
+                {"id":40,"author":{"id":3,"username":"me"},"body":"First selected comment","system":false},
+                {"id":41,"author":{"id":3,"username":"me"},"body":"Keep this private","system":false},
+                {"id":42,"author":{"id":3,"username":"me"},"body":"Second selected comment","system":false}
+            ]}]
+            """#)
+        harness.gitlab.beforeCommand = { request in
+            // Return the poll captured after the first write only at the third launch boundary.
+            if request.endpoint.hasSuffix("/12/publish"), !incoming {
+                harness.gitlab.write("capture-one-discussion")
+                harness.monitor.refresh(host: self.host, username: "me", todos: [])
+                try await harness.gitlab.waitFor("discussion-captured")
+            } else if request.endpoint.hasSuffix("/14/publish") {
+                if incoming {
+                    try harness.gitlab.editArray("discussions.json") { threads in
+                        threads.append(["id": "new", "notes": [["id": 55, "author": ["id": 9], "body": "New feedback"]]])
+                    }
+                    harness.monitor.refresh(host: self.host, username: "me", todos: [])
+                } else {
+                    harness.gitlab.write("release-discussion")
+                }
+                let deadline = ContinuousClock.now + .seconds(3)
+                while harness.monitor.isLoading, ContinuousClock.now < deadline { await Task.yield() }
+                try #require(!harness.monitor.isLoading)
+            }
+        }
+
+        let result = await harness.monitor.publishDrafts(item.drafts, for: manualTarget)
+        #expect(result.confirmed == (incoming ? 2 : 3))
+        #expect(result.selected == 3)
+        #expect(result.needsAttention == incoming)
+        let writes = harness.gitlab.requests.filter { $0.method == "PUT" }.map(\.endpoint)
+        #expect(writes == (incoming ? [11, 12] : [11, 12, 14]).map { "/projects/1/merge_requests/2/draft_notes/\($0)/publish" })
+        #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == (incoming ? [14] : []))
+        #expect(harness.settings.pendingCommentReviews.isEmpty == !incoming)
     }
 
     @Test func aFreshDraftPollAllowsTheNextPublicationAfterAnOwnComment() async throws {
@@ -1772,7 +1962,8 @@ import MergeTetherRemote
     func selectedManualDraftsPublishOnlyTheReviewedSubsetWithoutAutomationOrCLI(authored: Bool) async throws {
         let harness = try await manualHarness(authored: authored); defer { harness.cleanUp() }
         let selected = try manualSelection(harness)
-        await harness.monitor.publishDrafts(selected, for: manualTarget)
+        let result = await harness.monitor.publishDrafts(selected, for: manualTarget)
+        #expect(result == .init(confirmed: 2, selected: 2, outcome: .draftsRemaining))
         #expect(harness.log("selected.log").contains("/draft_notes/11/publish"))
         #expect(harness.log("selected.log").contains("/draft_notes/14/publish"))
         #expect(!harness.log("selected.log").contains("/draft_notes/12/publish"))
@@ -1860,7 +2051,8 @@ import MergeTetherRemote
                 .replacingOccurrences(of: #"{"id":11,"author_id":3,"note":"First selected comment"},"#, with: ""))
         }
         if stop == "account" { try harness.write("user-after-selected-publish.json", #"{"id":4,"username":"another"}"#) }
-        await harness.monitor.publishDrafts(selected, for: manualTarget)
+        let result = await harness.monitor.publishDrafts(selected, for: manualTarget)
+        #expect(result.confirmed == 1 && result.selected == 2 && result.needsAttention)
         #expect(harness.log("selected.log").contains("/draft_notes/11/publish"))
         #expect(!harness.log("selected.log").contains("/draft_notes/14/publish"))
         #expect(harness.log("publish.log").isEmpty)
@@ -1893,7 +2085,8 @@ import MergeTetherRemote
         try harness.write("live-user.json", #"{"id":4,"username":"another"}"#)
         harness.monitor.refresh(host: host, username: "another", todos: [])
         try harness.write("release-selected-read", "yes")
-        await task.value
+        let result = await task.value
+        #expect(result.outcome == .stopped(.DraftPublication.draftPublicationSessionChanged))
         let refreshDeadline = ContinuousClock.now + .seconds(5)
         while harness.monitor.isLoading, ContinuousClock.now < refreshDeadline { try await Task.sleep(for: .milliseconds(10)) }
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
@@ -4197,7 +4390,7 @@ import MergeTetherRemote
             authorID: 9, purpose: .publication)
         try SealedAssessmentFile.write(lateProof, to: expectedPath)
 
-        await harness.monitor.publishDrafts(of: preview.id, automatic: true, checkedDraftIDs: preview.automaticDraftIDs)
+        await harness.monitor.publishCheckedDrafts(of: preview.id, checkedDraftIDs: preview.automaticDraftIDs)
 
         #expect(harness.log("selected.log").contains("/draft_notes/12/publish"))
         #expect(!harness.log("selected.log").contains("/draft_notes/14/publish"))
@@ -5222,7 +5415,8 @@ import MergeTetherRemote
         try #require(!harness.log("user-check.log").isEmpty)
         try await harness.poll()
         try harness.write("release-user-check", "")
-        await publisher.value
+        let result = await publisher.value
+        #expect(result.confirmed > 0)
         try await harness.settleVerification()
         #expect(harness.log("re-review.log") == "requested\n")
     }

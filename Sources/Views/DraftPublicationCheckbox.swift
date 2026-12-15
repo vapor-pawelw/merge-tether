@@ -1,5 +1,32 @@
 import SwiftUI
 
+struct DraftPublicationNotice: View {
+    let result: DraftPublicationResult
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: result.needsAttention ? "exclamationmark.triangle" : "checkmark.circle")
+                .foregroundStyle(result.needsAttention ? Color.orange : Color.green)
+                .accessibilityHidden(true)
+            Text(verbatim: result.message)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: dismiss) { Image(systemName: "xmark") }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(.CommandCenter.commandCenterClose))
+        }
+        .font(.callout)
+        .accessibilityIdentifier("draft-publication-result")
+        .task(id: result) {
+            guard !result.needsAttention else { return }
+            do { try await Task.sleep(for: AutomationToggleNoticeCenter.displayDuration) } catch { return }
+            dismiss()
+        }
+    }
+}
+
 struct DraftPublicationWarnings: View {
     let drafts: [GitLabDraftNote]
 

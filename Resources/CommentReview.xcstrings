@@ -53,50 +53,50 @@
     "commentReview.publication.workerActive": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "An agent was still preparing drafts for this merge request."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Agent nadal przygotowywał szkice dla tego merge requesta."}}
+        "en": {"stringUnit": {"state": "translated", "value": "An agent is preparing drafts. Wait for it to finish, then check your selection."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent przygotowuje szkice. Poczekaj, aż skończy, i sprawdź zaznaczenie."}}
       }
     },
     "commentReview.publication.evidenceUnavailable": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The app did not have a current read of the merge request and its discussion."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Aplikacja nie miała aktualnego odczytu merge requesta i jego dyskusji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t verify the request and its discussion. Refresh and review the comments."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się sprawdzić zmian i dyskusji. Odśwież widok i przejrzyj komentarze."}}
       }
     },
     "commentReview.publication.contextChanged": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The merge request context changed during the checks before publication."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Kontekst merge requesta zmienił się podczas sprawdzania przed publikacją."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The request changed during verification. Refresh and review the changes before publishing."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zgłoszenie zmieniło się podczas weryfikacji. Odśwież widok i sprawdź zmiany przed publikacją."}}
       }
     },
     "commentReview.publication.discussionChanged": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The service returned a discussion that differed from the one reviewed for this selection."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Dyskusja odczytana z serwisu różniła się od sprawdzonej przy wyborze tych szkiców."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The discussion changed. Review the latest comments before publishing."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dyskusja się zmieniła. Przejrzyj najnowsze komentarze przed publikacją."}}
       }
     },
     "commentReview.publication.draftsChanged": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The selected drafts no longer matched the current drafts."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Wybrane szkice nie odpowiadały aktualnym szkicom."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The drafts changed. Check your selection before publishing."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Szkice się zmieniły. Sprawdź zaznaczenie przed publikacją."}}
       }
     },
     "commentReview.publication.readFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the information needed to verify publication."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się pobrać danych potrzebnych do sprawdzenia publikacji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t verify publication. Refresh and check your drafts before trying again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się sprawdzić stanu publikacji. Odśwież widok i sprawdź szkice przed kolejną próbą."}}
       }
     },
     "commentReview.publication.unconfirmed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The service did not confirm the publication request."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie potwierdził żądania publikacji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The service didn’t confirm publication. Check the discussion in your browser before trying again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie potwierdził publikacji. Sprawdź dyskusję w przeglądarce przed kolejną próbą."}}
       }
     },
     "commentReview.aiDraftStillPrivate": {
@@ -272,13 +272,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A selected reply is for a resolved thread and stayed private."
+            "value": "A selected reply is for a resolved thread. Deselect it to publish the other comments."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wybrana odpowiedź dotyczy zamkniętego wątku i pozostała prywatna."
+            "value": "Jedna z odpowiedzi dotyczy zamkniętego wątku. Odznacz ją, aby opublikować pozostałe komentarze."
           }
         }
       }

@@ -70,7 +70,6 @@ private struct CommandCenterMRDetailContent: View {
     @State private var isResettingReview = false
     @State private var discussionStore = MRDiscussionStore()
     @State private var publicationSession = DraftPublicationSession()
-    @State private var footerPublication: [GitLabDraftNote]? = nil
     @State private var detailsExpanded = false
     @State private var usageExpanded = false
     @State private var feedbackExpanded = false
@@ -321,6 +320,7 @@ private struct CommandCenterMRDetailContent: View {
                 }
             }
             let withObservers = withTasks.onChange(of: monitor.attention.confirmationStates[item.id]) { old, current in
+                if current?.isBusy == true, current != .publishing { publicationSession.dismissResult() }
                 if old?.isBusy == true && current?.isBusy != true { refreshDiscussions() }
             }
             .onChange(of: monitor.attention.displayAIOriginCoordinator?.revision) { _, _ in
@@ -344,8 +344,9 @@ private struct CommandCenterMRDetailContent: View {
                 publicationSession.draftsChanged(drafts)
                 discussionStore.scheduleOriginReload(glab: monitor.glab)
             }
+            .onChange(of: monitor.glab.accountRevision) { _, _ in publicationSession.reset() }
             .onChange(of: discussionTarget) { _, _ in
-                publicationSession.clearSelection()
+                publicationSession.reset()
                 discussionNavigation = nil
                 regenerationPresentation = nil
                 reviewStartError = nil
@@ -840,64 +841,80 @@ private struct CommandCenterMRDetailContent: View {
 
     private var confirmationControls: some View {
         let publishSelected: (([GitLabDraftNote]) async -> Void)? = discussionTarget.map { target in
-            { selected in await monitor.attention.publishDrafts(selected, for: target) }
+            let preview = publicationPreview(for: target)
+            return { selected in await publish(selected, for: target, preview: preview) }
         }
         return ConfirmationQueueRow(item: item, state: monitor.attention.confirmationStates[item.id],
             onPublish: { await monitor.attention.publishDrafts(of: item.id) },
             onApprove: { await monitor.attention.approve(item.id) },
             onOpen: { NSWorkspace.shared.open(item.url) }, initiallyExpanded: initialSection == .drafts,
             showDraftPreview: false, showHeader: false, selection: $publicationSession.selection,
-            onPublishSelected: publishSelected, requiresSelection: true,
+            onPublishSelected: publishSelected, requiresSelection: true, publicationResult: publicationSession.result,
             onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
             onFinishCommentReview: { _ = await monitor.attention.finishCommentReview(item) },
             additionalActions: EmptyView())
     }
 
+    private func publicationPreview(for target: MRDiscussionTarget) -> DraftPublicationPreview? {
+        discussionStore.publicationPreview(target: target, request: presentationRow.displayRequest,
+                                           accountRevision: monitor.glab.accountRevision)
+    }
+
+    private func publish(_ selected: [GitLabDraftNote], for target: MRDiscussionTarget,
+                         preview: DraftPublicationPreview?) async {
+        guard let id = publicationSession.beginPublication(selected) else { return }
+        let result = await monitor.attention.publishDrafts(selected, for: target, preview: preview)
+        publicationSession.finishPublication(id, with: result)
+    }
+
     @ViewBuilder
     private var selectedPublicationActions: some View {
-        let selected = footerPublication ?? publicationSession.selection.selectedDrafts(from: item.drafts)
-        if !selected.isEmpty, let target = discussionTarget {
-            let state = monitor.attention.confirmationStates[item.id]
-            let busy = footerPublication != nil || state?.isBusy == true
+        let selected = publicationSession.publishing ?? publicationSession.selection.selectedDrafts(from: item.drafts)
+        if publicationSession.result != nil || (!selected.isEmpty && discussionTarget != nil) {
             VStack(alignment: .leading, spacing: 8) {
-                DraftPublicationWarnings(drafts: selected)
-                HStack(spacing: 12) {
-                    Button { publicationSession.clearSelection() } label: {
-                        Text(.DraftPublication.draftPublicationClearSelection)
-                    }
-                    .buttonStyle(.borderless)
-                    Spacer()
-                    Button {
-                        guard !busy else { return }
-                        let title = selected.count == item.drafts.count
-                            ? LocalizedStringResource.CommentReview.commentReviewPublishSelected(selected.count)
-                            : .DraftPublication.draftPublicationPublishSelected(selected.count)
-                        guard confirmSelectedDraftPublication(title: title, publishesAll: selected.count == item.drafts.count) else { return }
-                        footerPublication = selected
-                        Task {
-                            defer { footerPublication = nil }
-                            await monitor.attention.publishDrafts(selected, for: target)
-                        }
-                    } label: {
-                        MRActionProgressLabel(working: footerPublication != nil) {
-                            // Only publishing every draft lets the paused workflow continue.
-                            if selected.count == item.drafts.count {
-                                MRActionLabel(title: .CommentReview.commentReviewPublishSelected(selected.count), cta: .publishComments)
-                            } else {
-                                Text(.DraftPublication.draftPublicationPublishSelected(selected.count))
-                            }
-                        }
-                    }
-                    .mrActionHelp(.publishComments, detail: .CommentReview.commentReviewPublishSelectedHelp)
-                    .buttonStyle(.borderedProminent)
+                if let result = publicationSession.result {
+                    DraftPublicationNotice(result: result) { publicationSession.dismissResult() }
+                }
+                if !selected.isEmpty, let target = discussionTarget {
+                    DraftPublicationWarnings(drafts: selected)
+                    publicationButtons(selected, for: target)
                 }
             }
             .controlSize(.small)
             .padding(.horizontal, 24).padding(.vertical, 12)
             .frame(maxWidth: .infinity)
             .background(.bar)
-            .disabled(busy)
         }
+    }
+
+    private func publicationButtons(_ selected: [GitLabDraftNote], for target: MRDiscussionTarget) -> some View {
+        let working = publicationSession.publishing != nil
+        let preview = publicationPreview(for: target)
+        let publishesAll = selected.count == item.drafts.count
+        let title: LocalizedStringResource = publishesAll ? .CommentReview.commentReviewPublishSelected(selected.count)
+            : .DraftPublication.draftPublicationPublishSelected(selected.count)
+        return HStack(spacing: 12) {
+            Button { publicationSession.clearSelection() } label: {
+                Text(.DraftPublication.draftPublicationClearSelection)
+            }
+            .buttonStyle(.borderless)
+            Spacer()
+            Button {
+                guard confirmSelectedDraftPublication(title: title, publishesAll: publishesAll) else { return }
+                Task { await publish(selected, for: target, preview: preview) }
+            } label: {
+                MRActionProgressLabel(working: working) {
+                    if publishesAll {
+                        MRActionLabel(title: title, cta: .publishComments)
+                    } else {
+                        Text(title)
+                    }
+                }
+            }
+            .mrActionHelp(.publishComments, detail: .CommentReview.commentReviewPublishSelectedHelp)
+            .buttonStyle(.borderedProminent)
+        }
+        .disabled(working || monitor.attention.confirmationStates[item.id]?.isBusy == true)
     }
 
     /// Flattened into the caller's stack so absent controls leave no empty gap.

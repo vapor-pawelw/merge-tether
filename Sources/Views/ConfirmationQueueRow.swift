@@ -15,6 +15,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
     var selection: Binding<DraftPublicationSelection>? = nil
     var onPublishSelected: (([GitLabDraftNote]) async -> Void)? = nil
     var requiresSelection = false
+    var publicationResult: DraftPublicationResult? = nil
     var onDelete: ((GitLabDraftNote) -> Void)? = nil
     var onFinishCommentReview: (() async -> Void)? = nil
     let additionalActions: AdditionalActions
@@ -197,7 +198,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
     private var statusLine: some View {
         if state == .deleting {
             Text(.CommentReview.commentReviewDeleting).foregroundStyle(.secondary)
-        } else if let message = state?.failureMessage {
+        } else if publicationResult == nil, let message = state?.failureMessage {
             Text(message).foregroundStyle(.orange)
         }
     }
