@@ -86,7 +86,8 @@ struct MergeWorkflowActivityEntry: Codable, Identifiable {
 @Observable
 final class MergeWorkflowAutomation {
     private var currentAdmissions: [MergeWorkflowActivityEntry] {
-        settings.workflowActivity.filter { isCurrent(host: $0.host, user: $0.user) }
+        let filter = glab.boardFilter
+        return settings.workflowActivity.filter { isCurrent(host: $0.host, user: $0.user) && filter.includes($0.event.mergeRequest.webURL) }
     }
     private var hasQueueCapacity: Bool {
         currentAdmissions.lazy.filter { $0.state == .queued && $0.deferredForCapacity != true }.prefix(24).count < 24
@@ -944,6 +945,7 @@ final class MergeWorkflowAutomation {
     }
 
     private func configuredRule(for event: MergeWorkflowEvent) -> MergeWorkflowRule? {
+        guard glab.boardFilter.includes(event.mergeRequest.webURL) else { return nil }
         guard settings.automation.hasAutomaticActionConsent, let host = glab.resolvedHost, let username = glab.currentUsername,
               settings.effectiveAutomationScope.permits(event.mergeRequest, host: host, username: username) else { return nil }
         var rule = settings.automation.workflowRules[event.kind]

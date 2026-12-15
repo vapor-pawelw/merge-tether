@@ -157,19 +157,53 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Wstecz"}}
       }
     },
-    "onboarding.commentAuthorship.context": {
+    "onboarding.commentAuthorship.author": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "For new assessments, the agent considers the author’s labels from the last 30 and 90 days and available examples from the same MR. See the breakdown in Settings → Automation → Publish & merge."
+            "value": "Alex R."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przy nowych ocenach agent uwzględnia oznaczenia autora z ostatnich 30 i 90 dni oraz dostępne przykłady z tego samego MR-a. Proporcje znajdziesz w Ustawienia → Automatyzacja → Publikacja i scalanie."
+            "value": "Alex R."
+          }
+        }
+      }
+    },
+    "onboarding.commentAuthorship.comment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could we add a test for an empty response?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Czy możemy dodać test dla pustej odpowiedzi?"
+          }
+        }
+      }
+    },
+    "onboarding.commentAuthorship.try": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try both menus. Your choices apply only to this example."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wypróbuj oba menu. Zmiany dotyczą tylko tego przykładu."
           }
         }
       }
@@ -180,30 +214,30 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An unchanged comment keeps its saved assessment. Editing the text can trigger a new assessment."
+            "value": "You can change the assessment marked “Auto”. The saved assessment stays with the comment until its text changes."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Niezmieniony komentarz zachowuje zapisaną ocenę. Edycja tekstu może uruchomić nową ocenę."
+            "value": "Ocenę z dopiskiem „Auto” możesz zmienić w menu. Komentarz zachowuje zapisaną ocenę, dopóki nie zmieni się jego treść."
           }
         }
       }
     },
-    "onboarding.commentAuthorship.screenshot": {
+    "onboarding.commentAuthorship.context": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Example comment. Below the text, Written with AI? offers Yes, No and Uncertain. Yes is selected."
+            "value": "The agent uses the author’s labels from the last 30 and 90 days and examples from the same PR or MR. See the breakdown in Settings → Automation → Publish & merge."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przykładowy komentarz. Pod tekstem pytanie „Napisano z pomocą AI?” ma opcje „Tak”, „Nie” i „Niepewne”. Zaznaczono „Tak”."
+            "value": "Agent uwzględnia oznaczenia autora z ostatnich 30 i 90 dni oraz przykłady z tego samego PR-a lub MR-a. Statystyki znajdziesz w sekcji Ustawienia → Automatyzacja → Publikacja i scalanie."
           }
         }
       }

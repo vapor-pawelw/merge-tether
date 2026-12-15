@@ -286,6 +286,44 @@ final class SettingsManager {
     var gitHubHost = CodeHost.defaultGitHubHost
     var ghPath: URL?
     var codeHostFilter: CodeHost?
+    var boardSourcesByAccount: [String: BoardSources] = [:]
+    @ObservationIgnored private var lastSavedBoardSources: [String: BoardSources]?
+
+    func boardSources(for account: BoardSourceAccount) -> BoardSources {
+        boardSourcesByAccount[account.id] ?? .none
+    }
+
+    /// Before sources were configurable, connected accounts read everything.
+    /// Only migrate verified IDs from enabled hosts on the first upgrade. An
+    /// empty saved dictionary is an explicit choice, as is an empty selection.
+    private func loadBoardSources() {
+        if defaults.object(forKey: Key.boardSources) != nil {
+            boardSourcesByAccount = persistenceStore.load(Key.boardSources, fallback: [:])
+            lastSavedBoardSources = boardSourcesByAccount
+            return
+        }
+        guard onboardingCompleted else { return }
+        for provider in CodeHost.allCases where isEnabled(provider) {
+            guard let host = host(for: provider)?.lowercased(), !host.isEmpty else { continue }
+            for identity in mrSettingsArchive.accountNames where identity.host.lowercased() == host {
+                guard let id = identity.userID, id > 0 else { continue }
+                let account = BoardSourceAccount(provider: provider, host: host, userID: id, username: identity.username)
+                boardSourcesByAccount[account.id] = .all
+            }
+        }
+    }
+
+    /// Also used by queued workers, which have a separate CLI session. The
+    /// toolbar's service filter is deliberately independent of this decision.
+    func permitsBoardAutomation(_ url: URL?, target: MRAutomationScope.Target) -> Bool {
+        guard requiresAuthenticatedAccount else { return true }
+        guard let url, url.belongsToCodeHost(target.host), let account = activeAccounts[url.requestProvider],
+              account.host == target.host, account.username == target.username,
+              let userID = account.userID, target.userID == nil || target.userID == userID,
+              isEnabled(url.requestProvider) else { return false }
+        let source = BoardSourceAccount(provider: url.requestProvider, host: account.host, userID: userID, username: account.username)
+        return boardSources(for: source).filter(for: account.username).includes(url)
+    }
 
     func isEnabled(_ provider: CodeHost) -> Bool {
         provider == .gitHub ? gitHubEnabled : gitLabEnabled
@@ -700,6 +738,7 @@ final class SettingsManager {
         lastSeenTodoIDs = store.load(Key.lastSeenTodoIDs, fallback: [])
         let legacyArchive = store.load(Key.mergeRequestRecords, fallback: MRSettingsArchive())
         mrSettingsArchive = store.load(Key.mergeRequestAccountRecords, fallback: legacyArchive)
+        loadBoardSources()
         if var savedScope = mrSettingsArchive.accountAutomationScope {
             if store.savedFingerprint(forKey: Key.automation) == mrSettingsArchive.mirrorFingerprints[Key.automation] {
                 savedScope.requiresAssignmentClaim = runtimeAutomation.requiresAssignmentClaim
@@ -783,6 +822,9 @@ final class SettingsManager {
         defaults.set(gitHubHost, forKey: Key.gitHubHost)
         defaults.set(ghPath?.path, forKey: Key.ghPath)
         defaults.set(codeHostFilter?.rawValue, forKey: Key.codeHostFilter)
+        let sourcesSaved = persistenceStore.save(boardSourcesByAccount, forKey: Key.boardSources,
+            changed: boardSourcesByAccount != lastSavedBoardSources)
+        if sourcesSaved { lastSavedBoardSources = boardSourcesByAccount }
         defaults.set(launchAtLoginPreference, forKey: Key.launchAtLoginPreference)
         if let glabPath {
             defaults.set(glabPath.path, forKey: Key.glabPath)
@@ -806,7 +848,7 @@ final class SettingsManager {
             changedMRKeys.formUnion([Key.assistantHandoffs, Key.workflowActivity,
                 Key.automationEvents, Key.mrActionIntents])
         }
-        let accepted = automationSaved && recordsSaved && synchronized
+        let accepted = automationSaved && recordsSaved && sourcesSaved && synchronized
         if accepted { acceptedAutomation = automation.ignoringGlobalSuspension }
         lastSavedAutomationMirror = automationSaved && synchronized ? storedAutomation : nil
         if automationSaved && synchronized {
@@ -1017,6 +1059,7 @@ final class SettingsManager {
         static let gitLabEnabled = "gitLabEnabled"
         static let gitHubEnabled = "gitHubEnabled"
         static let gitHubHost = "gitHubHost"
+        static let boardSources = "boardSourcesByAccount"
         static let ghPath = "ghPath"
         static let codeHostFilter = "codeHostFilter"
         static let glabPath = "glabPath"

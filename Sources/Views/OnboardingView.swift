@@ -5,9 +5,11 @@ struct OnboardingView: View {
     let crashReporting: CrashReporting
 
     @Environment(\.dismissWindow) private var dismissWindow
-    @State private var steps: [Step]
+    @State private var availableSteps: [Step]
+    @State private var skippedLogin = false
     @State private var step: Step = .services
     @State private var gitHub: GitHubHostSelection
+    @State private var sources = BoardSourcesDraft()
     @State private var automationEnabled = false
     @State private var automationChoice = AutomationPreset.safe
     @State private var assistant: AutomationAssistant?
@@ -17,7 +19,7 @@ struct OnboardingView: View {
         self.monitor = monitor
         _gitHub = State(initialValue: GitHubHostSelection(savedHost: monitor.settings.gitHubHost))
         self.crashReporting = crashReporting
-        _steps = State(initialValue: Step.allCases.filter { $0 != .crashReporting || crashReporting.needsConsent })
+        _availableSteps = State(initialValue: Step.allCases.filter { $0 != .crashReporting || crashReporting.needsConsent })
         let automation = monitor.settings.automation
         _assistant = State(initialValue: automation.selectedAssistant)
         _step = State(initialValue: Self.startingStep(hasCompletedSetup: monitor.settings.onboardingCompleted,
@@ -31,6 +33,7 @@ struct OnboardingView: View {
     enum Step: Int, CaseIterable {
         case services
         case signIn
+        case sources
         case notifications
         case launchAtLogin
         case crashReporting
@@ -44,6 +47,10 @@ struct OnboardingView: View {
             default: false
             }
         }
+    }
+
+    private var steps: [Step] {
+        availableSteps.filter { $0 != .signIn || !skippedLogin || step == .signIn }
     }
 
     var body: some View {
@@ -69,6 +76,8 @@ struct OnboardingView: View {
                         }
                     }
                 }
+            case .sources:
+                BoardSourcesStep(monitor: monitor, draft: $sources)
             case .notifications:
                 NotificationsStep(monitor: monitor)
             case .launchAtLogin:
@@ -89,7 +98,13 @@ struct OnboardingView: View {
         .onAppear { monitor.refreshRuntimeAssistantAvailability() }
         .onChange(of: monitor.settings.gitHubHost) { _, host in gitHub = GitHubHostSelection(savedHost: host) }
         .onChange(of: monitor.enabledServices.isEmpty) { _, empty in
-            if empty, step == .signIn { step = .services }
+            if empty, step == .signIn || step == .sources { step = .services }
+        }
+        .onChange(of: monitor.enabledServices.allSatisfy(\.signedIn)) { _, signedIn in
+            if !signedIn {
+                skippedLogin = false
+                if step == .sources { step = .signIn }
+            }
         }
         .sheet(item: $assistantSetup) { candidate in
             AssistantSetupView(assistant: candidate, onReady: advance)
@@ -100,6 +115,7 @@ struct OnboardingView: View {
         switch step {
         case .services: Self.canContinueSetup(monitor: monitor, hostname: gitHub.hostname)
         case .signIn: !monitor.enabledServices.isEmpty && monitor.enabledServices.allSatisfy(\.signedIn)
+        case .sources: sources.hasSelection(in: monitor)
         case .automation:
             monitor.settings.automation.packageDecision != .undecided || !automationEnabled
                 || assistant.map(monitor.availableAssistants.contains) == true
@@ -118,7 +134,17 @@ struct OnboardingView: View {
     private func goBack() {
         guard let index = steps.firstIndex(of: step), index > 0 else { return }
         let previous = steps[index - 1]
-        step = previous == .signIn && monitor.enabledServices.isEmpty ? .services : previous
+        if previous == .sources {
+            step = Self.afterLogin(in: monitor, goingBack: true)
+        } else {
+            step = previous == .signIn && monitor.enabledServices.isEmpty ? .services : previous
+        }
+    }
+
+    static func afterLogin(in monitor: TodoMonitorService, goingBack: Bool = false) -> Step {
+        let services = monitor.enabledServices
+        guard !services.isEmpty else { return goingBack ? .services : .notifications }
+        return services.allSatisfy(\.signedIn) ? .sources : .signIn
     }
 
     private func advance() {
@@ -128,8 +154,12 @@ struct OnboardingView: View {
 
     private func skip() {
         if step == .services || step == .signIn {
+            if monitor.settings.onboardingCompleted {
+                step = .notifications
+                return
+            }
             monitor.connections?.skipSetup(keepAuthenticated: step == .signIn)
-            step = .notifications
+            step = Self.afterLogin(in: monitor)
             return
         }
         if step == .crashReporting { crashReporting.setEnabled(false) }
@@ -141,6 +171,13 @@ struct OnboardingView: View {
         switch step {
         case .done:
             finish()
+        case .services:
+            // Connecting an already authenticated CLI can finish on the first screen.
+            let next = Self.afterLogin(in: monitor)
+            skippedLogin = next == .sources
+            step = next
+        case .sources:
+            if sources.apply(to: monitor) { advance() }
         case .crashReporting:
             crashReporting.setEnabled(true)
             advance()
@@ -157,7 +194,7 @@ struct OnboardingView: View {
         monitor.settings.automation = updated
         monitor.settings.onboardingCompleted = true
         monitor.applySettings()
-        monitor.enabledServices.forEach { $0.start() }
+        monitor.boardServices.forEach { $0.start() }
         dismissWindow(id: "onboarding")
     }
 }

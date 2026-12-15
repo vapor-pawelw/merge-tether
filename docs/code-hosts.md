@@ -9,18 +9,30 @@ MergeTether uses the signed-in CLIs on the Mac. You can connect one GitHub accou
 3. GitHub defaults to `github.com`, including for Enterprise accounts hosted there. If you use another domain, select **GitHub Enterprise with a custom domain** and enter the hostname of the web interface, for example `github.example.org`. An existing custom domain selects the checkbox automatically. For an active connection, choose **Apply domain** or clear the checkbox and choose **Switch to github.com** to confirm the change. GitLab uses the default host in `glab`.
 4. Enabling a service checks your login. Choose **Sign in with Terminal** to start `gh auth login --hostname github.com` (or your chosen domain) or `glab auth login` in macOS Terminal. You can also copy the command. MergeTether rechecks pending sign-ins when you return. Use **Re-check** to check manually.
 5. Check that the host and username are the ones you want. If a repository is missing, verify that this account can read it. GitHub notifications, review writes and Actions reruns require the corresponding access on the server.
+6. Choose board sources for one or both accounts, then continue setup. In **Settings → Connections**, choose **Apply** at the bottom of the window to confirm changes together.
 
-Changing a host or switching a service off ends its session in MergeTether. This leaves the CLI login intact. Upgrading preserves the existing GitLab setup. A temporary read error retains the last confirmed board. The status banner lets you retry.
+Changing a host or switching a service off ends its session in MergeTether. This leaves the CLI login intact. A temporary read error retains the last confirmed board. The status banner lets you retry.
+
+## Choose board sources
+
+When you upgrade, existing connected accounts keep **Everything**. New accounts start with no sources selected, even when they use the same host as a previous login. Before you confirm a new selection, MergeTether checks sign-in and lists memberships. It can still recover private drafts interrupted during publication. It waits to load board data until you select a source and finish setup or choose **Apply**. The choice is saved separately for each service, hostname and numeric account ID.
+
+- **My repositories** covers the account’s own namespace, including private repositories. A pull request you authored in another owner’s repository belongs to that owner.
+- Select any combination of personal projects, GitHub organizations and GitLab groups. A GitLab group includes its subgroups. The refresh button beside a service reloads the memberships visible to the signed-in CLI. A failed membership lookup keeps the saved selection.
+- **Everything** replaces the individual selections and includes work shared directly by other owners and future memberships. Selecting an individual row clears **Everything**.
+- To pause an account, clear all its sources and choose **Apply**. The Mac and phone stop showing its cards. Previously saved history, private drafts and automation preferences remain available.
+
+MergeTether uses owner-qualified GitHub searches and group-scoped GitLab listings. With personal GitLab projects selected it filters the account’s role listings locally. Both providers return a shared notification feed, which MergeTether filters before loading event details. An empty selection makes no board listing or notification requests.
 
 ## Use the board
 
 The filter selects all services, GitHub or GitLab. GitHub uses `#123` for pull requests and GitLab uses `!123` for merge requests. You can paste a pull request or merge request URL to track it. With both services connected, a repository name or numeric ID also needs a service selection. Inbox actions, manual order, pins, drafts, activity and jobs stay with their originating account.
 
-The phone has its own filter. On the combined board, select a single service to regenerate a batch of drafts. The phone sends commands to the Mac. A login change invalidates commands issued for an earlier account.
+The phone has its own service filter within the sources selected on the Mac. On the combined board, select a single service to regenerate a batch of drafts. The phone sends commands to the Mac. Changing a login or board sources invalidates commands issued for an earlier selection.
 
 ## Automation
 
-Both adapters implement `CodeHostProvider`. A `CodeHostService` binds an adapter to a single login and executable. `CodeHostConnections` shares one settings store and job scheduler between sessions. Filtering the board never pauses background work. The lookup control in Settings selects where to search for repositories and people. Profiles, per-project rules, push permissions and publication checks apply to both services. See [Automation and permissions](automation.md).
+Both adapters implement `CodeHostProvider`. A `CodeHostService` binds an adapter to a single login and executable. `CodeHostConnections` shares one settings store and job scheduler between sessions. Board sources limit notifications and new automation. The toolbar’s service filter only changes the view. The lookup control in Settings selects where to search for repositories and people. Profiles, per-project rules, push permissions and publication checks apply to both services. See [Automation and permissions](automation.md).
 
 - GitHub notifications map to inbox items. A thread can be reused for a newer event. MergeTether checks the event again before marking it read. Missing or ambiguous sender information cannot grant author trust.
 - GitHub review requests, approvals, conversations and pending reviews use native PR data. Private replies to line comments stay on their original threads. GitHub provides one summary per pending review. If it is occupied, MergeTether preserves it and declines to overwrite it with another general draft.

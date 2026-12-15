@@ -3,6 +3,12 @@ import Foundation
 import MergeTetherRemote
 
 extension GitHubProvider {
+    func boardGroups(host: String) async throws -> [String] {
+        struct Organization: Decodable { let login: String }
+        let memberships: [Organization] = try await list("user/orgs", host: host)
+        return BoardRepositoryFilter.topLevelGroups(memberships.map(\.login))
+    }
+
     var submitsReviewAsUnit: Bool { true }
 
     func authenticate(executable: URL) async -> CodeHostError? {
@@ -46,7 +52,7 @@ extension GitHubProvider {
         return Int64(size) * 1024
     }
 
-    func fetchTodos(host: String?) async -> Result<[Todo], CodeHostError> {
+    func fetchInbox(host: String?) async -> Result<CodeHostInbox, CodeHostError> {
         await notifications(host: host)
     }
 

@@ -43,7 +43,7 @@ struct RemoteBoardView: View {
                     VStack {
                         connectionStatus
                         ContentUnavailableView {
-                            Label(.Board.boardServicesEmptyTitle, systemImage: "arrow.triangle.pull")
+                            Label(.Board.boardServicesRemoteSetup, systemImage: "square.grid.2x2")
                         } description: {
                             Text(.Board.boardServicesNoneRemote)
                         } actions: {

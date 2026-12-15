@@ -6,6 +6,14 @@ import MergeTetherRemote
 struct GitLabProvider: CodeHostProvider {
     let service: CodeHostService
 
+    func boardGroups(host: String) async throws -> [String] {
+        struct Group: Decodable { let full_path: String }
+        // A user may belong only to a subgroup. Include that root too, without
+        // offering every public group on a self-managed instance.
+        let memberships: [Group] = try await fetchMergeRequestPages("/groups?all_available=false&per_page=100", host: host)
+        return BoardRepositoryFilter.topLevelGroups(memberships.map(\.full_path))
+    }
+
     func fetchMergeRequestApprovalCounts(projectID: Int, iid: Int, host: String, timeout: TimeInterval = 15) async throws -> GitLabMergeRequestApprovalCounts {
         try await mergeRequestAPI("/projects/\(projectID)/merge_requests/\(iid)/approvals", host: host, timeout: timeout)
     }
@@ -16,20 +24,39 @@ struct GitLabProvider: CodeHostProvider {
         return user
     }
 
+    private func boardRequests(_ query: String, host: String) async throws -> [ChangeRequest] {
+        let revision = service.accountRevision
+        let filter = service.boardFilter
+        guard !filter.isEmpty else { return [] }
+
+        // GitLab's group endpoint includes subgroups. Personal projects have
+        // no equivalent endpoint. In that case filter the role listing once,
+        // before any request details or review threads are loaded.
+        let scopes: [(prefix: String, filter: BoardRepositoryFilter)]
+        if let owners = filter.owners, !owners.contains(service.currentUsername?.lowercased() ?? "") {
+            // A project shared with multiple groups still has just one owning namespace.
+            scopes = owners.sorted().map { ("/groups/\($0)", BoardRepositoryFilter(owners: [$0])) }
+        } else {
+            scopes = [("", filter)]
+        }
+        var requests: [ChangeRequest] = []
+        for scope in scopes {
+            guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
+            let rows: [ChangeRequest] = try await fetchMergeRequestPages("\(scope.prefix)/merge_requests?\(query)", host: host)
+            guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
+            requests += rows.filter { scope.filter.includes($0.webURL) }
+        }
+        return requests
+    }
+
     func fetchAuthoredMergeRequests(host: String) async throws -> [GitLabMergeRequest] {
-        try await mergeRequestAPI(
-            "/merge_requests?scope=created_by_me&state=opened&with_merge_status_recheck=true&per_page=100",
-            host: host,
-            arguments: ["--paginate"],
-            timeout: 45,
-            decode: { try GlabPaginatedJSON.decode(GitLabMergeRequest.self, from: $0) }
-        )
+        try await boardRequests("scope=created_by_me&state=opened&with_merge_status_recheck=true&per_page=100", host: host)
     }
 
     func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
         guard userID > 0, service.ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
-        let assigned: [GitLabMergeRequest] = try await fetchMergeRequestPages(
-            "/merge_requests?scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
+        let assigned = try await boardRequests(
+            "scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
             host: host)
         return assigned.filter { $0.assignees?.contains { $0.id == userID } == true }
     }
@@ -465,8 +492,8 @@ struct GitLabProvider: CodeHostProvider {
     }
 
     func fetchReviewAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
-        try await fetchMergeRequestPages(
-            "/merge_requests?scope=all&state=opened&reviewer_id=\(userID)&per_page=100",
+        try await boardRequests(
+            "scope=all&state=opened&reviewer_id=\(userID)&per_page=100",
             host: host
         )
     }

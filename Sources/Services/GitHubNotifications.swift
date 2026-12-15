@@ -107,14 +107,21 @@ extension GitHubProvider {
         return try row.todo(host: host, author: actor.author)
     }
 
-    func notifications(host: String?) async -> Result<[Todo], CodeHostError> {
+    func notifications(host: String?) async -> Result<CodeHostInbox, CodeHostError> {
+        let filter = service.boardFilter
+        guard !filter.isEmpty else { return .success(.empty) }
         do {
             guard let host, service.authenticatedUserID != nil else { throw CodeHostError.notAuthenticated }
             let revision = service.accountRevision
-            let rows: [Notification] = try await list("notifications?all=false", host: host)
+            let feed: [Notification] = try await list("notifications?all=false", host: host)
+            var excludedIDs: Set<Int> = []
             var todos: [Todo] = []
-            for row in rows where row.unread {
+            for row in feed where row.unread {
                 guard service.accountRevision == revision, !Task.isCancelled else { throw CancellationError() }
+                guard filter.includes(path: row.repository.full_name) else {
+                    excludedIDs.insert(row.id.value)
+                    continue
+                }
                 todos.append(try await notificationEvent(row, host: host))
             }
             guard Set(todos.map(\.id)).count == todos.count else {
@@ -122,8 +129,10 @@ extension GitHubProvider {
             }
             _ = try await checkedUser(host: host)
             guard service.accountRevision == revision else { throw CancellationError() }
-            for row in rows { service.githubState.repositories[row.repository.id] = row.repository }
-            return .success(todos)
+            for row in feed where filter.includes(path: row.repository.full_name) {
+                service.githubState.repositories[row.repository.id] = row.repository
+            }
+            return .success(.init(todos: todos, excludedIDs: excludedIDs))
         } catch { return .failure(Self.failure(error)) }
     }
 

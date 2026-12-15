@@ -6,7 +6,7 @@ Worker output is written to private files throughout execution. Validated comple
 
 ## Connected services
 
-In this guide, MR also covers a GitHub pull request unless a step describes a native GitLab feature. Both providers use the same automation profile, project rules, per-request overrides, work queue and checks. The account picker in Settings selects where to look up repositories and people. The board filter only changes what you see. [Connection setup, workflow differences and private draft recovery](code-hosts.md) describe how these rules map to each service.
+In this guide, MR also covers a GitHub pull request unless a step describes a native GitLab feature. Both providers use the same automation profile, project rules, per-request overrides, work queue and checks. The account picker in Settings selects where to look up repositories and people. Only sources selected in **Settings → Connections** trigger notifications and new automation. Adding a source establishes a baseline for its existing review assignments. The service filter in the board toolbar only changes what you see. [Connection setup, workflow differences and private draft recovery](code-hosts.md) describe how these rules map to each service.
 
 ## Product rules
 

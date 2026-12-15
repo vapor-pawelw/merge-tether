@@ -205,6 +205,8 @@ struct ReviewAssignmentLedger: Codable, Sendable {
 
     private var listings: [Account: [ID: Entry]] = [:]
     private var baselinesEstablished: Set<Account>?
+    /// Omitted for the unrestricted listing, including pre-selection versions.
+    private var lastListedOwners: [Account: Set<String>]?
     private var savedIncomingReviewFilter: IncomingReviewFilterLedger?
 
     var incomingReviewFilter: IncomingReviewFilterLedger {
@@ -219,14 +221,20 @@ struct ReviewAssignmentLedger: Codable, Sendable {
     }
 
     mutating func observeInboxForFiltering(_ todos: [Todo], host: String, username: String,
-                                           enabled: Bool, excluding: Set<MRAutomationScope.Target>) {
+                                           enabled: Bool, excluding: Set<MRAutomationScope.Target>,
+                                           boardFilter: BoardRepositoryFilter = .all) {
         let assigned = assignmentTargets(host: host, username: username)
         incomingReviewFilter.observeInbox(todos, host: host, username: username, assigned: assigned,
-            enabled: enabled, excluding: excluding)
+            enabled: enabled, excluding: excluding, boardFilter: boardFilter)
     }
 
     func entries(host: String, username: String) -> [Entry]? {
         listings[Account(host: host, username: username)].map { Array($0.values) }
+    }
+
+    func request(for target: MRAutomationScope.Target) -> ChangeRequest? {
+        guard let iid = target.iid else { return nil }
+        return listings[Account(host: target.host, username: target.username)]?[ID(projectID: target.projectID, iid: iid)]?.request
     }
 
     func initialReview(for target: MRAutomationScope.Target) -> InitialReview? {
@@ -249,17 +257,22 @@ struct ReviewAssignmentLedger: Codable, Sendable {
     }
 
     mutating func observe(_ requests: [GitLabMergeRequest], host: String, username: String, at date: Date,
-                          previouslyVisible: Set<MRAutomationScope.Target> = [], listedForReviewerID: Int? = nil) {
+                          previouslyVisible: Set<MRAutomationScope.Target> = [], listedForReviewerID: Int? = nil,
+                          boardFilter: BoardRepositoryFilter = .all) {
         let account = Account(host: host, username: username)
         let previous = listings[account]
         let establishingBaseline = needsBaseline(host: host, username: username)
+        let lastListing = BoardRepositoryFilter(owners: lastListedOwners?[account])
         var next: [ID: Entry] = [:]
         for request in requests where request.isOpen && request.projectID > 0 && request.iid > 0
             && request.author.username != username && request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) {
             let id = ID(projectID: request.projectID, iid: request.iid)
-            guard next[id] == nil else { continue }
+            guard next[id] == nil, boardFilter.includes(request.webURL) else { continue }
+            // Expanding the selection is a first observation for the newly
+            // included owners. Their existing assignments are not new events.
+            let firstObservation = establishingBaseline || !lastListing.includes(request.webURL)
             let newSince: Date?
-            if establishingBaseline {
+            if firstObservation {
                 let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: id.projectID, iid: id.iid)
                 let newlyVisible = !previouslyVisible.isEmpty && !previouslyVisible.contains(target)
                 newSince = previous?[id]?.newSince ?? (newlyVisible ? date : nil)
@@ -275,17 +288,21 @@ struct ReviewAssignmentLedger: Codable, Sendable {
             // for a detail read. An explicit empty or contradictory list is never a nomination.
             let reviewerID = request.reviewers == nil ? listedForReviewerID
                 : request.reviewers?.first(where: { $0.username == username })?.id
-            if !establishingBaseline, previous?[id] == nil, let reviewerID, reviewerID > 0,
+            if !firstObservation, previous?[id] == nil, let reviewerID, reviewerID > 0,
                listedForReviewerID == nil || listedForReviewerID == reviewerID {
                 initialReview = .init(reviewerID: reviewerID, observedAt: date)
             }
             next[id] = .init(request: request, newSince: newSince, initialReview: initialReview)
         }
-        // A catalog read that started earlier cannot undo a confirmed manual add.
-        for (id, entry) in previous ?? [:] where entry.confirmedAt.map({ $0 > date }) == true {
+        // A partial catalog says nothing about assignments outside its sources.
+        // A read that started earlier cannot undo a confirmed manual add either.
+        for (id, entry) in previous ?? [:] where entry.confirmedAt.map({ $0 > date }) == true
+            || (next[id] == nil && !boardFilter.includes(entry.request.webURL)) {
             next[id] = entry
         }
         listings[account] = next
+        if boardFilter.owners != nil && lastListedOwners == nil { lastListedOwners = [:] }
+        lastListedOwners?[account] = boardFilter.owners
         if establishingBaseline {
             if baselinesEstablished == nil { baselinesEstablished = [] }
             baselinesEstablished?.insert(account)

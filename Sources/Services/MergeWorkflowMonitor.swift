@@ -14,6 +14,7 @@ final class MergeWorkflowMonitor {
     }
 
     private struct Snapshot: Codable, Equatable {
+        var projectPath: String?
         var failedPipelineIDs: Set<Int>?
         var reportedPipelineFailures: [String: Set<String>]?
         var discussionNoteIDs: Set<Int>?
@@ -44,6 +45,7 @@ final class MergeWorkflowMonitor {
     private struct ReviewCheckpoint: Codable, Equatable {
         var head: String
         var hasReviewed: Bool
+        var projectPath: String?
         var reportedHeads: Set<String> = []
         var reportedHeadVerdicts: [String: String]? = nil
         var seenAuthorReplies: Set<Int>? = nil
@@ -126,7 +128,8 @@ final class MergeWorkflowMonitor {
         isCurrent: @MainActor () -> Bool = { true },
         deliver: @MainActor (MergeWorkflowEvent) -> Void
     ) async {
-        guard !isPolling, !Task.isCancelled, isCurrent() else { return }
+        let boardFilter = glab.boardFilter
+        guard !isPolling, !Task.isCancelled, isCurrent(), !boardFilter.isEmpty else { return }
         guard persistenceStore.failures[Self.storageKey] == nil else {
             persistenceStore.preserveCorruptValues()
             persistenceStore.recordFailure(Self.storageKey)
@@ -138,13 +141,18 @@ final class MergeWorkflowMonitor {
 
         let account = Account(host: GitLabAccountIdentity.normalize(host), userID: user.id)
         let owned = authored.filter {
-            $0.state == .opened && glab.owns($0, userID: user.id) && $0.webURL.isGitLabMergeRequest(host: host, iid: $0.iid)
+            $0.state == .opened && boardFilter.includes($0.webURL) && glab.owns($0, userID: user.id)
+                && $0.webURL.isGitLabMergeRequest(host: host, iid: $0.iid)
         }
         let eligibleOwned = owned.filter { automationScope.permits($0, host: host, username: user.username) }
         let prior = baselines[account] ?? Baselines()
         var next = prior
         let ownedKeys = Set(owned.map(Self.key))
-        next.authored = next.authored.filter { ownedKeys.contains($0.key) }
+        // A partial listing says nothing about projects outside the selection.
+        // Retain legacy checkpoints with no known path until a complete listing.
+        next.authored = next.authored.filter { key, snapshot in
+            ownedKeys.contains(key) || !boardFilter.includes(path: snapshot.projectPath ?? "")
+        }
 
         var events: [MergeWorkflowEvent] = []
         var activeTrains: [Int: Set<Int>] = [:]
@@ -165,6 +173,7 @@ final class MergeWorkflowMonitor {
             guard !Task.isCancelled else { return }
             let key = Self.key(request)
             var snapshot = next.authored[key] ?? Snapshot()
+            snapshot.projectPath = request.webURL.codeHostProjectPath
             snapshot.retain(enabled)
             let observation = Observation(glab: glab, account: account, request: request)
             if enabled.contains(.pipelineFailure),
@@ -411,7 +420,10 @@ final class MergeWorkflowMonitor {
         for work in retained {
             let key = "\(work.projectID)!\(work.iid)"
             guard !known.contains(key), !ownedKeys.contains(key), !merged.contains(key) else { continue }
-            guard let request = try? await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: account.host) else {
+            let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: username, projectID: work.projectID, iid: work.iid)
+            guard glab.includesBoardTarget(target),
+                  let request = try? await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: account.host),
+                  glab.boardFilter.includes(request.webURL) else {
                 failedDetailReads.insert(key)
                 continue
             }
@@ -426,9 +438,11 @@ final class MergeWorkflowMonitor {
                 && $0.webURL.isGitLabMergeRequest(host: account.host, iid: $0.iid)
         }
         let nonterminalKeys = Set(otherRequests.lazy.filter { $0.state != .merged && $0.state != .closed }.map(Self.key))
-        baselines.reviews = baselines.reviews.filter { key, _ in
+        let boardFilter = glab.boardFilter
+        baselines.reviews = baselines.reviews.filter { key, checkpoint in
             guard !ownedKeys.contains(key), !merged.contains(key) else { return false }
             return nonterminalKeys.contains(key) || failedDetailReads.contains(key)
+                || !boardFilter.includes(path: checkpoint.projectPath ?? "")
                 || (assigned == nil && !known.contains(key))
         }
         var events: [MergeWorkflowEvent] = []
@@ -453,6 +467,7 @@ final class MergeWorkflowMonitor {
             let firstObservation = baselines.reviews[key] == nil
             var previous = baselines.reviews[key] ?? ReviewCheckpoint(head: head, hasReviewed: hasReviewEvidence,
                 reportedHeads: [head], seenAuthorReplies: replies)
+            previous.projectPath = request.webURL.codeHostProjectPath
             guard let approved = try? await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid,
                 host: account.host, userID: account.userID) else { continue }
             if approved {

@@ -23,6 +23,46 @@ final class CodeHostService {
     }
 
     @ObservationIgnored weak var ownershipSettings: SettingsManager?
+    /// Only interactive board sessions own a selection. A short-lived worker
+    /// has a separate authorization for one already identified request.
+    @ObservationIgnored var usesBoardSources = false
+
+    var boardAccount: BoardSourceAccount? {
+        guard authStatus == .authenticated, let host = resolvedHost, let username = currentUsername,
+              let userID = authenticatedUserID else { return nil }
+        return .init(provider: provider, host: host, userID: userID, username: username)
+    }
+
+    var boardFilter: BoardRepositoryFilter {
+        guard usesBoardSources else { return .all }
+        guard let settings = ownershipSettings, settings.isEnabled(provider), let account = boardAccount else { return .none }
+        return settings.boardSources(for: account).filter(for: account.username)
+    }
+
+    /// Invalidate in-flight reads and old card commands without forgetting a verified login.
+    func boardSourcesDidChange() {
+        accountRevision &+= 1
+    }
+
+    /// Old work, seen cards and pending reviews can trigger an exact lookup
+    /// outside the current listing. A numeric project ID alone is insufficient
+    /// to admit an unknown repository to a restricted board.
+    func includesBoardTarget(_ target: MRAutomationScope.Target) -> Bool {
+        let filter = boardFilter
+        if filter == .all { return true }
+        guard !filter.isEmpty, let settings = ownershipSettings,
+              target.host == resolvedHost, target.username == currentUsername else { return false }
+        if let request = settings.mrLifecycleLedger.request(for: target) ?? settings.reviewAssignments.request(for: target) {
+            return filter.includes(request.webURL)
+        }
+        if let url = settings.hiddenReviewDetails[target]?.url ?? settings.reviewAssignments.incomingReviewFilter.entries[target]?.url {
+            return filter.includes(url)
+        }
+        if let intent = settings.mrActionIntents.first(where: { $0.target == target }) {
+            return filter.includes(intent.request.webURL)
+        }
+        return filter.includes(settings.assistantHandoffs.first(where: { $0.key.automationTarget == target })?.mergeRequestURL)
+    }
 
     func owns(_ request: ChangeRequest, userID: Int) -> Bool {
         request.isOwned(by: userID, includingAssignee: ownershipSettings?.treatAssignedMergeRequestsAsOwn == true)

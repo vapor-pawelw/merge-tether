@@ -3,6 +3,7 @@ import SwiftUI
 struct IntegrationSettingsTab: View {
     let monitor: TodoMonitorService
     @State private var gitHub: GitHubHostSelection
+    @State private var sources = BoardSourcesDraft()
 
     init(monitor: TodoMonitorService) {
         self.monitor = monitor
@@ -11,9 +12,14 @@ struct IntegrationSettingsTab: View {
 
     var body: some View {
         Form {
-            Section {
-                Text(.Settings.settingsServicesAutomation)
-                    .font(.callout).foregroundStyle(.secondary)
+            if monitor.enabledServices.contains(where: \.signedIn) {
+                Section {
+                    BoardSourcesPicker(monitor: monitor, draft: $sources)
+                } header: {
+                    Text(.Settings.settingsSourcesTitle)
+                } footer: {
+                    Text(.Settings.settingsServicesAutomation)
+                }
             }
             ForEach(monitor.connections?.all ?? [monitor], id: \.provider) { owner in
                 Section {
@@ -41,6 +47,30 @@ struct IntegrationSettingsTab: View {
             } header: { Text(.Settings.settingsGeneralRefreshSection) }
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if monitor.enabledServices.contains(where: \.signedIn) {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 12) {
+                        if sources.failed {
+                            Text(.Settings.settingsSourcesSaveFailed).foregroundStyle(.red)
+                        } else {
+                            Text(sources.hasSelection(in: monitor) ? .Settings.settingsSourcesHint : .Settings.settingsSourcesPaused)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button(.Settings.settingsSourcesApply) { sources.apply(to: monitor) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!sources.hasChanges(in: monitor))
+                            .accessibilityIdentifier("sources.apply")
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                }
+                .background(.bar)
+            }
+        }
         .onChange(of: monitor.settings.gitHubHost) { _, host in gitHub = GitHubHostSelection(savedHost: host) }
     }
 }

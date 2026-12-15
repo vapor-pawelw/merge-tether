@@ -184,7 +184,16 @@ final class AuthoredMergeRequestMonitor {
         if isVisible { refreshIfNeeded() }
     }
 
+    func boardSourcesDidChange() {
+        requests = []
+        syncedCatalogRevision = nil
+        lastRefresh = nil
+        hasError = false
+        refreshAfterLoad = false
+    }
+
     func refreshIfNeeded() {
+        guard !glab.boardFilter.isEmpty else { return }
         if isLoading { refreshAfterLoad = true; return }
         let automation = settings.automation
         let hasMergeOptIn = automation.hasAutomaticPublicActionConsent
@@ -238,7 +247,8 @@ final class AuthoredMergeRequestMonitor {
     /// automatic executor and final GitLab gates, without replaying a coding job.
     func resumeAutomaticMerge(for target: MRAutomationScope.Target) async {
         let account = Account(host: target.host, username: target.username)
-        guard target.iid != nil, isCurrent(account), settings.actionIsAutomatic(.merge, for: target) else { return }
+        guard target.iid != nil, isCurrent(account), glab.includesBoardTarget(target),
+              settings.actionIsAutomatic(.merge, for: target) else { return }
         let key = AutomaticMergeResumeKey(target: target, revision: glab.accountRevision)
         if let task = automaticMergeResumes[key] { await task.value; return }
         let task = Task { await self.performAutomaticMergeResume(key, account: account) }

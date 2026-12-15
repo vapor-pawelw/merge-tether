@@ -4,19 +4,16 @@ struct CommentAuthorshipStep: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text(.Onboarding.onboardingCommentAuthorshipTitle)
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(.Onboarding.onboardingCommentAuthorshipTitle)
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(.Onboarding.onboardingCommentAuthorshipTry)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
 
-                Image(.onboardingCommentAuthorship)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 480)
-                    .clipShape(.rect(cornerRadius: 8))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary)
-                    }
-                    .accessibilityLabel(Text(.Onboarding.onboardingCommentAuthorshipScreenshot))
+                CommentAuthorshipExample()
 
                 VStack(alignment: .leading, spacing: 8) {
                     detail(.Onboarding.onboardingCommentAuthorshipReuse, icon: "checkmark.circle")
@@ -37,5 +34,32 @@ struct CommentAuthorshipStep: View {
         }
         .font(.callout)
         .foregroundStyle(.secondary)
+    }
+}
+
+/// Keep both menus local to the example, including when setup runs without an account.
+struct CommentAuthorshipExample: View {
+    @State private var authorship: CommentAuthorshipControl.Origin = .ai
+    @State private var publication: ThreadPublicationMenu.Preference = .default
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                PersonLabel(person: .init(name: String(localized: .Onboarding.onboardingCommentAuthorshipAuthor),
+                                          username: nil), avatarSize: 18)
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 4)
+                ThreadPublicationMenu(preference: publication) { publication = $0 }
+            }
+            Text(.Onboarding.onboardingCommentAuthorshipComment)
+                .fixedSize(horizontal: false, vertical: true)
+            CommentAuthorshipControl(selection: authorship, automatic: .ai) { authorship = $0 ?? .ai }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.035), in: .rect(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.1), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .contain)
     }
 }

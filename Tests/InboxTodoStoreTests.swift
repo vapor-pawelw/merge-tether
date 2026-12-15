@@ -83,7 +83,7 @@ struct InboxTodoStoreTests {
         store.beginRefresh()
         defer { store.finishRefresh() }
         let fetched = try #require(await store.fetch())
-        let todos = try fetched.result.get()
+        let todos = try fetched.result.get().todos
         store.bindAccount(host: fetched.host, username: fetched.username, revision: fetched.revision)
         store.accept(todos)
     }
@@ -328,7 +328,7 @@ struct InboxTodoStoreTests {
             await store.markDone(todo, automatically: false)
             gitlab.write("release")
             let fetched = try #require(await read.value)
-            let todos = try fetched.result.get()
+            let todos = try fetched.result.get().todos
             store.bindAccount(host: fetched.host, username: fetched.username, revision: fetched.revision)
             store.accept(todos)
             store.finishRefresh()

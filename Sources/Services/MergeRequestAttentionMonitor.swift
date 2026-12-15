@@ -714,7 +714,14 @@ final class MergeRequestAttentionMonitor {
         }
     }
 
+    func boardSourcesDidChange() {
+        pendingRefresh = nil
+        latestTodoSnapshot = nil
+        if let account { resetAccountState(for: account) }
+    }
+
     func refresh(host: String, username: String, todos: [Todo]) {
+        guard !glab.boardFilter.isEmpty else { return }
         let account = Account(host: host, username: username)
         guard isCurrent(account) else { return }
         let revision = glab.accountRevision
@@ -814,6 +821,7 @@ final class MergeRequestAttentionMonitor {
     func resumeAutomaticAction(_ action: MRAutomaticAction, for target: MRAutomationScope.Target) async {
         let account = Account(host: target.host, username: target.username)
         guard action != .merge, target.iid != nil, isCurrent(account), self.account == account,
+              glab.includesBoardTarget(target),
               settings?.actionIsAutomatic(action, for: target) == true else { return }
         let key = AutomaticResumeKey(target: target, action: action, revision: glab.accountRevision)
         if let task = automaticResumeTasks[key] { await task.value; return }
@@ -945,7 +953,8 @@ final class MergeRequestAttentionMonitor {
             .map { ($0.mergeRequestID, $0.isOpen) }, uniquingKeysWith: { first, _ in first })
         let pending = settings.assistantHandoffs.compactMap { job -> (MRAutomationScope.Target, AssistantRunReclamation.Candidate)? in
             let target = job.key.automationTarget
-            guard target.host == host, target.username == user.username, ownsRun(job, user: user, host: host),
+            guard target.host == host, target.username == user.username, glab.boardFilter.includes(job.mergeRequestURL),
+                  ownsRun(job, user: user, host: host),
                   runCleanupIsDue(for: target, at: observedAt, open: target.mergeRequestID.flatMap { observations[$0] }),
                   let candidate = AssistantRunReclamation.candidate(job, storage: runStorage, finishedBy: observedAt) else { return nil }
             return (target, candidate)
@@ -999,6 +1008,8 @@ final class MergeRequestAttentionMonitor {
         let host = account.host
         let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: account.username)
         guard isCurrent(account, revision: revision) else { return }
+        let boardFilter = glab.boardFilter
+        guard !boardFilter.isEmpty else { return }
         if let previousUser = self.user, previousUser.id != user.id { resetAccountState(for: account) }
         if let settings, feedbackDecision == nil, workerAuditRetry == nil,
            settings.assistantHandoffs.contains(where: { $0.execution?.pendingWorkerAudit != nil }) {
@@ -1020,7 +1031,8 @@ final class MergeRequestAttentionMonitor {
             let ledger = settings.mrLifecycleLedger
             let scope = settings.automation.scope
             legacyLedger = ledger
-            legacyOpenRequests = ledger.retainedRequests(host: host, username: user.username) + openItems.compactMap(\.mergeRequest)
+            legacyOpenRequests = ledger.retainedRequests(host: host, username: user.username).filter { boardFilter.includes($0.webURL) }
+                + openItems.compactMap(\.mergeRequest)
             legacyTracked = ledger.targets(host: host, username: user.username)
             legacyTracked.formUnion(scope.individualTargets(host: host, username: user.username).filter(scope.isManaged))
             legacyTracked.formUnion(settings.mrActionIntents.lazy.filter(\.grantsManagement).map(\.target))
@@ -1035,7 +1047,7 @@ final class MergeRequestAttentionMonitor {
         let listed: [GitLabMergeRequest]
         if let id = feedbackDecision {
             let request = try await glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: host)
-            guard request.projectID == id.projectID, request.iid == id.iid,
+            guard boardFilter.includes(request.webURL), request.projectID == id.projectID, request.iid == id.iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: id.iid),
                   [.opened, .closed, .merged].contains(request.state) else { return }
             owned = nil
@@ -1080,7 +1092,7 @@ final class MergeRequestAttentionMonitor {
             }
             var ledger = settings.reviewAssignments
             ledger.observe(requests, host: host, username: user.username, at: observedAt,
-                previouslyVisible: previouslyVisible, listedForReviewerID: user.id)
+                previouslyVisible: previouslyVisible, listedForReviewerID: user.id, boardFilter: boardFilter)
             if let onReviewAssignmentsObserved {
                 onReviewAssignmentsObserved(ledger, host, user.username)
             } else {
@@ -1125,7 +1137,7 @@ final class MergeRequestAttentionMonitor {
             .filter { feedbackDecision == nil || $0.id == feedbackDecision }.map { ($0.id, $0) })
         let retainedRequests = feedbackDecision == nil
             ? (settings?.mrLifecycleLedger.retainedRequests(host: host, username: user.username) ?? []) : []
-        for request in retainedRequests {
+        for request in retainedRequests where boardFilter.includes(request.webURL) {
             let id = request.mergeRequestID
             if previousCatalog[id] == nil {
                 previousCatalog[id] = Item(id: id, title: request.title, url: request.webURL,
@@ -1182,6 +1194,7 @@ final class MergeRequestAttentionMonitor {
             guard let iid = target.iid else { continue }
             let hide = settings?.hiddenReviewDetails[target]
             let id = Item.ID(projectID: target.projectID, iid: iid)
+            guard listedIDs.contains(id) || glab.includesBoardTarget(target) else { continue }
             let supplementaryRead = cleanupOnly || listedIDs.contains(id)
             if hidden {
                 // The assignment listing only contains open MRs. An omitted row
@@ -1208,6 +1221,10 @@ final class MergeRequestAttentionMonitor {
                 continue
             }
             guard isCurrent(account, revision: revision) else { return }
+            guard boardFilter.includes(request.webURL) else {
+                retainedCatalog.removeValue(forKey: id)
+                continue
+            }
             guard request.projectID == target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid),
                   [.opened, .closed, .merged].contains(request.state) else {
@@ -1741,7 +1758,7 @@ final class MergeRequestAttentionMonitor {
                 }
             }
             for request in settings.mrLifecycleLedger.retainedRequests(host: host, username: user.username)
-                where !settings.ignoredMergeRequests.contains(target(for: request)) {
+                where boardFilter.includes(request.webURL) && !settings.ignoredMergeRequests.contains(target(for: request)) {
                 let id = request.mergeRequestID
                 if request.isOpen, var item = retainedCatalog[id] {
                     if !MRAttentionRecord.sameContext(item.mergeRequest, request) {

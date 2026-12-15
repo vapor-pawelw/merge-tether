@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// One settings store and scheduler, one isolated account session per connected service.
-/// A board filter is presentation state only. It never grants or revokes permission to run a job.
+/// The service picker changes presentation. Board sources also constrain background work.
 @MainActor
 @Observable
 final class CodeHostConnections {
@@ -14,9 +14,9 @@ final class CodeHostConnections {
     init(settings: SettingsManager = SettingsManager(),
          gitLab: CodeHostService = .init(provider: .gitLab),
          gitHub: CodeHostService = .init(provider: .gitHub),
+         notifications: NotificationService = NotificationService(),
          start: Bool = true) {
         self.settings = settings
-        let notifications = NotificationService()
         self.gitLab = TodoMonitorService(settings: settings, glab: gitLab, notifications: notifications, managed: true)
         self.gitHub = TodoMonitorService(settings: settings, glab: gitHub, notifications: notifications, managed: true)
         self.gitLab.connections = self
@@ -37,8 +37,9 @@ final class CodeHostConnections {
 
     var all: [TodoMonitorService] { [gitLab, gitHub] }
     var enabled: [TodoMonitorService] { all.filter { settings.isEnabled($0.provider) } }
+    var boardServices: [TodoMonitorService] { enabled.filter { !$0.glab.boardFilter.isEmpty } }
     var visible: [TodoMonitorService] {
-        let active = enabled
+        let active = boardServices
         guard active.count > 1, let filter = settings.codeHostFilter else { return active }
         return active.filter { $0.provider == filter }
     }
@@ -53,17 +54,39 @@ final class CodeHostConnections {
     }
 
     func monitor(for url: URL) -> TodoMonitorService? {
-        let matches = enabled.filter { session in
+        let matches = boardServices.filter { session in
             guard let host = session.glab.resolvedHost else { return false }
-            return url.belongsToCodeHost(host) && session.provider == url.requestProvider
+            return url.belongsToCodeHost(host) && session.provider == url.requestProvider && session.glab.boardFilter.includes(url)
         }
         return matches.count == 1 ? matches.first : nil
     }
 
     func filter(_ provider: CodeHost?) {
-        guard provider.map(settings.isEnabled) != false else { return }
+        guard provider.map({ boardServices.map(\.provider).contains($0) }) != false else { return }
         settings.codeHostFilter = provider
         settings.save()
+    }
+
+    /// Settings stages changes across services. Validate every account before
+    /// applying any of them, including after a CLI account or domain switch.
+    @discardableResult
+    func applyBoardSources(_ changes: [BoardSourceAccount: BoardSources]) -> Bool {
+        guard changes.keys.allSatisfy({ settings.isEnabled($0.provider) && monitor($0.provider).glab.boardAccount == $0 })
+        else { return false }
+        let changed = changes.filter { settings.boardSources(for: $0.key) != $0.value }
+        guard !changed.isEmpty else { return true }
+        let previous = settings.boardSourcesByAccount
+        let filter = settings.codeHostFilter
+        for (account, sources) in changed { settings.boardSourcesByAccount[account.id] = sources }
+        if let filter, !boardServices.contains(where: { $0.provider == filter }) { settings.codeHostFilter = nil }
+        guard settings.save() else {
+            settings.boardSourcesByAccount = previous
+            settings.codeHostFilter = filter
+            settings.save()
+            return false
+        }
+        for account in changed.keys { monitor(account.provider).boardSourcesDidChange() }
+        return true
     }
 
     func setEnabled(_ enabled: Bool, for provider: CodeHost, hostname: String? = nil) async {
@@ -122,15 +145,20 @@ final class CodeHostConnections {
 extension TodoMonitorService {
     var provider: CodeHost { glab.provider }
     var enabledServices: [TodoMonitorService] { connections?.enabled ?? [self] }
+    var boardServices: [TodoMonitorService] { connections?.boardServices ?? [self] }
     var visibleServices: [TodoMonitorService] { connections?.visible ?? [self] }
     var sessionEnabled: Bool { connections == nil || settings.isEnabled(provider) }
-    var signedIn: Bool { glab.executableURL != nil && glab.currentUsername != nil && glab.authStatus == .authenticated }
+    var signedIn: Bool {
+        glab.executableURL != nil && glab.currentUsername != nil && glab.authStatus == .authenticated
+            && (!glab.usesBoardSources || glab.boardAccount != nil)
+    }
+    var needsBoardSources: Bool { boardServices.isEmpty && enabledServices.contains(where: \.signedIn) }
     var awaitingSignIn: Bool {
         sessionEnabled && !signedIn && !isCheckingConnection && (glab.authStatus != .unknown || lastError != nil)
     }
     var needsServiceSetup: Bool {
         let sessions = enabledServices
-        return sessions.isEmpty || sessions.allSatisfy {
+        return needsBoardSources || sessions.isEmpty || sessions.allSatisfy {
             $0.lastRefresh == nil && !$0.signedIn && ($0.lastError == .cliNotInstalled || $0.lastError == .notAuthenticated
                 || $0.glab.authStatus == .notAuthenticated)
         }

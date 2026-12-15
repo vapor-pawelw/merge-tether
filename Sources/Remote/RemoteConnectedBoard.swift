@@ -21,7 +21,7 @@ struct RemoteConnectedBoard {
     let monitors: [TodoMonitorService]
 
     init(_ monitor: TodoMonitorService, filter: CodeHost?) {
-        let enabled = monitor.enabledServices
+        let enabled = monitor.boardServices
         self.enabled = enabled
         if let filter, enabled.count > 1, let selected = enabled.first(where: { $0.provider == filter }) {
             self.filter = filter

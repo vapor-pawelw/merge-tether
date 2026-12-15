@@ -135,15 +135,15 @@ struct ConnectedBoard {
 
 extension TodoMonitorService {
     var connectedBoard: ConnectedBoard { ConnectedBoard(monitors: visibleServices) }
-    var showsConnectedRefreshProgress: Bool { enabledServices.contains(where: \.showsGlobalRefreshProgress) }
+    var showsConnectedRefreshProgress: Bool { boardServices.contains(where: \.showsGlobalRefreshProgress) }
     var connectedMenuStatus: GitLabMenuBarStatus {
-        let statuses = enabledServices.map(\.menuBarGitLabStatus)
+        let statuses = boardServices.map(\.menuBarGitLabStatus)
         return statuses.first(where: \.hasWarning) ?? (statuses.contains(.syncing) ? .syncing : statuses.first ?? .setup)
     }
 
     func observeConnectedDrafts() async {
         await withTaskGroup(of: Void.self) { group in
-            for monitor in enabledServices {
+            for monitor in boardServices {
                 group.addTask { await monitor.attention.observePendingDrafts() }
             }
         }

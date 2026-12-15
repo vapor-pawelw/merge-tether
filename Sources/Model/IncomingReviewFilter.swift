@@ -79,7 +79,7 @@ struct IncomingReviewFilterLedger: Codable, Equatable, Sendable {
     }
 
     mutating func observeInbox(_ todos: [Todo], host: String, username: String, assigned: Set<Target>,
-                               enabled: Bool, excluding: Set<Target>) {
+                               enabled: Bool, excluding: Set<Target>, boardFilter: BoardRepositoryFilter = .all) {
         var current: [Target: [Todo]] = [:]
         for todo in todos where MRTodoIntent.kind(for: todo, username: username) == .review
             && todo.targetState != .closed && todo.targetState != .merged {
@@ -95,10 +95,13 @@ struct IncomingReviewFilterLedger: Codable, Equatable, Sendable {
                 enqueue(target, title: todo.displayTitle, url: url, todos: events)
             }
         }
-        for target in observedInboxTargets where target.host == host && target.username == username && current[target] == nil {
+        let observed = observedInboxTargets.filter { target in
+            target.host == host && target.username == username && (entries[target].map { boardFilter.includes($0.url) } ?? true)
+        }
+        for target in observed where current[target] == nil {
             entries[target]?.todos = []
         }
-        observedInboxTargets = observedInboxTargets.filter { $0.host != host || $0.username != username }
+        observedInboxTargets.subtract(observed)
         observedInboxTargets.formUnion(current.keys)
         prune(host: host, username: username, assigned: assigned)
     }

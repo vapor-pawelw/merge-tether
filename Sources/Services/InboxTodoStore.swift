@@ -12,7 +12,7 @@ final class InboxTodoStore {
         let host: String?
         let username: String?
         let revision: UInt64
-        let result: Result<[Todo], GlabError>
+        let result: Result<CodeHostInbox, GlabError>
     }
 
     let glab: GlabService
@@ -82,12 +82,26 @@ final class InboxTodoStore {
         let username = glab.currentUsername
         let host = username == nil ? nil : glab.resolvedHost
         let revision = glab.accountRevision
-        let result = await glab.fetchTodos(host: host)
+        let result = await glab.api.fetchInbox(host: host)
         guard !Task.isCancelled, glab.accountRevision == revision, glab.currentUsername == username,
               username == nil || glab.resolvedHost == host else { return nil }
         let acknowledged = accountRevision == revision ? acknowledgedDuringFetch : []
         return Fetch(host: host, username: username, revision: revision,
-            result: result.map { fetched in fetched.filter { !acknowledged.contains($0.feedbackIdentity) } })
+            result: result.map { fetched in
+                .init(todos: fetched.todos.filter { !acknowledged.contains($0.feedbackIdentity) }, excludedIDs: fetched.excludedIDs)
+            })
+    }
+
+    /// Keep the still-selected part of the last successful inbox available
+    /// while a new scope loads, including if its first refresh fails.
+    func boardSourcesDidChange(from previousRevision: UInt64) {
+        let filter = glab.boardFilter
+        let previousDate = lastAcceptedAt
+        let sameLogin = host == glab.resolvedHost && username == glab.currentUsername && accountRevision == previousRevision
+        allTodos = sameLogin ? visibleTodos.filter { filter.includes(path: $0.project.pathWithNamespace) } : []
+        guard !allTodos.isEmpty else { return }
+        bindAccount(host: host, username: username, revision: glab.accountRevision)
+        lastAcceptedAt = previousDate
     }
 
     func bindAccount(host: String?, username: String?, revision: UInt64) {

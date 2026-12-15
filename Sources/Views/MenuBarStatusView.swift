@@ -32,7 +32,7 @@ struct MenuBarStatusLabel: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let attention = monitor.enabledServices.reduce(0) { $0 + $1.userAttention.count }
+        let attention = monitor.boardServices.reduce(0) { $0 + $1.userAttention.count }
         let health = monitor.connectedMenuStatus
         let status = health.title(attention: attention)
         Group {
@@ -57,7 +57,7 @@ struct MenuBarStatusMenu: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        let attention = monitor.enabledServices.reduce(0) { $0 + $1.userAttention.count }
+        let attention = monitor.boardServices.reduce(0) { $0 + $1.userAttention.count }
         let health = monitor.connectedMenuStatus
         Button {
             openWindow(id: "main")

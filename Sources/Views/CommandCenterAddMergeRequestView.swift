@@ -98,6 +98,10 @@ struct CommandCenterAddMergeRequestView: View {
                 guard let host = $0.glab.resolvedHost else { return false }
                 return url.belongsToCodeHost(host) && ($0.provider == .gitHub) == (url.gitHubPullRequestInput != nil)
             }
+            if let owner, !owner.glab.boardFilter.includes(url) {
+                addError = .Settings.settingsSourcesOutside
+                return
+            }
         } else { owner = nil }
         guard let owner else {
             addError = .Menu.menuMrAddFailed
@@ -167,17 +171,21 @@ struct CommandCenterAddMergeRequestView: View {
 
     private func repositories(for monitor: TodoMonitorService) -> [RepositoryChoice] {
         guard let host = monitor.glab.resolvedHost else { return [] }
+        let filter = monitor.glab.boardFilter
         var names: [Int: String] = [:]
-        for item in monitor.attention.currentOpenItems { names[item.id.projectID] = item.url.gitLabProjectPath }
+        for item in monitor.attention.currentOpenItems where filter.includes(item.url) {
+            names[item.id.projectID] = item.url.gitLabProjectPath
+        }
         if let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername {
             let scope = monitor.settings.automation.scope
             for target in scope.repositoryOverrides(host: host, username: username) where names[target.projectID] == nil {
-                names[target.projectID] = scope.repositoryLabel(for: target)
-                    ?? String(localized: .Menu.menuAuthoredProject(target.projectID))
+                let label = scope.repositoryLabel(for: target)
+                guard filter == .all || label.map({ filter.includes(path: $0) }) == true else { continue }
+                names[target.projectID] = label ?? String(localized: .Menu.menuAuthoredProject(target.projectID))
             }
         }
         return names.map {
-            RepositoryChoice(id: .init(host: host, projectID: $0.key), name: monitor.enabledServices.count > 1
+            RepositoryChoice(id: .init(host: host, projectID: $0.key), name: monitor.boardServices.count > 1
                 ? monitor.provider.name + " · " + $0.value : $0.value)
         }.sorted { ($0.name, $0.id.projectID) < ($1.name, $1.id.projectID) }
     }

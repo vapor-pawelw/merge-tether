@@ -33,7 +33,9 @@ MergeTether runs on **macOS 14+**. Connect GitHub, GitLab or both during setup. 
 
 Setup and **Connections** show whether MergeTether found each CLI. GitHub defaults to `github.com`. If you open GitHub on another domain, select **GitHub Enterprise with a custom domain** and enter that domain without a scheme or path. GitLab uses the default host in `glab`.
 
-Enable the service to check its account. If necessary, choose **Sign in with Terminal** to run the appropriate command above. MergeTether checks again when you return. Each service supports one active host, with a different hostname for each. Existing installations retain their GitLab configuration. [Connection and recovery details](docs/code-hosts.md)
+Enable the service to check its account. If necessary, choose **Sign in with Terminal** to run the appropriate command above. MergeTether checks again when you return. Each service supports one active host, with a different hostname for each.
+
+Choose **My repositories**, individual GitHub organizations or GitLab groups, or **Everything** for each account. Existing connected accounts keep **Everything** when you upgrade. New accounts start empty. Confirm your selection during setup or choose **Apply** in **Settings → Connections**. [Connection and recovery details](docs/code-hosts.md)
 
 This README describes the current source tree. To run it, install **Xcode 26+** and `mise`, then run these commands from the checkout.
 
@@ -54,7 +56,7 @@ The board works without a coding agent. To run agent actions or automation, sele
 - **When you’re reviewing**, the agent can review the diff, save findings as private review drafts, and revisit them when new commits or replies arrive. Open the drafts alongside the original discussion and publish the comments you choose.
 - **When it’s your MR**, the agent can implement and test a fix in an isolated Git worktree. If push is enabled, it checks that the expected code is on the remote branch before drafting a reply that says the fix is in. Failed pipelines and merge conflicts can also become agent tasks.
 
-Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. The profile and permissions apply to both services. Filtering the board leaves background work running. With automation off you can still start reviews and take actions manually.
+Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. The profile and permissions apply to both services. Only selected board sources trigger new automation and notifications. The service filter in the toolbar changes the view without pausing background work. With automation off you can still start reviews and take actions manually.
 
 | Profile | What it handles |
 | --- | --- |

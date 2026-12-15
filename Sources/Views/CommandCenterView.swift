@@ -56,7 +56,7 @@ struct CommandCenterView: View {
         let initialRefresh = display.state
         VStack(spacing: 0) {
             if monitor.needsServiceSetup {
-                ServiceSetupPlaceholder {
+                ServiceSetupPlaceholder(needsSources: monitor.needsBoardSources) {
                     SettingsNavigation.shared.showIntegration { openSettings() }
                 }
             } else {
@@ -75,7 +75,7 @@ struct CommandCenterView: View {
                     .padding(.horizontal, 18)
                 CommandCenterBoardView(monitor: monitor, board: display, refreshState: initialRefresh,
                                            questionMergeRequest: $questionMergeRequest)
-                ForEach(monitor.enabledServices, id: \.provider) { owner in
+                ForEach(monitor.boardServices, id: \.provider) { owner in
                     ForEach(owner.undoableReviewRemovals, id: \.automatic) { removal in
                         ReviewRemovalBanner(removal: removal, monitor: owner)
                     }
@@ -100,7 +100,7 @@ struct CommandCenterView: View {
         }
         .navigationTitle(Text(.Board.boardTitle))
         .toolbar {
-            if let connections = monitor.connections, connections.enabled.count > 1 {
+            if let connections = monitor.connections, connections.boardServices.count > 1 {
                 ToolbarItem(placement: .navigation) {
                     CodeHostFilterPicker(connections: connections)
                 }
@@ -207,11 +207,11 @@ struct CommandCenterView: View {
         .onAppear {
             MainWindowPresentation.openWindow = { openWindow(id: "main") }
             SettingsNavigation.shared.openSettingsWindow = { openSettings() }
-            monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(true) }
+            monitor.boardServices.forEach { $0.authoredMergeRequests.setVisible(true) }
             monitor.markMenuOpened()
         }
-        .onChange(of: monitor.enabledServices.map(\.provider)) { _, _ in
-            monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible($0.sessionEnabled) }
+        .onChange(of: monitor.boardServices.map(\.provider)) { _, active in
+            monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible(active.contains($0.provider)) }
         }
         .onDisappear { monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(false) } }
     }
@@ -481,19 +481,20 @@ struct CodeHostFilterPicker: View {
 }
 
 private struct ServiceSetupPlaceholder: View {
+    let needsSources: Bool
     let openConnections: () -> Void
 
     var body: some View {
         ContentUnavailableView {
             Label {
-                Text(.Board.boardServicesEmptyTitle)
+                Text(needsSources ? .Settings.settingsSourcesChoose : .Board.boardServicesEmptyTitle)
             } icon: {
-                Image(systemName: "arrow.triangle.pull")
+                Image(systemName: needsSources ? "square.grid.2x2" : "arrow.triangle.pull")
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(Color.accentColor)
             }
         } description: {
-            Text(.Board.boardServicesNone)
+            Text(needsSources ? .Settings.settingsSourcesEmpty : .Board.boardServicesNone)
                 .frame(maxWidth: 360)
                 .multilineTextAlignment(.center)
         } actions: {

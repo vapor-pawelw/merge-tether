@@ -9,6 +9,7 @@ struct CommentAuthorshipControl: View {
     var isManual = false
     var appGenerated = false
     var onSelect: ((Origin?) -> Void)?
+    @Environment(\.locale) private var locale
 
     var body: some View {
         if appGenerated {
@@ -78,7 +79,9 @@ struct CommentAuthorshipControl: View {
         case .human: ("❌", .CommentAuthorship.commentAuthorshipNo)
         case .uncertain: ("❓", .CommentAuthorship.commentAuthorshipUncertain)
         }
-        let title = "\(emoji) \(String(localized: name))"
+        var localizedName = name
+        localizedName.locale = locale
+        let title = "\(emoji) \(String(localized: localizedName))"
         return isAutomatic ? Text(.CommentAuthorship.commentAuthorshipAutoResult(title)) : Text(verbatim: title)
     }
 }

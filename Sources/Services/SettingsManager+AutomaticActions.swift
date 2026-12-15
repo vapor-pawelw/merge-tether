@@ -250,6 +250,7 @@ extension SettingsManager {
                                 target: MRAutomationScope.Target, ignoringGlobalSuspension: Bool = false) -> Bool {
         let automation = ignoringGlobalSuspension ? configuredAutomation : automation
         guard automaticActionsAllowed, ignoringGlobalSuspension || accountReadyForWrites(target),
+              permitsBoardAutomation(request.webURL, target: target),
               automation.hasAutomaticActionConsent,
               action == .commentPublication || automation.hasAutomaticPublicActionConsent,
               effectiveAutomationScope[target] != .paused else { return false }

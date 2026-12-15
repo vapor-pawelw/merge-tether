@@ -27,6 +27,8 @@ struct CodeHostConnectionsTests {
             settings.gitHubEnabled = true
             connections.skipSetup(keepAuthenticated: false)
             #expect(connections.enabled.isEmpty)
+            #expect(OnboardingView.afterLogin(in: connections.primary) == .notifications)
+            #expect(OnboardingView.afterLogin(in: connections.primary, goingBack: true) == .services)
             settings.onboardingCompleted = true
             #expect(settings.save())
         }
@@ -51,6 +53,10 @@ struct CodeHostConnectionsTests {
         #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: "edited.test"))
         connections.skipSetup(keepAuthenticated: true)
         #expect(connections.enabled.map(\.provider) == [.gitHub])
+        #expect(OnboardingView.afterLogin(in: connections.primary) == .sources)
+        #expect(connections.primary.needsBoardSources)
+        let account = try #require(service.boardAccount)
+        #expect(connections.applyBoardSources([account: .all]))
         #expect(!connections.primary.needsServiceSetup)
         #expect(OnboardingView.canContinueSetup(monitor: connections.primary, hostname: github.host.uppercased()))
         #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: "edited.test"))
@@ -92,6 +98,10 @@ struct CodeHostConnectionsTests {
         let two = CodeHostAccount(host: github.host, username: github.login, userID: 9)
         #expect(lab.confirmAuthenticatedAccount(one, revision: lab.accountRevision))
         #expect(hub.confirmAuthenticatedAccount(two, revision: hub.accountRevision))
+        lab.authStatus = .authenticated
+        let labAccount = try #require(lab.boardAccount)
+        let hubAccount = try #require(hub.boardAccount)
+        #expect(connections.applyBoardSources([labAccount: .all, hubAccount: .all]))
         let left = MRAutomationScope.Target.mergeRequest(host: one.host, username: one.username, projectID: 7, iid: 13)
         let right = MRAutomationScope.Target.mergeRequest(host: two.host, username: two.username, projectID: 7, iid: 13)
         #expect(settings.accountReadyForWrites(left) && settings.accountReadyForWrites(right))
@@ -156,6 +166,11 @@ extension CodeHostConnectionsTests {
         settings.glabPath = lab.glabPath
         settings.ghPath = hub.glabPath
         let sessions = CodeHostConnections(settings: settings, gitLab: lab, gitHub: hub, start: false)
+        lab.authStatus = .authenticated
+        #expect(lab.confirmAuthenticatedAccount(.init(host: labHost, username: "other", userID: 9), revision: lab.accountRevision))
+        let labAccount = try #require(lab.boardAccount)
+        let hubAccount = try #require(hub.boardAccount)
+        #expect(sessions.applyBoardSources([labAccount: .all, hubAccount: .all]))
         let original = try await hub.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
         let mr = try JSONDecoder().decode(ChangeRequest.self, from: JSONSerialization.data(withJSONObject: [
             "project_id": 7, "iid": 13, "author": ["id": 9, "username": "other", "name": "Other"],
@@ -273,6 +288,7 @@ extension CodeHostConnectionsTests {
         gitlab.handler = { request in
             switch request.command {
             case "config get host": return InMemoryGitLab.output("lab.example.test")
+            case "api /user --hostname lab.example.test": return try InMemoryGitLab.json(["username": "reader", "id": 9])
             case "auth status":
                 return gitlab.has("authenticated") ? InMemoryGitLab.output(error: "Logged in to lab.example.test as reader")
                     : InMemoryGitLab.output(error: "no GitLab instances have been authenticated with glab. Run glab auth login.", code: 1)
@@ -381,7 +397,7 @@ extension CodeHostConnectionsTests {
 }
 
 extension CodeHostConnectionsTests {
-    @Test func settingsChecksOnceWhenSignedOutAndLoadsTheBoardAfterLogin() async throws {
+    @Test func settingsChecksOnceWhenSignedOutAndLoadsOnlyAfterChoosingSources() async throws {
         let suite = "CodeHostSettingsLogin.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -411,7 +427,25 @@ extension CodeHostConnectionsTests {
         await connections.recheckPendingSignIns()
         #expect(session.signedIn && session.pendingLoginCommand == nil)
         #expect(session.lastError == nil)
+        #expect(session.needsBoardSources)
+        let account = try #require(hub.boardAccount)
+        var draft = BoardSourcesDraft()
+        draft.set(.all, for: account)
+        await connections.refresh()
+        await session.refreshNow()
+        session.authoredMergeRequests.setVisible(true)
+        #expect(session.lastRefresh == nil)
+        #expect(github.requested == ["user", "user"])
+        let applied = draft.apply(to: session)
+        #expect(applied)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while session.lastRefresh == nil && .now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(session.lastRefresh != nil)
         #expect(github.requested.contains { $0.hasPrefix("notifications?") })
+        let reads = github.requested.count
+        #expect(connections.applyBoardSources([account: .none]))
+        await session.refreshNow()
+        #expect(github.requested.count == reads)
+        #expect(session.needsBoardSources && connections.boardServices.isEmpty)
     }
 }

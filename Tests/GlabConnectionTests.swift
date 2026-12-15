@@ -69,6 +69,14 @@ struct GlabConnectionTests {
         #expect(lastSteps == [.automation, .commentAuthorship, .done])
     }
 
+    @Test(arguments: ["pl", "en"])
+    func authorshipExampleFitsSetupWithoutAnAccount(language: String) {
+        let view = NSHostingView(rootView: CommentAuthorshipExample()
+            .environment(\.locale, Locale(identifier: language))
+            .frame(width: 590 - 48))
+        #expect(view.fittingSize.height > 70 && view.fittingSize.height < 145)
+    }
+
     @Test func aLongDiagnosticDoesNotExpandTheCollapsedBannerOrPerformAnAction() {
         var actions = 0
         let long = Array(repeating: "dial tcp lookup \(host): i/o timeout", count: 80).joined(separator: "\n")

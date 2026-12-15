@@ -440,6 +440,9 @@ enum AssistantAutomationRunner {
         let id = preparedWorkflowReview?.jobID ?? UUID()
         func validateLaunchPolicy() throws {
             try AssistantJobExecutor.validatePersistence(settings)
+            guard manual || settings.permitsBoardAutomation(mergeRequestURL, target: target) else {
+                throw AssistantJobExecutor.ExecutionError.disabledPermission
+            }
             guard settings.automation.selectedAssistant != nil else { throw AssistantJobExecutor.ExecutionError.cliUnavailable }
             guard !AssistantRunReclamation.isClearing(work) else { throw HandoffError.mergeRequestBusy }
             if let retryRecovery {

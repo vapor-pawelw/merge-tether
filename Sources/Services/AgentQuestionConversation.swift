@@ -438,10 +438,10 @@ final class AgentQuestionConversation {
 }
 
 @MainActor extension TodoMonitorService {
-    var agentQuestionRevisions: [UInt64] { enabledServices.map(\.glab.accountRevision) }
+    var agentQuestionRevisions: [UInt64] { boardServices.map(\.glab.accountRevision) }
 
     var agentQuestionOwner: AgentQuestionConversation.Owner? {
-        let sessions = enabledServices
+        let sessions = boardServices
         guard let assistant = settings.automation.selectedAssistant,
               let first = sessions.first, sessions.contains(where: {
                   $0.glab.currentUsername != nil || $0.glab.authStatus != .unknown

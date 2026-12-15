@@ -123,8 +123,12 @@ final class AutoHandledEventBannerCenter {
         lhs.host == rhs.host && lhs.username == rhs.username
     }
 
-    func current(host: String?, username: String?, enabled: Bool, now: Date = Date()) -> Event? {
+    func current(host: String?, username: String?, enabled: Bool, now: Date = Date(),
+                 boardFilter: BoardRepositoryFilter = .all) -> Event? {
         guard enabled else { return nil }
-        return events.first { $0.target.host == host && $0.target.username == username && $0.expiresAt > now }
+        return events.first {
+            $0.target.host == host && $0.target.username == username && $0.expiresAt > now
+                && boardFilter.includes(path: $0.projectPath)
+        }
     }
 }

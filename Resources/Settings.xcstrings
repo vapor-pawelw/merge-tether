@@ -1,6 +1,329 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "settings.sources.outside": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This repository is outside your board sources. Include it in Settings → Connections first."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To repozytorium jest poza zakresem tablicy. Najpierw dodaj je w Ustawieniach → Połączenia."
+          }
+        }
+      }
+    },
+    "settings.sources.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Board sources"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zakres tablicy"
+          }
+        }
+      }
+    },
+    "settings.sources.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose what appears on your board"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Co chcesz widzieć na tablicy?"
+          }
+        }
+      }
+    },
+    "settings.sources.setup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select at least one source for the board, notifications and automation. You can change this later in Connections."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz co najmniej jedno źródło dla tablicy, powiadomień i automatyzacji. Wybór możesz później zmienić w Połączeniach."
+          }
+        }
+      }
+    },
+    "settings.sources.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everything"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wszystko"
+          }
+        }
+      }
+    },
+    "settings.sources.allHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include all repositories, even those shared with you outside the listed groups."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uwzględnij też repozytoria udostępnione Ci poza grupami z listy."
+          }
+        }
+      }
+    },
+    "settings.sources.personal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My repositories (@%@)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Moje repozytoria (@%@)"
+          }
+        }
+      }
+    },
+    "settings.sources.organizations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizations"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizacje"
+          }
+        }
+      }
+    },
+    "settings.sources.groups": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Groups including subgroups"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grupy wraz z podgrupami"
+          }
+        }
+      }
+    },
+    "settings.sources.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading board sources"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobieranie źródeł tablicy"
+          }
+        }
+      }
+    },
+    "settings.sources.reload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh source list"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odśwież listę źródeł"
+          }
+        }
+      }
+    },
+    "settings.sources.loadFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load all sources."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się pobrać wszystkich źródeł."
+          }
+        }
+      }
+    },
+    "settings.sources.noOrganizations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No organizations found for this account."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znaleziono organizacji dla tego konta."
+          }
+        }
+      }
+    },
+    "settings.sources.noGroups": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No groups found for this account."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znaleziono grup dla tego konta."
+          }
+        }
+      }
+    },
+    "settings.sources.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zastosuj"
+          }
+        }
+      }
+    },
+    "settings.sources.saveFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save your selection. Try again."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się zapisać wyboru. Spróbuj ponownie."
+          }
+        }
+      }
+    },
+    "settings.sources.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only selected sources trigger notifications and new automation tasks."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nowe powiadomienia i zadania automatyczne dotyczą tylko wybranych źródeł."
+          }
+        }
+      }
+    },
+    "settings.sources.paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With no sources selected, the board won’t refresh."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bez wybranych źródeł tablica nie będzie się odświeżać."
+          }
+        }
+      }
+    },
+    "settings.sources.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You’re signed in. Choose your repositories, organizations or groups in Connections to start loading your board."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto jest połączone. Aby wczytać tablicę, wybierz w Połączeniach swoje repozytoria, organizacje lub grupy."
+          }
+        }
+      }
+    },
     "settings.services.detected": {
       "extractionState": "manual",
       "localizations": {
@@ -279,13 +602,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your current automation profile and permissions apply to all connected services. Filtering the board keeps background tasks running."
+            "value": "The same automation profile applies to both services. The service filter on the board only changes what you see."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obecny profil automatyzacji i uprawnienia obowiązują we wszystkich podłączonych serwisach. Filtrowanie tablicy nie zatrzymuje zadań w tle."
+            "value": "Oba serwisy korzystają z tego samego profilu automatyzacji. Filtr serwisu na tablicy zmienia tylko widok."
           }
         }
       }

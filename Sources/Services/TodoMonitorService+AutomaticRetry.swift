@@ -53,7 +53,8 @@ extension TodoMonitorService {
               !settings.assistantHandoffs.contains(where: { $0.id != current.id && $0.key.work == current.key.work
                   && $0.key.username == current.key.username && $0.execution?.state.isActive == true }),
               !AssistantAutomationRunner.isWorking(on: current.key.work),
-              let url = current.mergeRequestURL, url.isGitLabMergeRequest(host: target.host, iid: current.key.work.iid),
+              let url = current.mergeRequestURL, glab.boardFilter.includes(url),
+              url.isGitLabMergeRequest(host: target.host, iid: current.key.work.iid),
               current.taskPrompt?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
               current.key.access != .configuredTools || configuration.permitsAssistantTools(project: url.gitLabProjectPath)
         else { return false }
@@ -87,7 +88,7 @@ extension TodoMonitorService {
         guard !retryWasStopped(job.id) else { return .obsolete }
         guard !Task.isCancelled, glab.accountRevision == revision, settings.automation == configuration,
               canAutomaticallyRetry(job, assistantReady: assistantReady, pipelineWorkDetector: pipelineWorkDetector), user.username == job.key.username else { return .deferred }
-        guard request.projectID == job.key.work.projectID, request.iid == job.key.work.iid,
+        guard glab.boardFilter.includes(request.webURL), request.projectID == job.key.work.projectID, request.iid == job.key.work.iid,
               request.webURL.isGitLabMergeRequest(host: job.key.work.host, iid: job.key.work.iid) else { return .deferred }
         if request.state == .closed || request.state == .merged { return .obsolete }
         guard request.isOpen, let head = request.sha, GlabService.isFullGitSHA(head),

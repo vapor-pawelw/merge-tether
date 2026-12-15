@@ -58,6 +58,9 @@ enum AssistantJobExecutor {
                         detectCLI: @MainActor (AutomationAssistant) async -> AssistantDependencyStatus) async throws -> AssistantJobCoordinator.Outcome {
         let workerTimeout = workerExecutionTimeout(for: handoff)
         try validatePersistence(settings)
+        guard handoff.manual == true || settings.permitsBoardAutomation(handoff.mergeRequestURL, target: handoff.key.automationTarget) else {
+            throw ExecutionError.disabledPermission
+        }
         guard !AssistantWorkerAudit.blocksNewWorker(handoff, in: settings) else { throw ExecutionError.workerAuditPending }
         try validateConfiguration(handoff, automation: settings.automation)
         try validateIgnoredTarget(handoff, ignored: settings.ignoredMergeRequests)
@@ -792,6 +795,7 @@ enum AssistantJobExecutor {
         }
         guard request.projectID == work.projectID, request.iid == work.iid,
               request.webURL.isGitLabMergeRequest(host: work.host, iid: work.iid),
+              handoff.manual == true || settings.permitsBoardAutomation(request.webURL, target: handoff.key.automationTarget),
               handoff.manual == true || settings.automation.assistant == handoff.key.assistant,
               handoff.manual == true || settings.effectiveAutomationScope.permits(request, host: work.host, username: handoff.key.username),
               handoff.key.access != .configuredTools || settings.automation.permitsAssistantTools(project: project)

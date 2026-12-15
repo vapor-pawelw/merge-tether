@@ -23,11 +23,20 @@ struct ReviewWorkItem: Codable, Sendable {
     let state: String?
 }
 
+/// A hidden event is still pending. Keep its ID for receipt pruning without
+/// retaining the contents of notifications outside the board selection.
+struct CodeHostInbox: Sendable {
+    let todos: [Todo]
+    let excludedIDs: Set<Int>
+    static let empty = Self(todos: [], excludedIDs: [])
+}
+
 /// One account on one host. The service owns session lifetime and policy checks.
 /// Adapters own the wire format, pagination, native write semantics and confirmation.
 @MainActor
 protocol CodeHostProvider: Sendable {
     func authenticate(executable: URL) async -> CodeHostError?
+    func boardGroups(host: String) async throws -> [String]
     var draftRecoveryDirectory: URL? { get }
     func recoverPendingDrafts() async throws
     func createReplacementPipeline(_ attempt: PipelineRefreshAttempt, host: String,
@@ -44,7 +53,7 @@ protocol CodeHostProvider: Sendable {
     func publishSelection(_ entries: [ReviewDraft], projectID: Int, iid: Int, host: String,
                           head: String, shouldProceed: @escaping CodeHostAuthorization) async throws
     var submitsReviewAsUnit: Bool { get }
-    func fetchTodos(host: String?) async -> Result<[Todo], CodeHostError>
+    func fetchInbox(host: String?) async -> Result<CodeHostInbox, CodeHostError>
     func markAsDone(id: Int, host: String?, event: Todo?,
         shouldProceed: @escaping CodeHostAuthorization) async -> Result<Void, CodeHostError>
     func mergeRequestAuthor(projectID: Int, iid: Int, host: String) async throws -> Todo.Author
@@ -134,13 +143,34 @@ protocol CodeHostProvider: Sendable {
 }
 
 extension CodeHostService {
+    func boardGroups(for account: BoardSourceAccount) async throws -> [String] {
+        guard account == boardAccount else { throw CodeHostError.notAuthenticated }
+        let revision = accountRevision
+        do {
+            return try await verifiedBoardGroups(for: account, revision: revision)
+        } catch is CancellationError where !Task.isCancelled && account == boardAccount && accountRevision != revision {
+            // Applying "Everything" or "My repositories" while the list loads
+            // invalidates old reads. Fetch once more for the same verified login.
+            return try await verifiedBoardGroups(for: account, revision: accountRevision)
+        }
+    }
+
+    private func verifiedBoardGroups(for account: BoardSourceAccount, revision: UInt64) async throws -> [String] {
+        let groups = try await api.boardGroups(host: account.host)
+        guard revision == accountRevision, account == boardAccount, !Task.isCancelled else { throw CancellationError() }
+        _ = try await fetchAuthenticatedUser(host: account.host, expectedUsername: account.username,
+                                             expectedUserID: account.userID)
+        guard revision == accountRevision, account == boardAccount, !Task.isCancelled else { throw CancellationError() }
+        return groups
+    }
+
     func publicationBatches(_ selection: [ReviewDraft]) -> [[ReviewDraft]] {
         guard !selection.isEmpty else { return [] }
         return api.submitsReviewAsUnit ? [selection] : selection.map { [$0] }
     }
 
     func fetchTodos(host: String? = nil) async -> Result<[Todo], CodeHostError> {
-        await api.fetchTodos(host: host)
+        await api.fetchInbox(host: host).map(\.todos)
     }
 
     func markAsDone(id: Int, host: String? = nil, event: Todo? = nil,
@@ -174,7 +204,13 @@ extension CodeHostService {
     }
 
     func fetchMergeRequest(projectID: Int, iid: Int, host: String) async throws -> ChangeRequest {
-        try await api.fetchMergeRequest(projectID: projectID, iid: iid, host: host)
+        guard !boardFilter.isEmpty else { throw CancellationError() }
+        let revision = accountRevision
+        let request = try await api.fetchMergeRequest(projectID: projectID, iid: iid, host: host)
+        guard !usesBoardSources || (revision == accountRevision && boardFilter.includes(request.webURL)) else {
+            throw CancellationError()
+        }
+        return request
     }
 
     func fetchCurrentDiffVersionDate(for request: ChangeRequest, host: String) async throws -> Date? {

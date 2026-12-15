@@ -69,6 +69,8 @@ final class MergeRequestTodoRouter {
     func process(_ todos: [Todo], host: String, username: String,
                  managed: Set<MRAutomationScope.Target>, automatically: Bool = true) async -> Set<Int> {
         let revision = glab.accountRevision
+        let filter = glab.boardFilter
+        guard !filter.isEmpty else { return [] }
         func isCurrentPass() -> Bool {
             isCurrent(host, username) && glab.accountRevision == revision
                 && (!automatically || settings.automaticWritesAllowed)
@@ -92,12 +94,13 @@ final class MergeRequestTodoRouter {
         guard isCurrentPass() else { return [] }
         // Link interrupted admissions before considering a delayed to-do for the same review.
         for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
-            && intent.reviewAssignment?.reviewerID == user.id && intent.jobID == nil && intent.state == .pending {
+            && filter.includes(intent.request.webURL) && intent.reviewAssignment?.reviewerID == user.id
+            && intent.jobID == nil && intent.state == .pending {
             reattachAssignmentWorker(intent, request: intent.request)
         }
         guard isCurrentPass() else { return [] }
         var requests: [MRAutomationScope.Target: GitLabMergeRequest] = [:]
-        for todo in todos {
+        for todo in todos where filter.includes(path: todo.project.pathWithNamespace) {
             guard !Task.isCancelled, isCurrentPass(), todo.targetType == .mergeRequest, let iid = todo.target.iid,
                   todo.targetURL.gitLabTodoMergeRequestURL(host: host, iid: iid) != nil else { continue }
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: todo.project.id, iid: iid)
@@ -110,7 +113,7 @@ final class MergeRequestTodoRouter {
                     requests[target] = request
                 }
             } catch { continue }
-            guard isCurrentPass(), let head = request.sha, !head.isEmpty,
+            guard isCurrentPass(), filter.includes(request.webURL), let head = request.sha, !head.isEmpty,
                   request.projectID == target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid) else { continue }
             guard !automatically || !settings.automation.scope.awaitsAssignmentClaim(request, target: target) else { continue }
@@ -187,7 +190,7 @@ final class MergeRequestTodoRouter {
         await synchronize(host: host, username: username, cachedRequests: requests)
         guard !Task.isCancelled, isCurrentPass() else { return acknowledged }
         for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
-            && intent.state == .pending && intent.jobID == nil {
+            && filter.includes(intent.request.webURL) && intent.state == .pending && intent.jobID == nil {
             guard !Task.isCancelled, isCurrentPass() else { return acknowledged }
             if let assignment = intent.reviewAssignment, !automatically || assignment.reviewerID != user.id { continue }
             if shouldRunAutomatically(intent.kind, request: intent.request, target: intent.target, workflowEventKind: intent.workflowEventKind), await canAutomate() {
@@ -201,7 +204,7 @@ final class MergeRequestTodoRouter {
                 let request = entry.request
                 let target = MRAutomationScope.Target.mergeRequest(host: host, username: username,
                     projectID: request.projectID, iid: request.iid)
-                guard let assignment = entry.initialReview, assignment.reviewerID == user.id,
+                guard filter.includes(request.webURL), let assignment = entry.initialReview, assignment.reviewerID == user.id,
                       let head = request.sha, GlabService.isFullGitSHA(head),
                       !todos.contains(where: {
                           $0.project.id == request.projectID && $0.target.iid == request.iid &&
@@ -214,7 +217,7 @@ final class MergeRequestTodoRouter {
                 await run(candidate, manual: false, newAssignment: true)
             }
             for intent in settings.mrActionIntents where intent.target.account == .init(host: host, username: username)
-                && intent.kind == .review && intent.state == .failed && intent.reviewRecoveryJobID == nil {
+                && filter.includes(intent.request.webURL) && intent.kind == .review && intent.state == .failed && intent.reviewRecoveryJobID == nil {
                 guard !Task.isCancelled, isCurrentPass() else { break }
                 await recoverRejectedReview(intent)
             }
@@ -391,7 +394,7 @@ final class MergeRequestTodoRouter {
     private func run(_ original: MRTodoIntent, manual: Bool, newAssignment: Bool = false,
                      reviewIsConfirmed: (GitLabMergeRequest) -> Bool = { _ in true }) async {
         let id = original.id
-        guard launching.insert(id).inserted else { return }
+        guard glab.boardFilter.includes(original.request.webURL), launching.insert(id).inserted else { return }
         defer { launching.remove(id) }
         guard manual || settings.automaticWritesAllowed else { return }
         guard !Task.isCancelled, original.state != .completed,
@@ -474,7 +477,7 @@ final class MergeRequestTodoRouter {
                 return
             }
             guard invocationConfiguration.preservingScope(from: settings.automation) == settings.automation,
-                  isCurrentRun(), request.isOpen,
+                  isCurrentRun(), request.isOpen, glab.boardFilter.includes(request.webURL),
                   request.projectID == original.target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: original.target.host, iid: iid),
                   let head = request.sha, !settings.ignoredMergeRequests.contains(original.target),
@@ -797,7 +800,7 @@ final class MergeRequestTodoRouter {
         var requests: [MRAutomationScope.Target: GitLabMergeRequest] = [:]
         for job in settings.assistantHandoffs where job.execution?.state == .queued
             && job.key.work.host == host && job.key.username == username && !job.selectedFollowUpNotes.isEmpty
-            && settings.handoffMatchesAccount(job, host: host, username: username) {
+            && settings.handoffMatchesAccount(job, host: host, username: username) && glab.boardFilter.includes(job.mergeRequestURL) {
             let work = job.key.work
             let jobTarget = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: work.projectID, iid: work.iid)
             guard target == nil || target == jobTarget else { continue }
@@ -805,14 +808,14 @@ final class MergeRequestTodoRouter {
             if requests[jobTarget] == nil {
                 requests[jobTarget] = try? await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: host)
             }
-            if let request = requests[jobTarget],
+            if let request = requests[jobTarget], glab.boardFilter.includes(request.webURL),
                await glab.areFeedbackThreadsResolved(job.selectedFollowUpNotes, request: request, target: jobTarget),
                !Task.isCancelled, glab.accountRevision == revision {
                 _ = AssistantAutomationRunner.finishQueuedResolvedFeedback(job.id, settings: settings)
             }
         }
         for original in settings.mrActionIntents where original.target.account == .init(host: host, username: username)
-            && original.state != .completed && (target == nil || original.target == target) {
+            && glab.boardFilter.includes(original.request.webURL) && original.state != .completed && (target == nil || original.target == target) {
             guard !Task.isCancelled, isCurrent(host, username), glab.accountRevision == revision,
                   let iid = original.target.iid else { return }
             let job = original.jobID.flatMap { id in settings.assistantHandoffs.first { $0.id == id } }
@@ -834,7 +837,7 @@ final class MergeRequestTodoRouter {
             guard !Task.isCancelled, isCurrent(host, username), glab.accountRevision == revision,
                   request.projectID == original.target.projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid) else { continue }
-            guard matchesCompletionSnapshot(original, job: job) else { continue }
+            guard glab.boardFilter.includes(request.webURL), matchesCompletionSnapshot(original, job: job) else { continue }
             if reattachAssignmentWorker(original, request: request) { continue }
             if original.state == .pending, original.kind == .review, original.jobID == nil,
                original.sourceEvents.isEmpty, original.todoIDs.isEmpty, !launching.contains(original.id),

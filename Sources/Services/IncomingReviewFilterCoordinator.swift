@@ -65,7 +65,8 @@ final class IncomingReviewFilterCoordinator {
     func observeInbox(_ todos: [Todo], host: String, username: String, excluding: Set<Target>) {
         var ledger = settings.reviewAssignments
         let previous = ledger.incomingReviewFilter
-        ledger.observeInboxForFiltering(todos, host: host, username: username, enabled: configuration != nil, excluding: excluding)
+        ledger.observeInboxForFiltering(todos, host: host, username: username, enabled: configuration != nil,
+            excluding: excluding, boardFilter: glab.boardFilter)
         if ledger.incomingReviewFilter != previous { publish(ledger) }
         schedule()
     }
@@ -93,6 +94,11 @@ final class IncomingReviewFilterCoordinator {
         worker?.cancel()
     }
 
+    func resume() {
+        stopped = false
+        schedule()
+    }
+
     func releaseForManualAdd(_ target: Target) {
         var ledger = settings.reviewAssignments
         guard ledger.incomingReviewFilter.releaseForManualAdd(target) else { return }
@@ -100,8 +106,9 @@ final class IncomingReviewFilterCoordinator {
     }
 
     private func pending(for account: Account) -> [Candidate] {
-        settings.reviewAssignments.incomingReviewFilter.entries.compactMap { target, entry in
-            guard account.contains(target), entry.outcome == .pending else { return nil }
+        let filter = glab.boardFilter
+        return settings.reviewAssignments.incomingReviewFilter.entries.compactMap { target, entry in
+            guard account.contains(target), entry.outcome == .pending, filter.includes(entry.url) else { return nil }
             return Candidate(target: target, entry: entry)
         }.sorted { $0.entry.queuedAt < $1.entry.queuedAt }
     }

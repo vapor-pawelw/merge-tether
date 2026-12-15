@@ -282,13 +282,28 @@ extension GitHubProvider {
               }
             }
             """
-        let pulls: [Pull] = try await pages { cursor in
-            let response: Response = try await query(operation, host: host,
-                fields: ["search": "is:pr is:open \(scope.rawValue)"], cursor: cursor)
-            try validateViewer(response.viewer)
-            return response.search
+        let revision = service.accountRevision
+        let filter = service.boardFilter
+        let username = service.currentUsername?.lowercased()
+        // Separate searches work with the legacy search syntax on Enterprise
+        // and give each namespace its own pagination limit.
+        let owners: [String?] = filter.owners?.sorted().map { Optional($0) } ?? [nil]
+        var requests: [ChangeRequest] = []
+        for owner in owners {
+            var search = "is:pr is:open \(scope.rawValue)"
+            if let owner { search += owner == username ? " user:\(owner)" : " org:\(owner)" }
+            let pulls: [Pull] = try await pages { cursor in
+                guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
+                let response: Response = try await query(operation, host: host, fields: ["search": search], cursor: cursor)
+                try validateViewer(response.viewer)
+                return response.search
+            }
+            guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
+            let source = owner.map { BoardRepositoryFilter(owners: [$0]) } ?? .all
+            for pull in pulls where source.includes(path: pull.repository.nameWithOwner) {
+                requests.append(try convert(pull, host: host))
+            }
         }
-        let requests = try pulls.map { try convert($0, host: host) }
         guard Set(requests.map(\.mergeRequestID)).count == requests.count else {
             throw CodeHostError.decoding("GitHub search results changed during pagination")
         }

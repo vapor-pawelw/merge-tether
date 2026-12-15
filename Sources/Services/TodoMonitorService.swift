@@ -31,7 +31,7 @@ final class TodoMonitorService {
 
     var autoHandledEventBanner: AutoHandledEventBannerCenter.Event? {
         autoHandledEventBanners.current(host: glab.resolvedHost, username: glab.currentUsername,
-                                       enabled: settings.autoHandledEventBannersEnabled)
+                                       enabled: settings.autoHandledEventBannersEnabled, boardFilter: glab.boardFilter)
     }
 
     func dismissAutoHandledEventBanner(_ id: UUID) { autoHandledEventBanners.dismiss(id) }
@@ -179,6 +179,7 @@ final class TodoMonitorService {
     private func makeEnvironmentRecovery() -> AutomaticEnvironmentRecovery {
         let recovery = AutomaticEnvironmentRecovery(settings: settings, fetch: { [weak self] original in
             guard let self, self.settings.automaticWritesAllowed, !Task.isCancelled,
+                  self.glab.boardFilter.includes(original.mergeRequestURL),
                   self.glab.resolvedHost == original.key.work.host,
                   self.glab.currentUsername == original.key.username else { throw CancellationError() }
             let revision = self.glab.accountRevision
@@ -304,6 +305,7 @@ final class TodoMonitorService {
         self.glab = glab
         let provider = glab.provider
         glab.ownershipSettings = settings
+        glab.usesBoardSources = managed
         glab.acceptAuthenticatedAccount = { [weak settings] account in
             settings?.bindAuthenticatedAccount(account, provider: provider) ?? false
         }
@@ -348,7 +350,8 @@ final class TodoMonitorService {
                       let request = entry.request
                       let target = MRAutomationScope.Target.mergeRequest(host: host, username: username,
                           projectID: request.projectID, iid: request.iid)
-                      guard let signal = entry.initialReview, signal != previous.initialReview(for: target),
+                      guard glab.boardFilter.includes(request.webURL), let signal = entry.initialReview,
+                            signal != previous.initialReview(for: target),
                             !settings.ignoredMergeRequests.contains(target), !settings.intakeFilterHolds(target),
                             !settings.heldNewReviewTargets.contains(target) else { return false }
                       return automationHandlesNewReview(projectPath: request.webURL.gitLabProjectPath)
@@ -575,7 +578,7 @@ final class TodoMonitorService {
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
         if failure == nil { await restorePrivateComments() }
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
-        if settings.onboardingCompleted, timer == nil {
+        if settings.onboardingCompleted, timer == nil, !glab.boardFilter.isEmpty {
             // Read the new account immediately. When signed out, keep the timer
             // for recovery without repeating the failed check in refreshInbox.
             if failure == nil { start() }
@@ -613,6 +616,23 @@ final class TodoMonitorService {
         lastError = nil
     }
 
+    func boardSourcesDidChange() {
+        stopTimer()
+        incomingReviewFilter.stop()
+        todoStore.undoMarkDone()
+        let previous = glab.accountRevision
+        glab.boardSourcesDidChange()
+        todoStore.boardSourcesDidChange(from: previous)
+        attention.boardSourcesDidChange()
+        authoredMergeRequests.boardSourcesDidChange()
+        mergeRequestIssues?.cancelAssessments()
+        lastError = nil
+        boardAttentionPresenter.updateAttention(pendingUserAttention)
+        guard settings.onboardingCompleted, !glab.boardFilter.isEmpty else { return }
+        restartTimer()
+        Task { await refreshAfterChange() }
+    }
+
     // MARK: - Derived state
 
     var visibleTodos: [Todo] {
@@ -627,12 +647,16 @@ final class TodoMonitorService {
     /// the undecided review requests durably held before the interruption.
     var currentAccountTodos: [Todo] {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
+        let filter = glab.boardFilter
+        guard !filter.isEmpty else { return [] }
         let todos = if todoStore.host == host, todoStore.username == username, todoStore.accountRevision == glab.accountRevision {
             todoStore.currentAccountTodos
         } else {
             settings.reviewAssignments.incomingReviewFilter.recoveredTodos(host: host, username: username)
         }
-        return todos.filter { !isSuppressedByIncomingReviewFilter($0, host: host, username: username) }
+        return todos.filter {
+            filter.includes(path: $0.project.pathWithNamespace) && !isSuppressedByIncomingReviewFilter($0, host: host, username: username)
+        }
     }
 
     var pipelineHandoffs: [MergeWorkflowActivityEntry] {
@@ -655,16 +679,18 @@ final class TodoMonitorService {
     }
 
     private func makeBoardProjector() -> MRBoardProjector? {
-        guard let host = glab.resolvedHost, let username = glab.currentUsername else { return nil }
+        let filter = glab.boardFilter
+        guard !filter.isEmpty, let host = glab.resolvedHost, let username = glab.currentUsername else { return nil }
         let snapshot = attention.presentationSnapshot
         var input = MRBoardProjector.Input(account: .init(host: host, username: username, revision: glab.accountRevision))
         input.attention = snapshot
         input.reviewAssignments = settings.reviewAssignments.entries(host: host, username: username)?.filter { entry in
-            settings.addNewReviewsToReviewed
-                || trackedReviewTarget(.mergeRequest(host: host, username: username, projectID: entry.request.projectID, iid: entry.request.iid))
+            filter.includes(entry.request.webURL) && (settings.addNewReviewsToReviewed
+                || trackedReviewTarget(.mergeRequest(host: host, username: username, projectID: entry.request.projectID, iid: entry.request.iid)))
         }
-        input.authored = authoredMergeRequests.requests
+        input.authored = authoredMergeRequests.requests.filter { filter.includes($0.request.webURL) }
         input.retainedRequests = settings.mrLifecycleLedger.retainedRequests(host: host, username: username)
+            .filter { filter.includes($0.webURL) }
         input.ownCatalogIsAuthoritative = attention.hasCurrentOwnListing
         input.treatAssignedMergeRequestsAsOwn = settings.treatAssignedMergeRequestsAsOwn
         let targets = settings.mrLifecycleLedger.targets(host: host, username: username)
@@ -734,7 +760,10 @@ final class TodoMonitorService {
 
     var currentMRTodoIntents: [MRTodoIntent] {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
-        return settings.mrActionIntents.filter { $0.target.account == .init(host: host, username: username) }
+        let filter = glab.boardFilter
+        return settings.mrActionIntents.filter {
+            $0.target.account == .init(host: host, username: username) && filter.includes($0.request.webURL)
+        }
     }
 
     var routedMRTodoIDs: Set<Int> {
@@ -878,7 +907,7 @@ final class TodoMonitorService {
             guard !Task.isCancelled, glab.resolvedHost == host, glab.currentUsername == username,
                   glab.accountRevision == revision, settings.addNewReviewsToReviewed,
                   settings.automation.reviewRequested.runner == .assistant,
-                  request.projectID == target.projectID, request.iid == iid, request.isOpen,
+                  request.projectID == target.projectID, request.iid == iid, request.isOpen, glab.boardFilter.includes(request.webURL),
                   !settings.owns(request, username: username), request.webURL.isGitLabMergeRequest(host: host, iid: iid),
                   !settings.ignoredMergeRequests.contains(target), !settings.intakeFilterHolds(target) else { continue }
             let siblings = currentAccountTodos.filter {
@@ -1016,10 +1045,12 @@ final class TodoMonitorService {
 
     var boardDisplayRequests: [GitLabMergeRequest] {
         guard let account = boardDisplayAccount else { return [] }
+        let filter = glab.boardFilter
         let managed = settings.mrLifecycleLedger.targets(host: account.host, username: account.username)
         let records = managed.compactMap { settings.mrLifecycleLedger.request(for: $0) }
-        return records + boardDisplayMetadata.requests(account: account).filter { request in
-            !managed.contains(.mergeRequest(host: account.host, username: account.username, projectID: request.projectID, iid: request.iid))
+        return records.filter { filter.includes($0.webURL) } + boardDisplayMetadata.requests(account: account).filter { request in
+            filter.includes(request.webURL)
+                && !managed.contains(.mergeRequest(host: account.host, username: account.username, projectID: request.projectID, iid: request.iid))
         }
     }
 
@@ -1146,9 +1177,10 @@ final class TodoMonitorService {
 
     var hiddenReviewNotifications: [HiddenReview] {
         guard let account = boardDisplayAccount else { return [] }
+        let filter = glab.boardFilter
         return settings.filteredHiddenReviewDetails.values.filter {
             $0.target.account == .init(host: account.host, username: account.username) && $0.inboxNotification != nil
-                && settings.canRestoreHiddenReview($0.target)
+                && filter.includes($0.url) && settings.canRestoreHiddenReview($0.target)
         }.sorted { ($0.target.projectID, $0.target.iid ?? 0) < ($1.target.projectID, $1.target.iid ?? 0) }
     }
 
@@ -1171,6 +1203,7 @@ final class TodoMonitorService {
 
     private func computeHiddenReviewAssignments() -> [HiddenReview] {
         guard let account = boardDisplayAccount else { return [] }
+        let filter = glab.boardFilter
         var hidden = settings.hiddenReviewDetails.filter {
             $0.key.account == .init(host: account.host, username: account.username)
         }
@@ -1184,7 +1217,7 @@ final class TodoMonitorService {
                   hidden[target] == nil, settings.ignoredMergeRequests.contains(target) else { continue }
             hidden[target] = .init(target: target, title: request.title, url: request.webURL, request: request)
         }
-        return hidden.values.sorted {
+        return hidden.values.filter { filter.includes($0.url) }.sorted {
             ($0.url.gitLabProjectPath, $0.target.iid ?? 0) < ($1.url.gitLabProjectPath, $1.target.iid ?? 0)
         }
     }
@@ -1330,7 +1363,7 @@ final class TodoMonitorService {
            let host = glab.resolvedHost, let username = glab.currentUsername {
             let revision = glab.accountRevision
             request = try await glab.fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-            guard request.projectID == projectID, request.iid == iid,
+            guard glab.boardFilter.includes(request.webURL), request.projectID == projectID, request.iid == iid,
                   request.webURL.isGitLabMergeRequest(host: host, iid: iid),
                   glab.resolvedHost == host, glab.currentUsername == username,
                   glab.accountRevision == revision else { throw CancellationError() }
@@ -1367,6 +1400,7 @@ final class TodoMonitorService {
         let expectedPort = expected.port ?? defaultPort
         let port = parts.port ?? defaultPort
         guard port == expectedPort else { throw wrongHost }
+        guard glab.boardFilter.includes(url) else { throw CodeHostError.decoding("Repository outside the selected board sources") }
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let components: [String]
         if glab.provider == .gitHub {
@@ -1417,7 +1451,10 @@ final class TodoMonitorService {
 
     var assistantHandoffs: [AssistantAutomationRunner.Handoff] {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
-        return settings.assistantHandoffs.filter { settings.handoffMatchesAccount($0, host: host, username: username) }
+        let filter = glab.boardFilter
+        return settings.assistantHandoffs.filter {
+            settings.handoffMatchesAccount($0, host: host, username: username) && filter.includes($0.mergeRequestURL)
+        }
     }
 
     func automaticConflictIsProcessing(for request: GitLabMergeRequest) -> Bool {
@@ -1440,13 +1477,14 @@ final class TodoMonitorService {
     // MARK: - Lifecycle
 
     func start() {
-        guard sessionEnabled else { return }
+        guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
         Task { await refreshNow() }
         restartTimer()
     }
 
     func restartTimer() {
-        guard sessionEnabled else { return }
+        guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
+        incomingReviewFilter.resume()
         automaticRetryRuntimeStarted = true
         wakeAutomaticRetries()
         timer?.invalidate()
@@ -1499,6 +1537,11 @@ final class TodoMonitorService {
     /// A visible user request may join a background read. Its intent remains until the
     /// existing catalog children settle; it never changes their fetch or action policy.
     func refreshManually() async {
+        guard sessionEnabled else { return }
+        if glab.boardFilter.isEmpty {
+            if awaitingSignIn { await checkConnection(onlyIfPending: true) }
+            return
+        }
         markBoardIssueRefresh()
         await refreshProgress.perform(scope: .global, accountRevision: glab.accountRevision,
             currentAccountRevision: { self.glab.accountRevision },
@@ -1537,7 +1580,7 @@ final class TodoMonitorService {
 
     func refreshNow() async {
         repeat {
-            guard sessionEnabled, !Task.isCancelled, todoStore.beginRefresh() else { return }
+            guard sessionEnabled, !glab.boardFilter.isEmpty, !Task.isCancelled, todoStore.beginRefresh() else { return }
             refreshAfterLoad = false
             await refreshInbox()
         } while refreshAfterLoad
@@ -1559,6 +1602,7 @@ final class TodoMonitorService {
         }
         guard !Task.isCancelled else { return }
         let authenticatedUser = try? await glab.refreshAuthenticatedAccount()
+        guard !glab.boardFilter.isEmpty else { return }
         if authenticatedUser != nil { await restorePrivateComments() }
         guard sessionEnabled else { return }
         let account = glab.evidenceAccountContext
@@ -1568,7 +1612,8 @@ final class TodoMonitorService {
         let host = fetched.host
         let username = fetched.username
         switch fetched.result {
-        case .success(let fetchedFiltered):
+        case .success(let inbox):
+            let fetchedFiltered = inbox.todos
             let fetchedIDs = Set(fetchedFiltered.map(\.id))
             glab.resolveHostFromTodos(fetchedFiltered)
             settings.rememberConnection(glab)
@@ -1580,7 +1625,7 @@ final class TodoMonitorService {
 
             let authenticated = authenticatedUser != nil && account.binds(to: glab.evidenceAccountContext, policy: .accountSession)
             if authenticated, let host, let username {
-                automation.prune(fetchedIDs: fetchedIDs, host: host, username: username, settings: settings)
+                automation.prune(fetchedIDs: fetchedIDs.union(inbox.excludedIDs), host: host, username: username, settings: settings)
             }
 
             if provider == .gitLab { settings.lastSeenTodoIDs = fetchedIDs }
@@ -1859,7 +1904,7 @@ final class TodoMonitorService {
         settings.save()
         if !enabled { cancelAuthorJobsAfterAssignmentChange() }
         FollowUpVerificationStore.synchronizeRuns(settings: settings)
-        for service in enabledServices { Task { await service.forceRefreshFromGitLab() } }
+        for service in boardServices { Task { await service.forceRefreshFromGitLab() } }
     }
 
     private func cancelAuthorJobsAfterAssignmentChange(for target: MRAutomationScope.Target? = nil) {
@@ -1901,7 +1946,7 @@ final class TodoMonitorService {
     private func deliverLifecycleTransitions() {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return }
         let events = settings.mrLifecycleLedger.takeTransitions(host: host, username: username)
-        for event in events {
+        for event in events where glab.boardFilter.includes(event.url) {
             guard let kind = AutoHandledEventBannerCenter.Kind(rawValue: event.kind.rawValue) else { continue }
             autoHandledEventBanners.receiveLifecycle(id: event.id, target: event.target, kind: kind,
                 projectPath: event.url.gitLabProjectPath, enabled: settings.autoHandledEventBannersEnabled)
@@ -1940,8 +1985,9 @@ final class TodoMonitorService {
 
     var lifecycleCompletions: [MergeRequestLifecycleLedger.CompletionReceipt] {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
+        let filter = glab.boardFilter
         return settings.mrLifecycleLedger.unreadCompletions(host: host, username: username,
-            showMerged: true, showClosed: true)
+            showMerged: true, showClosed: true).filter { filter.includes($0.url) }
     }
 
     @discardableResult
@@ -2132,8 +2178,12 @@ final class TodoMonitorService {
         isCheckingConnection = true
         defer { if generation == connectionGeneration { isCheckingConnection = false } }
         guard await updateExecutable(using: locate), await recheckIntegration() == nil,
-              generation == connectionGeneration, sessionEnabled, signedIn, !Task.isCancelled,
-              settings.onboardingCompleted else { return }
+              generation == connectionGeneration, sessionEnabled, signedIn, !Task.isCancelled else { return }
+        guard settings.onboardingCompleted, !glab.boardFilter.isEmpty else {
+            await restorePrivateComments()
+            return
+        }
+        if timer == nil { restartTimer() }
         await refreshManually()
     }
 
@@ -2157,7 +2207,20 @@ final class TodoMonitorService {
     func recheckIntegration(starting: Bool = false) async -> GlabError? {
         guard sessionEnabled else { return .notAuthenticated }
         let generation = connectionGeneration
-        let probeError = await glab.recheck()
+        var probeError = await glab.recheck()
+        // glab auth status supplies a name but no numeric identity. Only
+        // identify the account here, without requesting any board content.
+        if probeError == nil, glab.usesBoardSources, provider == .gitLab, glab.authStatus == .authenticated,
+           sessionEnabled, generation == connectionGeneration {
+            let revision = glab.accountRevision
+            do { _ = try await glab.refreshAuthenticatedAccount() }
+            catch {
+                guard generation == connectionGeneration, revision == glab.accountRevision else { return .notAuthenticated }
+                probeError = error as? CodeHostError ?? .unknown(error.localizedDescription)
+                if probeError == .notAuthenticated { glab.authStatus = .notAuthenticated }
+                else if glab.authenticatedUserID == nil { glab.authStatus = .unknown }
+            }
+        }
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return .notAuthenticated }
         let error = probeError ?? (glab.currentUsername == nil ? .notAuthenticated : nil)
         if !starting || settings.onboardingCompleted { lastError = error }

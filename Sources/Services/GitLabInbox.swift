@@ -1,7 +1,10 @@
 import Foundation
 
 extension GitLabProvider {
-    func fetchTodos(host: String? = nil) async -> Result<[Todo], GlabError> {
+    func fetchInbox(host: String? = nil) async -> Result<CodeHostInbox, GlabError> {
+        let filter = service.boardFilter
+        guard !filter.isEmpty else { return .success(.empty) }
+        let revision = service.accountRevision
         guard let glabPath = service.executableURL else { return .failure(.cliNotInstalled) }
         let output: ProcessRunner.Output
         do {
@@ -17,12 +20,18 @@ extension GitLabProvider {
             return .failure(.unknown(String(describing: error)))
         }
 
+        guard revision == service.accountRevision, !Task.isCancelled else { return .failure(.notAuthenticated) }
         guard output.exitCode == 0 else {
             return .failure(GlabError.classify(exitCode: output.exitCode, stderr: output.stderr))
         }
         do {
-            let todos = try CodeHostService.decodeTodos(output.stdout)
-            return .success(todos)
+            var excludedIDs: Set<Int> = []
+            let todos = try CodeHostService.decodeTodos(output.stdout).filter { todo in
+                if filter.includes(path: todo.project.pathWithNamespace) { return true }
+                excludedIDs.insert(todo.id)
+                return false
+            }
+            return .success(.init(todos: todos, excludedIDs: excludedIDs))
         } catch {
             let snippet = String(data: output.stdout.prefix(200), encoding: .utf8) ?? ""
             Log.glab.error("Decode failed: \(error.localizedDescription, privacy: .private) — \(snippet, privacy: .private)")

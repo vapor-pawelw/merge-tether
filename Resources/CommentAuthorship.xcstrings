@@ -58,7 +58,7 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Autopublikacja" } }
       }
     },
-    "commentAuthorship.threadPublicationHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default follows the merge request and global rules. On and Off override both for this thread. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślnie obowiązują reguły MR i aplikacji. Wł. i Wył. nadpisują obie reguły dla tego wątku. Szkice nadal przechodzą weryfikację."}}}},
+    "commentAuthorship.threadPublicationHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default follows the PR or MR and global rules. On and Off override both for this thread. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślnie obowiązują reguły PR-a lub MR-a i aplikacji. Opcje „Wł.” i „Wył.” mają pierwszeństwo w tym wątku. Szkice nadal przechodzą weryfikację."}}}},
     "commentAuthorship.threadDefault": {
       "extractionState": "manual",
       "localizations": {

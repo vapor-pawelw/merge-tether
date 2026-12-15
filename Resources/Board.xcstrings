@@ -2,19 +2,36 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "board.services.remoteSetup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose board sources on your Mac"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz źródła tablicy na Macu"
+          }
+        }
+      }
+    },
     "board.services.noneRemote": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On your Mac, open MergeTether → Settings → Connections and connect GitHub, GitLab or both."
+            "value": "In MergeTether → Settings → Connections, connect GitHub or GitLab and select the repositories, organizations or groups to display."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Na Macu otwórz MergeTether → Ustawienia → Połączenia i podłącz GitHuba, GitLaba lub oba serwisy."
+            "value": "W MergeTether → Ustawienia → Połączenia podłącz GitHuba lub GitLaba i wybierz repozytoria, organizacje lub grupy do wyświetlenia."
           }
         }
       }

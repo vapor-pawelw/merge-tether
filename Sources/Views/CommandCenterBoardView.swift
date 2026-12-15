@@ -126,7 +126,7 @@ struct CommandCenterBoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             if (notification.object as? NSWindow)?.identifier?.rawValue == "main" { selected = nil }
         }
-        .task(id: monitor.enabledServices.map(\.provider)) {
+        .task(id: monitor.boardServices.map(\.provider)) {
             await monitor.observeConnectedDrafts()
         }
     }
