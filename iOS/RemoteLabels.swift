@@ -55,6 +55,7 @@ extension RemoteActionKind {
         case .removeApproval: .Board.boardApprovalsRemove
         case .editReviewers: .Board.boardReviewersEdit
         case .editCard: .CommandCenter.commandCenterActions
+        case .editAgentContext: .MRAgentContext.agentContextTitle
         case .markDone: .Remote.remoteMarkDone
         case .prepare: .Remote.remotePrepare
         case .handoff: .Remote.remoteHandoff
@@ -150,6 +151,7 @@ extension RemotePhoneModel {
     var showsRepositoryService: Bool { (state.board?.connectedServices?.count ?? 0) > 1 }
 
     var resultTitle: LocalizedStringResource {
+        if agentContextRestartFailed { return .MRAgentContext.agentContextRestartFailed }
         if isMergeSubmissionResult, state.result?.status == .changed { return .Remote.remoteMergeConditionsChanged }
         if isInboxReadResult {
             switch state.result?.status {

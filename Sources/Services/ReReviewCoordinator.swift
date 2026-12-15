@@ -84,7 +84,7 @@ final class ReReviewCoordinator {
     private let authorFeedbackAssessment: @MainActor (GitLabMergeRequest, String) -> ReReviewAssessment?
     private let authorFeedbackAssessmentInFlight: @MainActor (GitLabMergeRequest, String, String) -> Bool
     var onChange: ((Context, Bool) -> Void)?
-    var onRefreshRequested: ((Context, GitLabAuthenticatedUser) async -> Void)?
+    var onRefreshRequested: ((Context, GitLabAuthenticatedUser) async -> Bool)?
 
     init(settings: SettingsManager, glab: GlabService,
          canAutomate: @escaping @MainActor (AutomationAssistant) async -> Bool,
@@ -106,6 +106,13 @@ final class ReReviewCoordinator {
     }
 
     var isVerifying: Bool { !reReviewTasks.isEmpty }
+
+    func verificationID(for context: Context) -> UUID? {
+        guard isCurrent(context), let check = reReviewChecks[context], check.state == .checking,
+              check.assessment == nil, let verification = reReviewTasks[context], !verification.task.isCancelled
+        else { return nil }
+        return verification.id
+    }
 
     func discussionAssessment(for request: GitLabMergeRequest, fingerprint: String, activeFingerprint: String,
                               context: Context) -> ReReviewAssessment? {
@@ -210,6 +217,7 @@ final class ReReviewCoordinator {
             configuration.assistant.rawValue, configuration.autoVerifyReReview.description,
             configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue,
             configuration.verificationThinking.rawValue,
+            settings.agentContextRevision(for: context.target)?.uuidString ?? "",
             settings.feedbackSuggestionDecisions.revision(for: context.target),
             settings.reviewParticipationPreferences.revision(host: context.host, username: context.username)])
     }
@@ -222,27 +230,29 @@ final class ReReviewCoordinator {
         return reReviewKey(request, fingerprint: content.rawValue, activeFingerprint: active.rawValue, context: context)
     }
 
-    private func refreshAfterPublication(_ context: Context, user: GitLabAuthenticatedUser) async {
-        guard isCurrent(context) else { return }
+    @discardableResult
+    private func refreshAfterPublication(_ context: Context, user: GitLabAuthenticatedUser) async -> Bool {
+        guard isCurrent(context) else { return false }
         if let onRefreshRequested {
-            await onRefreshRequested(context, user)
-            return
+            return await onRefreshRequested(context, user)
         }
         guard let request = try? await glab.fetchMergeRequest(projectID: context.projectID, iid: context.iid, host: context.host),
               settings.owns(request, userID: user.id),
               let drafts = try? await glab.fetchOwnDraftNotes(projectID: context.projectID, iid: context.iid, host: context.host, userID: user.id),
               let discussions = try? await glab.fetchMergeRequestDiscussions(projectID: context.projectID, iid: context.iid, host: context.host),
-              isCurrent(context) else { return }
+              isCurrent(context) else { return false }
         await refresh(for: request, feedback: ReReviewFeedback(discussions: discussions, authorID: user.id),
             draftCount: drafts.count, context: context, user: user)
+        return isCurrent(context) && !Task.isCancelled
     }
 
-    func retry(_ context: Context, user: GitLabAuthenticatedUser) async {
-        guard isCurrent(context) else { return }
+    @discardableResult
+    func retry(_ context: Context, user: GitLabAuthenticatedUser) async -> Bool {
+        guard isCurrent(context) else { return false }
         reReviewTasks.removeValue(forKey: context)?.task.cancel()
         reReviewChecks.removeValue(forKey: context)
         discussionAssessments.removeValue(forKey: context)
-        await refreshAfterPublication(context, user: user)
+        return await refreshAfterPublication(context, user: user)
     }
 
     func retryFailed(user: GitLabAuthenticatedUser) async {
@@ -416,6 +426,7 @@ final class ReReviewCoordinator {
             markReviewerReadFailed()
             return
         }
+        guard reReviewKey(request, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context) == key else { return }
         let stillInScope = !Task.isCancelled && isCurrent(context) && runtimePermitsReReview(context)
             && settings.effectiveAutomationScope.permits(request, host: host, username: context.username)
         var reconciledReceipt = false
@@ -575,8 +586,10 @@ final class ReReviewCoordinator {
                         return
                     }
                     do {
+                        guard isCurrentVerification() else { return }
                         let input = ReReviewVerifier.Input(authorID: user.id, headSHA: head, title: request.title,
                                                           description: request.description,
+                                                          agentContext: settings.agentContextText(for: target),
                                                           diff: String(decoding: diff, as: UTF8.self), discussions: discussions,
                                                           target: .init(host: host, projectID: request.projectID, iid: request.iid,
                                                               url: request.webURL, expectedUsername: context.username),

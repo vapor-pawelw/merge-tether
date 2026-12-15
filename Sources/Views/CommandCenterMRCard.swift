@@ -42,6 +42,7 @@ private struct CommandCenterMRCardContent: View {
     @State private var finishingCommentReview = false
     @State private var retryError: String?
     @State private var publicationResult: DraftPublicationResult?
+    @State private var agentContext: MRAgentContextPresentation?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     private let contentTopInset: CGFloat = 12
@@ -162,6 +163,7 @@ private struct CommandCenterMRCardContent: View {
             background: colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color(white: 0.95),
             backgroundOpacity: contentOpacity, actionLabel: newReviewActionLabel, onActivate: onActivate)
         .contextMenu { menuItems }
+        .sheet(item: $agentContext) { $0.editor(monitor: monitor) }
         .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingApproval))
         .environment(\.gitLabPersonSourceURL, row.displayURL)
         .environment(\.gitLabViewerUsername, monitor.glab.currentUsername)
@@ -354,6 +356,7 @@ private struct CommandCenterMRCardContent: View {
             if let dependencies = RemoteMRDependencies(summary: row.displayItem.dependencies, projectID: item.id.projectID) {
                 MRDependencyBadge(dependencies: dependencies)
             }
+            MRAgentContextBadge(item: item, monitor: monitor, editor: $agentContext)
             if isNewReview {
                 Button(action: markReviewSeen) {
                     Label { Text(.Board.boardReviewAssignmentNew) } icon: {
@@ -595,7 +598,8 @@ private struct CommandCenterMRCardContent: View {
             moveButtons
             Divider()
         }
-        MRCommonMenuItems(item: item, monitor: monitor, boardPin: cardPin, boardGitLabURL: row.displayURL,
+        MRCommonMenuItems(item: item, monitor: monitor, agentContext: $agentContext,
+            boardPin: cardPin, boardGitLabURL: row.displayURL,
             onRemove: allowsRemoval ? { monitor.removeReviewedMergeRequest(row.displayItem) } : nil,
             reviewAssignment: row.displayRequest)
     }

@@ -89,6 +89,7 @@ private struct CommandCenterMRDetailContent: View {
     @State private var isDecidingAIReply = false
     @State private var aiReplyResult: LocalizedStringResource?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
+    @State private var agentContext: MRAgentContextPresentation?
     @State private var discussionNavigation: MRDiscussionNavigation?
 
     private enum Anchor: Hashable { case overview, drafts, comments, details, actions, feedbackStatus, assistantRuns }
@@ -363,6 +364,7 @@ private struct CommandCenterMRDetailContent: View {
             }
             decisionAlerts(withObservers)
             .sheet(item: $regenerationPresentation) { monitor.draftRegenerationSheet($0) }
+            .sheet(item: $agentContext) { $0.editor(monitor: monitor) }
             .environment(\.gitLabPersonSourceURL, item.url)
             .environment(\.gitLabViewerUsername, monitor.glab.currentUsername)
         }
@@ -456,6 +458,7 @@ private struct CommandCenterMRDetailContent: View {
                 }
                 if !issues.isEmpty { MRIssueTag(issues: issues, mergeRequestURL: row.displayURL) }
                 if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
+                MRAgentContextBadge(item: item, monitor: monitor, editor: $agentContext)
             }
             .zIndex(1)
         }
@@ -597,7 +600,7 @@ private struct CommandCenterMRDetailContent: View {
 
     private var headerMenu: some View {
         BoardActionsMenu {
-            MRCommonMenuItems(item: item, monitor: monitor,
+            MRCommonMenuItems(item: item, monitor: monitor, agentContext: $agentContext,
                 onRemove: isReviewed ? { monitor.removeReviewedMergeRequest(item) } : nil,
                 reviewAssignment: presentationRow.displayRequest)
         }

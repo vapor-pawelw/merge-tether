@@ -530,8 +530,8 @@ final class MergeRequestAttentionMonitor {
         }
         reReviewCoordinator?.onRefreshRequested = { [weak self] context, user in
             guard let self, let account, isCurrent(account), account.host == context.host,
-                  account.username == context.username, glab.accountRevision == context.revision else { return }
-            await refreshReReviewAfterPublication(.init(projectID: context.projectID, iid: context.iid), account: account, user: user)
+                  account.username == context.username, glab.accountRevision == context.revision else { return false }
+            return await refreshReReviewAfterPublication(.init(projectID: context.projectID, iid: context.iid), account: account, user: user)
         }
         draftProofRecoveryCoordinator?.onNeedsRepair = { snapshot, origin, assessment in
             guard let settings else { return nil }
@@ -4115,8 +4115,9 @@ final class MergeRequestAttentionMonitor {
         }
     }
 
+    @discardableResult
     private func refreshReReviewAfterPublication(_ id: Item.ID, account: Account, user: GitLabAuthenticatedUser,
-                                                 finishedCommentReview: Bool = false) async {
+                                                 finishedCommentReview: Bool = false) async -> Bool {
         let generation = accountGeneration, revision = glab.accountRevision
         func current() -> Bool {
             !Task.isCancelled && generation == accountGeneration && EvidenceContext.sameAccountRevision(revision, glab.accountRevision)
@@ -4126,18 +4127,47 @@ final class MergeRequestAttentionMonitor {
         let coordinator = CommentReviewCoordinator(glab: glab)
         guard openItems.first(where: { $0.id == id })?.isAuthored == true,
               let observed = try? await coordinator.read(commentReviewTarget(id, account: account), user: user, isCurrent: current),
-              glab.owns(observed.request, userID: user.id), current() else { return }
+              glab.owns(observed.request, userID: user.id), current() else { return false }
         let request = observed.request, discussions = observed.discussions
         updateItem(id) { $0.observeCommentReviewContext(request, discussions: discussions) }
         authorFeedbackCoordinator?.refresh(request: request, discussions: discussions, drafts: observed.drafts.count,
             host: account.host, user: user)
         await requestReReviewsIfReady(for: request, feedback: ReReviewFeedback(discussions: discussions, authorID: user.id),
                                       draftCount: observed.drafts.count, account: account, user: user, discussions: discussions)
+        return current()
     }
 
     private func reReviewContext(_ id: Item.ID, account: Account) -> ReReviewCoordinator.Context {
         .init(host: account.host, username: account.username, revision: glab.accountRevision,
             projectID: id.projectID, iid: id.iid)
+    }
+
+    func agentContextVerificationIDs(for target: MRAutomationScope.Target) -> [UUID] {
+        guard let id = target.mergeRequestID, isCurrent(target.account), let settings else { return [] }
+        let context = reReviewContext(id, account: target.account)
+        var ids = settings.agentContextVerifications.ids(for: target)
+        if let id = authorFeedbackCoordinator?.verificationID(for: target) { ids.append(id) }
+        if let id = reReviewCoordinator?.verificationID(for: context) { ids.append(id) }
+        return ids
+    }
+
+    func restartAgentContextVerification(for target: MRAutomationScope.Target, ids: [UUID]) async -> Bool {
+        guard let id = target.mergeRequestID, isCurrent(target.account), let settings else { return false }
+        let context = reReviewContext(id, account: target.account)
+        let confirmed = Set(ids)
+        settings.agentContextVerifications.restart(for: target, ids: confirmed)
+        var restarted = true
+        if let coordinator = authorFeedbackCoordinator, let active = coordinator.verificationID(for: target),
+           confirmed.contains(active) {
+            restarted = coordinator.restartAgentContextVerification(for: target, id: active)
+        }
+        if let coordinator = reReviewCoordinator, let active = coordinator.verificationID(for: context),
+           confirmed.contains(active) {
+            guard let user, user.username == target.username else { return false }
+            guard await coordinator.retry(context, user: user),
+                  isCurrent(target.account, revision: context.revision) else { return false }
+        }
+        return restarted
     }
 
     func discussionAssessment(for request: GitLabMergeRequest, fingerprint: String,

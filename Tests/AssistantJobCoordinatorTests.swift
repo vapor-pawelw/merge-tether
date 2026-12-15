@@ -364,6 +364,45 @@ import Testing
         #expect(settings.assistantHandoffs[0].execution?.state == .interrupted)
     }
 
+    @Test func aVerdictCannotAuthorizeApprovalAfterTheReviewInstructionsChange() async throws {
+        let (settings, suite, defaults) = try fixture()
+        var original = job(state: .succeeded)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: original.id))
+        }
+        let target = original.key.automationTarget
+        let user = GitLabAuthenticatedUser(id: 3, username: "me")
+        try #require(settings.bindAuthenticatedAccount(user.account(on: target.host)))
+        original.accountUserID = user.id
+        original.workflow = .review
+        original.expectedHeadSHA = String(repeating: "a", count: 40)
+        settings.assistantHandoffs = [original]
+        var verdict = ReviewVerdict(version: 1, host: target.host, projectID: 1, iid: 2,
+            headSHA: original.expectedHeadSHA!, verdict: .noObjections, discussionFingerprint: ReviewVerdict.fingerprint([]))
+        verdict.username = user.username
+        verdict.userID = user.id
+        verdict.runID = original.id
+        try ReviewVerdictStore.saveAuthenticatedVerdict(verdict, in: directory)
+        func current() -> ReviewVerdict? {
+            ReviewVerdictStore.authenticatedVerdict(host: target.host, projectID: 1, iid: 2, user: user,
+                settings: settings, in: directory)
+        }
+        let outcome = AssistantJobCoordinator.Outcome(result: .init(status: .succeeded, summary: "Reviewed"), output: "")
+        try await AssistantJobJournal.save(outcome, for: original, reviewVerdict: verdict)
+        #expect(current() == verdict)
+        try #require(settings.saveAgentContext("Review migration", for: target))
+        #expect(current() == nil)
+        try await AssistantJobJournal.save(outcome, for: original, reviewVerdict: verdict,
+            agentContextRevision: settings.agentContextRevision(for: target))
+        #expect(current() == verdict)
+        try #require(settings.saveAgentContext("Review compatibility", for: target))
+        #expect(current() == nil)
+        #expect(AssistantJobJournal.reviewVerdict(for: original) == verdict)
+    }
+
     @Test func authenticatedReviewEvidenceBindsTheExactRunAccountHeadAndVerdict() async throws {
         var original = job(state: .running)
         original.workflow = .review

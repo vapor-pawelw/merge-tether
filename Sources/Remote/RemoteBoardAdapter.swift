@@ -714,9 +714,13 @@ import MergeTetherRemote
         var card = original
         guard item.isAuthored, let request = item.mergeRequest, let username = monitor.glab.currentUsername,
               monitor.settings.owns(request, username: username),
-              request.isOpen, let context = contextRevision(request),
-              let token = try? RemoteDigest.token([account, context, try RemoteDigest.token(request.diffRefs),
-                  item.observedDiscussionFingerprint ?? "", try MergeSubmissionFingerprint.configuration(monitor.settings)]) else { return card }
+              request.isOpen, var context = contextRevision(request) else { return card }
+        if let target = monitor.scopeTarget(projectID: request.projectID, iid: request.iid, url: request.webURL),
+           let revision = monitor.settings.agentContextRevision(for: target) {
+            context += "|agent-context:" + revision.uuidString
+        }
+        guard let token = try? RemoteDigest.token([account, context, try RemoteDigest.token(request.diffRefs),
+            item.observedDiscussionFingerprint ?? "", try MergeSubmissionFingerprint.configuration(monitor.settings)]) else { return card }
         if let action = controls.action {
             let kind: RemoteActionKind = action == .mergeNow ? .merge : .enqueueMerge
             card.actions.append(.init(id: kind.rawValue, kind: kind, token: token,
@@ -834,6 +838,7 @@ import MergeTetherRemote
               MergeRequestDependencySummary.Context(request) == .init(prepared.request),
               request.semanticContextFingerprint == prepared.request.semanticContextFingerprint,
               prepared.reviewFingerprint != nil, prepared.reviewFingerprint == item.observedDiscussionFingerprint,
+              prepared.hasCurrentAgentContext(in: monitor.settings),
               (try? MergeSubmissionFingerprint.configuration(monitor.settings)) == prepared.configuration else { return original }
         var card = original
         let ids = prepared.plan.eligibleIDs

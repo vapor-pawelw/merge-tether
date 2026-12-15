@@ -14,7 +14,7 @@ public enum RemoteActionKind: String, Codable, Sendable { case publish, approve,
     case personalApprove, removeApproval
     case ignoreReviewFinding
     case editReviewers
-    case editCard
+    case editCard, editAgentContext
     case claimAssignment
     public var isPersonalApproval: Bool { self == .personalApprove || self == .removeApproval }
     public var requiresApprovalConfirmation: Bool { self == .approve || isPersonalApproval }
@@ -354,6 +354,8 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
     public var canRemoveFromBoard: Bool?
     public var canLeaveReview: Bool?
     public var canAcknowledgeFinished: Bool?
+    /// The note itself travels only in an explicit read or save for this card.
+    public var hasAgentContext: Bool?
     public var boardTraits: RemoteBoardCardTraits?
     public init(id: String, title: String, project: String, url: URL?, head: String? = nil,
                 detail: String = "", drafts: [RemoteDraft] = [], actions: [RemoteAction] = [],
@@ -471,11 +473,12 @@ public struct RemoteCommand: Codable, Equatable, Sendable {
     }
     public var isDraftRegeneration: Bool { cardID == RemoteDraftRegenerationControl.cardID }
     public var isCardChange: Bool { actionID == RemoteCardChange.actionID }
+    public var isAgentContextChange: Bool { actionID == RemoteActionKind.editAgentContext.rawValue }
     public var isMergeSubmission: Bool {
         cardID.hasPrefix("mr:") && (actionID == RemoteActionKind.merge.rawValue || actionID == RemoteActionKind.enqueueMerge.rawValue)
     }
     public var receiptIdentity: Self {
-        guard isDraftRegeneration || isCardChange, let argument else { return self }
+        guard isDraftRegeneration || isCardChange || isAgentContextChange, let argument else { return self }
         if argument.hasPrefix("sha256:"), argument.utf8.count == 71,
            argument.dropFirst(7).allSatisfy({ "0123456789abcdef".contains($0) }) { return self }
         var receipt = self
@@ -520,12 +523,14 @@ public struct RemoteMessage: Codable, Sendable {
     public static let detailAvatarsCapability = "detail-avatars-v1"
     public static let boardOrderCapability = "board-order-v1"
     public static let cardActionsCapability = "card-actions-v1"
+    public static let agentContextCapability = "agent-context-v1"
     public static let reviewBoardCapability = "review-board-v1"
     public enum Kind: String, Codable, Sendable { case hello, snapshot, command, accepted, result, receipt, receiptResult = "receipt-result", unavailable, hostReady = "host-ready", detailRequest = "detail-request", details, cancelDetails = "cancel-details"
         case draftRegenerationRequest = "draft-regeneration-request", draftRegenerationPage = "draft-regeneration-page"
         case avatarThumbnails = "avatar-thumbnails"
         case boardOrderRequest = "board-order-request"
         case reviewerSearch = "reviewer-search", reviewerResults = "reviewer-results"
+        case agentContextRequest = "agent-context-request", agentContextResponse = "agent-context-response"
     }
     public var type: Kind
     public var challenge: UUID?
@@ -544,6 +549,8 @@ public struct RemoteMessage: Codable, Sendable {
     public var boardOrderApplied: Bool?
     public var reviewerSearch: RemoteReviewerSearch?
     public var reviewerResults: RemoteReviewerResults?
+    public var agentContextTarget: RemoteAgentContextTarget?
+    public var agentContext: MRAgentContextSnapshot?
     /// True reads GitLab before answering. Otherwise the host returns its current board.
     public var refresh: Bool?
     /// An explicit refresh of the issues shown in a single MR's Details.
@@ -558,7 +565,8 @@ public struct RemoteMessage: Codable, Sendable {
                 cachedAvatarURLs: [URL]? = nil, avatarThumbnails: [RemoteAvatarThumbnail]? = nil,
                 boardOrderMove: RemoteBoardOrderMove? = nil, boardOrderApplied: Bool? = nil,
                 reviewerSearch: RemoteReviewerSearch? = nil, reviewerResults: RemoteReviewerResults? = nil,
-                refreshDetailIssues: Bool? = nil, serviceFilter: CodeHost? = nil) {
+                refreshDetailIssues: Bool? = nil, serviceFilter: CodeHost? = nil,
+                agentContextTarget: RemoteAgentContextTarget? = nil, agentContext: MRAgentContextSnapshot? = nil) {
         self.serviceFilter = serviceFilter
         self.type = type; self.challenge = challenge; self.board = board; self.command = command; self.result = result
         self.refresh = refresh
@@ -572,6 +580,8 @@ public struct RemoteMessage: Codable, Sendable {
         self.boardOrderMove = boardOrderMove
         self.boardOrderApplied = boardOrderApplied
         self.reviewerSearch = reviewerSearch; self.reviewerResults = reviewerResults
+        self.agentContextTarget = agentContextTarget
+        self.agentContext = agentContext
     }
 }
 
@@ -583,7 +593,8 @@ extension RemoteMessage {
             || board.hiddenReviews?.contains { $0.presentation?.assignees != nil } == true
         let hasIssueTags = board.lanes.contains { $0.cards.contains { $0.issues != nil } }
         let hasReviewTraits = board.lanes.contains { $0.cards.contains { $0.boardTraits != nil } }
-        guard hasAssignees || hasIssueTags || hasReviewTraits || board.hiddenReviews != nil,
+        let hasAgentContextMarkers = board.lanes.contains { $0.cards.contains { $0.hasAgentContext != nil } }
+        guard hasAssignees || hasIssueTags || hasReviewTraits || hasAgentContextMarkers || board.hiddenReviews != nil,
               let size = try? JSONEncoder().encode(self).count, size > RemoteCipher.maximumPayloadBytes else { return self }
         var result = self
         var shortened = board
@@ -624,6 +635,11 @@ extension RemoteMessage {
             result.board = shortened
             if let size = try? JSONEncoder().encode(result).count, size <= RemoteCipher.maximumPayloadBytes { return result }
         }
+        if hasAgentContextMarkers {
+            for lane in shortened.lanes.indices {
+                for card in shortened.lanes[lane].cards.indices { shortened.lanes[lane].cards[card].hasAgentContext = nil }
+            }
+        }
         // An otherwise valid legacy-size snapshot may have no bytes left even for the omission flag.
         shortened.issueTagsOmitted = nil
         result.board = shortened
@@ -647,7 +663,7 @@ extension RemoteBoard {
                           supportsDraftRegeneration: Bool = false, supportsPersonalApproval: Bool = false,
                           supportsReviewerEditing: Bool = false, supportsCardActions: Bool = false,
                           supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false,
-                          supportsDraftFindingDismissal: Bool = false) -> Self {
+                          supportsDraftFindingDismissal: Bool = false, supportsAgentContext: Bool = false) -> Self {
         var compatible = self
         if !supportsDraftRegeneration { compatible.draftRegeneration = nil }
         if !supportsCardActions { compatible.cardAssistants = nil }
@@ -655,6 +671,7 @@ extension RemoteBoard {
         for lane in compatible.lanes.indices {
             for card in compatible.lanes[lane].cards.indices {
                 var projected = compatible.lanes[lane].cards[card]
+                if !supportsAgentContext || !supportsCardActions { projected.hasAgentContext = nil }
                 if !supportsCardActions {
                     if !supportsReviewBoard { projected.pinned = nil }
                     projected.automation = nil

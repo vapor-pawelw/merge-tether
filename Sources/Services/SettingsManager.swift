@@ -14,6 +14,8 @@ final class SettingsManager {
     private let defaults: UserDefaults
     let persistenceStore: DurableSettingsStore
     let automationProfileHistory: AutomationProfileHistoryStore
+    let agentContexts: MRAgentContextStore
+    let agentContextVerifications = AgentContextVerifications()
     private(set) var acceptedAutomation: AutomationSettings
     /// Convenience caches are preserved and diagnosed without stopping MR actions.
     var persistenceDegraded: Set<String> {
@@ -53,6 +55,14 @@ final class SettingsManager {
 
     private func activeAccount(on host: String) -> GitLabAccountIdentity? {
         activeAccounts.values.first { $0.host == host }
+    }
+
+    func agentContextKey(for target: MRAutomationScope.Target) -> MRAgentContextStore.Key? {
+        guard let (provider, account) = activeAccounts.first(where: { $0.value.host == target.host }),
+              account.username == target.username, let userID = account.userID,
+              target.userID == nil || target.userID == userID, let request = target.mergeRequestID,
+              request.projectID > 0, request.iid > 0 else { return nil }
+        return .init(provider: provider, host: account.host, userID: userID, request: request)
     }
 
     private struct ThreadPublicationKey: Codable, Hashable {
@@ -635,6 +645,7 @@ final class SettingsManager {
             return false
         }
         mrLifecycleLedger = updated
+        agentContexts.retireFinished(in: updated, accounts: activeAccounts)
         return true
     }
 
@@ -671,6 +682,7 @@ final class SettingsManager {
         self.defaults = defaults
         let store = DurableSettingsStore(defaults: defaults)
         persistenceStore = store
+        agentContexts = MRAgentContextStore(persistence: store)
         automationProfileHistory = AutomationProfileHistoryStore(defaults: defaults)
         Self.registerDefaults(in: defaults)
         conversationDestination = defaults.string(forKey: Key.conversationDestination)
@@ -796,7 +808,7 @@ final class SettingsManager {
             }
         }
         persistenceStore.save(boardManualOrder, forKey: Key.boardManualOrder)
-        persistenceStore.save(mrLifecycleLedger, forKey: Key.mrLifecycleLedger)
+        let lifecycleSaved = persistenceStore.save(mrLifecycleLedger, forKey: Key.mrLifecycleLedger)
         persistenceStore.save(reviewAssignments, forKey: Key.reviewAssignments)
         defaults.removeObject(forKey: Key.autoRemoveFinishedMRs)
         defaults.removeObject(forKey: Key.showMergedMRCompletions)
@@ -844,6 +856,9 @@ final class SettingsManager {
         }
         let recordsSaved = transferMRSettings(.save)
         let synchronized = persistenceStore.synchronize()
+        if lifecycleSaved && synchronized {
+            agentContexts.retireFinished(in: mrLifecycleLedger, accounts: activeAccounts)
+        }
         if !synchronized {
             changedMRKeys.formUnion([Key.assistantHandoffs, Key.workflowActivity,
                 Key.automationEvents, Key.mrActionIntents])

@@ -816,6 +816,59 @@ struct ReReviewCoordinatorTests {
         #expect(fixture.gitlab.text("requested") == "review\n")
     }
 
+    @Test func newAgentContextInvalidatesStandaloneReReviewAndItsLateAnswer() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        fixture.settings.automation.autoVerifyReReview = true
+        let context = fixture.context
+        try #require(fixture.settings.bindAuthenticatedAccount(fixture.user.account(on: context.host)))
+        var inputs: [ReReviewVerifier.Input] = []
+        let coordinator = fixture.coordinator { input, _, _ in
+            inputs.append(input)
+            if inputs.count == 1 {
+                fixture.gitlab.write("first-verifier")
+                try? await fixture.gitlab.waitFor("first-verifier-release")
+                return .init(notes: [.init(noteID: 40, state: .addressed, reason: "Old answer")])
+            }
+            return .init(notes: [.init(noteID: 40, state: .blocking, reason: "The updated requirement is open")])
+        }
+        defer { coordinator.reset() }
+        let request = try fixture.request()
+        let fingerprint = try fixture.fingerprint()
+        await coordinator.refresh(for: request, feedback: try fixture.feedback(), draftCount: 0,
+            context: context, user: fixture.user)
+        try await fixture.gitlab.waitFor("first-verifier")
+        #expect(coordinator.verificationID(for: context) == inputs.first?.usageCorrelationID)
+        try #require(fixture.settings.saveAgentContext("Review downside risk", for: context.target))
+        #expect(await coordinator.retry(context, user: fixture.user))
+        fixture.gitlab.write("first-verifier-release")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while coordinator.isVerifying {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(inputs.map(\.agentContext) == [nil, "Review downside risk"])
+        let current = coordinator.discussionAssessment(for: request, fingerprint: fingerprint,
+            activeFingerprint: fingerprint, context: context)
+        #expect(current?.notes.first?.state == .blocking)
+        #expect(fixture.gitlab.text("requested").isEmpty)
+        try #require(fixture.settings.saveAgentContext("", for: context.target))
+        #expect(coordinator.discussionAssessment(for: request, fingerprint: fingerprint,
+            activeFingerprint: fingerprint, context: context) == nil)
+    }
+
+    @Test func restartReportsWhenItCannotRefreshTheMergeRequest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.close() }
+        fixture.gitlab.handler = { _ in InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1) }
+        let coordinator = fixture.coordinator()
+        defer { coordinator.reset() }
+        let restarted = await coordinator.retry(fixture.context, user: fixture.user)
+        #expect(!restarted)
+        #expect(!coordinator.isVerifying)
+        #expect(fixture.gitlab.text("requested").isEmpty)
+    }
+
     @Test func anAccountRoundTripDiscardsAndDrainsAnOldVerifierCompletion() async throws {
         // given
         let fixture = try Fixture()

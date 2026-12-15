@@ -45,6 +45,7 @@ struct GitLabRefreshButton: View {
 struct MRCommonMenuItems: View {
     let item: MergeRequestAttentionMonitor.Item
     let monitor: TodoMonitorService
+    @Binding var agentContext: MRAgentContextPresentation?
     var boardPin: BoardCardPin? = nil
     var boardGitLabURL: URL? = nil
     var onRemove: (() -> Void)? = nil
@@ -89,6 +90,9 @@ struct MRCommonMenuItems: View {
                 Label { Text(.AssistantJobs.assistantJobsReadOnlyReview) } icon: { Image(systemName: "magnifyingglass") }
             }
             .disabled(startingReview || !monitor.canRunReview(for: item))
+        }
+        if monitor.agentContextTarget(for: item) != nil {
+            MRAgentContextMenuButton { agentContext = .init(item: item, monitor: monitor) }
         }
         AssistantContextMenu(mergeRequestURL: item.url, settings: monitor.settings)
         if let host = item.url.host {

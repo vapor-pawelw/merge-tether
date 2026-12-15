@@ -540,6 +540,75 @@ import MergeTetherRemote
         }
     }
 
+    @Test func agentContextReadsRequireTheCurrentSessionAndMatchingChallenge() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let board = f.agentContextBoard, card = board.cards[0]
+        model.connect()
+        await model.refresh()
+        let transport = f.transports[0]
+        let capabilities = [RemoteMessage.agentContextCapability]
+        #expect(transport.sent.last?.capabilities?.contains(RemoteMessage.agentContextCapability) == true)
+        await f.reply(board: board)
+        #expect(model.agentContextTarget(for: card) == nil)
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+        let target = try #require(model.agentContextTarget(for: card))
+        let current = MRAgentContextSnapshot(text: "Use existing clients", revision: UUID(), activityID: "review")
+        defer { transport.onAgentContextRequest = nil }
+        transport.onAgentContextRequest = { [weak transport] challenge in
+            await transport?.onMessage?(.init(type: .agentContextResponse, challenge: UUID(),
+                agentContext: .init(text: "Wrong response", revision: nil, activityID: nil)))
+            await transport?.onMessage?(.init(type: .agentContextResponse, challenge: challenge, agentContext: current))
+        }
+        #expect(await model.readAgentContext(target) == current)
+        #expect(transport.sent.last?.agentContextTarget == target)
+        transport.onAgentContextRequest = { [weak transport] challenge in
+            var other = board
+            other.hostSession = UUID()
+            await model.refresh()
+            await f.reply(board: other, capabilities: capabilities)
+            await transport?.onMessage?(.init(type: .agentContextResponse, challenge: challenge, agentContext: current))
+        }
+        #expect(await model.readAgentContext(target) == nil)
+        #expect(await model.applyAgentContext("Changed", to: target, expected: current, decision: .restart) == .changed)
+        #expect(transport.sent.allSatisfy { $0.command == nil })
+    }
+
+    @Test(arguments: [RemoteCommandResult.Status.completed, .changed, .partial, .failed])
+    func agentContextEditsKeepOnlyAReceiptAndReportRestartFailure(_ status: RemoteCommandResult.Status) async throws {
+        let f = try PhoneFixture(), model = f.model
+        let board = f.agentContextBoard, card = board.cards[0]
+        model.connect()
+        await model.refresh()
+        await f.reply(board: board, capabilities: [RemoteMessage.agentContextCapability])
+        let transport = f.transports[0]
+        let target = try #require(model.agentContextTarget(for: card))
+        let initial = MRAgentContextSnapshot(text: "Old context", revision: UUID(), activityID: "current-review")
+        let text = "Check legacy clients"
+        defer { transport.onCommand = nil }
+        transport.onCommand = { [weak transport] command in
+            #expect(command.isAgentContextChange)
+            #expect(command.cardID == card.id)
+            #expect(RemoteAgentContextChange(argument: command.argument) ==
+                RemoteAgentContextChange(text: text, expected: initial, decision: .restart))
+            #expect(f.pendingRecovery?.command == command.receiptIdentity)
+            #expect(f.pendingRecovery?.command.argument?.hasPrefix("sha256:") == true)
+            await transport?.onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
+            #expect(model.agentContextRestartFailed == (status == .partial))
+        }
+        let outcome = await model.applyAgentContext(text, to: target, expected: initial, decision: .restart)
+        let expected: MRAgentContextResult = switch status {
+        case .completed: .saved
+        case .partial: .restartFailed
+        case .changed: .changed
+        default: .failed
+        }
+        #expect(outcome == expected)
+        #expect(f.pendingRecovery == nil)
+        #expect(transport.sent.compactMap(\.command).count == 1)
+        #expect(transport.sent.last?.type == .hello)
+    }
+
     @Test(arguments: [RemoteCommandResult.Status.completed, .failed])
     func cardActionSheetReturnsAsSoonAsTheMacSendsItsResult(_ outcome: RemoteCommandResult.Status) async throws {
         let f = try PhoneFixture(), model = f.model
@@ -1398,6 +1467,15 @@ import MergeTetherRemote
             .init(id: "card", title: "Fixture", project: "example", url: nil, head: "abc", actions: [.init(id: "done", kind: .markDone, token: "token")])
         ])])
     }
+    var agentContextBoard: RemoteBoard {
+        var board = board
+        var card = RemoteCard(id: "mr:1:42:gh", title: "PR", project: "org/app",
+            url: URL(string: "https://github.example.org/org/app/pull/42"),
+            actions: [.init(id: RemoteCardChange.actionID, kind: .editCard, token: "card-token")])
+        card.hasAgentContext = true
+        board.lanes[0].cards = [card]
+        return board
+    }
     var approvalBoard: RemoteBoard {
         var board = board
         board.lanes[0].cards[0].actions = [.init(id: "approve", kind: .approve, token: "approval-token")]
@@ -1416,6 +1494,7 @@ import MergeTetherRemote
     var stopped = false
     var onCommand: ((RemoteCommand) async -> Void)?
     var onReviewerSearch: ((RemoteReviewerSearch) async -> Void)?
+    var onAgentContextRequest: ((UUID) async -> Void)?
     var sendBarrier: CheckedContinuation<Void, any Error>?
     var suspendSend = false
     func start() {}
@@ -1424,6 +1503,7 @@ import MergeTetherRemote
         sent.append(message)
         if let command = message.command { await onCommand?(command) }
         if let search = message.reviewerSearch { await onReviewerSearch?(search) }
+        if message.type == .agentContextRequest, let challenge = message.challenge { await onAgentContextRequest?(challenge) }
         if suspendSend { try await withCheckedThrowingContinuation { sendBarrier = $0 } }
     }
 }

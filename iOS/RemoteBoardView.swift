@@ -348,6 +348,7 @@ extension RemotePhoneModel {
 
 struct RemoteCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @State private var agentContextEditor: RemoteAgentContextTarget?
     let card: RemoteCard
     var expanded = false
     var branches: RemoteDetailBranches? = nil
@@ -437,6 +438,11 @@ struct RemoteCardView: View {
         .modifier(RemoteCardInteraction(onActivate: activation, title: activationTitle))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote.card.\(card.id)")
+        .sheet(item: $agentContextEditor) { target in
+            if let actionsModel {
+                RemoteAgentContextContent(target: target, model: actionsModel, card: card)
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.14), lineWidth: 1)
                 .opacity(contentOpacity)
@@ -574,13 +580,17 @@ struct RemoteCardView: View {
                 dependencyBadge
                 newReviewBadge
             }
+            if card.hasAgentContext == true, let actionsModel {
+                RemoteAgentContextBadge(card: card, model: actionsModel, editor: $agentContextEditor)
+            }
         }
         .font(.caption).foregroundStyle(.secondary)
         .zIndex(1)
     }
 
     private var cornerActions: some View {
-        RemoteCardCornerActions(card: card, model: actionsModel, onOpenAction: onOpenCTA, onShowDetails: onOpen)
+        RemoteCardCornerActions(card: card, model: actionsModel, onOpenAction: onOpenCTA, onShowDetails: onOpen,
+            agentContextEditor: $agentContextEditor)
             .fixedSize().zIndex(2)
     }
 

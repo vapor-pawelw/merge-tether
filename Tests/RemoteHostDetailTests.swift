@@ -231,6 +231,123 @@ import MergeTetherRemote
         #expect((currentReads > previousReads) == automationEnabled)
     }
 
+    @Test(arguments: [false, true])
+    func agentContextIsReadOnDemandAndSavedOnlyForTheDisplayedRevision(_ reviewing: Bool) async throws {
+        let f = try Fixture(reviewing: reviewing)
+        defer { f.clean() }
+        let account = GitLabAccountIdentity(host: "gitlab.example.test", username: "me", userID: 3)
+        try #require(f.monitor.settings.bindAuthenticatedAccount(account, provider: .gitLab))
+        let older = try await f.board(cardActions: true)
+        #expect(older.cards.allSatisfy { $0.hasAgentContext == nil && $0.agentContextAction == nil })
+        let capabilities = [RemoteMessage.agentContextCapability]
+        let board = try await f.board(cardActions: true, extraCapabilities: capabilities)
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        #expect(card.hasAgentContext == false)
+        let action = try #require(card.agentContextAction)
+        let target = try #require(RemoteAgentContextTarget(board: board, card: card))
+        func read() async throws -> MRAgentContextSnapshot {
+            let challenge = UUID()
+            await f.transport.onMessage?(.init(type: .agentContextRequest, challenge: challenge, agentContextTarget: target))
+            let response = try #require(f.transport.messages.last { $0.challenge == challenge })
+            #expect(response.type == .agentContextResponse)
+            return try #require(response.agentContext)
+        }
+        let initial = try await read()
+        #expect(initial.text.isEmpty && initial.activityID == nil)
+        func update(_ text: String, expected: MRAgentContextSnapshot) throws -> RemoteCommand {
+            let edit = RemoteAgentContextChange(text: text, expected: expected, decision: .apply)
+            let argument = try #require(edit.argument)
+            return RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+                actionID: action.id, token: action.token, argument: argument)
+        }
+        let privateNote = "The migration is planned for !54.\nCheck the legacy client."
+        let command = try update(privateNote, expected: initial)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.last?.result?.status == .completed)
+        let context = try await read()
+        #expect(context.text == privateNote && context.revision != initial.revision)
+        let latest = try await f.board(cardActions: true, extraCapabilities: capabilities)
+        #expect(latest.cards.first { $0.id == card.id }?.hasAgentContext == true)
+        let encoded = try JSONEncoder().encode(latest)
+        #expect(!String(decoding: encoded, as: UTF8.self).contains("The migration is planned"))
+
+        await f.transport.onMessage?(.init(type: .command, command: try update("Stale", expected: initial)))
+        #expect(f.transport.messages.last?.result?.status == .changed)
+        #expect(try await read() == context)
+        await f.transport.onMessage?(.init(type: .command, command: try update("", expected: context)))
+        #expect(f.transport.messages.last?.result?.status == .completed)
+        #expect(try await read().text.isEmpty)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.last?.result?.status == .completed)
+        #expect(try await read().text.isEmpty)
+        await f.transport.onMessage?(.init(type: .receipt, challenge: UUID(), command: command.receiptIdentity))
+        #expect(f.transport.messages.last?.result?.status == .completed)
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: [MRAgentContextDecision.saveOnly, .restart])
+    func phoneEditsRequireConfirmationForTheLiveVerification(_ decision: MRAgentContextDecision) async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let settings = f.monitor.settings
+        let account = GitLabAccountIdentity(host: "gitlab.example.test", username: "me", userID: 3)
+        try #require(settings.bindAuthenticatedAccount(account, provider: .gitLab))
+        let board = try await f.board(cardActions: true, extraCapabilities: [RemoteMessage.agentContextCapability])
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.agentContextAction)
+        let selection = try #require(RemoteAgentContextTarget(board: board, card: card))
+        let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: account.username, projectID: 1, iid: 2)
+        let item = try #require(f.monitor.boardSnapshot.own.first?.item)
+        let idle = try #require(f.monitor.agentContext(for: item))
+        var observed: [String] = []
+        try await settings.agentContextVerifications.run(for: target) { _ in
+            observed.append(settings.agentContextText(for: target) ?? "")
+            guard observed.count == 1 else { return }
+            let stale = RemoteAgentContextChange(text: "Unconfirmed", expected: idle, decision: .apply)
+            await f.transport.onMessage?(.init(type: .command, command: .init(hostSession: board.hostSession,
+                account: board.account, cardID: card.id, actionID: action.id, token: action.token, argument: stale.argument)))
+            #expect(f.transport.messages.last?.result?.status == .changed)
+            #expect(settings.agentContextText(for: target) == nil)
+
+            await f.transport.onMessage?(.init(type: .agentContextRequest, challenge: UUID(), agentContextTarget: selection))
+            let current = try #require(f.transport.messages.last?.agentContext)
+            try #require(current.activityID != nil)
+            let confirmed = RemoteAgentContextChange(text: "New context", expected: current, decision: decision)
+            await f.transport.onMessage?(.init(type: .command, command: .init(hostSession: board.hostSession,
+                account: board.account, cardID: card.id, actionID: action.id, token: action.token, argument: confirmed.argument)))
+            #expect(f.transport.messages.last?.result?.status == .completed)
+        }
+        #expect(observed == (decision == .restart ? ["", "New context"] : [""]))
+        #expect(settings.agentContextText(for: target) == "New context")
+    }
+
+    @Test func agentContextChangeRacingWithAMacSaveCannotOverwriteIt() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let settings = f.monitor.settings
+        let account = GitLabAccountIdentity(host: "gitlab.example.test", username: "me", userID: 3)
+        try #require(settings.bindAuthenticatedAccount(account, provider: .gitLab))
+        let board = try await f.board(cardActions: true, extraCapabilities: [RemoteMessage.agentContextCapability])
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.agentContextAction)
+        let item = try #require(f.monitor.boardSnapshot.own.first?.item)
+        let initial = try #require(f.monitor.agentContext(for: item))
+        f.transport.beforeSend = { message in
+            if message.type == .accepted {
+                let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: account.username,
+                    projectID: item.id.projectID, iid: item.id.iid)
+                #expect(settings.saveAgentContext("Newer Mac context", for: target))
+            }
+        }
+        let edit = RemoteAgentContextChange(text: "Phone context", expected: initial, decision: .apply)
+        let argument = try #require(edit.argument)
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+            actionID: action.id, token: action.token, argument: argument)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.last?.result?.status == .changed)
+        #expect(f.monitor.agentContext(for: item)?.text == "Newer Mac context")
+    }
+
     @Test func phonePinSurvivesAutomaticSortingAndRejectsAnOlderPinState() async throws {
         let f = try Fixture(); defer { f.clean() }
         let settings = f.monitor.settings

@@ -20,6 +20,7 @@ enum AssistantJobJournal {
         var reviewTarget: ReviewTargetBinding? = nil
         var reviewLaunchTarget: ReviewTargetBinding? = nil
         var awaitingWorkerAudit: Bool? = nil
+        var agentContextRevision: UUID? = nil
     }
     private struct Sealed: Codable { let payload: Data; let signature: Data }
     private static let testing = EvidenceSeal.testing
@@ -52,16 +53,17 @@ enum AssistantJobJournal {
     static func save(_ outcome: AssistantJobCoordinator.Outcome, for handoff: AssistantAutomationRunner.Handoff,
                      reviewVerdict: ReviewVerdict? = nil, reviewDrafts: [GitLabDraftNote]? = nil,
                      reviewTarget: ReviewTargetBinding? = nil, reviewLaunchTarget: ReviewTargetBinding? = nil,
-                     awaitingWorkerAudit: Bool = false) async throws {
+                     awaitingWorkerAudit: Bool = false, agentContextRevision: UUID? = nil) async throws {
         guard await loadKey() else { throw KeyError(status: errSecInteractionNotAllowed) }
         try saveWithLoadedKey(outcome, for: handoff, reviewVerdict: reviewVerdict, reviewDrafts: reviewDrafts,
-            reviewTarget: reviewTarget, reviewLaunchTarget: reviewLaunchTarget, awaitingWorkerAudit: awaitingWorkerAudit)
+            reviewTarget: reviewTarget, reviewLaunchTarget: reviewLaunchTarget, awaitingWorkerAudit: awaitingWorkerAudit,
+            agentContextRevision: agentContextRevision)
     }
 
     static func saveWithLoadedKey(_ outcome: AssistantJobCoordinator.Outcome, for handoff: AssistantAutomationRunner.Handoff,
                                   reviewVerdict: ReviewVerdict? = nil, reviewDrafts: [GitLabDraftNote]? = nil,
                                   reviewTarget: ReviewTargetBinding? = nil, reviewLaunchTarget: ReviewTargetBinding? = nil,
-                                  awaitingWorkerAudit: Bool = false) throws {
+                                  awaitingWorkerAudit: Bool = false, agentContextRevision: UUID? = nil) throws {
         guard let bytes = keyLoader.cached else { throw KeyError(status: errSecInteractionNotAllowed) }
         let checkpoint = Checkpoint(runID: handoff.id, key: handoff.key, head: handoff.expectedHeadSHA,
             result: .init(status: outcome.result.status,
@@ -72,7 +74,8 @@ enum AssistantJobJournal {
             reviewVerdict: reviewVerdict, reviewDrafts: reviewDrafts,
             reviewTarget: reviewVerdict == nil ? nil : reviewTarget,
             reviewLaunchTarget: reviewVerdict == nil ? nil : reviewLaunchTarget,
-            awaitingWorkerAudit: awaitingWorkerAudit ? true : nil)
+            awaitingWorkerAudit: awaitingWorkerAudit ? true : nil,
+            agentContextRevision: reviewVerdict == nil ? nil : agentContextRevision)
         try write(checkpoint, key: bytes)
     }
 
@@ -97,7 +100,7 @@ enum AssistantJobJournal {
     }
 
     /// Authentication proves which validated completion captured these bytes, not review correctness.
-    static func reviewVerdict(for handoff: AssistantAutomationRunner.Handoff) -> ReviewVerdict? {
+    static func reviewVerdict(for handoff: AssistantAutomationRunner.Handoff, settings: SettingsManager? = nil) -> ReviewVerdict? {
         guard AssistantAutomationRunner.recordsReviewVerdict(for: handoff),
               let checkpoint = checkpoint(for: handoff), checkpoint.awaitingWorkerAudit != true, checkpoint.result.status == .succeeded,
               let verdict = checkpoint.reviewVerdict, verdict.runID == handoff.id,
@@ -106,6 +109,9 @@ enum AssistantJobJournal {
               handoff.accountUserID == nil || handoff.accountUserID == verdict.userID,
               verdict.userID.map({ $0 > 0 }) == true, verdict.headSHA == handoff.expectedHeadSHA,
               verdict.discussionFingerprint != nil else { return nil }
+        if let settings, checkpoint.agentContextRevision != settings.agentContextRevision(for: settings.scopedTarget(for: handoff)) {
+            return nil
+        }
         return verdict
     }
 

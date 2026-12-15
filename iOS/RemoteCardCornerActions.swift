@@ -8,6 +8,7 @@ struct RemoteCardCornerActions: View {
     let model: RemotePhoneModel?
     let onOpenAction: ((RemoteCardCTA) -> Void)?
     let onShowDetails: (() -> Void)?
+    @Binding var agentContextEditor: RemoteAgentContextTarget?
 
     @State private var showsAutomation = false
     @State private var reviewRemoval: ReviewRemoval?
@@ -93,6 +94,10 @@ struct RemoteCardCornerActions: View {
                     .disabled(!canEdit)
             }
             Section {
+                if card.hasAgentContext != nil, let model {
+                    MRAgentContextMenuButton { agentContextEditor = model.agentContextTarget(for: card) }
+                        .disabled(!canEdit || !model.supportsAgentContext)
+                }
                 if let ready = card.actions.first(where: { $0.kind == .markReady }), onOpenAction != nil {
                     actionButton(ready, symbol: "checkmark.circle")
                 }

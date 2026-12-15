@@ -233,6 +233,7 @@ Retirement requires a successful single-MR read that confirms the terminal state
 
 | Data | Retention |
 | --- | --- |
+| Agent context | Kept across restarts, commits, account renames and temporary board filters. Clearing the editor and applying removes it. MergeTether also removes it when a closed or merged card is retired from the board. |
 | Automation choices and write safety records | Kept across close, reopen and merge. A closed MR can reopen on the same commit at any time, so age alone never expires a safety record or automation opt-out. |
 | Hidden review assignments | Kept across close, reopen, merge and restart while you remain assigned as reviewer. A confirmed unassignment clears the hide. |
 | Board pin | Kept while open and for at least 30 days after close. A fresh terminal read can remove a pin once that interval elapses or when the MR is merged. |
@@ -245,6 +246,14 @@ Retirement requires a successful single-MR read that confirms the terminal state
 Use an MR’s **More actions → Open with** to open the newest retained checkout that matches the current source revision. A run in History opens its own checkout. **Clear run files** applies to one MR. The toolbar’s **Clear idle run files** applies across local runs, including idle open MRs. Both ask before deleting checkouts and raw logs, which can include unpushed work. MergeTether keeps saved results and evidence, and skips workspaces that are active or in use.
 
 The app bundles `evidence.py` and `author_follow_up.py` under `Contents/Resources/Automation`. Workers use these helpers to read GitLab state and store local evidence.
+
+## Agent context for one request
+
+On Mac, iPhone or iPad, open **More actions → Agent context** on a card or in its details. Describe a planned follow-up, explain the intended behavior or name an area to focus on. **Apply** saves up to 16 KiB of UTF-8 text. **Cancel** discards your edits. Select the **Extra context** badge to read or edit saved instructions.
+
+The Mac stores the instructions for the service, host, verified account, project and MR or PR number. MergeTether includes them in reviews, author follow-ups, feedback checks and verification of prepared replies. Your instructions take priority over the request description, code, discussion and other agents' findings. Agents must still report what the evidence shows and comply with the app's permissions and required checks. Saving context leaves the public description untouched. The selected agent receives the text, so keep secrets out of it.
+
+Saving alone starts no job. Queued work reads the instructions when it starts. During active work, choose **Apply and Restart** to stop and repeat the confirmed work or **Save for Next Run** to let it finish. A restart can be declined if the account, permissions or task changed, or if the previous run needs reconciliation. The app keeps the saved instructions in that case. A review verdict from a different context cannot authorize automatic approval.
 
 ## Ask the agent
 

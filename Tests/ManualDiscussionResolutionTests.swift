@@ -31,7 +31,7 @@ struct ManualDiscussionResolutionTests {
         #expect(!initial.matches(changed))
     }
 
-    @MainActor @Test(arguments: ["success", "resolutionTimestamp", "partial", "newThread", "editedThread", "head", "target", "account", "draft", "settings"])
+    @MainActor @Test(arguments: ["success", "resolutionTimestamp", "partial", "newThread", "editedThread", "head", "target", "account", "draft", "settings", "agentContext"])
     func resolutionWritesOnlyTheConfirmedIDsAndReportsPartialResults(_ scenario: String) async throws {
         let gitlab = InMemoryGitLab()
         let suite = "ManualDiscussionResolutionTests.\(UUID())"
@@ -50,9 +50,16 @@ struct ManualDiscussionResolutionTests {
             .init(noteID: 20, state: .addressed, reason: "Verified", publishedReplyNoteID: 21)])
         let plan = ManualDiscussionResolution.plan(discussions: threads, assessment: assessment, authorID: 3, pendingDraftCount: 0)
         let glab = gitlab.service(host: host, username: "me")
+        if scenario == "agentContext" {
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
+        }
         let prepared = ManualDiscussionResolution.Prepared(request: request, user: .init(id: 3, username: "me"), host: host,
             revision: glab.accountRevision, configuration: try MergeSubmissionFingerprint.configuration(settings), plan: plan)
         if scenario == "settings" { settings.automation.autoMergeEnabled = true }
+        if scenario == "agentContext" {
+            try #require(settings.saveAgentContext("Review the original contract",
+                for: .mergeRequest(host: host, username: "me", projectID: 1, iid: 2)))
+        }
         gitlab.handler = { call in
             switch call.endpoint {
             case "/user": return InMemoryGitLab.output(scenario == "account" ? #"{"id":99,"username":"me"}"# : #"{"id":3,"username":"me"}"#)

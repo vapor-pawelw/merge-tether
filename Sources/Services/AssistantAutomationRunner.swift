@@ -335,6 +335,10 @@ enum AssistantAutomationRunner {
         coordinator.isWorking(on: work)
     }
 
+    static func stopForAgentContext(_ id: UUID, jobCoordinator: AssistantJobCoordinator?) -> Task<Void, Never>? {
+        (jobCoordinator ?? coordinator).stopForAgentContext(id)
+    }
+
     static func resumePendingJobs() { coordinator.resumePendingJobs() }
 
     static func canRetryAfterDiskFailure(_ execution: AssistantJobExecution?) -> Bool {
@@ -424,7 +428,8 @@ enum AssistantAutomationRunner {
         blockerDiagnosis: MergeBlockerDiagnosis? = nil,
         reviewLaunchReasons: [ReviewLaunchReason]? = nil,
         reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil,
-        retryRecovery: AssistantJobRecovery? = nil
+        retryRecovery: AssistantJobRecovery? = nil,
+        agentContextRestart: UUID? = nil
     ) async throws -> Handoff {
         guard mrWorkflow != .draftReply else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         let usesReadOnlyReview = readOnlyReview || (retryOf.flatMap { id in
@@ -440,6 +445,19 @@ enum AssistantAutomationRunner {
         let id = preparedWorkflowReview?.jobID ?? UUID()
         func validateLaunchPolicy() throws {
             try AssistantJobExecutor.validatePersistence(settings)
+            if let agentContextRestart {
+                guard let retryOf, let parent = settings.assistantHandoffs.first(where: { $0.id == retryOf }),
+                      parent.key.work == work, parent.key.username == username, parent.usesAgentContext,
+                      parent.execution?.cancellationOrigin == .agentContext, parent.execution?.state == .cancelled,
+                      parent.execution?.pendingWorkerAudit == nil, parent.execution?.remoteEffects?.isEmpty != false,
+                      parent.manual == manual, parent.key.assistant == assistant,
+                      parent.accountUserID == settings.authenticatedAccountID(host: work.host, username: username),
+                      parent.configurationSnapshot?.preservingScope(from: settings.automation) == settings.automation,
+                      settings.agentContextEditorRevision(for: target) == agentContextRestart,
+                      !settings.mrLifecycleLedger.isSuppressed(target),
+                      !settings.assistantHandoffs.contains(where: { $0.retryOf == retryOf && $0.id != id })
+                else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
+            }
             guard manual || settings.permitsBoardAutomation(mergeRequestURL, target: target) else {
                 throw AssistantJobExecutor.ExecutionError.disabledPermission
             }
@@ -548,7 +566,7 @@ enum AssistantAutomationRunner {
             if let preparedWorkflowReview, snapshot.user != preparedWorkflowReview.user {
                 throw AssistantJobExecutor.ExecutionError.wrongAccount
             }
-            if !manual, automaticRetryIdentity != nil, let retryOf,
+            if !manual, automaticRetryIdentity != nil || agentContextRestart != nil, let retryOf,
                let parent = settings.assistantHandoffs.first(where: { $0.id == retryOf }) {
                 guard automaticRetryPermission(for: parent, configuration: automaticConfiguration,
                     request: snapshot.request, origin: workflowEventKind) else {
@@ -832,7 +850,7 @@ enum AssistantAutomationRunner {
     static func retry(_ id: UUID, settings: SettingsManager, expectedHeadSHA: String? = nil,
                       jobCoordinator: AssistantJobCoordinator? = nil, glab: GlabService? = nil,
                       manual: Bool = true, automaticRetryIdentity: AssistantAutomaticRetryIdentity? = nil,
-                      recovery: AssistantJobRecovery? = nil) async throws -> Handoff {
+                      recovery: AssistantJobRecovery? = nil, agentContextRestart: UUID? = nil) async throws -> Handoff {
         guard let handoff = settings.assistantHandoffs.first(where: { $0.id == id }) else { throw HandoffError.jobUnavailable }
         guard !handoff.isObsoleteReminder else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         guard let execution = handoff.execution, !execution.state.isActive, execution.state != .feedbackResolved,
@@ -842,11 +860,13 @@ enum AssistantAutomationRunner {
                 throw AssistantJobExecutor.ExecutionError.disabledPermission
             }
         }
-        guard manual || (settings.automaticWritesAllowed && automaticRetryIdentity != nil && glab != nil
+        let contextRestart = agentContextRestart != nil && handoff.usesAgentContext
+            && execution.state == .cancelled && execution.cancellationOrigin == .agentContext
+        guard manual || (settings.automaticWritesAllowed && glab != nil
             && handoff.execution?.pendingWorkerAudit == nil && handoff.execution?.remoteEffects?.isEmpty != false
             && execution.cancellationOrigin != .user
-            && (execution.state == .failed || execution.state == .interrupted
-                || execution.state == .cancelled && execution.cancellationOrigin == .policy)) else {
+            && (contextRestart || automaticRetryIdentity != nil && (execution.state == .failed || execution.state == .interrupted
+                || execution.state == .cancelled && execution.cancellationOrigin == .policy))) else {
             throw AssistantJobExecutor.ExecutionError.disabledPermission
         }
         let originatingTrigger = handoff.workflowEventKind ?? originatingWorkflowEvent(for: handoff, settings: settings)
@@ -924,7 +944,9 @@ enum AssistantAutomationRunner {
                                     prompt: retryTaskPrompt(taskPrompt, previous: handoff), workspace: manual ? handoff.key.workspace : settings.automation.assistantWorkspace, access: handoff.key.access,
                                     work: handoff.key.work, username: handoff.key.username, settings: settings,
                                     allowsPush: handoff.allowsPush, pipelineReservation: reservation,
-                                    feedbackNoteIDs: handoff.feedbackNoteIDs ?? [], feedbackTodos: handoff.feedbackTodos ?? [],
+                                    feedbackNoteIDs: handoff.feedbackNoteIDs ?? [],
+                                    verifiedFeedbackNotes: contextRestart ? handoff.verifiedFeedbackNotes : nil,
+                                    feedbackTodos: handoff.feedbackTodos ?? [],
                                     isReview: handoff.workflow == .review || handoff.reviewModel != nil, mrWorkflow: handoff.workflow,
                                     manual: manual, expectedHeadSHA: retryHead, jobCoordinator: jobCoordinator,
                                     configurationSnapshot: manual ? nil : retryConfiguration, glab: manual ? glab?.freshSession() : glab,
@@ -932,7 +954,8 @@ enum AssistantAutomationRunner {
                                     feedbackRecoveryRootID: handoff.feedbackRecoveryRootID,
                                     taskIntent: handoff.taskIntent ?? (legacyTaskIntent(handoff) == .conflictResolution ? .conflictResolution : nil),
                                     workflowEventKind: originatingTrigger, blockerDiagnosis: blocker,
-                                    reviewAssignment: manual ? nil : handoff.reviewAssignment, retryRecovery: recovery)
+                                    reviewAssignment: manual ? nil : handoff.reviewAssignment, retryRecovery: recovery,
+                                    agentContextRestart: agentContextRestart)
             for index in settings.workflowActivity.indices where settings.workflowActivity[index].assistantJobID == handoff.id {
                 settings.workflowActivity[index].assistantJobID = replacement.id
                 settings.workflowActivity[index].state = .waitingForAssistant

@@ -550,9 +550,16 @@ final class DraftProofRecoveryCoordinator {
             let available = if let assistant = input.configuration.selectedAssistant { await canAutomate(assistant) } else { false }
             guard current(input) else { throw CancellationError() }
             guard available else { throw VerifierUnavailable() }
-            assessment = try await verify(.init(snapshot: live, origin: input.origin, draftIDs: input.draftIDs,
-                currentFiles: files, thinking: input.configuration.verificationThinking,
-                configuration: settings.automation), input.configuration.assistant, model)
+            let target = MRAutomationScope.Target.mergeRequest(host: live.host, username: live.user.username,
+                projectID: live.request.projectID, iid: live.request.iid)
+            // Restart the active read only. An edit cannot solicit a second vote on a completed proof.
+            assessment = try await settings.agentContextVerifications.run(for: target) { [self] _ in
+                guard current(input) else { throw CancellationError() }
+                return try await verify(.init(snapshot: live, origin: input.origin, draftIDs: input.draftIDs,
+                    currentFiles: files, thinking: input.configuration.verificationThinking,
+                    configuration: settings.automation, agentContext: settings.agentContextText(for: target)),
+                    input.configuration.assistant, model)
+            }
             try DraftProofRecoveryVerifier.validate(assessment, draftIDs: input.draftIDs)
             guard current(input) else { throw CancellationError() }
             semanticCache[snapshot.work] = (input.id, assessment)

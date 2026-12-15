@@ -41,7 +41,9 @@ public extension RemoteCard {
     }
 
     var commandActions: [RemoteAction] {
-        actions + drafts.flatMap { ($0.aiReplyDecisions ?? []).flatMap { [$0.reply, $0.human] } }
+        var commands = actions + drafts.flatMap { ($0.aiReplyDecisions ?? []).flatMap { [$0.reply, $0.human] } }
+        if let agentContextAction { commands.append(agentContextAction) }
+        return commands
     }
 
 
@@ -67,6 +69,7 @@ public extension RemoteCard {
         content.canRemoveFromBoard = nil
         content.canLeaveReview = nil
         content.canAcknowledgeFinished = nil
+        content.hasAgentContext = nil
         content.boardTraits = nil
         content.actions.removeAll { $0.kind == .editCard || $0.id == RemoteAction.reviewSeenID }
         content.issues = nil

@@ -1871,6 +1871,84 @@ struct AuthorFeedbackCoordinatorTests {
         }
     }
 
+    @Test func privateContextSeparatesStoredAssessmentsAndPriorFindingsAtTheSameHead() async throws {
+        try await withFixture { fixture in
+            let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+            let other = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 3)
+            try #require(fixture.settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 3)))
+            try fixture.write("approvals.json", #"{"approved_by":[]}"#)
+            let assessments = fixture.directory.appending(path: "assessments")
+            let first = fixture.coordinator(assessmentDirectory: assessments)
+            defer { first.cancel() }
+            try await fixture.run(first)
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(Fixture.request.utf8))
+            let fingerprint = try #require(ReviewVerdict.fingerprint(fixture.discussions()))
+            try #require(first.assessment(for: request, fingerprint: fingerprint) != nil)
+            try #require(fixture.settings.saveAgentContext("Review a separate change", for: other))
+            #expect(first.assessment(for: request, fingerprint: fingerprint) != nil)
+            try #require(fixture.settings.saveAgentContext("Migration is tracked in !42", for: target))
+            #expect(first.assessment(for: request, fingerprint: fingerprint) == nil)
+            #expect(fixture.inputs.count == 1)
+
+            let restarted = fixture.coordinator(assessmentDirectory: assessments)
+            defer { restarted.cancel() }
+            try await fixture.run(restarted)
+            #expect(fixture.inputs.map(\.agentContext) == [nil, "Migration is tracked in !42"])
+            #expect(fixture.inputs.last?.priorAssessment == nil)
+            #expect(fixture.inputs.last?.semanticContextFingerprint == request.semanticContextDigest)
+            try await fixture.run(restarted)
+            #expect(fixture.inputs.count == 2)
+
+            try #require(fixture.settings.saveAgentContext("Check backwards compatibility", for: target))
+            try await fixture.run(restarted)
+            try #require(fixture.settings.saveAgentContext("", for: target))
+            try await fixture.run(restarted)
+            #expect(fixture.inputs.map(\.agentContext) == [nil, "Migration is tracked in !42", "Check backwards compatibility", nil])
+            #expect(fixture.inputs.allSatisfy { $0.priorAssessment == nil })
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func editingContextDuringFeedbackVerificationOnlyRestartsWhenRequested(_ restart: Bool) async throws {
+        try await withFixture { fixture in
+            let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+            try #require(fixture.settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 3)))
+            let monitor = MergeRequestAttentionMonitor(glab: fixture.glab, settings: fixture.settings,
+                canAutomate: { _ in true }, verifyAuthorFeedback: { input, _, _ in
+                    fixture.inputs.append(input)
+                    if fixture.inputs.count == 1 {
+                        fixture.gitlab.write("first-verifier")
+                        try? await fixture.gitlab.waitFor("release-first")
+                        #expect(Task.isCancelled == restart)
+                        return .init(notes: [.init(noteID: 10, state: .addressed, reason: "Old pass")])
+                    }
+                    return .init(notes: [.init(noteID: 10, state: .blocking, reason: "New requirements")])
+                })
+            let coordinator = try #require(monitor.authorFeedbackCoordinator)
+            defer { coordinator.cancel() }
+            try fixture.start(coordinator)
+            try await fixture.gitlab.waitFor("first-verifier")
+            let ids = monitor.agentContextVerificationIDs(for: target)
+            try #require(ids.count == 1)
+            #expect(monitor.agentContextVerificationIDs(for: .mergeRequest(host: Fixture.host, username: "me",
+                projectID: 1, iid: 3)).isEmpty)
+            try #require(fixture.settings.saveAgentContext("Check the migration", for: target))
+            if restart {
+                #expect(await monitor.restartAgentContextVerification(for: target, ids: ids))
+            }
+            fixture.gitlab.write("release-first")
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !monitor.agentContextVerificationIDs(for: target).isEmpty
+                    || (restart && coordinator.status(projectID: 1, iid: 2)?.phase != .complete) {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(fixture.inputs.map(\.agentContext) == (restart ? [nil, "Check the migration"] : [nil]))
+            #expect(coordinator.status(projectID: 1, iid: 2)?.phase == (restart ? .complete : nil))
+            #expect(fixture.resolutionPosts == 0 && fixture.reactionPosts == 0)
+        }
+    }
+
     @Test(arguments: ["title", "description"])
     func sameHeadContextEditInvalidatesCachedSemanticAssessment(_ field: String) async throws {
         try await withFixture { fixture in

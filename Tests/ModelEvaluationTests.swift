@@ -7,6 +7,24 @@ struct ModelEvaluationTests {
     private final class FixtureBundleToken: NSObject {}
 
     @Test(arguments: AutomationAssistant.allCases)
+    func privateInstructionsReachTheReviewCLIWithoutChangingThePublishedDescription(_ assistant: AutomationAssistant) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cli = folder.appending(path: "context-fixture-cli")
+        try installCaptureCLI(at: cli, role: "review")
+        let context = "Follow-up !83 covers renewal.\nFocus on the current invoice."
+        try await captureReview(["title": "Renewal", "description": "Review renewal first.", "discussions": []],
+            assistant: assistant, cli: cli, iid: 302, context: context)
+        let raw = try Data(contentsOf: URL(fileURLWithPath: cli.path + ".json"))
+        let capture = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
+        let prompt = try #require(capture["prompt"] as? String)
+        #expect(prompt.contains(MRAgentContextPrompt.instructions))
+        #expect(prompt.contains(#""agentContext":"Follow-up !83 covers renewal.\nFocus on the current invoice.""#))
+        #expect(prompt.contains("This is review-only work"))
+    }
+
+    @Test(arguments: AutomationAssistant.allCases)
     func capturesProductionRequestsForSyntheticScenarios(_ assistant: AutomationAssistant) async throws {
         let fixture = try #require(Bundle(for: FixtureBundleToken.self).url(forResource: "ModelEvaluation", withExtension: "json"))
         let cases = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [[String: Any]])
@@ -27,6 +45,7 @@ struct ModelEvaluationTests {
             let raw = try Data(contentsOf: URL(fileURLWithPath: cli.path + ".json"))
             var capture = try #require(JSONSerialization.jsonObject(with: raw) as? [String: Any])
             let prompt = try #require(capture["prompt"] as? String)
+            #expect(!prompt.contains(MRAgentContextPrompt.instructions))
             #expect(prompt.contains(role == "verifier" ? "Required external note IDs:" : "This is review-only work"))
             if role == "review" {
                 #expect(prompt.contains("Classify an informally resolved thread as `none`"))
@@ -66,7 +85,8 @@ struct ModelEvaluationTests {
         #expect(Set(captured.notes.map { String($0.noteID) }) == Set(expected.keys))
     }
 
-    private func captureReview(_ scenario: [String: Any], assistant: AutomationAssistant, cli: URL, iid: Int) async throws {
+    private func captureReview(_ scenario: [String: Any], assistant: AutomationAssistant, cli: URL, iid: Int,
+                               context: String? = nil) async throws {
         let suite = "ModelEvaluation.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -118,6 +138,11 @@ struct ModelEvaluationTests {
         let current = try await glab.fetchMergeRequest(projectID: 7, iid: iid, host: host)
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 7, iid: iid), title: title, url: url)
         item.mergeRequest = current
+        if let context {
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "operator", userID: 3)))
+            let snapshot = try #require(monitor.agentContext(for: item))
+            try #require(await monitor.applyAgentContext(context, to: item, expected: snapshot, decision: .apply) == .saved)
+        }
         await monitor.runReview(for: item)
         let handoff = try #require(settings.assistantHandoffs.last)
         await coordinator.waitForTermination()
@@ -128,6 +153,11 @@ struct ModelEvaluationTests {
         #expect(monitor.assistantJobActionError == nil)
         #expect(!coordinator.isRunning(handoff.id))
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+        if context != nil {
+            #expect(!handoff.prompt.contains("Follow-up !83"))
+            let file = InstallationStorage.current.runs.appending(path: handoff.id.uuidString).appending(path: "instructions.txt")
+            #expect(try !String(contentsOf: file, encoding: .utf8).contains("Follow-up !83"))
+        }
         // Include the exact synthetic API response used by the review entry point.
         let captured = URL(fileURLWithPath: cli.path + ".json")
         var value = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: captured)) as? [String: Any])

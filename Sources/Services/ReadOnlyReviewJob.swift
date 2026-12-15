@@ -11,6 +11,7 @@ struct ReadOnlyReviewJob {
     let executable: URL
     let timeout: TimeInterval
     let expectedAccountRevision: UInt64
+    var agentContext: String? = nil
     var ignoredFindingsDirectory: URL = ReviewVerdictStore.directory
 
     static let instructions = """
@@ -56,10 +57,12 @@ struct ReadOnlyReviewJob {
         let assistant = handoff.key.assistant
         let model = assistant == .codex ? (handoff.reviewModel ?? handoff.codingModel)?.rawValue : handoff.claudeCodingModel?.rawValue
         let ignoredFindings = try await IgnoredReviewFindings.loadForReview(for: work, userID: user.id, in: ignoredFindingsDirectory)
+        let contextBlock = try MRAgentContextPrompt.block(agentContext)
         let prompt = Self.instructions + "\n\nExisting private draft bodies to avoid repeating:\n"
             + String(baselineDrafts.compactMap(\.note).joined(separator: "\n").prefix(12_000))
             + (try ignoredFindings.instructions()) + approvalScope.instructions
             + (approvalScope.head == nil ? "" : "\nRead `diff --approved` to compare with the current `diff` before reporting findings.")
+            + contextBlock
         try Data(ReadOnlyReviewResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
         let args = try Self.arguments(for: assistant, model: model, helper: helper,
             schema: invocation.schemaURL, result: invocation.resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)

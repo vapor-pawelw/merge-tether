@@ -2104,14 +2104,18 @@ final class TodoMonitorService {
     }
 
     @discardableResult
-    func retryAssistantJob(_ id: UUID, recovery: AssistantJobRecovery? = nil) async -> AssistantJobRetryOutcome {
+    func retryAssistantJob(_ id: UUID, recovery: AssistantJobRecovery? = nil,
+                           agentContextRestart: UUID? = nil) async -> AssistantJobRetryOutcome {
         guard let job = assistantHandoffs.first(where: { $0.id == id }), !job.isObsoleteReminder else { return .unavailable }
         let target = job.key.automationTarget
         settings.recordAutomationEvent(target: target, action: .retry, origin: .manual, state: .requested, jobID: id)
         assistantJobActionError = nil
         assistantJobActionNotices.removeValue(forKey: id)
         do {
-            let replacement = try await AssistantAutomationRunner.retry(id, settings: settings, recovery: recovery)
+            let replacement = try await AssistantAutomationRunner.retry(id, settings: settings,
+                jobCoordinator: agentContextRestart == nil ? nil : reviewJobCoordinator,
+                glab: agentContextRestart == nil ? nil : glab, manual: agentContextRestart == nil || job.manual == true,
+                recovery: recovery, agentContextRestart: agentContextRestart)
             mrTodoRouter.rebindJob(oldID: id, replacement: replacement)
             authoredMergeRequests.workflow.synchronizeAssistantJobs()
             if let execution = replacement.execution, execution.prelaunchDiskFailure != nil {
