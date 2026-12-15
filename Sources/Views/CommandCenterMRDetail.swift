@@ -840,15 +840,16 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private var confirmationControls: some View {
-        let publishSelected: (([GitLabDraftNote]) async -> Void)? = discussionTarget.map { target in
+        let publishSelected: (([GitLabDraftNote], Set<UUID>) async -> Void)? = discussionTarget.map { target in
             let preview = publicationPreview(for: target)
-            return { selected in await publish(selected, for: target, preview: preview) }
+            return { selected, workers in await publish(selected, for: target, preview: preview, workers: workers) }
         }
         return ConfirmationQueueRow(item: item, state: monitor.attention.confirmationStates[item.id],
             onPublish: { await monitor.attention.publishDrafts(of: item.id) },
             onApprove: { await monitor.attention.approve(item.id) },
             onOpen: { NSWorkspace.shared.open(item.url) }, initiallyExpanded: initialSection == .drafts,
             showDraftPreview: false, showHeader: false, selection: $publicationSession.selection,
+            draftWorkers: monitor.attention.draftWorkerIDs(for: item.id),
             onPublishSelected: publishSelected, requiresSelection: true, publicationResult: publicationSession.result,
             onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
             onFinishCommentReview: { _ = await monitor.attention.finishCommentReview(item) },
@@ -861,9 +862,9 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private func publish(_ selected: [GitLabDraftNote], for target: MRDiscussionTarget,
-                         preview: DraftPublicationPreview?) async {
+                         preview: DraftPublicationPreview?, workers: Set<UUID>) async {
         guard let id = publicationSession.beginPublication(selected) else { return }
-        let result = await monitor.attention.publishDrafts(selected, for: target, preview: preview)
+        let result = await monitor.attention.publishDrafts(selected, for: target, preview: preview, confirmedWorkers: workers)
         publicationSession.finishPublication(id, with: result)
     }
 
@@ -876,6 +877,7 @@ private struct CommandCenterMRDetailContent: View {
                     DraftPublicationNotice(result: result) { publicationSession.dismissResult() }
                 }
                 if !selected.isEmpty, let target = discussionTarget {
+                    if !monitor.attention.draftWorkerIDs(for: item.id).isEmpty { DraftPreparationWarning() }
                     DraftPublicationWarnings(drafts: selected)
                     publicationButtons(selected, for: target)
                 }
@@ -890,7 +892,8 @@ private struct CommandCenterMRDetailContent: View {
     private func publicationButtons(_ selected: [GitLabDraftNote], for target: MRDiscussionTarget) -> some View {
         let working = publicationSession.publishing != nil
         let preview = publicationPreview(for: target)
-        let publishesAll = selected.count == item.drafts.count
+        let workers = monitor.attention.draftWorkerIDs(for: item.id)
+        let publishesAll = workers.isEmpty && selected.count == item.drafts.count
         let title: LocalizedStringResource = publishesAll ? .CommentReview.commentReviewPublishSelected(selected.count)
             : .DraftPublication.draftPublicationPublishSelected(selected.count)
         return HStack(spacing: 12) {
@@ -900,8 +903,8 @@ private struct CommandCenterMRDetailContent: View {
             .buttonStyle(.borderless)
             Spacer()
             Button {
-                guard confirmSelectedDraftPublication(title: title, publishesAll: publishesAll) else { return }
-                Task { await publish(selected, for: target, preview: preview) }
+                guard confirmDraftPublication(title: title, publishesAll: publishesAll, preparing: !workers.isEmpty) else { return }
+                Task { await publish(selected, for: target, preview: preview, workers: workers) }
             } label: {
                 MRActionProgressLabel(working: working) {
                     if publishesAll {

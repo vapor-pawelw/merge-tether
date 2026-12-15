@@ -275,6 +275,9 @@ private struct CommandCenterMRCardContent: View {
 
     @ViewBuilder private var attentionAndDrafts: some View {
         let drafts = presentation.working ? nil : MRPendingDraftsSummary(item: item)
+        if !item.drafts.isEmpty && !monitor.attention.draftWorkerIDs(for: item.id).isEmpty {
+            DraftPreparationWarning()
+        }
         if humanAction != nil {
             MergeRequestAttentionCallout(message: presentation.message)
                 .font(.callout.weight(.medium))
@@ -478,14 +481,18 @@ private struct CommandCenterMRCardContent: View {
                 case .review:
                     primary(.CommentReview.commentReviewReviewBeforePublishing) { openAttention(.drafts) }
                 case .publishAll:
-                    primary(.CommentReview.commentReviewPublishAll, cta: .publishComments, enabled: scopeTarget != nil) {
-                        guard confirmMRAction(.publishComments, title: .CommentReview.commentReviewPublishAll,
-                            detail: String(localized: .Menu.menuConfirmPublishHelp)) else { return }
+                    let workers = monitor.attention.draftWorkerIDs(for: item.id)
+                    let title: LocalizedStringResource = workers.isEmpty ? .CommentReview.commentReviewPublishAll
+                        : .DraftPublication.draftPublicationPublishSelected(item.publishAllDrafts.count)
+                    primary(title, cta: .publishComments, enabled: scopeTarget != nil) {
                         let displayed = item
+                        guard confirmDraftPublication(title: .CommentReview.commentReviewPublishAll, publishesAll: true,
+                                                      preparing: !workers.isEmpty, board: true) else { return }
                         let revision = monitor.glab.accountRevision
                         publicationResult = nil
                         start {
-                            let result = await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed)
+                            let result = await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed,
+                                                                                confirmedWorkers: workers)
                             if monitor.glab.accountRevision == revision { publicationResult = result }
                         }
                     }

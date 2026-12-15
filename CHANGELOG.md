@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Try the current comment authorship and auto-publishing menus during setup. Choices in the example stay local to that screen.
 - Publish selected GitHub review comments while keeping the others private. A local recovery record preserves drafts through an interruption and keeps their IDs stable in MergeTether when GitHub recreates them.
 
+- On Mac, publish selected drafts while an agent is still preparing more. A warning and one-time confirmation protect the selection. Read-only diagnostics no longer block manual publication.
+
 - Start a first review from a new GitLab reviewer assignment even when the review to-do is missing. Your review settings still apply. The first sync leaves existing assignments alone, and a delayed original request joins the same review.
 
 - Keep queued work through overlapping refreshes, temporary GitLab failures, restarts and history cleanup. A paused MR can resume eligible checks when re-enabled. Re-review checks account for target branch changes and verified replies.

@@ -49,7 +49,20 @@ func confirmMRAction(id: String, title: LocalizedStringResource, button: Localiz
 }
 
 @MainActor
-func confirmSelectedDraftPublication(title: LocalizedStringResource, publishesAll: Bool) -> Bool {
-    !publishesAll || confirmMRAction(.publishComments, title: title, variant: "selected",
+func confirmDraftPublication(title: LocalizedStringResource, publishesAll: Bool, preparing: Bool, board: Bool = false) -> Bool {
+    if preparing {
+        // This consent applies once, even if ordinary publication prompts were suppressed.
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: .CommentReview.commentReviewPublicationPublishNow)
+        alert.informativeText = String(localized: .CommentReview.commentReviewPublicationPublishNowDetail)
+        alert.addButton(withTitle: String(localized: .CommentReview.commentReviewPublicationPublishNowButton)).keyEquivalent = ""
+        alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    if board {
+        return confirmMRAction(.publishComments, title: title, detail: String(localized: .Menu.menuConfirmPublishHelp))
+    }
+    return !publishesAll || confirmMRAction(.publishComments, title: title, variant: "selected",
         detail: String(localized: .CommentReview.commentReviewPublishSelectedHelp))
 }
