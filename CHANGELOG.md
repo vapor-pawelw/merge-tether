@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- _No notable changes yet._
+
+## 2.1.0 - 2026-12-16
+
+
 - Publish selected drafts from iPhone and iPad Details using the Mac’s publication checks. Read-only agent work leaves publication available. While an agent prepares drafts, both apps warn you and require one-time confirmation. New arrivals stay private and edits require another review.
 - The companion displays the Mac’s publication outcome and can mark a draft MR ready whenever the same action is eligible on the Mac.
 - GitHub refresh diagnostics identify failed steps in the latest PR refresh, including checks that fail after GitHub responds successfully.
@@ -117,6 +122,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Change **Auto-publishing** and **Written with AI?** as soon as comments are visible on a connected iPhone or iPad. Use the refresh button in merge request Details to reconnect if the connection drops.
 
 - Tap a discussion card to expand or collapse it on iPhone and iPad. Controls on the card handle their own taps, including when they are disabled. Keep comment controls available after a successful change and show blocked actions beside the discussion or at the top of Details.
+
 
 ## 2.0.1 - 2026-11-28
 
