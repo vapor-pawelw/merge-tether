@@ -480,7 +480,8 @@ struct CodeHostFilterPicker: View {
     let connections: CodeHostConnections
 
     var body: some View {
-        Picker(selection: Binding(get: { connections.settings.codeHostFilter }, set: connections.filter)) {
+        // Swift 6.3.1 crashes when lowering an isolated method reference as the setter.
+        Picker(selection: Binding(get: { connections.settings.codeHostFilter }, set: { connections.filter($0) })) {
             Text(.Board.boardServicesAll).tag(CodeHost?.none)
             ForEach(CodeHost.allCases) { provider in
                 Text(verbatim: provider.name).tag(Optional(provider))

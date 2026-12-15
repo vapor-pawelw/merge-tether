@@ -1103,6 +1103,19 @@ extension SettingsManager {
         case savePreference(MRSettingsPreference)
     }
 
+    /// Build the route index only when a receipt needs to be partitioned.
+    @MainActor
+    private final class TodoReceiptScopes {
+        private let build: @MainActor () -> [TodoAutomationReceipt: MRSettingsKey]
+        private lazy var keys = build()
+
+        init(build: @escaping @MainActor () -> [TodoAutomationReceipt: MRSettingsKey]) {
+            self.build = build
+        }
+
+        subscript(receipt: TodoAutomationReceipt) -> MRSettingsKey? { keys[receipt] }
+    }
+
     private func saveMRPreference(_ value: MRSettingsPreference, replacing previous: MRSettingsPreference) -> Bool {
         persistenceStore.preserveCorruptValues()
         guard transferMRSettings(.savePreference(value)), persistenceStore.synchronize() else {
@@ -1134,7 +1147,7 @@ extension SettingsManager {
             }
         }
 
-        func field<Value: Codable, Element>(
+        func field<Value: Codable & Sendable, Element>(
             _ path: ReferenceWritableKeyPath<SettingsManager, Value>,
             _ field: WritableKeyPath<Record, [Element]?>, _ key: String,
             candidate: Value? = nil, repartition: Bool = false,
@@ -1148,11 +1161,17 @@ extension SettingsManager {
         ) {
             func mapped(_ values: [Element], by transform: TargetTransform) -> [Element] {
                 guard let mapTarget, !archive.accountNames.isEmpty else { return values }
-                return values.compactMap { mapTarget($0, transform) }
+                var result: [Element] = []
+                result.reserveCapacity(values.count)
+                for entry in values {
+                    if let updated = mapTarget(entry, transform) { result.append(updated) }
+                }
+                return result
             }
             switch transfer {
             case .load:
-                let legacy = persistenceStore.load(key, fallback: self[keyPath: path])
+                let fallback = self[keyPath: path]
+                let legacy = persistenceStore.load(key, fallback: fallback)
                 let fingerprint = persistenceStore.savedFingerprint(forKey: key)
                 if let previous = archive.mirrorFingerprints[key], fingerprint == nil || fingerprint == previous {
                     let canonical = archive.values(field)
@@ -1168,16 +1187,28 @@ extension SettingsManager {
                 }
             case .rebind(let previous):
                 guard let mapTarget else { return }
-                self[keyPath: path] = combine(split(self[keyPath: path]).compactMap { entry in
-                    mapTarget(entry) {
-                        projectedTarget(reboundTarget($0, projectedFor: previous, unboundSafety: unboundSafety(entry)))
+                let entries = split(self[keyPath: path])
+                var rebound: [Element] = []
+                rebound.reserveCapacity(entries.count)
+                for entry in entries {
+                    let keepUnboundSafety = unboundSafety(entry)
+                    if let updated = mapTarget(entry, { target in
+                        projectedTarget(reboundTarget(target, projectedFor: previous, unboundSafety: keepUnboundSafety))
+                    }) {
+                        rebound.append(updated)
                     }
-                })
+                }
+                self[keyPath: path] = combine(rebound)
                 changedMRKeys.insert(key)
             case .save, .savePreference:
                 if case .savePreference(let selected) = transfer, key != selected.key { return }
                 let changed = candidate != nil || changedMRKeys.contains(key)
-                let value = candidate ?? self[keyPath: path]
+                let value: Value
+                if let candidate {
+                    value = candidate
+                } else {
+                    value = self[keyPath: path]
+                }
                 if !changed, !repartition, let previous = archive.mirrorFingerprints[key],
                    previous == persistenceStore.savedFingerprint(forKey: key) {
                     // This verifies the accepted bytes without splitting and re-projecting every stored job.
@@ -1212,8 +1243,8 @@ extension SettingsManager {
 
         func scoped<Value: Codable & Sendable>(_ path: ReferenceWritableKeyPath<SettingsManager, [Target: Value]>,
                                     _ value: WritableKeyPath<Record, [Record.Scoped<Value>]?>, _ key: String,
-                                    unboundSafety: (Value) -> Bool = { _ in false },
-                                    combineDuplicates: (Value, Value) -> Value = { first, _ in first }) {
+                                    unboundSafety: @Sendable (Value) -> Bool = { _ in false },
+                                    combineDuplicates: @Sendable (Value, Value) -> Value = { first, _ in first }) {
             field(path, value, key, split: { $0.map { .init(target: $0.key, value: $0.value) } },
                 combine: { Dictionary($0.map { ($0.target, $0.value) }, uniquingKeysWith: combineDuplicates) },
                 mapTarget: { entry, transform in transform(entry.target).map { .init(target: $0, value: entry.value) } },
@@ -1221,11 +1252,11 @@ extension SettingsManager {
                 scope: { MRSettingsKey($0.target) })
         }
 
-        func ordered<Value: Codable>(_ path: ReferenceWritableKeyPath<SettingsManager, [Value]>,
+        func ordered<Value: Codable & Sendable>(_ path: ReferenceWritableKeyPath<SettingsManager, [Value]>,
                                       _ value: WritableKeyPath<Record, [Record.Ordered<Value>]?>, _ key: String,
-                                      target: WritableKeyPath<Value, Target>? = nil,
-                                      owner: KeyPath<Value, Int>? = nil,
-                                      scope: (Value) -> MRSettingsKey?) {
+                                      target: (WritableKeyPath<Value, Target> & Sendable)? = nil,
+                                      owner: (KeyPath<Value, Int> & Sendable)? = nil,
+                                      scope: @Sendable (Value) -> MRSettingsKey?) {
             let mapper: ((Record.Ordered<Value>, TargetTransform) -> Record.Ordered<Value>?)? = target.map { path in
                 { entry, transform in
                     let candidate = mapEntry(entry.value, target: path, owner: owner, using: transform)
@@ -1263,7 +1294,8 @@ extension SettingsManager {
 
         func targetSet<Value: Codable & Hashable & Sendable>(_ path: ReferenceWritableKeyPath<SettingsManager, Set<Value>>,
                                                    _ value: WritableKeyPath<Record, [Value]?>, _ key: String,
-                                                   target: WritableKeyPath<Value, Target>, owner: KeyPath<Value, Int>? = nil) {
+                                                   target: WritableKeyPath<Value, Target> & Sendable,
+                                                   owner: (KeyPath<Value, Int> & Sendable)? = nil) {
             field(path, value, key, split: Array.init, combine: Set.init, mapTarget: { entry, transform in
                 mapEntry(entry, target: target, owner: owner, using: transform)
             }, scope: { MRSettingsKey($0[keyPath: target]) })
@@ -1285,7 +1317,8 @@ extension SettingsManager {
                 return result
             }, mapTarget: { entry, transform in transform(entry.target).map { .init(action: entry.action, target: $0) } },
             scope: { MRSettingsKey($0.target) })
-        ordered(\.mergeSubmissions, \.mergeSubmissions, Key.mergeSubmissions, target: \.target, owner: \.userID,
+        ordered(\.mergeSubmissions, \.mergeSubmissions, Key.mergeSubmissions,
+            target: \MergeSubmissionReceipt.target, owner: \MergeSubmissionReceipt.userID,
             scope: { MRSettingsKey($0.target) })
         field(\.hiddenMergeRequests, \.hiddenReviews, Key.ignoredMergeRequests, candidate: candidateHides,
             split: { hides in hides.targets.map { .init(target: $0, detail: hides.details[$0]) } },
@@ -1319,9 +1352,11 @@ extension SettingsManager {
                 let target = $0.value.target
                 return MRSettingsKey(host: target.host, projectID: target.projectID, iid: target.iid, userID: target.accountUserID)
             })
-        targetSet(\.pipelineRefreshAttempts, \.pipelineRefreshAttempts, Key.pipelineRefreshAttempts, target: \.target, owner: \.userID)
+        targetSet(\.pipelineRefreshAttempts, \.pipelineRefreshAttempts, Key.pipelineRefreshAttempts,
+            target: \.target, owner: \PipelineRefreshAttempt.userID)
         ordered(\.pipelineClaimAssessmentAttempts, \.pipelineClaimAssessmentAttempts, Key.pipelineClaimAssessmentAttempts,
-            target: \.target, owner: \.userID, scope: { MRSettingsKey($0.target) })
+            target: \PipelineClaimAssessmentAttempt.target, owner: \PipelineClaimAssessmentAttempt.userID,
+            scope: { MRSettingsKey($0.target) })
         field(\.conflictReceipts, \.conflictReceipts, Key.conflictReceipts, split: Array.init, combine: Set.init,
             scope: { MRSettingsKey(host: $0.host, projectID: $0.projectID, iid: $0.iid, userID: $0.userID) })
         field(\.reReviewReceipts, \.reReviewReceipts, Key.reReviewReceipts,
@@ -1362,16 +1397,20 @@ extension SettingsManager {
             let request = $0.event.mergeRequest
             return MRSettingsKey(host: $0.host, projectID: request.projectID, iid: request.iid, userID: $0.user.id)
         })
-        ordered(\.automationEvents, \.automationEvents, Key.automationEvents, target: \.target, scope: { MRSettingsKey($0.target) })
-        ordered(\.mrActionIntents, \.mrActionIntents, Key.mrActionIntents, target: \.target, scope: { MRSettingsKey($0.target) })
+        ordered(\.automationEvents, \.automationEvents, Key.automationEvents,
+            target: \MRAutomationEvent.target, scope: { MRSettingsKey($0.target) })
+        ordered(\.mrActionIntents, \.mrActionIntents, Key.mrActionIntents,
+            target: \MRTodoIntent.target, scope: { MRSettingsKey($0.target) })
         targetSet(\.routedMRTodoReceipts, \.routedMRTodoReceipts, Key.routedMRTodoReceipts, target: \.target)
-        lazy var todoTargets = Dictionary(grouping: routedMRTodoReceipts) {
-            let target = canonicalTarget($0.target, projectedFor: activeAccount(on: $0.target.host))
-            return TodoAutomationReceipt(host: target.host, username: target.username, accountUserID: target.userID, todoID: $0.event.id)
-        }.compactMapValues { routes -> MRSettingsKey? in
-            let targets = Set(routes.map { canonicalTarget($0.target, projectedFor: activeAccount(on: $0.target.host)) })
-            guard targets.count == 1, let target = targets.first else { return nil }
-            return MRSettingsKey(target)
+        let todoTargets = TodoReceiptScopes {
+            Dictionary(grouping: self.routedMRTodoReceipts) {
+                let target = self.canonicalTarget($0.target, projectedFor: self.activeAccount(on: $0.target.host))
+                return TodoAutomationReceipt(host: target.host, username: target.username, accountUserID: target.userID, todoID: $0.event.id)
+            }.compactMapValues { routes -> MRSettingsKey? in
+                let targets = Set(routes.map { self.canonicalTarget($0.target, projectedFor: self.activeAccount(on: $0.target.host)) })
+                guard targets.count == 1, let target = targets.first else { return nil }
+                return MRSettingsKey(target)
+            }
         }
         let routesChanged = updatedKeys.contains(Key.routedMRTodoReceipts)
         func todoReceipts(_ path: ReferenceWritableKeyPath<SettingsManager, Set<TodoAutomationReceipt>>,
