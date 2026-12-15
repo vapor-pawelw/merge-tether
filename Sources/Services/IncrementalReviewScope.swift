@@ -43,8 +43,7 @@ struct ReviewDiffSnapshot: Codable, Equatable {
 extension GlabService {
     func fetchReviewDiffSnapshot(for request: GitLabMergeRequest, host: String) async throws -> ReviewDiffSnapshot {
         guard let head = request.sha, !head.isEmpty else { throw AssistantJobExecutor.ExecutionError.headChanged }
-        let diff: Data = try await mergeRequestAPI(
-            "/projects/\(request.projectID)/merge_requests/\(request.iid)/raw_diffs", host: host, decode: { $0 })
+        let diff: Data = try await api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
         // GitLab returns the latest raw diff. Check the head after reading it against the prior observation.
         let current = try await fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
         guard current.state == .opened, EvidenceContext.sameHead(head, current.sha) else {
@@ -96,10 +95,9 @@ struct IncrementalReviewScope: Equatable, Sendable {
     @MainActor
     static func approvalScope(glab: GlabService, target: MRAutomationScope.Target, userID: Int,
         discussions: [GitLabMergeRequestDiscussion]?, localDecision: MRAutomationEvent?) async -> ApprovalScope {
-        let approval = "approved this merge request", removal = "unapproved this merge request"
         let latest = discussions?.flatMap(\.notes).filter {
             $0.system == true && $0.author?.id == userID && ($0.id ?? 0) > 0
-                && ($0.body == approval || $0.body == removal)
+                && $0.approvalEvent != nil
         }.max { ($0.id ?? 0) < ($1.id ?? 0) }
         let approvalDate = MergeRequestReviewHistory.date(latest?.createdAt)
         let localHead = localDecision?.approvedHeadSHA.flatMap { GlabService.isFullGitSHA($0) ? $0 : nil }
@@ -109,21 +107,21 @@ struct IncrementalReviewScope: Equatable, Sendable {
                 return .init(head: localHead, date: localDecision.createdAt, instructions: approvedRevisionInstructions(head: localHead))
             }
         }
-        if latest?.body == removal { return withdrawnApprovalScope }
+        if latest?.approvalEvent == .withdrawn { return withdrawnApprovalScope }
         if latest != nil, let iid = target.iid, let approvalDate {
             let head = try? await glab.fetchReviewHead(projectID: target.projectID, iid: iid, approvedAt: approvalDate, host: target.host)
             return .init(head: head, date: approvalDate, instructions: approvedRevisionInstructions(head: head))
         }
         if latest != nil { return .init(instructions: approvedRevisionInstructions(head: nil)) }
         if discussions == nil {
-            return .init(instructions: "\n\nRead the reviewer's GitLab approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. Only independently verified critical (P0) findings may be raised against previously accepted code.")
+            return .init(instructions: "\n\nRead the reviewer's \(glab.provider.name) approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. Only independently verified critical (P0) findings may be raised against previously accepted code.")
         }
         return .init()
     }
 
     private static func approvedRevisionInstructions(head: String?) -> String {
         let baseline = if let head { "The reviewer's latest approval covered MR source revision \(head)." }
-        else { "The reviewer previously approved this MR. If GitLab diff versions cannot establish which revision they approved, raise ordinary new findings only for changes you can prove came afterwards." }
+        else { "The reviewer previously approved this MR. If the review history cannot establish which revision they approved, raise ordinary new findings only for changes you can prove came afterwards." }
         return """
 
 
@@ -138,14 +136,19 @@ struct IncrementalReviewScope: Equatable, Sendable {
     var changedNoteIDs: [Int] = []
     var fullReview = false
 
-    var instructions: String {
+    var instructions: String { instructions(for: .gitLab) }
+
+    func instructions(for provider: CodeHost) -> String {
         if fullReview { return Self.fullReviewInstructions }
+        let versions = provider == .gitHub
+            ? "(GitHub pull request commits and compare, using each head's merge base)"
+            : "(/projects/:id/merge_requests/:iid/versions)"
         var parts: [String] = []
         if let reviewedHead, currentHead == nil {
             parts.append("""
                 Your earlier recorded review covered head \(reviewedHead). If the current head differs, this is an incremental \
                 re-review: compare the MR diff version whose head_commit_sha is \(reviewedHead) with the latest version \
-                (/projects/:id/merge_requests/:iid/versions), raise new findings only for code added or modified since that \
+                \(versions), raise new findings only for code added or modified since that \
                 review, and recheck whether your existing findings still apply.
                 """)
         } else if let reviewedHead, let currentHead, reviewedHead != currentHead {
@@ -159,7 +162,7 @@ struct IncrementalReviewScope: Equatable, Sendable {
                 parts.append("""
                     Incremental re-review. Your earlier review covered head \(reviewedHead); the current head is \(currentHead). \
                     Review only what changed since \(reviewedHead): use the MR diff versions \
-                    (/projects/:id/merge_requests/:iid/versions) to compare the version whose head_commit_sha is \(reviewedHead) \
+                    \(versions) to compare the version whose head_commit_sha is \(reviewedHead) \
                     with the latest version, so a rebase does not count unrelated target-branch commits. Raise new findings only \
                     for code added or modified since that review. Recheck whether your existing findings still apply.
                     """)

@@ -5,14 +5,18 @@ public struct RemoteCommandRecovery: Codable, Equatable, Sendable {
     public let version: Int
     public let pairingSession: UUID
     public let command: RemoteCommand
-    public init(pairingSession: UUID, command: RemoteCommand) {
+    public let serviceFilter: CodeHost?
+    public init(pairingSession: UUID, command: RemoteCommand, serviceFilter: CodeHost? = nil) {
+        self.serviceFilter = serviceFilter
         version = RemotePairing.protocolVersion; self.pairingSession = pairingSession; self.command = command
     }
-    private enum CodingKeys: String, CodingKey { case version, pairingSession, command }
+    private enum CodingKeys: String, CodingKey { case version, pairingSession, command, serviceFilter }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         guard try values.decode(Int.self, forKey: .version) == RemotePairing.protocolVersion else { throw RemoteProtocolError.invalid }
-        self.init(pairingSession: try values.decode(UUID.self, forKey: .pairingSession), command: try values.decode(RemoteCommand.self, forKey: .command))
+        self.init(pairingSession: try values.decode(UUID.self, forKey: .pairingSession),
+                  command: try values.decode(RemoteCommand.self, forKey: .command),
+                  serviceFilter: try values.decodeIfPresent(CodeHost.self, forKey: .serviceFilter))
     }
 }
 

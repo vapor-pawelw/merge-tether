@@ -4,7 +4,7 @@ struct CommandCenterAddMergeRequestView: View {
     let monitor: TodoMonitorService
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
-    @State private var selectedProjectID: Int?
+    @State private var selectedProjectID: RepositoryID?
     @State private var lookup: Task<Void, Never>?
     @State private var confirmation: TodoMonitorService.ReviewerAssignmentConfirmation?
     @State private var isAssigning = false
@@ -54,7 +54,12 @@ struct CommandCenterAddMergeRequestView: View {
         .interactiveDismissDisabled(isAssigning)
         .onAppear { if repositories.count == 1 { selectedProjectID = repositories.first?.id } }
         .onDisappear { lookup?.cancel() }
-        .onChange(of: address) { _, _ in addError = nil }
+        .onChange(of: address) { _, _ in
+            addError = nil
+            if !repositories.contains(where: { $0.id == selectedProjectID }) {
+                selectedProjectID = repositories.count == 1 ? repositories.first?.id : nil
+            }
+        }
         .onChange(of: selectedProjectID) { _, _ in addError = nil }
     }
 
@@ -65,7 +70,7 @@ struct CommandCenterAddMergeRequestView: View {
                 .textFieldStyle(.roundedBorder)
             if usesNumericAddress {
                 Picker(selection: $selectedProjectID) {
-                    Text(.Menu.menuMrNoRepository).tag(Int?.none)
+                    Text(.Menu.menuMrNoRepository).tag(RepositoryID?.none)
                     ForEach(repositories) { repository in
                         Text(verbatim: repository.name).tag(Optional(repository.id))
                     }
@@ -84,12 +89,25 @@ struct CommandCenterAddMergeRequestView: View {
 
     private func checkAndAdd() {
         let input = address
-        let projectID = usesNumericAddress ? selectedProjectID : nil
+        let projectID = usesNumericAddress ? selectedProjectID?.projectID : nil
+        let owner: TodoMonitorService?
+        if usesNumericAddress {
+            owner = selectedProjectID.flatMap { monitor.connections?.monitor(host: $0.host) } ?? (monitor.connections == nil ? monitor : nil)
+        } else if let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            owner = monitor.enabledServices.first {
+                guard let host = $0.glab.resolvedHost else { return false }
+                return url.belongsToCodeHost(host) && ($0.provider == .gitHub) == (url.gitHubPullRequestInput != nil)
+            }
+        } else { owner = nil }
+        guard let owner else {
+            addError = .Menu.menuMrAddFailed
+            return
+        }
         addError = nil
         lookup = Task {
             defer { lookup = nil }
             do {
-                _ = try await monitor.addManagedMergeRequest(from: input, projectID: projectID)
+                _ = try await owner.addManagedMergeRequest(from: input, projectID: projectID)
                 dismiss()
             } catch let needed as TodoMonitorService.ReviewerAssignmentConfirmation {
                 if !Task.isCancelled { confirmation = needed }
@@ -105,7 +123,8 @@ struct CommandCenterAddMergeRequestView: View {
         Task {
             defer { isAssigning = false }
             do {
-                _ = try await monitor.assignSelfAndAddMergeRequest(confirmation)
+                guard let owner = monitor.session(for: confirmation.request.webURL) else { throw CancellationError() }
+                _ = try await owner.assignSelfAndAddMergeRequest(confirmation)
                 dismiss()
             } catch {
                 if error is MergeRequestFinishedState || error is CancellationError {
@@ -128,14 +147,26 @@ struct CommandCenterAddMergeRequestView: View {
 
     private var usesNumericAddress: Bool {
         let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let digits = input.hasPrefix("!") ? String(input.dropFirst()) : input
+        let digits = input.hasPrefix("!") || input.hasPrefix("#") ? String(input.dropFirst()) : input
         return !digits.isEmpty && digits.allSatisfy(\.isNumber)
     }
+    private struct RepositoryID: Hashable {
+        let host: String
+        let projectID: Int
+    }
     private struct RepositoryChoice: Identifiable {
-        let id: Int
+        let id: RepositoryID
         let name: String
     }
     private var repositories: [RepositoryChoice] {
+        let input = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        return monitor.visibleServices.filter { service in
+            !(input.hasPrefix("!") || input.hasPrefix("#")) || input.hasPrefix(service.provider.numberPrefix)
+        }.flatMap { repositories(for: $0) }
+    }
+
+    private func repositories(for monitor: TodoMonitorService) -> [RepositoryChoice] {
+        guard let host = monitor.glab.resolvedHost else { return [] }
         var names: [Int: String] = [:]
         for item in monitor.attention.currentOpenItems { names[item.id.projectID] = item.url.gitLabProjectPath }
         if let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername {
@@ -145,6 +176,9 @@ struct CommandCenterAddMergeRequestView: View {
                     ?? String(localized: .Menu.menuAuthoredProject(target.projectID))
             }
         }
-        return names.map { RepositoryChoice(id: $0.key, name: $0.value) }.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+        return names.map {
+            RepositoryChoice(id: .init(host: host, projectID: $0.key), name: monitor.enabledServices.count > 1
+                ? monitor.provider.name + " · " + $0.value : $0.value)
+        }.sorted { ($0.name, $0.id.projectID) < ($1.name, $1.id.projectID) }
     }
 }

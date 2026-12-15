@@ -25,7 +25,7 @@ struct BoardRefreshStateTests {
         #expect(GitLabMenuBarStatus(setupComplete: false, username: nil, authStatus: .unknown,
                                     refresh: .current, error: nil, catalogFailed: false) == .setup)
         #expect(GitLabMenuBarStatus(setupComplete: true, username: nil, authStatus: .unknown,
-                                    refresh: .unavailable, error: .glabNotInstalled, catalogFailed: false) == .setup)
+                                    refresh: .unavailable, error: .cliNotInstalled, catalogFailed: false) == .setup)
         #expect(GitLabMenuBarStatus(setupComplete: true, username: nil, authStatus: .wrongDefaultHost(authedHosts: []),
                                     refresh: .unavailable, error: .notAuthenticated, catalogFailed: false) == .hostConfiguration)
     }

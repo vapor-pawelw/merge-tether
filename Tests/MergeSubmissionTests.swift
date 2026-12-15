@@ -1106,7 +1106,7 @@ import Testing
                 allowsRemoval: false, assistantReady: true, mergeStatus: status, showsAutomaticMergePolicyHold: mergeEnabled)
             let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@\(host)"), model: model)
             let expected = scenario == "disabled"
-                ? "Auto-merge requires GitLab to enforce resolved discussions." : "Monitoring MR"
+                ? "Auto-merge requires a repository rule that enforces resolved discussions." : "Monitoring MR"
             #expect(model.status == expected)
             #expect(phone.presentation?.status == expected)
             item.manualMergeAvailable = true

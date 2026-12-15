@@ -389,7 +389,7 @@ import MergeTetherRemote
         var now = Date()
     }
 
-    private final class OriginProbe {
+    @MainActor private final class OriginProbe {
         var notes: [GitLabMergeRequestDiscussion.Note] = []
         private var continuation: CheckedContinuation<AICommentOriginAssessment, Never>?
         private var result: AICommentOriginAssessment?
@@ -3019,7 +3019,7 @@ import MergeTetherRemote
 
         let total = resolvedDuringReview ? 2 : 3
         let others = resolvedDuringReview ? 1 : 2
-        let expected = "Open GitLab discussions at review completion (\(total) total, 1 started by your account, \(others) started by others)"
+        let expected = "Open discussions at review completion (\(total) total, 1 started by your account, \(others) started by others)"
             + "\n\n" + outcome.result.summary
         #expect(reported.summary == expected)
         #expect(AssistantJobJournal.recover(run)?.summary == expected)

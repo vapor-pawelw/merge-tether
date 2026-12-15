@@ -100,7 +100,7 @@ struct MRAutomationScopeEditor {
     /// Flips this MR's effective state, as the popover's main button and an Option-click do.
     func toggle() async {
         let enabled = !summary.active
-        guard await apply(changing: target, message: draftAutomationMessage(target: target, projectPath: projectPath),
+        guard await apply(changing: target, message: draftAutomationMessage(provider: monitor.provider, target: target, projectPath: projectPath),
                           { $0.setEnabled(enabled, for: target, isDraft: isDraft) }) else { return }
         announceChange()
     }
@@ -109,7 +109,7 @@ struct MRAutomationScopeEditor {
     func choose(_ choice: MRAutomationScope.Choice) async -> Bool {
         guard choice != summary.choice || (choice == .inherit && hasLegacyActionOverrides) else { return true }
         return await apply(changing: target,
-            message: draftAutomationMessage(target: target, projectPath: projectPath, followsDefaults: choice == .inherit)) {
+            message: draftAutomationMessage(provider: monitor.provider, target: target, projectPath: projectPath, followsDefaults: choice == .inherit)) {
             $0.setManualChoice(choice, for: target)
         }
     }
@@ -457,8 +457,8 @@ private func scopeChoiceLabel(_ choice: MRAutomationScope.Choice) -> LocalizedSt
     }
 }
 
-private func draftAutomationMessage(target: MRAutomationScope.Target, projectPath: String?, followsDefaults: Bool = false) -> LocalizedStringResource {
-    let reference = "\(projectPath ?? String(target.projectID)) !\(target.iid ?? 0)"
+private func draftAutomationMessage(provider: CodeHost, target: MRAutomationScope.Target, projectPath: String?, followsDefaults: Bool = false) -> LocalizedStringResource {
+    let reference = "\(projectPath ?? String(target.projectID)) \(provider.numberPrefix)\(target.iid ?? 0)"
     return followsDefaults ? .Menu.menuScopeDraftConfirmationAutoMessage(reference) : .Menu.menuScopeDraftConfirmationMessage(reference)
 }
 

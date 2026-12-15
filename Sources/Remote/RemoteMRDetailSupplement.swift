@@ -81,15 +81,14 @@ import MergeTetherRemote
                     }
                 let state: LocalizedStringResource = finding.manualDecision != nil ? .AuthorFeedback.authorFeedbackManualDecision
                     : peopleMessage?.resource ?? fallback
-                var components = URLComponents(url: request.webURL, resolvingAgainstBaseURL: false)
-                components?.fragment = "note_\(finding.sourceNoteID ?? finding.id)"
+                let noteURL = request.webURL.reviewNoteURL(finding.sourceNoteID ?? finding.id)
                 let reviewer = people.person(username: finding.reviewerUsername)
                 let headline = GlabService.redactWorkflowEvidence(String(localized: state))
                 let supportingText = [AgentExplanation.summary(finding.summary), finding.reason].compactMap { $0 }
                     .map(GlabService.redactWorkflowEvidence).joined(separator: "\n\n")
                 details.feedback.append(.init(label: finding.isOwnReviewFinding ? String(localized: .AuthorFeedback.authorFeedbackOwnReviewFinding)
                     : people.displayName(username: finding.reviewerUsername),
-                    value: supportingText.isEmpty ? headline : headline + "\n\n" + supportingText, url: components?.url,
+                    value: supportingText.isEmpty ? headline : headline + "\n\n" + supportingText, url: noteURL,
                     person: reviewer.remotePerson, peopleMessage: peopleMessage,
                     supportingText: peopleMessage != nil && !supportingText.isEmpty ? supportingText : nil))
                 if let decision = finding.manualDecision {
@@ -101,7 +100,7 @@ import MergeTetherRemote
                         (.AuthorFeedback.authorFeedbackDecisionImpact, decision.mergeImpact)
                     ]
                     details.feedback += sections.map { .init(label: String(localized: $0.0),
-                        value: GlabService.redactWorkflowEvidence($0.1), url: components?.url) }
+                        value: GlabService.redactWorkflowEvidence($0.1), url: noteURL) }
                 }
             }
             for question in feedback.codeReviewRequests {
@@ -281,15 +280,13 @@ import MergeTetherRemote
         }
         let notes = Dictionary(grouping: currentRead ? (details.threads ?? []).flatMap(\.notes) : [], by: \.id)
         let comments = noteIDs.map { id -> RemoteFollowUpRecovery.Comment in
-            var components = URLComponents(url: request.webURL, resolvingAgainstBaseURL: false)
-            components?.query = nil
-            components?.fragment = "note_\(id)"
+            let noteURL = request.webURL.reviewNoteURL(id)
             guard let matches = notes[String(id)], matches.count == 1, let note = matches.first,
                   let authorID = note.authorID, authorID > 0, !note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   recovery.matchesOriginalNote(id, authorID: authorID, body: note.body) else {
-                return .init(id: id, url: components?.url)
+                return .init(id: id, url: noteURL)
             }
-            return .init(id: id, author: note.author, body: GlabService.redactWorkflowEvidence(note.body), url: components?.url)
+            return .init(id: id, author: note.author, body: GlabService.redactWorkflowEvidence(note.body), url: noteURL)
         }
         return .init(stage: recovery.prefersVerification ? .needsVerification : .stopped,
             reason: recovery.reason, diagnostics: recovery.diagnostics, comments: comments,

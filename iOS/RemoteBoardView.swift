@@ -13,18 +13,45 @@ struct RemoteBoardView: View {
     @State private var pendingInboxCard: RemoteCardSelection?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
 
-    private var viewerUsername: String? {
-        guard let account = model.state.board?.account else { return nil }
-        let parts = account.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-        return String(parts[0])
+    @ViewBuilder private var servicePicker: some View {
+        if let services = model.state.board?.connectedServices, services.count > 1 {
+            Menu {
+                Picker(selection: Binding(get: { model.serviceFilter }, set: { value in
+                    Task { await model.selectService(value) }
+                })) {
+                    Text(.Board.boardServicesAll).tag(CodeHost?.none)
+                    ForEach(services) { service in Text(verbatim: service.name).tag(Optional(service)) }
+                } label: { Text(.Board.boardServicesFilter) }
+            } label: {
+                Label {
+                    if let name = model.serviceFilter?.name { Text(verbatim: name) }
+                    else { Text(.Board.boardServicesFilter) }
+                } icon: {
+                    Image(systemName: model.serviceFilter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                }
+            }
+            .disabled(model.state.pending != nil || model.state.isRecoveringCommand)
+            .accessibilityIdentifier("remote.service.filter")
+        }
     }
 
     var body: some View {
         NavigationStack {
             Group {
                 if !model.paired { RemotePairingView(model: model) }
-                else if let board = model.state.board {
+                else if model.state.board?.connectedServices == [] {
+                    VStack {
+                        connectionStatus
+                        ContentUnavailableView {
+                            Label(.Board.boardServicesEmptyTitle, systemImage: "arrow.triangle.pull")
+                        } description: {
+                            Text(.Board.boardServicesNoneRemote)
+                        } actions: {
+                            Button(.Remote.remoteRefresh) { Task { await model.refreshContent() } }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else if let board = model.state.board {
                     VStack(alignment: .leading, spacing: 12) {
                         connectionStatus
                         if board.automationPaused == true {
@@ -80,9 +107,10 @@ struct RemoteBoardView: View {
             }
             .navigationTitle(Text(.Remote.remoteTitle)).navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { servicePicker }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if model.paired {
-                        inboxButton
+                        if model.state.board?.connectedServices != [] { inboxButton }
                         RemoteBoardRefreshButton(model: model)
                     }
                     Button { settingsRoute = .general } label: { Image(systemName: "gearshape") }
@@ -151,7 +179,6 @@ struct RemoteBoardView: View {
                 Text(.Remote.remoteBoardOrderRejectedHelp)
             }
         }
-        .environment(\.gitLabViewerUsername, viewerUsername)
     }
 
     private var inboxButton: some View {
@@ -299,6 +326,7 @@ private struct RemoteBoardRefreshButton: View {
 extension RemotePhoneModel {
     func draftRegenerationSheet(_ presentation: DraftRegenerationPresentation) -> some View {
         DraftRegenerationSheet(presentation: presentation,
+            provider: serviceFilter ?? state.board?.connectedServices?.first ?? .gitLab,
             isAvailable: { self.draftRegenerationIsAvailable && self.state.canAct(now: .now) },
             batch: { self.draftRegenerationBatch }, count: { self.draftRegenerationCount(for: $0) },
             mergeRequestCount: { self.draftRegenerationMergeRequestCount },
@@ -415,6 +443,7 @@ struct RemoteCardView: View {
                 .allowsHitTesting(false)
         }
         .environment(\.gitLabPersonSourceURL, card.url)
+        .environment(\.gitLabViewerUsername, card.viewer(in: actionsModel?.state.board?.account ?? ""))
     }
 
     @ViewBuilder
@@ -610,7 +639,7 @@ struct RemoteCardView: View {
                 RemoteRepositoryLabel(name: card.repositoryName, path: card.project, contentOpacity: contentOpacity)
             }
             if let iid = card.mergeRequestIID {
-                Text(verbatim: "!\(iid)").monospacedDigit().fixedSize().opacity(contentOpacity)
+                Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize().opacity(contentOpacity)
             }
             if (isMergeRequestCard || expanded) && isDraft { draftBadge }
         }

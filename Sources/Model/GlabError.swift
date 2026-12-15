@@ -1,7 +1,7 @@
 import Foundation
 
-enum GlabError: Error, Equatable, Sendable {
-    case glabNotInstalled
+enum CodeHostError: Error, Equatable, Sendable {
+    case cliNotInstalled
     case notAuthenticated
     case network(String)
     case decoding(String)

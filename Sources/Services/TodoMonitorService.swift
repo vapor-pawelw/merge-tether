@@ -6,6 +6,9 @@ import Observation
 @MainActor
 @Observable
 final class TodoMonitorService {
+    @ObservationIgnored weak var connections: CodeHostConnections?
+    private(set) var draftRecoveryFailed = false
+    private var connectionGeneration = 0
     let settings: SettingsManager
     let cliHealth = AssistantCLIHealthStore.shared
     let glab: GlabService
@@ -289,7 +292,8 @@ final class TodoMonitorService {
         },
         schedulePresentationNotification: @escaping PresentationNotificationScheduler = PresentationNotificationDelivery.schedule,
         assistantDependencies: AssistantDependencyMonitor = AssistantDependencyMonitor(),
-        reviewJobCoordinator: AssistantJobCoordinator? = nil
+        reviewJobCoordinator: AssistantJobCoordinator? = nil,
+        managed: Bool = false
     ) {
         boardProjectorCache = .init(scheduleNotification: schedulePresentationNotification)
         boardSnapshotCache = .init(scheduleNotification: schedulePresentationNotification)
@@ -297,10 +301,12 @@ final class TodoMonitorService {
         commandCenterDisplayFrameCache = .init(scheduleNotification: schedulePresentationNotification)
         self.settings = settings
         self.glab = glab
+        let provider = glab.provider
+        glab.ownershipSettings = settings
         glab.acceptAuthenticatedAccount = { [weak settings] account in
-            settings?.bindAuthenticatedAccount(account) ?? false
+            settings?.bindAuthenticatedAccount(account, provider: provider) ?? false
         }
-        glab.clearAuthenticatedAccount = { [weak settings] in settings?.clearAuthenticatedAccount() }
+        glab.clearAuthenticatedAccount = { [weak settings] in settings?.clearAuthenticatedAccount(provider: provider) }
         glab.knownAccountUsernames = { [weak settings] account in settings?.knownUsernames(for: account) ?? [account.username] }
         glab.unambiguousAccountUsernames = { [weak settings] account in
             settings?.unambiguousLegacyUsernames(for: account) ?? [account.username]
@@ -316,7 +322,7 @@ final class TodoMonitorService {
         self.cancelPolicyJob = cancelPolicyJob
         // Test hosts keep verifier results in memory so suites never share persisted assessments.
         let isApplication = ApplicationLaunchMode.resolve(environment: ProcessInfo.processInfo.environment) == .application
-        settings.requiresAuthenticatedGitLabAccount = isApplication
+        settings.requiresAuthenticatedAccount = managed || isApplication
         let feedbackAssessments = isApplication ? AuthorFeedbackAssessmentStore.directory : nil
         self.attention = MergeRequestAttentionMonitor(glab: glab, settings: settings,
                                                        authorFeedbackAssessmentDirectory: feedbackAssessments)
@@ -420,35 +426,32 @@ final class TodoMonitorService {
             self?.retryReadOnlyAssistantFailures(assistant)
         }
 
-        // Hydrate the service from any previously persisted state so the
-        // glab wrapper survives a cold launch without needing onboarding.
-        self.glab.glabPath = settings.glabPath
-        self.glab.resolvedHost = settings.resolvedHost
-        AssistantAutomationRunner.synchronizeInterruptedRuns(settings: settings)
-        AssistantAutomationRunner.onJobFinished = { [weak self] handoff in
-            if let reservation = handoff.pipelineReservation, reservation.reservationID != nil {
-                try? ExistingPipelineWorkDetector().finishHandoff(for: reservation)
-            }
-            guard let self else { return }
-            FollowUpVerificationStore.synchronizeRuns(settings: self.settings)
-            self.authoredMergeRequests.workflow.synchronizeAssistantJobs()
-            self.wakeAutomaticRetries()
-            Task {
-                await self.refreshAfterChange()
-                if handoff.operationalExecution?.state == .succeeded {
-                    let work = handoff.key.work
-                    self.enqueueIssueMetadataRefresh(projectID: work.projectID, iid: work.iid,
-                        host: work.host, username: handoff.key.username)
-                }
-            }
-        }
-
-        settings.onAutomationChanged = { [weak self] previous in
-            self?.automationConfigurationChanged(previous: previous)
-        }
+        self.glab.executableURL = settings.executable(for: provider)
+        self.glab.resolvedHost = settings.host(for: provider)
         observeUserAttentionChanges()
-        Task { [weak self] in
-            await self?.bootstrap()
+        if !managed {
+            AssistantAutomationRunner.synchronizeInterruptedRuns(settings: settings)
+            AssistantAutomationRunner.onJobFinished = { [weak self] handoff in self?.jobFinished(handoff) }
+            settings.onAutomationChanged = { [weak self] previous in self?.automationConfigurationChanged(previous: previous) }
+            Task { [weak self] in await self?.bootstrap() }
+        }
+    }
+
+    func jobFinished(_ handoff: AssistantAutomationRunner.Handoff, refresh: Bool = true) {
+        if let reservation = handoff.pipelineReservation, reservation.reservationID != nil {
+            try? ExistingPipelineWorkDetector().finishHandoff(for: reservation)
+        }
+        FollowUpVerificationStore.synchronizeRuns(settings: settings)
+        guard refresh, sessionEnabled else { return }
+        authoredMergeRequests.workflow.synchronizeAssistantJobs()
+        wakeAutomaticRetries()
+        Task {
+            await self.refreshAfterChange()
+            if handoff.operationalExecution?.state == .succeeded {
+                let work = handoff.key.work
+                self.enqueueIssueMetadataRefresh(projectID: work.projectID, iid: work.iid,
+                    host: work.host, username: handoff.key.username)
+            }
         }
     }
 
@@ -561,25 +564,53 @@ final class TodoMonitorService {
     }
 
     func bootstrap() async {
+        guard sessionEnabled else { return }
+        let generation = connectionGeneration
         refreshRuntimeAssistantAvailability()
-        if glab.glabPath == nil {
-            glab.glabPath = await OnboardingDetector.findGlabExecutable()
-            settings.glabPath = glab.glabPath
+        if glab.executableURL == nil {
+            let path = await OnboardingDetector.findExecutable(for: provider)
+            guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
+            glab.executableURL = path
         }
-        await glab.recheck()
-        guard !Task.isCancelled else { return }
-        settings.glabPath = glab.glabPath
-        settings.resolvedHost = glab.resolvedHost
+        let failure = await glab.recheck()
+        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
+        if provider == .gitHub { lastError = failure }
+        settings.rememberConnection(glab)
         settings.save()
+        if failure == nil { await restorePrivateComments() }
+        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
+        // Reconnecting may leave a previous account's last refresh in the inbox.
+        // Always start a fresh read immediately for the newly enabled session.
+        if settings.onboardingCompleted, timer == nil { start() }
+    }
 
-        if settings.onboardingCompleted, timer == nil {
-            if lastRefresh == nil {
-                start()
-            } else {
-                restartTimer()
-                authoredMergeRequests.refreshIfNeeded()
+    private func restorePrivateComments() async {
+        guard glab.authenticatedUserID != nil else { return }
+        let revision = glab.accountRevision
+        do {
+            try await glab.api.recoverPendingDrafts()
+            if revision == glab.accountRevision { draftRecoveryFailed = false }
+        } catch {
+            if revision == glab.accountRevision { draftRecoveryFailed = true }
+        }
+    }
+
+    func disconnect() {
+        connectionGeneration &+= 1
+        stopTimer()
+        incomingReviewFilter.stop()
+        todoStore.undoMarkDone()
+        automation.cancelRunningScripts()
+        attention.automationConfigurationChanged()
+        mergeRequestIssues?.cancelAssessments()
+        if let host = glab.resolvedHost {
+            for handoff in settings.assistantHandoffs where handoff.key.work.host == host && handoff.execution?.state.isActive == true {
+                cancelPolicyJob(handoff.id, settings)
             }
         }
+        glab.disconnect()
+        draftRecoveryFailed = false
+        lastError = nil
     }
 
     // MARK: - Derived state
@@ -1017,6 +1048,10 @@ final class TodoMonitorService {
     }
 
     func addAutomationTarget(from address: String) async throws {
+        if let host = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines))?.host,
+           let owner = connections?.monitor(host: host), owner !== self {
+            return try await owner.addAutomationTarget(from: address)
+        }
         let result = try await resolveAutomationTarget(from: address)
         enableAutomationTarget(result.target, projectPath: result.projectPath)
         await refreshNow()
@@ -1288,7 +1323,7 @@ final class TodoMonitorService {
     private func resolveManagedMergeRequest(from address: String, projectID: Int?) async throws
         -> (MRAutomationScope.Target, GitLabMergeRequest) {
         let raw = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let number = raw.hasPrefix("!") ? String(raw.dropFirst()) : raw
+        let number = raw.hasPrefix(provider.numberPrefix) ? String(raw.dropFirst()) : raw
         let target: MRAutomationScope.Target
         let request: GitLabMergeRequest
         if let iid = Int(number), iid > 0, let projectID,
@@ -1320,7 +1355,7 @@ final class TodoMonitorService {
     }
 
     private func resolveAutomationTarget(from address: String) async throws -> (target: MRAutomationScope.Target, projectPath: String, request: GitLabMergeRequest?) {
-        let wrongHost = GlabError.decoding("Use a URL on the current GitLab host")
+        let wrongHost = CodeHostError.decoding("Use a URL on the connected host")
         guard let host = glab.resolvedHost, let username = glab.currentUsername,
               let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let expected = URLComponents(string: "https://\(host)"),
@@ -1333,7 +1368,17 @@ final class TodoMonitorService {
         let port = parts.port ?? defaultPort
         guard port == expectedPort else { throw wrongHost }
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let components = path.components(separatedBy: "/-/merge_requests/")
+        let components: [String]
+        if glab.provider == .gitHub {
+            guard scheme == "https" else { throw wrongHost }
+            if let pull = url.gitHubPullRequestInput {
+                components = [pull.repository, String(pull.number)]
+            } else if CodeHost.isGitHubRepository(path) {
+                components = [path]
+            } else { throw GlabError.decoding("Invalid GitHub repository or pull request URL") }
+        } else {
+            components = path.components(separatedBy: "/-/merge_requests/")
+        }
         let projectPath = components[0]
         guard (components.count == 1 || components.count == 2), projectPath.contains("/"),
               !projectPath.contains("/-/"), !projectPath.hasSuffix(".git") else {
@@ -1350,7 +1395,7 @@ final class TodoMonitorService {
             let request = try await glab.fetchMergeRequest(projectID: projectID, iid: number, host: host)
             guard request.projectID == projectID, request.iid == number,
                   request.webURL.isGitLabMergeRequest(host: host, iid: number) else {
-                throw GlabError.decoding("GitLab returned a different merge request")
+                throw CodeHostError.decoding("The service returned a different request")
             }
             iid = number
             verified = request
@@ -1395,11 +1440,13 @@ final class TodoMonitorService {
     // MARK: - Lifecycle
 
     func start() {
+        guard sessionEnabled else { return }
         Task { await refreshNow() }
         restartTimer()
     }
 
     func restartTimer() {
+        guard sessionEnabled else { return }
         automaticRetryRuntimeStarted = true
         wakeAutomaticRetries()
         timer?.invalidate()
@@ -1490,7 +1537,7 @@ final class TodoMonitorService {
 
     func refreshNow() async {
         repeat {
-            guard !Task.isCancelled, todoStore.beginRefresh() else { return }
+            guard sessionEnabled, !Task.isCancelled, todoStore.beginRefresh() else { return }
             refreshAfterLoad = false
             await refreshInbox()
         } while refreshAfterLoad
@@ -1512,6 +1559,8 @@ final class TodoMonitorService {
         }
         guard !Task.isCancelled else { return }
         let authenticatedUser = try? await glab.refreshAuthenticatedAccount()
+        if authenticatedUser != nil { await restorePrivateComments() }
+        guard sessionEnabled else { return }
         let account = glab.evidenceAccountContext
         guard !Task.isCancelled else { return }
         authoredMergeRequests.refreshIfNeeded()
@@ -1522,7 +1571,7 @@ final class TodoMonitorService {
         case .success(let fetchedFiltered):
             let fetchedIDs = Set(fetchedFiltered.map(\.id))
             glab.resolveHostFromTodos(fetchedFiltered)
-            settings.resolvedHost = glab.resolvedHost
+            settings.rememberConnection(glab)
             todoStore.bindAccount(host: host, username: username, revision: fetched.revision)
 
             if let failedAutomationTodoID, !fetchedIDs.contains(failedAutomationTodoID) {
@@ -1534,7 +1583,7 @@ final class TodoMonitorService {
                 automation.prune(fetchedIDs: fetchedIDs, host: host, username: username, settings: settings)
             }
 
-            settings.lastSeenTodoIDs = fetchedIDs
+            if provider == .gitLab { settings.lastSeenTodoIDs = fetchedIDs }
             settings.save()
 
             if authenticated, let host, let username {
@@ -1734,6 +1783,7 @@ final class TodoMonitorService {
         FollowUpVerificationStore.synchronizeRuns(settings: settings)
         automation.cancelRunningScripts(outsideScope: scopeOnly ? cancellationScope : nil)
         for handoff in settings.assistantHandoffs where handoff.execution?.state.isActive == true {
+            if connections != nil, handoff.key.work.host != host { continue }
             if scopeOnly {
                 let target = handoff.key.automationTarget
                 guard handoff.manual != true, !cancellationScope.resolve(target).active else { continue }
@@ -1809,7 +1859,7 @@ final class TodoMonitorService {
         settings.save()
         if !enabled { cancelAuthorJobsAfterAssignmentChange() }
         FollowUpVerificationStore.synchronizeRuns(settings: settings)
-        Task { await forceRefreshFromGitLab() }
+        for service in enabledServices { Task { await service.forceRefreshFromGitLab() } }
     }
 
     private func cancelAuthorJobsAfterAssignmentChange(for target: MRAutomationScope.Target? = nil) {
@@ -2074,11 +2124,13 @@ final class TodoMonitorService {
     /// Refreshes glab authentication and shares the current host with settings.
     @discardableResult
     func recheckIntegration() async -> GlabError? {
+        guard sessionEnabled else { return .notAuthenticated }
+        let generation = connectionGeneration
         let probeError = await glab.recheck()
-        guard !Task.isCancelled else { return probeError }
+        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return probeError }
         let error = probeError ?? (glab.currentUsername == nil ? .notAuthenticated : nil)
         lastError = error
-        settings.resolvedHost = glab.resolvedHost
+        settings.rememberConnection(glab)
         settings.save()
         if error == nil { authoredMergeRequests.refreshIfNeeded() }
         return error

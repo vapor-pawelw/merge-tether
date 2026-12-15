@@ -164,10 +164,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab reports unresolved discussions. Review the current comments."
+            "value": "The service reports unresolved discussions. Review the current comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab zgłasza otwarte dyskusje. Przejrzyj bieżące komentarze."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis zgłasza otwarte dyskusje. Przejrzyj bieżące komentarze."}}
       }
     },
     "mrHumanAction.reviewIntent": {
@@ -476,10 +476,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab did not confirm the last action. Review its current state before trying again."
+            "value": "The service did not confirm the last action. Review its current state before trying again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie potwierdził ostatniego działania. Przed ponowieniem sprawdź jego bieżący stan."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie potwierdził ostatniego działania. Przed ponowieniem sprawdź jego bieżący stan."}}
       }
     },
     "mrHumanAction.previousHeadRun": {
@@ -531,10 +531,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab reports requested changes. Review the current feedback."
+            "value": "The service reports requested changes. Review the current feedback."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab zgłasza prośbę o zmiany. Przejrzyj aktualne uwagi."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis zgłasza prośbę o zmiany. Przejrzyj aktualne uwagi."}}
       }
     },
     "mrHumanAction.feedbackReply": {
@@ -627,10 +627,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Retry GitLab refresh"
+            "value": "Retry refresh"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Ponów odświeżanie z GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponów odświeżanie"}}
       }
     },
     "mrHumanAction.retryDraftReply": {
@@ -687,10 +687,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh from GitLab"
+            "value": "Refresh status"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Odśwież z GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Odśwież stan"}}
       }
     }
   }

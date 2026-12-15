@@ -10,7 +10,7 @@ struct GlabErrorPresentation {
     init(error: GlabError, authStatus: GlabService.AuthStatus = .unknown) {
         let diagnostic: String?
         switch error {
-        case .glabNotInstalled: kind = .missingCLI; action = .setup; diagnostic = nil
+        case .cliNotInstalled: kind = .missingCLI; action = .setup; diagnostic = nil
         case .notAuthenticated:
             if case .wrongDefaultHost = authStatus { kind = .hostConfiguration; action = .integrationSettings }
             else { kind = .signIn; action = .signIn }

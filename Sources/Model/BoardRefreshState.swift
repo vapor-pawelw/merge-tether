@@ -17,7 +17,7 @@ enum GitLabMenuBarStatus: Equatable {
 
     init(setupComplete: Bool, username: String?, authStatus: GlabService.AuthStatus,
          refresh: BoardRefreshState, error: GlabError?, catalogFailed: Bool) {
-        if !setupComplete || error == .glabNotInstalled { self = .setup }
+        if !setupComplete || error == .cliNotInstalled { self = .setup }
         else if case .wrongDefaultHost = authStatus { self = .hostConfiguration }
         else if authStatus == .notAuthenticated || error == .notAuthenticated { self = .signedOut }
         else if error != nil || catalogFailed || refresh == .unavailable { self = .failed }

@@ -60,15 +60,15 @@
     "assistant.jobs.clear.idle.runs.help": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove local checkouts and raw logs from idle runs, including runs for open merge requests. Any unpushed work in these checkouts will be lost. Active work, saved results, and GitLab evidence are kept."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi nieaktywnych uruchomień, również dla otwartych merge requestów. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Aktywna praca, zapisane wyniki i dowody GitLab zostaną zachowane."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove local checkouts and raw logs from idle runs, including runs for open merge requests. Any unpushed work in these checkouts will be lost. Active work, saved results, and remote evidence are kept."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi nieaktywnych uruchomień, również dla otwartych merge requestów. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Aktywna praca, zapisane wyniki i dane z serwisu zostaną zachowane."}}
       }
     },
     "assistant.jobs.clear.mr.runs.help": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove this merge request’s local assistant checkouts and raw logs. Any unpushed work in these checkouts will be lost. Saved results and GitLab evidence are kept."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi asystenta dla tego merge requesta. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Zapisane wyniki i dowody GitLab zostaną zachowane."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Permanently remove this merge request’s local assistant checkouts and raw logs. Any unpushed work in these checkouts will be lost. Saved results and remote evidence are kept."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwale usuń lokalne kopie robocze i surowe logi asystenta dla tego merge requesta. Zmiany, których nie wypchnięto z tych kopii, zostaną utracone. Zapisane wyniki i dane z serwisu zostaną zachowane."}}
       }
     },
     "assistant.jobs.clear.run.files.accept": {
@@ -137,8 +137,8 @@
     "assistant.jobs.recovery.checkstyle.risk": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "This command skips the local pre-commit and commit-msg hooks. Existing Checkstyle violations may carry over into the merge commit. GitLab CI still runs under the repository’s configuration."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "To polecenie pomija lokalne hooki pre-commit i commit-msg. Istniejące naruszenia Checkstyle mogą pozostać w commicie scalającym. GitLab CI nadal działa zgodnie z konfiguracją repozytorium."}}
+        "en": {"stringUnit": {"state": "translated", "value": "This command skips the local pre-commit and commit-msg hooks. Existing Checkstyle violations may carry over into the merge commit. CI still runs under the repository’s configuration."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "To polecenie pomija lokalne hooki pre-commit i commit-msg. Istniejące naruszenia Checkstyle mogą pozostać w commicie scalającym. CI nadal działa zgodnie z konfiguracją repozytorium."}}
       }
     },
     "assistant.jobs.recovery.push.to.branch": {
@@ -283,8 +283,8 @@
     "assistant.jobs.review.discussion.summary": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Open GitLab discussions at review completion (%1$lld total, %2$lld started by your account, %3$lld started by others)"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwarte dyskusje w GitLabie w chwili zakończenia przeglądu (łącznie %1$lld, z Twojego konta %2$lld, z pozostałych kont %3$lld)"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Open discussions at review completion (%1$lld total, %2$lld started by your account, %3$lld started by others)"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwarte dyskusje w chwili zakończenia przeglądu (łącznie %1$lld, z Twojego konta %2$lld, z pozostałych kont %3$lld)"}}
       }
     },
     "assistant.jobs.audit.heading": {
@@ -293,10 +293,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab changes observed during this run. Check the merge request to confirm who made them."
+            "value": "Repository changes observed during this run. Check the merge request to confirm who made them."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zaobserwowane zmiany w GitLabie podczas tego uruchomienia. Sprawdź merge request, aby potwierdzić, kto je wprowadził."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaobserwowane zmiany podczas tego uruchomienia. Sprawdź merge request, aby potwierdzić, kto je wprowadził."}}
       }
     },
     "assistant.jobs.audit.published.comment": {
@@ -371,8 +371,8 @@
     "assistant.jobs.audit.head.actor": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Push recorded for GitLab account %1$@"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab przypisał push do konta %1$@"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Push recorded for account %1$@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis przypisał push do konta %1$@"}}
       }
     },
     "assistant.jobs.audit.head.actor.unknown": {
@@ -604,10 +604,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The signed-in GitLab account or host has changed. Restore the account used for this run, then try again."
+            "value": "The signed-in account or host has changed. Restore the account used for this run, then try again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zalogowane konto GitLaba lub host uległy zmianie. Przywróć konto użyte dla tego uruchomienia i spróbuj ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zalogowane konto lub host uległy zmianie. Przywróć konto użyte dla tego uruchomienia i spróbuj ponownie."}}
       }
     },
     "assistant.jobs.error.inactiveMergeRequest": {
@@ -664,10 +664,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The current merge request state or source commit is unavailable. Automatic work will wait for complete GitLab evidence."
+            "value": "The current merge request state or source commit is unavailable. Automatic work will wait for complete remote evidence."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Bieżący stan merge requestu lub commit źródłowy są niedostępne. Automatyczna praca poczeka na kompletne dane z GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Bieżący stan merge requestu lub commit źródłowy są niedostępne. Automatyczna praca poczeka na kompletne dane z serwisu."}}
       }
     },
     "assistant.jobs.error.auditUnavailable": {
@@ -676,10 +676,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MergeTether could not verify this automatic run against GitLab. If the agent ran, automatic actions for this merge request wait for the next successful check."
+            "value": "MergeTether could not verify this automatic run against the live request. If the agent ran, automatic actions for this merge request wait for the next successful check."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether nie mógł zweryfikować tego automatycznego przebiegu w GitLabie. Jeśli agent się uruchomił, automatyczne działania dla tego merge requesta czekają na udaną weryfikację."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether nie mógł zweryfikować tego automatycznego przebiegu. Jeśli agent się uruchomił, automatyczne działania dla tego merge requesta czekają na udaną weryfikację."}}
       }
     },
     "assistant.jobs.error.unexpectedRemoteEffects": {
@@ -688,10 +688,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab changed outside this run’s permissions while the agent was working. Review the listed changes before resuming automation on this merge request."
+            "value": "Changes outside this run’s permissions appeared while the agent was working. Review them before resuming automation for this request."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "W trakcie pracy agenta GitLab zmienił się poza uprawnieniami tego przebiegu. Przejrzyj wymienione zmiany przed wznowieniem automatyzacji tego merge requesta."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Podczas pracy agenta wykryto zmiany wykraczające poza uprawnienia tego zadania. Sprawdź je przed wznowieniem automatyzacji."}}
       }
     }
   },

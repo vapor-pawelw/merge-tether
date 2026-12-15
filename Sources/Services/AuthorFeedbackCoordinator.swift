@@ -705,7 +705,7 @@ final class AuthorFeedbackCoordinator {
         guard isCurrent(input) else { throw CancellationError() }
         let request = input.request
         let host = input.target.host
-        let diff: Data = try await glab.mergeRequestAPI("/projects/\(request.projectID)/merge_requests/\(request.iid)/raw_diffs", host: host, decode: { $0 })
+        let diff: Data = try await glab.api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let completedFollowUp = completedFollowUpJob(for: request, target: input.target).flatMap { job -> ReReviewVerifier.Input.CompletedFollowUp? in
@@ -1246,7 +1246,7 @@ final class AuthorFeedbackCoordinator {
 
 }
 
-extension GlabService {
+extension GitLabProvider {
     func fetchMergeRequestApproverIDs(projectID: Int, iid: Int, host: String) async throws -> Set<Int> {
         struct Approvals: Decodable {
             struct Entry: Decodable { let user: GitLabWorkflowUser }

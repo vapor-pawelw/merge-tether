@@ -1,6 +1,6 @@
 import Foundation
 
-struct GitLabMRDependencySnapshot: Sendable {
+struct ChangeDependencySnapshot: Sendable {
     let requests: [GitLabMergeRequest]
     let hasHiddenDependency: Bool
     var lastKnownRequests: [GitLabMergeRequest] = []
@@ -35,7 +35,7 @@ struct MergeRequestDependencySummary: Equatable, Sendable {
         var isCurrent = true
         var id: String { "\(projectID):\(iid)" }
         func reference(relativeTo project: Int) -> String {
-            projectID == project ? "!\(iid)" : "\(url.gitLabProjectPath.split(separator: "/").last ?? "") !\(iid)"
+            projectID == project ? url.requestReference(iid) : "\(url.gitLabProjectPath.split(separator: "/").last ?? "") \(url.requestReference(iid))"
         }
     }
     let stackPosition: String?

@@ -1,6 +1,6 @@
 import Foundation
 
-extension GlabService {
+extension GitLabProvider {
     /// Resolve a user-entered handle once; publication policy stores the server ID,
     /// so a renamed account or a reused display name cannot acquire its permission.
     func resolvePublicationUser(username: String, host: String) async throws -> PublicationIdentity {

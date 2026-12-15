@@ -31,7 +31,7 @@ import MergeTetherRemote
 
     func record(_ event: AICommentDisplayCoordinator.PersistedOrigins) -> Bool {
         guard event.accountRevision == accountRevision, event.target.projectID == source.projectID,
-              event.target.iid == source.iid, request.account == "\(event.target.username)@\(event.target.host)",
+              event.target.iid == source.iid, source.webURL.requestProvider.account(in: request.account) == "\(event.target.username)@\(event.target.host)",
               let context = RemoteBoardAdapter.contextRevision(source), RemoteBoardAdapter.contextRevision(event.request) == context,
               !event.origins.isEmpty, event.origins.count <= 100,
               Set(event.origins.map(\.noteID)).count == event.origins.count else { return false }
@@ -44,7 +44,7 @@ import MergeTetherRemote
 
     func recordAuthorKind(_ event: FeedbackAccountKindUpdate) -> Bool {
         guard event.accountRevision == accountRevision, event.userID > 0, event.revision > 0,
-              request.account == "\(event.username)@\(event.host)",
+              source.webURL.requestProvider.account(in: request.account) == "\(event.username)@\(event.host)",
               event.revision > latestAuthors[event.userID, default: 0],
               !isDelivered || rendered.values.contains(where: { $0.note.authorID == event.userID }),
               pendingAuthors[event.userID] != nil || pendingAuthors.count < 64 else { return false }

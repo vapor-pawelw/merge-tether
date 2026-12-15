@@ -49,7 +49,43 @@ enum AgentProcessEnvironment {
         return readOnly(environment)
     }
 
+    @MainActor static func verifier(provider: CodeHost, host: String?) -> [String: String] {
+        guard provider == .gitHub else { return verifier }
+        var env = AssistantCLI.environment
+        env.merge(GitHubProvider.environment) { _, selected in selected }
+        env["PATH"] = AssistantCLI.environment["PATH"]
+        env["GH_HOST"] = host
+        return readOnly(env)
+    }
+
     static func pushPermitted(_ handoff: AssistantAutomationRunner.Handoff) -> Bool {
         handoff.allowsPush || handoff.followUpPushAllowed == true
+    }
+}
+
+extension CodeHost {
+    /// Verifiers may corroborate snapshots with live, paginated reads. Their output
+    /// continues to refer to the IDs in the evidence supplied by MergeTether.
+    func verificationReads(host: String?) -> String {
+        let address = host ?? "target.host"
+        switch self {
+        case .gitLab:
+            return """
+                Use glab api --method GET --hostname \(address)
+                Check /user for the expected username and ID.
+                Check /projects/projectID/merge_requests/iid for URL, SHA and source_project_id.
+                """
+        case .gitHub:
+            return """
+                Use gh api --method GET --hostname \(address)
+                Check user for the expected login and ID.
+                Check repositories/{projectID} and repos/{owner}/{repo}/pulls/{iid} for URL, head SHA and head.repo.id.
+                Use paginated GitHub API reads for issue comments, reviews, review threads and commit contents.
+                GraphQL queries are allowed for read-only evidence. Never perform mutations.
+                Match comments by author, thread, position and exact text. Use only the IDs supplied by MergeTether in
+                your response. Discussion IDs are GitHub thread IDs or app identifiers for ordinary comments.
+                Draft IDs persist across recreation. A missing or ambiguous match is insufficient evidence.
+                """
+        }
     }
 }

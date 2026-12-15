@@ -279,7 +279,7 @@ import MergeTetherRemote
                 let group = moveGroup.group
                 let ids = entries.map { boardOrderCardID($0.target) }
                 let orderGroup = RemoteBoardOrderGroup(lane: group.reviewing ? .reviewed : .own,
-                    automationEnabled: group.automationEnabled, pinned: group.pinned, cardIDs: ids)
+                    automationEnabled: group.automationEnabled, pinned: group.pinned, cardIDs: ids.map(monitor.provider.scopedCardID))
                 for id in ids { orderGroups[id] = orderGroup }
             }
         }
@@ -1108,16 +1108,25 @@ import MergeTetherRemote
                                                 pendingReviewID: UUID?) -> RemoteCard {
         guard let cta = original.primaryCTA, cta.destination != .setup else { return original }
         let kind: RemoteActionKind
+        let expectedID: String?
         switch humanAction {
-        case .retryRun: kind = .retryJob
-        case .verifyFeedback, .retryDraftVerification, .retryReReview: kind = .verify
-        case .handleFeedback, .retryIntent: kind = .prepare
-        case nil where nextStep == .runReview: kind = pendingReviewID == nil ? .runReview : .prepare
+        case .retryRun:
+            kind = .retryJob
+            expectedID = actionID
+        case .verifyFeedback, .retryDraftVerification, .retryReReview:
+            kind = .verify
+            expectedID = actionID
+        case .handleFeedback, .retryIntent:
+            kind = .prepare
+            expectedID = actionID
+        case nil where nextStep == .runReview:
+            kind = pendingReviewID == nil ? .runReview : .prepare
+            if let actionID { expectedID = actionID }
+            else if let pendingReviewID { expectedID = "intent:\(pendingReviewID)" }
+            else { expectedID = "runReview" }
         default: return original
         }
         var card = original
-        let expectedID = actionID ?? (humanAction == nil && nextStep == .runReview
-            ? pendingReviewID.map { "intent:\($0)" } ?? "runReview" : nil)
         let matches = card.actions.filter { $0.kind == kind && $0.id == expectedID }
         card.primaryCTA?.destination = .actions
         if matches.count == 1 {

@@ -23,11 +23,15 @@ import Foundation
     }
 
     func moveBoardCard(_ source: MRAutomationScope.Target, to destination: MRAutomationScope.Target,
-                       accountRevision: UInt64) -> Bool {
+                       accountRevision: UInt64, monitors: [TodoMonitorService]? = nil) -> Bool {
+        let sessions = monitors ?? visibleServices
         guard settings.boardOrderingMethod == .manual, glab.accountRevision == accountRevision,
-              boardRefreshState == .current else { return false }
+              boardRefreshState == .current, glab.resolvedHost == source.host, glab.currentUsername == source.username,
+              sessions.contains(where: { $0 === self }), sessions.allSatisfy({ $0.settings === settings && $0.sessionEnabled })
+        else { return false }
+        let board = ConnectedBoard(monitors: sessions)
         var order = settings.boardManualOrder
-        guard order.move(source, to: destination, in: boardSnapshot.manualOrderEntries) else { return false }
+        guard order.move(source, to: destination, in: board.manualOrderEntries) else { return false }
         return settings.saveBoardManualOrder(order)
     }
 

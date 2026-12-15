@@ -1,6 +1,6 @@
 import Foundation
 
-extension GlabService {
+extension GitLabProvider {
     private struct FeedbackAward: Decodable {
         let id: Int
         let name: String

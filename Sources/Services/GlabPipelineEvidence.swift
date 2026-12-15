@@ -25,24 +25,27 @@ extension GlabService {
         try await verifiedPipeline(for: request, host: host, expectedStatus: .success, expectedUser: expectedUser)
     }
 
+}
+
+extension GitLabProvider {
     /// A merge-result SHA belongs to GitLab's synthetic merge commit, not the
     /// source branch. Bind the immutable pipeline commit to both live parents;
     /// GitLab can regenerate the merge ref without replacing head_pipeline.
-    private func verifiedPipeline(
+    func verifiedPipeline(
         for request: GitLabMergeRequest, host: String, expectedStatus: GitLabPipelineStatus,
         expectedUser: GitLabAuthenticatedUser?
     ) async throws -> GitLabMergeRequest.Pipeline {
-        let revision = accountRevision
-        guard resolvedHost == host, let username = currentUsername,
+        let revision = service.accountRevision
+        guard service.resolvedHost == host, let username = service.currentUsername,
               request.isOpen, request.webURL.isGitLabMergeRequest(host: host, iid: request.iid),
-              let source = request.sha, Self.isFullGitSHA(source),
+              let source = request.sha, CodeHostService.isFullGitSHA(source),
               let sourceProject = request.sourceProjectID, sourceProject > 0,
               let targetProject = request.targetProjectID, targetProject == request.projectID,
               let head = request.headPipeline, head.status == expectedStatus,
               let id = head.id, id > 0, let project = head.projectID, project > 0,
-              let sha = head.sha, Self.isFullGitSHA(sha)
+              let sha = head.sha, CodeHostService.isFullGitSHA(sha)
         else { throw CancellationError() }
-        let user = try await fetchAuthenticatedUser(host: host, expectedUsername: username, expectedUserID: expectedUser?.id)
+        let user = try await service.fetchAuthenticatedUser(host: host, expectedUsername: username, expectedUserID: expectedUser?.id)
         guard expectedUser == nil || expectedUser == user else { throw CancellationError() }
         let path = "/projects/\(project)/pipelines/\(id)"
         let pipeline: GitLabMergeRequest.Pipeline = try await mergeRequestAPI(path, host: host)
@@ -79,7 +82,7 @@ extension GlabService {
             )
             guard EvidenceContext.sameHead(sha, commit.id), commit.parentIDs.count == 2,
                   commit.parentIDs.contains(source), Set(commit.parentIDs).count == 2,
-                  commit.parentIDs.allSatisfy(Self.isFullGitSHA), !EvidenceContext.sameHead(source, target)
+                  commit.parentIDs.allSatisfy(CodeHostService.isFullGitSHA), !EvidenceContext.sameHead(source, target)
             else { throw CancellationError() }
             hasStaleTarget = Set(commit.parentIDs) != Set([source, target])
             targetHead = target
@@ -91,7 +94,7 @@ extension GlabService {
 
         let current = try await fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
         guard current.state == request.state, current.author.id == request.author.id,
-              owns(current, userID: user.id) == owns(request, userID: user.id), EvidenceContext.sameHead(source, current.sha),
+              service.owns(current, userID: user.id) == service.owns(request, userID: user.id), EvidenceContext.sameHead(source, current.sha),
               current.sourceProjectID == sourceProject, current.sourceBranch == request.sourceBranch,
               current.targetProjectID == targetProject, current.targetBranch == request.targetBranch,
               current.headPipeline?.id == id, current.headPipeline?.projectID == project,
@@ -105,11 +108,11 @@ extension GlabService {
             guard EvidenceContext.sameHead(targetHead, finalTarget) else { throw CancellationError() }
         }
         let finalPipeline: GitLabMergeRequest.Pipeline = try await mergeRequestAPI(path, host: host)
-        let finalUser = try await fetchAuthenticatedUser(host: host, expectedUsername: username, expectedUserID: user.id)
+        let finalUser = try await service.fetchAuthenticatedUser(host: host, expectedUsername: username, expectedUserID: user.id)
         guard finalPipeline.id == id, finalPipeline.projectID == project, EvidenceContext.sameHead(sha, finalPipeline.sha),
               finalPipeline.status == expectedStatus, finalPipeline.ref == ref,
-              finalUser == user, EvidenceContext.sameAccountRevision(revision, accountRevision),
-              resolvedHost == host, currentUsername == username, !Task.isCancelled
+              finalUser == user, EvidenceContext.sameAccountRevision(revision, service.accountRevision),
+              service.resolvedHost == host, service.currentUsername == username, !Task.isCancelled
         else { throw CancellationError() }
         if hasStaleTarget, let targetHead {
             throw GitLabPipelineEvidenceError.staleTarget(.init(
@@ -142,14 +145,14 @@ extension GlabService {
         let train: Commit = try await mergeRequestAPI("/projects/\(project)/repository/commits/\(sha)", host: host)
         let trainParents = Set(train.parentIDs)
         guard EvidenceContext.sameHead(sha, train.id), !EvidenceContext.sameHead(source, target),
-              train.parentIDs.allSatisfy(Self.isFullGitSHA), trainParents.count == train.parentIDs.count,
+              train.parentIDs.allSatisfy(CodeHostService.isFullGitSHA), trainParents.count == train.parentIDs.count,
               trainParents == Set([target]) || trainParents == Set([source, target]) else { throw CancellationError() }
 
         // A squash train has no source parent. Bind its complete content to a
         // plain merge whose immutable parents are the exact current branches.
         let reference: MergeRef = try await mergeRequestAPI(
             "/projects/\(project)/merge_requests/\(request.iid)/merge_ref", host: host)
-        guard Self.isFullGitSHA(reference.commitID) else { throw CancellationError() }
+        guard CodeHostService.isFullGitSHA(reference.commitID) else { throw CancellationError() }
         let merged: Commit = try await mergeRequestAPI(
             "/projects/\(project)/repository/commits/\(reference.commitID)", host: host)
         guard EvidenceContext.sameHead(reference.commitID, merged.id), merged.parentIDs.count == 2,

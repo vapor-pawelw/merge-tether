@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AutoHandledEventBannerView: View {
     let event: AutoHandledEventBannerCenter.Event
+    let provider: CodeHost
     let dismiss: () -> Void
 
     var body: some View {
@@ -12,7 +13,7 @@ struct AutoHandledEventBannerView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(action).font(.subheadline)
-                Text(verbatim: "\(event.projectPath) !\(event.target.iid ?? 0)")
+                Text(verbatim: "\(event.projectPath) \(provider.numberPrefix)\(event.target.iid ?? 0)")
                     .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }

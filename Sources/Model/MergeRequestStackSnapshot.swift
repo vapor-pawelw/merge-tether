@@ -53,7 +53,7 @@ struct MergeRequestStackSnapshot: Sendable {
 
     static func title(_ title: String, iid: Int, position: String?) -> String {
         guard let position,
-              let number = title.range(of: "(?<!\\S)!\(iid)(?!\\S)", options: .regularExpression) else { return title }
+              let number = title.range(of: "(?<!\\S)[!#]\(iid)(?!\\S)", options: .regularExpression) else { return title }
         var title = title
         title.insert(contentsOf: " \(position)", at: number.upperBound)
         return title

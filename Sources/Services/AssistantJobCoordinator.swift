@@ -83,14 +83,6 @@ final class AssistantJobCoordinator {
     }
 
     func repositorySize(projectID: Int, account: GitLabAccountIdentity, glab: GlabService) async -> Int64? {
-        struct Project: Decodable {
-            struct Statistics: Decodable {
-                let repository_size: Int64?
-            }
-            let id: Int
-            let statistics: Statistics?
-        }
-
         guard projectID > 0, glab.resolvedHost == account.host, glab.currentUsername == account.username else { return nil }
         let key = Repository(account: account, projectID: projectID)
         let now = ContinuousClock.now
@@ -101,10 +93,8 @@ final class AssistantJobCoordinator {
         }
         let lookup = Task { @MainActor () -> Int64? in
             // The source project's repository size excludes unrelated project storage such as CI artifacts.
-            guard let project: Project = try? await glab.mergeRequestAPI("/projects/\(projectID)?statistics=true",
-                      host: account.host, timeout: 5),
-                  glab.accountRevision == revision, project.id == projectID,
-                  let bytes = project.statistics?.repository_size, bytes > 0 else { return nil }
+            guard let bytes = try? await glab.api.repositorySize(projectID: projectID, host: account.host),
+                  glab.accountRevision == revision, bytes > 0 else { return nil }
             return bytes
         }
         repositorySizes[key] = .init(expiresAt: now.advanced(by: .seconds(600)), bytes: lookup)

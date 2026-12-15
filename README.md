@@ -4,7 +4,7 @@
 
 # MergeTether
 
-**A native macOS command center for GitLab merge requests.**
+**A native macOS board for GitHub pull requests and GitLab merge requests.**
 
 See which reviews need you, what’s blocking your merges, and what Codex or Claude can take off your plate.
 
@@ -13,9 +13,9 @@ See which reviews need you, what’s blocking your merges, and what Codex or Cla
 
 </div>
 
-## Your GitLab queue, at a glance
+## One board for both services
 
-- **Triage in one place.** Track your own MRs and the ones you review on a single board. The inbox brings together GitLab to-dos, new MRs to track, and updates that need a look.
+- **Triage in one place.** See your changes and the ones you review. Filter by GitHub or GitLab, or keep both visible. The inbox brings together unread GitHub notifications, GitLab to-dos and changes that need a look.
 - **See what’s blocking a merge.** Check pipelines, approvals, open discussions, and merge dependencies, including stacked MRs, from the card. Open the MR for the discussion, private drafts, and activity history.
 - **Catch the decisions that need you.** The menu bar flags work that needs your input, from a reply draft ready to publish to an automation run that needs a retry. Optional macOS notifications surface the same decisions.
 
@@ -23,12 +23,15 @@ The board defaults to manual ordering. Drag an MR above, between, or below cards
 
 ## Get started
 
-MergeTether runs on **macOS 14+** and uses your signed-in `glab` account. Self-managed GitLab instances are supported through the CLI’s default host.
+MergeTether runs on **macOS 14+**. Connect GitHub, GitLab or both during setup. You can also choose **Skip** and use **Settings → Connections** later. When no service is connected, the button on the empty board takes you directly there.
 
-```sh
-brew install glab
-glab auth login
-```
+| Service | Install | Sign in |
+| --- | --- | --- |
+| GitHub.com | `brew install gh` | `gh auth login --hostname github.com` |
+| GitHub Enterprise | `brew install gh` | `gh auth login --hostname github.example.org` |
+| GitLab.com or self-managed GitLab | `brew install glab` | `glab auth login` |
+
+Use your actual GitHub host in both the command and **Connections**. Enter the hostname without a scheme or path. GitLab uses the default host in `glab`. MergeTether supports one active host per service, with a different hostname for each. Existing installations retain their GitLab configuration. [Connection and recovery details](docs/code-hosts.md)
 
 This README describes the current source tree. To run it, install **Xcode 26+** and `mise`, then run these commands from the checkout.
 
@@ -40,20 +43,20 @@ open MergeTether.xcworkspace
 
 Run the `MergeTether` scheme in Xcode. For downloadable builds, check the features listed in their release notes. [Build guide](docs/building.md) · [GitHub Releases](https://github.com/vapor-pawelw/merge-tether/releases)
 
-GitHub Releases and Homebrew distribute the Mac app. The public build runs the GitLab inbox on its own. For iPhone or iPad pairing, build both apps with your own relay.
+GitHub Releases and Homebrew distribute the Mac app. The public build runs the board and inbox on the Mac. For iPhone or iPad pairing, build both apps with your own relay.
 
-The board works with `glab` alone. To run agent actions or automation, select **Codex** or **Claude** during onboarding or in **Settings → Agent** and sign in to the selected CLI.
+The board works without a coding agent. To run agent actions or automation, select **Codex** or **Claude** during onboarding or in **Settings → Agent** and sign in to the selected CLI.
 
 ## Delegate a review or a follow-up
 
-- **When you’re reviewing**, the agent can review the diff, save findings as private GitLab drafts, and revisit them when new commits or replies arrive. Open the drafts alongside the original discussion and publish the comments you choose.
+- **When you’re reviewing**, the agent can review the diff, save findings as private review drafts, and revisit them when new commits or replies arrive. Open the drafts alongside the original discussion and publish the comments you choose.
 - **When it’s your MR**, the agent can implement and test a fix in an isolated Git worktree. If push is enabled, it checks that the expected code is on the remote branch before drafting a reply that says the fix is in. Failed pipelines and merge conflicts can also become agent tasks.
 
-Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. You can start reviews and GitLab actions yourself with automation off.
+Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. The profile and permissions apply to both services. Filtering the board leaves background work running. With automation off you can still start reviews and take actions manually.
 
 | Profile | What it handles |
 | --- | --- |
-| **Safe** | Automate analysis and preparation, including private drafts. Public GitLab actions stay manual. |
+| **Safe** | Automate analysis and preparation, including private drafts. Public actions stay manual. |
 | **Trusted** | Allow verified follow-ups and delivery, including pushes, approvals, and publication of eligible replies to AI or bot feedback. You decide when to merge. |
 | **Max** | Allow eligible automatic publication and merging. Auto-merge checks the current source commit, pipeline, approvals, discussions, and dependencies. |
 
@@ -61,11 +64,11 @@ Agent progress, results, and failures are visible on the Mac. Permissions for pu
 
 ## How it runs
 
-MergeTether is built with **Swift 6 and SwiftUI**. The Mac app reads and writes GitLab through `glab`, starts the selected agent CLI in the background, and keeps settings and run history locally. Agent processes have file, command, and network access. The data they read can reach the selected provider. [Agent data and access](docs/automation.md#what-the-agent-sees)
+MergeTether is built with **Swift 6 and SwiftUI**. The Mac app talks to GitHub through `gh` and GitLab through `glab`, starts the selected agent CLI in the background, and keeps settings and run history locally. Agent processes have file, command, and network access. The data they read can reach the selected provider. [Agent data and access](docs/automation.md#what-the-agent-sees)
 
 ### iPhone and iPad companion
 
-The companion is available in this repository for **iOS 17+**. It mirrors the board and sends confirmed MR actions through a paired, online Mac. Both apps need the same relay address. The Mac handles GitLab requests and keeps your credentials. [Companion architecture](docs/remote.md)
+The companion is available in this repository for **iOS 17+**. It mirrors the board and sends confirmed MR actions through a paired, online Mac. Both apps need the same relay address. The Mac handles both services and keeps your credentials. [Companion architecture](docs/remote.md)
 
 1. Deploy the relay to your own Cloudflare account and keep its HTTPS URL and access token. [Relay deployment guide](docs/byo-relay.md#deploy-your-instance)
 2. From your checkout, run `./scripts/setup-relay.sh` and enter the URL and token. Then run `mise exec -- tuist generate --no-open` and build the `MergeTether` scheme in Xcode. The URL is embedded in both local builds. The token stays in private storage on your Mac. [Relay configuration](docs/byo-relay.md#interactive-setup-for-an-existing-relay)

@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connect to the GitLab account for this merge request to select and publish comments."
+            "value": "Connect to the account for this merge request to select and publish comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Połącz się z kontem GitLaba dla tego merge requesta, aby wybierać i publikować komentarze."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Połącz się z kontem serwisu dla tego merge requesta, aby wybierać i publikować komentarze."}}
       }
     },
     "draftPublication.quickActions.%lld": {
@@ -79,10 +79,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Draft #%lld contains potential GitLab quick actions. Publishing may run commands that change the merge request."
+            "value": "Draft #%lld contains a line that starts with a slash. Publishing it may trigger quick actions that change the request."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Szkic nr %lld zawiera potencjalne szybkie polecenia GitLaba. Publikacja może wykonać polecenia zmieniające merge request."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Szkic nr %lld zawiera wiersz zaczynający się od ukośnika. Publikacja może uruchomić szybkie polecenia zmieniające zgłoszenie."}}
       }
     },
     "draftPublication.resolvesDiscussion.%lld": {

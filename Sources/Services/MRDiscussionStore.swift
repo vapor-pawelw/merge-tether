@@ -139,7 +139,7 @@ final class MRDiscussionStore {
             let currentUser: PersonIdentity?
             if let load { result = try await load(requested); authenticatedUserID = nil; currentUser = nil }
             else {
-                let user: GitLabWorkflowUser = try await glab.mergeRequestAPI("/user", host: requested.host)
+                let user: GitLabWorkflowUser = try await glab.api.workflowUser(host: requested.host)
                 guard user.id > 0, let username = user.username, !username.isEmpty else { throw GlabError.notAuthenticated }
                 guard username == requested.username else { throw IdentityError.accountChanged }
                 authenticatedUserID = user.id

@@ -2361,7 +2361,7 @@ final class MergeRequestAttentionMonitor {
                     requiresPreparedDraft: publicationOrigin == .manual) else { continue }
                 attemptedPublish = true
                 try await glab.publishDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID,
-                    host: account.host, shouldProceed: admitted.shouldProceed)
+                    host: account.host, expected: draft, head: request.sha, shouldProceed: admitted.shouldProceed)
                 attemptedPublish = false
                 guard generation == accountGeneration, isCurrent(account, revision: revision) else { return }
                 published = true
@@ -2464,7 +2464,7 @@ final class MergeRequestAttentionMonitor {
                 let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: id.projectID, iid: id.iid)
                 try IgnoredReviewFindings.remember(expected, for: work, userID: user.id, in: verdictDirectory)
             }
-            try await glab.deleteDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID, host: account.host, shouldProceed: canDiscard)
+            try await glab.deleteDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID, host: account.host, expected: expected, shouldProceed: canDiscard)
             guard current() else { return }
             // A poll started before DELETE may still carry this exact snapshot.
             publishedDrafts[id, default: []].append(expected)
@@ -2685,16 +2685,17 @@ final class MergeRequestAttentionMonitor {
                 accountRevision: revision, publicDrafts: publicDrafts)
             updateItem(id) { $0.rememberPublishedReply(draft) }
         }
-        var uncertainDraft: GitLabDraftNote?
+        var uncertainDrafts: [GitLabDraftNote] = []
         var uncertainBeforeIDs: Set<Int> = []
         let coordinator = CommentReviewCoordinator(glab: glab)
         do {
-            for draft in selected {
+            for batch in glab.publicationBatches(selected) {
+                guard let draft = batch.first else { continue }
                 try Task.checkCancellation()
                 guard currentContext() else { return }
                 guard ready() else { stop(.CommentReview.commentReviewPublicationContextChanged, draft: draft); break }
                 // Origin labels are optional; the mandatory live checks below authorize publication.
-                let origin = await captureGeneratedPublication([draft], id: id, account: account, user: user)
+                let origin = await captureGeneratedPublication(batch, id: id, account: account, user: user)
                 guard currentContext() else { return }
                 guard ready() else { stop(.CommentReview.commentReviewPublicationContextChanged, draft: draft); break }
                 let (authenticated, request, discussions) = try await coordinator.readPublicationContext(reviewTarget, iid: id.iid)
@@ -2734,26 +2735,28 @@ final class MergeRequestAttentionMonitor {
                     stop(.CommentReview.commentReviewPublicationDraftsChanged, draft: changed)
                     break
                 }
-                guard let draftID = draft.id else { break }
+                guard let head = request.sha else { stop(.CommentReview.commentReviewPublicationContextChanged, draft: draft); break }
                 guard !Self.containsReplyToResolvedDiscussion(remaining, in: discussions) else {
                     stop(.CommentReview.commentReviewDiscussionResolved, state: .discussionResolved)
                     break
                 }
                 try Task.checkCancellation()
                 attemptedWrite = true
-                uncertainDraft = draft
+                uncertainDrafts = batch
                 uncertainBeforeIDs = Set(discussions.flatMap(\.notes).compactMap(\.id))
-                try await glab.publishDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID,
-                    host: account.host, shouldProceed: admitted)
+                try await glab.api.publishSelection(batch, projectID: id.projectID, iid: id.iid, host: account.host,
+                    head: head, shouldProceed: admitted)
                 attemptedWrite = false
-                uncertainDraft = nil
+                uncertainDrafts = []
                 guard currentContext() else { return }
-                publishedNow.append(draft)
-                rememberPublicDraft(draft)
-                remaining.removeAll { $0.id == draftID }
-                publishedDrafts[id, default: []].append(draft)
+                publishedNow += batch
+                for entry in batch { rememberPublicDraft(entry) }
+                remaining.removeAll { batch.contains($0) }
+                publishedDrafts[id, default: []] += batch
                 display(current)
-                await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
+                for entry in batch where currentContext() {
+                    await recordPublication(origin, draft: entry, id: id, account: account, user: user, origin: .manual)
+                }
             }
         } catch {
             if currentContext(), !Task.isCancelled {
@@ -2777,7 +2780,7 @@ final class MergeRequestAttentionMonitor {
             // newly observed own public note, with unchanged surrounding context, for continuation.
             let uncertainRequest: GitLabMergeRequest?
             let uncertainDiscussions: [GitLabMergeRequestDiscussion]?
-            if uncertainDraft != nil {
+            if !uncertainDrafts.isEmpty {
                 uncertainRequest = try? await glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: account.host)
                 uncertainDiscussions = try? await glab.fetchMergeRequestDiscussions(projectID: id.projectID, iid: id.iid, host: account.host)
             } else {
@@ -2787,11 +2790,11 @@ final class MergeRequestAttentionMonitor {
             let current = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid,
                 host: account.host, userID: user.id)
             guard currentContext() else { return }
-            if let uncertainDraft, !current.contains(where: { $0.id == uncertainDraft.id }) {
+            for uncertainDraft in uncertainDrafts where !current.contains(where: { $0.id == uncertainDraft.id }) {
                 publishedDrafts[id, default: []].append(uncertainDraft)
                 if let request = uncertainRequest, let discussions = uncertainDiscussions,
                    MRAttentionRecord.sameContext(reviewedRequest, request),
-                   snapshot.matches(request, discussions: discussions, publishedDrafts: publicDrafts + [uncertainDraft], userID: user.id) {
+                   snapshot.matches(request, discussions: discussions, publishedDrafts: publicDrafts + uncertainDrafts.filter { !publicDrafts.contains($0) }, userID: user.id) {
                     let matchingThreads = discussions.filter { thread in
                         guard let discussionID = uncertainDraft.discussionID else { return true }
                         return discussionID == thread.id
@@ -2912,7 +2915,7 @@ final class MergeRequestAttentionMonitor {
                         requiresPreparedDraft: publicationOrigin == .manual) else { continue }
                 attemptedPublish = true
                 try await glab.publishDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID,
-                    host: account.host, shouldProceed: admitted.shouldProceed)
+                    host: account.host, expected: draft, head: request.sha, shouldProceed: admitted.shouldProceed)
                 attemptedPublish = false
                 guard generation == accountGeneration, isCurrent(account, revision: revision) else { return }
                 publishedDrafts[id, default: []].append(draft)
@@ -3486,7 +3489,7 @@ final class MergeRequestAttentionMonitor {
             switch action {
             case .approve:
                 progress = try await glab.approveMergeRequest(projectID: id.projectID, iid: id.iid, headSHA: head,
-                    host: account.host, userID: user.id, willSubmit: { submitted = true }, shouldProceed: canSubmit)
+                    host: account.host, userID: user.id, expected: current, willSubmit: { submitted = true }, shouldProceed: canSubmit)
             case .remove:
                 progress = try await glab.removeMergeRequestApproval(from: displayed, host: account.host, userID: user.id,
                     willSubmit: { submitted = true }, shouldProceed: canSubmit)
@@ -3526,7 +3529,7 @@ final class MergeRequestAttentionMonitor {
     enum RemotePublicationResult { case completed, changed, uncertain, partial }
 
     func publishRemoteDrafts(of id: Item.ID, head: String, expectedDrafts: [GitLabDraftNote]) async -> RemotePublicationResult {
-        guard let account, isCurrent(account), let user, let executable = glab.glabPath, !isConfirming(id),
+        guard let account, isCurrent(account), let user, let executable = glab.executableURL, !isConfirming(id),
               !expectedDrafts.isEmpty, expectedDrafts.allSatisfy(AICommentAssessmentStore.safeForAutomaticPublication),
               expectedDrafts.allSatisfy({ $0.id != nil && $0.authorID == user.id }),
               Set(expectedDrafts.compactMap(\.id)).count == expectedDrafts.count,
@@ -3539,7 +3542,7 @@ final class MergeRequestAttentionMonitor {
         let reviewRevision = settings?.commentReviewRevision(for: commentReviewTarget(id, account: account)) ?? 0
         let currentContext: @MainActor @Sendable () -> Bool = {
             generation == self.accountGeneration && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
-                && executable == self.glab.glabPath && self.isCurrent(account)
+                && executable == self.glab.executableURL && self.isCurrent(account)
         }
         confirmationStates[id] = .publishing
         defer {
@@ -3550,7 +3553,7 @@ final class MergeRequestAttentionMonitor {
         var published: [GitLabDraftNote] = []
         var attemptedWrite = false
         do {
-            for draft in publishable {
+            for batch in glab.publicationBatches(publishable) {
                 try Task.checkCancellation()
                 async let live = glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: account.host)
                 async let authenticated = glab.fetchAuthenticatedUser(host: account.host, expectedUsername: account.username)
@@ -3562,7 +3565,7 @@ final class MergeRequestAttentionMonitor {
                 let origin: PublicationEvidence?
                 if let initialDiscussions {
                     discussions = initialDiscussions
-                    origin = await captureGeneratedPublication([draft], id: id, account: account, user: user, before: discussions)
+                    origin = await captureGeneratedPublication(batch, id: id, account: account, user: user, before: discussions)
                 } else {
                     // Retry duplicate validation once. A failed capture leaves origin evidence unknown.
                     try Task.checkCancellation()
@@ -3581,28 +3584,31 @@ final class MergeRequestAttentionMonitor {
                 guard currentContext(), request.isOpen, EvidenceContext.sameHead(head, request.sha),
                       request.projectID == id.projectID, request.iid == id.iid, request.webURL == displayed.url,
                       snapshot.matches(request, discussions: discussions, publishedDrafts: published, userID: user.id),
-                      drafts == remaining, let draftID = draft.id,
-                      !DuplicateReplyDrafts.ids(in: drafts, published: replies).contains(draftID) else {
+                      drafts == remaining, DuplicateReplyDrafts.ids(in: drafts, published: replies).isDisjoint(with: batch.compactMap(\.id)) else {
                     if currentContext() { confirmationStates[id] = .changed }
                     return published.isEmpty ? .changed : .partial
                 }
-                guard !Self.containsReplyToResolvedDiscussion([draft], in: discussions) else {
+                guard !Self.containsReplyToResolvedDiscussion(batch, in: discussions) else {
                     confirmationStates[id] = .discussionResolved
                     return published.isEmpty ? .changed : .partial
                 }
                 try Task.checkCancellation()
                 attemptedWrite = true
-                try await glab.publishDraftNote(projectID: id.projectID, iid: id.iid, draftID: draftID, host: account.host) { !Task.isCancelled && currentContext() }
+                try await glab.api.publishSelection(batch, projectID: id.projectID, iid: id.iid, host: account.host, head: head) {
+                    !Task.isCancelled && currentContext()
+                }
                 attemptedWrite = false
                 guard currentContext() else { return .uncertain }
-                published.append(draft)
-                remaining.removeAll { $0 == draft }
-                publishedDrafts[id, default: []].append(draft)
-                updateItem(id) {
-                    $0.drafts = remaining
-                    $0.rememberPublishedReply(draft)
+                published += batch
+                remaining.removeAll { batch.contains($0) }
+                publishedDrafts[id, default: []] += batch
+                updateItem(id) { item in
+                    item.drafts = remaining
+                    for draft in batch { item.rememberPublishedReply(draft) }
                 }
-                await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
+                for draft in batch where currentContext() {
+                    await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
+                }
             }
             previousDrafts[id] = nil
             if remaining.isEmpty {
@@ -3783,7 +3789,8 @@ final class MergeRequestAttentionMonitor {
             checkedContext = .init(discussionContent: ReviewVerdict.discussionContentDigest(checkedEvidence.discussions),
                                    semanticContext: checkedEvidence.request.semanticContextDigest)
             var progress = try await glab.approveMergeRequest(projectID: id.projectID, iid: id.iid, headSHA: head,
-                host: account.host, userID: user.id, willSubmit: {
+                host: account.host, userID: user.id, expected: checkedEvidence.request,
+                discussions: checkedEvidence.discussions, willSubmit: {
                     submitted = true
                     if automatic, let verdict = checkedEvidence.checkedVerdict, verdict.verdict == .classifiedFindings,
                        !ReviewVerdictStore.automaticallyApproves(verdict, head: head,

@@ -28,10 +28,8 @@ struct MRCommentCitationView: View {
         authorID = decision.sourceAuthorID
         quote = decision.sourceBody
         relation = .FeedbackSuggestions.feedbackSuggestionsSourceSaved
-        var components = URLComponents(url: mergeRequestURL, resolvingAgainstBaseURL: false)
-        components?.fragment = "note_\(decision.sourceNoteID)"
         url = decision.sourceNoteID > 0 && mergeRequestURL.isGitLabMergeRequest(
-            host: decision.target.host, iid: decision.target.iid ?? 0) ? components?.url : nil
+            host: decision.target.host, iid: decision.target.iid ?? 0) ? mergeRequestURL.reviewNoteURL(decision.sourceNoteID) : nil
     }
 
     private var author: PersonIdentity { .init(name: authorName, username: authorUsername, avatarURL: authorAvatarURL) }

@@ -325,7 +325,7 @@ struct MRHumanActionTests {
         item.catalogIssues.insert(.changesRequested)
         let action = try #require(MRHumanAction(row: row(item), assistantReady: true))
         #expect(action.action == .reviewFeedback)
-        #expect(action.explanation == "GitLab reports requested changes. Review the current feedback.")
+        #expect(action.explanation == String(localized: .MRHumanAction.mrHumanActionChangesRequested))
         #expect(action.sourceNoteID == nil && action.detail == nil)
         #expect(action.feedbackEvidence(for: item) == .gitLabStatus)
     }

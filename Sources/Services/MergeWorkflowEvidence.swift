@@ -4,20 +4,9 @@ extension GlabService {
     func mergeWorkflowEvidence(
         projectID: Int, iid: Int, host: String, noteIDs: [Int] = [], jobID: Int? = nil
     ) async -> String {
-        struct Diff: Decodable {
-            let newPath: String
-            let diff: String?
-
-            enum CodingKeys: String, CodingKey {
-                case newPath = "new_path"
-                case diff
-            }
-        }
-        let endpoint = "/projects/\(projectID)/merge_requests/\(iid)"
-        async let changes: [Diff]? = try? mergeRequestAPI("\(endpoint)/diffs?per_page=10", host: host)
+        async let changes = try? api.diffExcerpt(projectID: projectID, iid: iid, host: host)
         async let discussions: [GitLabMergeRequestDiscussion]? = noteIDs.isEmpty ? nil
-            : try? mergeRequestAPI("\(endpoint)/discussions?per_page=100", host: host, arguments: ["--paginate"],
-                                   decode: { try GlabPaginatedJSON.decode(GitLabMergeRequestDiscussion.self, from: $0) })
+            : try? fetchMergeRequestDiscussions(projectID: projectID, iid: iid, host: host)
         let (diffs, threads) = await (changes, discussions)
         let snippets = (diffs ?? []).map { "\($0.newPath)\n\($0.diff?.prefix(1600) ?? "")" }
         let notes = GitLabMergeRequestDiscussion.activeForReview(threads ?? []).flatMap(\.notes).compactMap { note -> String? in
@@ -31,13 +20,13 @@ extension GlabService {
         }
         evidence += ["Diff excerpts:", snippets.isEmpty ? "Diff evidence unavailable." : snippets.joined(separator: "\n")]
         if let jobID {
-            evidence.append("GitLab CI job ID: \(jobID). Job logs were excluded. Use the supplied evidence to distinguish a hypothesis from a verified cause.")
+            evidence.append("\(provider.name) CI job ID: \(jobID). Job logs were excluded. Use the supplied evidence to distinguish a hypothesis from a verified cause.")
         }
         return String(Self.redactWorkflowEvidence(evidence.joined(separator: "\n")).prefix(22_000))
     }
 
     nonisolated static func redactWorkflowEvidence(_ input: String) -> String {
-        let tokenPattern = #"(?i)\b(?:glpat-|gloas-|glrt-|glcbt-|sk-[A-Za-z0-9_-]*-)[A-Za-z0-9_-]{8,}\b"#
+        let tokenPattern = #"(?i)\b(?:gh[pousr]_|github_pat_|glpat-|gloas-|glrt-|glcbt-|sk-[A-Za-z0-9_-]*-)[A-Za-z0-9_-]{8,}\b"#
         let valuePattern = #"(?im)(\b(?:authorization|password|secret|[a-z0-9_]*token|[a-z0-9_]*api_key)\s*[:=]\s*)[^\r\n]+"#
         let privateKeyPattern = #"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)"#
         return input
@@ -46,6 +35,9 @@ extension GlabService {
             .replacingOccurrences(of: privateKeyPattern, with: "[redacted private key]", options: .regularExpression)
     }
 
+}
+
+extension GitLabProvider {
     func retryVerifiedInfrastructureJob(
         _ jobID: Int, pipelineID: Int, projectID: Int, host: String,
         beforeRetry: @MainActor () async throws -> Void = {},

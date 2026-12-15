@@ -204,8 +204,6 @@ struct AuthorFeedbackView: View {
 
     private func noteURL(_ id: Int) -> URL? {
         guard id > 0 else { return nil }
-        var components = URLComponents(url: item.url, resolvingAgainstBaseURL: false)
-        components?.fragment = "note_\(id)"
-        return components?.url
+        return item.url.reviewNoteURL(id)
     }
 }

@@ -6,7 +6,7 @@ struct AssistantJobHistoryView: View {
     var embedded = false
 
     private var handoffs: [AssistantAutomationRunner.Handoff] {
-        monitor.assistantHandoffs.filter { work == nil || $0.key.work == work }
+        monitor.visibleServices.flatMap(\.assistantHandoffs).filter { work == nil || $0.key.work == work }
             .sorted { $0.createdAt > $1.createdAt }
     }
 
@@ -23,13 +23,19 @@ struct AssistantJobHistoryView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(.AssistantJobs.assistantJobsTitle).font(.headline)
             Text(.AssistantJobs.assistantJobsExplanation).font(.caption).foregroundStyle(.secondary)
-            if let error = monitor.assistantJobActionError {
-                Text(verbatim: error).font(.caption).foregroundStyle(.orange)
+            ForEach(monitor.visibleServices, id: \.provider) { owner in
+                if let error = owner.assistantJobActionError {
+                    Text(verbatim: error).font(.caption).foregroundStyle(.orange)
+                }
             }
             if handoffs.isEmpty {
                 Text(.AssistantJobs.assistantJobsEmpty).foregroundStyle(.secondary).padding(.vertical, 16)
             } else {
-                ForEach(handoffs) { handoff in AssistantJobRow(handoff: handoff, monitor: monitor) }
+                ForEach(handoffs) { handoff in
+                    if let owner = monitor.visibleServices.first(where: { $0.glab.resolvedHost == handoff.key.work.host }) {
+                        AssistantJobRow(handoff: handoff, monitor: owner)
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -6,7 +6,7 @@ struct PendingDraftRead: Sendable {
     let discussions: [GitLabMergeRequestDiscussion]?
 }
 
-extension GlabService {
+extension GitLabProvider {
     /// Poll preparation only; authorization and every publication decision stay on MainActor.
     func fetchPendingDraftRead(projectID: Int, iid: Int, host: String, userID: Int) async -> PendingDraftRead {
         let endpoint = "/projects/\(projectID)/merge_requests/\(iid)"

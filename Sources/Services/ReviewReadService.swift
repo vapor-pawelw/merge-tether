@@ -56,8 +56,7 @@ struct ReviewReadService {
                 capabilities: ["context", "diff", "discussions", "file show", "work-item show", "change show"]
                     + (approvalScope.head == nil ? [] : ["diff --approved"])))
         case .diff:
-            let bytes: Data = try await glab.mergeRequestAPI("/projects/\(live.projectID)/merge_requests/\(live.iid)/raw_diffs",
-                host: host, decode: { $0 })
+            let bytes: Data = try await glab.api.rawDiff(projectID: live.projectID, iid: live.iid, host: host)
             value = try Self.text(bytes)
             _ = try await currentRequest()
         case .approvedDiff:
@@ -74,12 +73,7 @@ struct ReviewReadService {
             value = try Self.text(await glab.fetchReviewSourceFile(projectID: project, path: path, head: head, host: host))
         case .workItem(let project, let number):
             let projectID = try resolveProject(project, for: live)
-            struct WorkItem: Codable {
-                let title: String
-                let description: String?
-                let state: String?
-            }
-            let item: WorkItem = try await glab.mergeRequestAPI("/projects/\(projectID)/issues/\(number)", host: host)
+            let item = try await glab.api.workItem(projectID: projectID, number: number, host: host)
             value = try Self.json(item)
         case .change(let project, let number):
             let projectID = try resolveProject(project, for: live)

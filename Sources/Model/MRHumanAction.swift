@@ -57,11 +57,9 @@ struct PreparedReplyContext {
             guard rejection.state != .valid,
                   let draft = item.drafts.first(where: { $0.id == rejection.draftID }),
                   let quote = draft.note, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            var components = URLComponents(url: item.url, resolvingAgainstBaseURL: false)
             let noteID = rejection.discussionRootNoteID.flatMap { $0 > 0 ? $0 : nil }
-            components?.fragment = noteID.map { "note_\($0)" }
             return .init(draftID: rejection.draftID, quote: quote,
-                discussionURL: noteID == nil ? nil : components?.url,
+                discussionURL: noteID.flatMap(item.url.reviewNoteURL),
                 reason: rejection.reason, summary: rejection.summary)
         }
     }

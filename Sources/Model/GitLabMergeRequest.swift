@@ -81,13 +81,25 @@ struct MergeRequestApprovalProgress: Equatable, Sendable {
     }
 }
 
-struct GitLabMergeRequestApprovalCounts: Decodable, Sendable {
+struct ReviewApprovalCounts: Decodable, Sendable {
     private let required: Int?
     private let remaining: Int?
     private let projectID: Int?
     private let iid: Int?
     private let approvedBy: [Approver]?
     let userCanApprove: Bool?
+
+    init(githubApprovals: [(Todo.Author, String?)], required: Int, satisfied: Bool, project: Int, number: Int, canApprove: Bool) {
+        self.required = satisfied ? required : max(required, 1)
+        remaining = satisfied ? 0 : max(1, required - githubApprovals.count)
+        projectID = project
+        iid = number
+        approvedBy = githubApprovals.map { person, date in
+            .init(user: .init(id: person.id, username: person.username, name: person.name, avatarURL: person.avatarURL),
+                  approvedAt: date)
+        }
+        userCanApprove = canApprove
+    }
 
     var approverIDs: Set<Int>? { approvedBy.map { Set($0.map(\.user.id).filter { $0 > 0 }) } }
 
@@ -151,7 +163,7 @@ enum PersonalMRApproval: Equatable {
     }
 }
 
-struct GitLabAuthenticatedUser: Codable, Hashable, Sendable {
+struct CodeHostUser: Codable, Hashable, Sendable {
     let id: Int
     let username: String
 
@@ -182,7 +194,7 @@ struct ReviewApprovalBaseline: Codable, Equatable, Sendable {
     }
 }
 
-struct GitLabMergeRequest: Codable, Sendable {
+struct ChangeRequest: Codable, Sendable {
     let projectID: Int
     let iid: Int
     let author: Todo.Author
@@ -204,9 +216,10 @@ struct GitLabMergeRequest: Codable, Sendable {
     let headPipeline: Pipeline?
     let reviewers: [Todo.Author]?
     let assignees: [Todo.Author]?
-    private let user: UserPermissions?
+    let user: UserPermissions?
     /// Present on single-MR reads only. Approval proof binds the reviewed diff to its base.
     var diffRefs: DiffRefs? = nil
+    var github: GitHubPullFacts? = nil
     // Derived live evidence is deliberately excluded from the persisted REST payload.
     var mergeTrainConflict: MergeTrainPreparationConflict? = nil
     var mergeTrainEvidenceUnavailable = false
@@ -297,7 +310,7 @@ struct GitLabMergeRequest: Codable, Sendable {
         }
     }
 
-    private struct UserPermissions: Codable, Sendable {
+    struct UserPermissions: Codable, Sendable {
         let canMerge: Bool?
 
         enum CodingKeys: String, CodingKey {
@@ -321,12 +334,16 @@ struct GitLabMergeRequest: Codable, Sendable {
         case mergeWhenPipelineSucceeds = "merge_when_pipeline_succeeds"
         case headPipeline = "head_pipeline"
         case user, reviewers, assignees
-        case diffRefs = "diff_refs"
+        case diffRefs = "diff_refs", github
     }
 }
 
-struct GitLabMergeRequestApprovalState: Decodable, Sendable {
+struct ReviewApprovalState: Decodable, Sendable {
     private let rules: [Rule]
+
+    init(githubSatisfied: Bool) {
+        rules = [.init(approvalsRequired: 1, approved: githubSatisfied)]
+    }
 
     var allRequiredRulesApproved: Bool {
         rules.allSatisfy { $0.approvalsRequired == 0 || ($0.approvalsRequired > 0 && $0.approved == true) }
@@ -344,7 +361,7 @@ struct GitLabMergeRequestApprovalState: Decodable, Sendable {
 }
 
 /// One of the current user's unpublished (private) draft notes on a merge request.
-struct GitLabDraftNote: Codable, Equatable, Sendable {
+struct ReviewDraft: Codable, Equatable, Sendable {
     let id: Int?
     let authorID: Int
     let note: String?
@@ -360,6 +377,8 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
         var baseSHA: String? = nil
         var headSHA: String? = nil
         var positionType: String? = nil
+        var startLine: Int? = nil
+        var startSide: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case newPath = "new_path"
@@ -369,6 +388,8 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
             case baseSHA = "base_sha"
             case headSHA = "head_sha"
             case positionType = "position_type"
+            case startLine = "start_line"
+            case startSide = "start_side"
         }
 
         var isAnchored: Bool { newPath != nil || oldPath != nil || newLine != nil || oldLine != nil }
@@ -379,13 +400,16 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
 
         var location: String? {
             guard let path = newPath ?? oldPath else { return nil }
-            return (newLine ?? oldLine).map { "\(path):\($0)" } ?? path
+            guard let end = newLine ?? oldLine else { return path }
+            if let startLine, startLine != end { return "\(path):\(startLine)–\(end)" }
+            return "\(path):\(end)"
         }
 
         // The saved publication and provenance records compare line locations and may predate these preview fields.
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.newPath == rhs.newPath && lhs.newLine == rhs.newLine
                 && lhs.oldPath == rhs.oldPath && lhs.oldLine == rhs.oldLine
+                && lhs.startLine == rhs.startLine && lhs.startSide == rhs.startSide
         }
     }
 
@@ -404,7 +428,19 @@ struct GitLabDraftNote: Codable, Equatable, Sendable {
         guard let id, id > 0,
               var components = URLComponents(url: mergeRequestURL, resolvingAgainstBaseURL: false) else { return nil }
         components.query = nil
-        if let anchor = [position, threadPosition].compactMap({ $0 }).first(where: \.isAnchored) {
+        let location = [position, threadPosition].compactMap { $0 }.first(where: \.isAnchored)
+        if mergeRequestURL.gitHubPullRequest != nil {
+            // Logical draft IDs outlive GitHub's nodes. Link to the stable file anchor.
+            components.fragment = nil
+            components.percentEncodedPath += "/files"
+            if let location, let path = location.newPath ?? location.oldPath {
+                let digest = SHA256.hash(data: Data(path.utf8)).map { String(format: "%02x", $0) }.joined()
+                let line = location.newLine.map { "R\($0)" } ?? location.oldLine.map { "L\($0)" } ?? ""
+                components.fragment = "diff-\(digest)\(line)"
+            }
+            return components.url
+        }
+        if let anchor = location {
             components.percentEncodedPath += "/diffs"
             // GitLab's legacy diff viewer renders draft IDs as anchors. Load the file with the draft first.
             var queryItems = [URLQueryItem(name: "rapid_diffs_disabled", value: "true")]

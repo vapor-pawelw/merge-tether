@@ -500,7 +500,7 @@ enum AICommentAssessmentStore {
         \(AICommentOriginAssessor.addressInstructions(username: username))
 
         Return sourceAssessments as {noteID,bodySHA256,classification,confidence,evidence,addressesUser,addressReason}, once per note.
-        Use the exact UTF-8 source body from the parsed live GitLab JSON, preserving its whitespace and Unicode.
+        Use the exact UTF-8 source body from the parsed live discussion JSON, preserving its whitespace and Unicode.
         Include uncertain or likely human assessments as well as positive assessments. Evidence is at most 600 characters.
         Skip evaluations whose noteID:bodySHA256 is already recorded: \(existing.isEmpty ? "none" : existing.joined(separator: ", ")).
         Return [] if there are no assessments. MergeTether verifies the source and applies the publication rules.

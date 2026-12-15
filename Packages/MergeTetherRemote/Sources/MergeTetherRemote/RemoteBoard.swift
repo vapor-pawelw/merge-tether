@@ -298,8 +298,10 @@ public struct RemoteMRIssue: Codable, Equatable, Hashable, Sendable {
 
     public func displayReference(relativeTo mergeRequestURL: URL?) -> DisplayReference {
         let mergeRequestProject = mergeRequestURL?.path.wholeMatch(of: /\/(.+)\/-\/merge_requests\/[1-9][0-9]*\/?/)?.1
+            ?? mergeRequestURL?.path.wholeMatch(of: /\/([^\/]+\/[^\/]+)\/pull\/[1-9][0-9]*\/?/)?.1
         if let url = linkURL {
             guard let issue = url.path.wholeMatch(of: /\/(.+)\/-\/(?:issues|work_items)\/([1-9][0-9]*)\/?/)
+                    ?? url.path.wholeMatch(of: /\/([^\/]+\/[^\/]+)\/issues\/([1-9][0-9]*)\/?/)
             else { return .init(reference) }
             let sharesInstance = mergeRequestURL.map {
                 url.host?.lowercased() == $0.host?.lowercased() && Self.port(of: url) == Self.port(of: $0)
@@ -375,6 +377,8 @@ public struct RemoteLane: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct RemoteBoard: Codable, Equatable, Sendable {
+    public var connectedServices: [CodeHost]?
+    public var serviceFilter: CodeHost?
     public static let inboxReadCardID = "inbox:read"
     public static let inboxReadActionID = "markAllRead"
 
@@ -544,6 +548,7 @@ public struct RemoteMessage: Codable, Sendable {
     public var refresh: Bool?
     /// An explicit refresh of the issues shown in a single MR's Details.
     public var refreshDetailIssues: Bool?
+    public var serviceFilter: CodeHost?
     public init(type: Kind, challenge: UUID? = nil, board: RemoteBoard? = nil,
                 command: RemoteCommand? = nil, result: RemoteCommandResult? = nil, capabilities: [String]? = nil,
                 detailRequest: RemoteDetailRequest? = nil, detailResponse: RemoteDetailResponse? = nil,
@@ -553,7 +558,8 @@ public struct RemoteMessage: Codable, Sendable {
                 cachedAvatarURLs: [URL]? = nil, avatarThumbnails: [RemoteAvatarThumbnail]? = nil,
                 boardOrderMove: RemoteBoardOrderMove? = nil, boardOrderApplied: Bool? = nil,
                 reviewerSearch: RemoteReviewerSearch? = nil, reviewerResults: RemoteReviewerResults? = nil,
-                refreshDetailIssues: Bool? = nil) {
+                refreshDetailIssues: Bool? = nil, serviceFilter: CodeHost? = nil) {
+        self.serviceFilter = serviceFilter
         self.type = type; self.challenge = challenge; self.board = board; self.command = command; self.result = result
         self.refresh = refresh
         self.refreshDetailIssues = refreshDetailIssues

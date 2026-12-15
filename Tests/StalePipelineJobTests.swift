@@ -315,6 +315,7 @@ struct StalePipelineJobTests {
             esac
             """.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        settings.gitLabEnabled = true
         settings.glabPath = executable
         settings.assistantHandoffs = [old]
         let coordinator = AssistantJobCoordinator(execute: { _, _ in
@@ -364,6 +365,7 @@ struct StalePipelineJobTests {
             esac
             """.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        settings.gitLabEnabled = true
         settings.glabPath = executable
         settings.assistantHandoffs = [job(host: host)]
         var ran = false

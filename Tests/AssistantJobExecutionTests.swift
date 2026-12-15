@@ -6,9 +6,9 @@ import Testing
     @Test(arguments: [
         (AssistantJobExecutor.ExecutionError.disabledPermission, "This task is blocked by the current automation settings. Check Settings → Automation and this MR’s automation rules before trying again."),
         (.cliUnavailable, "The coding agent is unavailable. Check Settings → General → Coding agent, then try again."),
-        (.wrongAccount, "The signed-in GitLab account or host has changed. Restore the account used for this run, then try again."),
+        (.wrongAccount, "The signed-in account or host has changed. Restore the account used for this run, then try again."),
         (.inactiveMergeRequest, "This merge request or its pipeline is no longer eligible for this task. Refresh the MR before starting a new run."),
-        (.contextUnavailable, "The current merge request state or source commit is unavailable. Automatic work will wait for complete GitLab evidence."),
+        (.contextUnavailable, "The current merge request state or source commit is unavailable. Automatic work will wait for complete remote evidence."),
         (.missingResult, "The agent finished without a task result. Inspect the run transcript before trying again."),
         (.headChanged, "The merge request has new commits. Refresh it and start a new run for the current commit.")
     ])

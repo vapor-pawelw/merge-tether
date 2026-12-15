@@ -622,7 +622,8 @@ private struct AssistantUsageMergeRequestRanking: View {
                             .foregroundStyle(.secondary).monospacedDigit().frame(width: 24, alignment: .trailing)
                         VStack(alignment: .leading, spacing: 3) {
                             AssistantUsageCostRow(amount: .init(total: row.total, precise: true)) {
-                                let title = Text(verbatim: "!\(row.mergeRequest.iid) · \(row.mergeRequest.title ?? row.mergeRequest.id)")
+                                let prefix = row.mergeRequest.url.flatMap(URL.init(string:))?.requestProvider.numberPrefix ?? CodeHost.gitLab.numberPrefix
+                                let title = Text(verbatim: "\(prefix)\(row.mergeRequest.iid) · \(row.mergeRequest.title ?? row.mergeRequest.id)")
                                 if let urlString = row.mergeRequest.url, let url = URL(string: urlString) {
                                     Link(destination: url) { title }
                                 } else {

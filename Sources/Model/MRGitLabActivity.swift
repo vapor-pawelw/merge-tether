@@ -1,7 +1,7 @@
 import Foundation
 import MergeTetherRemote
 
-struct MRGitLabActivity: Identifiable, Sendable {
+struct ChangeActivity: Identifiable, Sendable {
     enum Resource: String, CaseIterable, Sendable {
         case state, label, milestone
     }

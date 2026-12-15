@@ -109,28 +109,7 @@ extension GlabService {
         guard permitted(), !settings.pipelineRefreshAttempts.contains(attempt) else { throw CancellationError() }
         guard settings.savePipelineRefreshAttempt(attempt) else { throw PipelineRefreshError.persistenceUnavailable }
         guard permitted() else { throw CancellationError() }
-        let created: GitLabMergeRequest.Pipeline = try await mergeRequestWriteAPI(
-            "/projects/\(request.projectID)/merge_requests/\(request.iid)/pipelines", host: host,
-            arguments: ["--method", "POST"], shouldProceed: permitted
-        )
-        guard let id = created.id, id > 0, id != oldID,
-              let sha = created.sha, Self.isFullGitSHA(sha) else { throw PipelineRefreshError.unconfirmedResponse }
-        let confirmed: GitLabMergeRequest.Pipeline = try await mergeRequestAPI(
-            "/projects/\(targetProject)/pipelines/\(id)", host: host
-        )
-        if confirmed.ref == "refs/merge-requests/\(request.iid)/merge" {
-            struct Commit: Decodable {
-                let id: String
-                let parentIDs: [String]
-                enum CodingKeys: String, CodingKey { case id; case parentIDs = "parent_ids" }
-            }
-            let commit: Commit = try await mergeRequestAPI(
-                "/projects/\(targetProject)/repository/commits/\(sha)", host: host
-            )
-            guard EvidenceContext.sameHead(sha, commit.id), commit.parentIDs.count == 2,
-                  Set(commit.parentIDs) == Set([source, proof.targetHeadSHA])
-            else { throw PipelineRefreshError.unconfirmedResponse }
-        }
+        let id = try await api.createReplacementPipeline(attempt, host: host, shouldProceed: permitted)
         let user = try await fetchAuthenticatedUser(host: host, expectedUsername: expectedUser.username)
         let current = try await fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
         let sourceHead = try await fetchBranchHeadSHA(projectID: sourceProject, branch: request.sourceBranch, host: host)
@@ -141,15 +120,48 @@ extension GlabService {
               configuration.scope.permits(current, host: host, username: expectedUser.username),
               current.hasConflicts == false,
               current.sourceProjectID == sourceProject, current.sourceBranch == request.sourceBranch,
-              current.targetProjectID == targetProject, current.targetBranch == request.targetBranch,
-              confirmed.id == id, confirmed.projectID == targetProject, EvidenceContext.sameHead(sha, confirmed.sha),
-              created.projectID == nil || created.projectID == targetProject, created.ref == confirmed.ref,
-              confirmed.ref == "refs/merge-requests/\(request.iid)/merge"
-                || (confirmed.ref == "refs/merge-requests/\(request.iid)/head" && EvidenceContext.sameHead(source, sha))
+              current.targetProjectID == targetProject, current.targetBranch == request.targetBranch
         else { throw PipelineRefreshError.unconfirmedResponse }
         var completedAttempt = attempt
         completedAttempt.createdPipelineID = id
         settings.pipelineRefreshAttempts.update(with: completedAttempt)
         settings.save()
+    }
+}
+
+extension GitLabProvider {
+    func createReplacementPipeline(_ attempt: PipelineRefreshAttempt, host: String,
+        shouldProceed: @escaping CodeHostAuthorization) async throws -> Int {
+        guard let iid = attempt.target.iid, host == attempt.target.host else { throw CancellationError() }
+        let targetProject = attempt.targetProjectID
+        let source = attempt.sourceSHA
+        let created: ChangeRequest.Pipeline = try await mergeRequestWriteAPI(
+            "/projects/\(attempt.target.projectID)/merge_requests/\(iid)/pipelines", host: host,
+            arguments: ["--method", "POST"], shouldProceed: shouldProceed
+        )
+        guard let id = created.id, id > 0, id != attempt.oldPipelineID,
+              let sha = created.sha, CodeHostService.isFullGitSHA(sha) else { throw PipelineRefreshError.unconfirmedResponse }
+        let confirmed: ChangeRequest.Pipeline = try await mergeRequestAPI(
+            "/projects/\(targetProject)/pipelines/\(id)", host: host
+        )
+        if confirmed.ref == "refs/merge-requests/\(iid)/merge" {
+            struct Commit: Decodable {
+                let id: String
+                let parentIDs: [String]
+                enum CodingKeys: String, CodingKey { case id; case parentIDs = "parent_ids" }
+            }
+            let commit: Commit = try await mergeRequestAPI(
+                "/projects/\(targetProject)/repository/commits/\(sha)", host: host
+            )
+            guard EvidenceContext.sameHead(sha, commit.id), commit.parentIDs.count == 2,
+                  Set(commit.parentIDs) == Set([source, attempt.targetSHA])
+            else { throw PipelineRefreshError.unconfirmedResponse }
+        }
+        guard confirmed.id == id, confirmed.projectID == targetProject, EvidenceContext.sameHead(sha, confirmed.sha),
+              created.projectID == nil || created.projectID == targetProject, created.ref == confirmed.ref,
+              confirmed.ref == "refs/merge-requests/\(iid)/merge"
+                || (confirmed.ref == "refs/merge-requests/\(iid)/head" && EvidenceContext.sameHead(source, sha))
+        else { throw PipelineRefreshError.unconfirmedResponse }
+        return id
     }
 }

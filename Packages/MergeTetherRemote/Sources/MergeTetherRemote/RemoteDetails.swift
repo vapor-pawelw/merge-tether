@@ -321,22 +321,22 @@ public struct RemoteDetailActivity: Codable, Equatable, Identifiable, Sendable {
         }
 
         public func linkURL(card: RemoteCard, account: String) -> URL? {
-            let cardID = card.id.split(separator: ":", omittingEmptySubsequences: false)
+            let account = card.service.account(in: account)
+            let cardID = card.localID.split(separator: ":", omittingEmptySubsequences: false)
             guard id > 0, cardID.count == 3, cardID[0] == "mr",
                   let projectID = Int(cardID[1]), projectID > 0, let iid = Int(cardID[2]), iid > 0,
                   let separator = account.lastIndex(of: "@"), separator != account.startIndex,
                   let expected = URLComponents(string: "https://" + account[account.index(after: separator)...]),
                   expected.path.isEmpty, expected.query == nil, expected.fragment == nil,
                   let source = card.url, source.absoluteString.utf8.count <= 2_048,
-                  var url = URLComponents(url: source, resolvingAgainstBaseURL: false),
+                  let url = URLComponents(url: source, resolvingAgainstBaseURL: false),
                   let host = url.host, !host.isEmpty, host.lowercased() == expected.host?.lowercased(),
                   url.user == nil, url.password == nil, url.scheme == "https" || url.scheme == "http",
-                  url.path.hasSuffix("/-/merge_requests/\(iid)") else { return nil }
+                  card.service == .gitHub ? source.gitHubPullRequest?.number == iid
+                      : url.path.hasSuffix("/-/merge_requests/\(iid)") else { return nil }
             let defaultPort = url.scheme == "https" ? 443 : 80
             guard (url.port ?? defaultPort) == (expected.port ?? defaultPort) else { return nil }
-            url.query = nil
-            url.fragment = "note_\(id)"
-            return url.url
+            return source.reviewNoteURL(id)
         }
     }
 

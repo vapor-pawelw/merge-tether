@@ -24,6 +24,7 @@ enum DraftRegenerationGuidanceChoices {
 
 struct DraftRegenerationSheet: View {
     let presentation: DraftRegenerationPresentation
+    var provider: CodeHost = .gitLab
     let isAvailable: () -> Bool
     let batch: () -> DraftRegenerationBatch?
     let count: (DraftRegenerationScope) -> Int
@@ -57,7 +58,7 @@ struct DraftRegenerationSheet: View {
             header(current)
             Divider()
             if let current {
-                DraftRegenerationResults(batch: current, canWrite: isAvailable() && !pending,
+                DraftRegenerationResults(provider: provider, batch: current, canWrite: isAvailable() && !pending,
                     isSubmitting: pending, isLoading: isLoading(), loadFailed: loadFailed(), error: error, reload: reload) { ids in
                     save(ids, batch: current)
                 } onDiscard: { requiresConfirmation in
@@ -250,6 +251,7 @@ struct DraftRegenerationSheet: View {
 }
 
 private struct DraftRegenerationResults: View {
+    let provider: CodeHost
     let batch: DraftRegenerationBatch
     let canWrite: Bool
     let isSubmitting: Bool
@@ -264,15 +266,16 @@ private struct DraftRegenerationResults: View {
     @State private var seen: Set<String> = []
 
     private struct MergeRequestGroup: Identifiable {
+        let provider: CodeHost
         let proposals: [DraftRegenerationProposal]
         var id: String { "\(proposals[0].projectID):\(proposals[0].iid)" }
-        var heading: String { "!\(proposals[0].iid) · \(proposals[0].mergeRequestTitle)" }
+        var heading: String { "\(provider.numberPrefix)\(proposals[0].iid) · \(proposals[0].mergeRequestTitle)" }
         var hasReplacement: Bool { proposals.contains { $0.replacement != nil } }
     }
 
     private var groups: [MergeRequestGroup] {
         Dictionary(grouping: batch.proposals) { "\($0.projectID):\($0.iid)" }.values
-            .map { MergeRequestGroup(proposals: $0) }
+            .map { MergeRequestGroup(provider: provider, proposals: $0) }
             .sorted {
                 if $0.hasReplacement != $1.hasReplacement { return $0.hasReplacement }
                 return ($0.heading, $0.id) < ($1.heading, $1.id)

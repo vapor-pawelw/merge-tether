@@ -122,7 +122,8 @@ extension View {
                               background: Color? = nil, backgroundOpacity: Double = 1,
                               actionLabel: LocalizedStringResource? = nil,
                               onActivate: @escaping () -> Void) -> some View {
-        let reference = iid.map { "\(repositoryPath) !\($0)" } ?? repositoryPath
+        let prefix = gitLabURL?.requestProvider.numberPrefix ?? CodeHost.gitLab.numberPrefix
+        let reference = iid.map { "\(repositoryPath) \(prefix)\($0)" } ?? repositoryPath
         return modifier(BoardCardInteraction(gitLabURL: gitLabURL, background: background, backgroundOpacity: backgroundOpacity,
             actionLabel: actionLabel ?? .Board.boardDetailsFor(title, reference), onActivate: onActivate))
     }

@@ -827,7 +827,5 @@ private struct MRDiscussionReplyBadge: View {
 
 
 private func discussionNoteURL(_ url: URL, id: Int) -> URL? {
-    var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-    components?.fragment = "note_\(id)"
-    return components?.url
+    return url.reviewNoteURL(id)
 }

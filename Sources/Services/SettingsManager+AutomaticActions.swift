@@ -249,7 +249,7 @@ extension SettingsManager {
     func permitsAutomaticAction(_ action: MRAutomaticAction, for request: GitLabMergeRequest,
                                 target: MRAutomationScope.Target, ignoringGlobalSuspension: Bool = false) -> Bool {
         let automation = ignoringGlobalSuspension ? configuredAutomation : automation
-        guard automaticActionsAllowed, ignoringGlobalSuspension || accountReadyForWrites,
+        guard automaticActionsAllowed, ignoringGlobalSuspension || accountReadyForWrites(target),
               automation.hasAutomaticActionConsent,
               action == .commentPublication || automation.hasAutomaticPublicActionConsent,
               effectiveAutomationScope[target] != .paused else { return false }

@@ -2,58 +2,15 @@ import CryptoKit
 import Foundation
 import MergeTetherRemote
 
-extension GlabService {
-    func fetchMergeRequestApprovalProgress(projectID: Int, iid: Int, host: String) async throws -> MergeRequestApprovalProgress? {
-        let counts = try await fetchMergeRequestApprovalCounts(projectID: projectID, iid: iid, host: host)
-        return counts.progress(projectID: projectID, iid: iid)
-    }
+@MainActor
+struct GitLabProvider: CodeHostProvider {
+    let service: CodeHostService
 
     func fetchMergeRequestApprovalCounts(projectID: Int, iid: Int, host: String, timeout: TimeInterval = 15) async throws -> GitLabMergeRequestApprovalCounts {
         try await mergeRequestAPI("/projects/\(projectID)/merge_requests/\(iid)/approvals", host: host, timeout: timeout)
     }
 
-    func hasCurrentApproval(projectID: Int, iid: Int, host: String, userID: Int) async throws -> Bool {
-        let approvals = try await fetchMergeRequestApprovalCounts(projectID: projectID, iid: iid, host: host)
-        guard let approvers = approvals.approverIDs else { throw GlabError.decoding("GitLab did not return the merge request approvers") }
-        return approvers.contains(userID)
-    }
-
-    func fetchAuthenticatedUser(host: String, expectedUsername: String, expectedUserID: Int? = nil) async throws -> GitLabAuthenticatedUser {
-        let revision = accountRevision
-        let isDefaultAccount = resolvedHost == host && currentUsername == expectedUsername
-        let user = try await readAuthenticatedUser(host: host)
-        guard user.username == expectedUsername else { throw GlabError.notAuthenticated }
-        guard expectedUserID == nil || user.id == expectedUserID else { throw CancellationError() }
-        if isDefaultAccount, !confirmAuthenticatedAccount(user.account(on: host), revision: revision) {
-            // A login switch during the read makes this evidence stale rather than unauthenticated.
-            if accountRevision != revision || resolvedHost != host || currentUsername != expectedUsername || Task.isCancelled {
-                throw CancellationError()
-            }
-            throw GlabError.notAuthenticated
-        }
-        return user
-    }
-
-    /// Refresh the login name from GitLab before an inbox pass captures a new session.
-    func refreshAuthenticatedAccount() async throws -> GitLabAuthenticatedUser {
-        let session = evidenceAccountContext
-        guard let account = session.account else { throw GlabError.notAuthenticated }
-        let user = try await readAuthenticatedUser(host: account.host)
-        guard !Task.isCancelled, session.binds(to: evidenceAccountContext, policy: .accountSession) else {
-            throw GlabError.notAuthenticated
-        }
-        if user.username != account.username {
-            currentUsername = user.username
-        } else if let currentID = authenticatedUserID, currentID != user.id {
-            resetAccountIdentity()
-        }
-        guard confirmAuthenticatedAccount(user.account(on: account.host), revision: accountRevision) else {
-            throw GlabError.notAuthenticated
-        }
-        return user
-    }
-
-    private func readAuthenticatedUser(host: String) async throws -> GitLabAuthenticatedUser {
+    func readAuthenticatedUser(host: String) async throws -> GitLabAuthenticatedUser {
         let user: GitLabAuthenticatedUser = try await mergeRequestAPI("/user", host: host)
         guard user.id > 0, !user.username.isEmpty else { throw GlabError.notAuthenticated }
         return user
@@ -69,53 +26,17 @@ extension GlabService {
         )
     }
 
-    func fetchOwnedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
-        async let authored = fetchAuthoredMergeRequests(host: host)
-        async let assigned = fetchAssignedMergeRequests(userID: userID, host: host)
-        // Workflow checkpoints are pruned on absence, so publish only a complete ownership list.
-        let (authoredRequests, delegated) = try await (authored, assigned)
-        let created = authoredRequests.filter { $0.author.id == userID && owns($0, userID: userID) }
-        let createdIDs = Set(created.map(\.mergeRequestID))
-        return created + delegated.filter { !createdIDs.contains($0.mergeRequestID) && owns($0, userID: userID) }
-    }
-
-    private func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
-        guard userID > 0, ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
+    func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
+        guard userID > 0, service.ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
         let assigned: [GitLabMergeRequest] = try await fetchMergeRequestPages(
             "/merge_requests?scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
             host: host)
         return assigned.filter { $0.assignees?.contains { $0.id == userID } == true }
     }
 
-    func markMergeRequestReady(
-        projectID: Int, iid: Int, headSHA: String, host: String,
-        expectedUser: GitLabAuthenticatedUser, shouldProceed: @escaping @MainActor @Sendable () -> Bool
-    ) async throws -> GitLabMergeRequest {
-        guard projectID > 0, iid > 0, Self.isFullGitSHA(headSHA) else {
-            throw GlabError.decoding("Invalid merge request identity or source SHA")
-        }
-        guard let executable = glabPath else { throw GlabError.glabNotInstalled }
-        let revision = accountRevision
-        func checkSession() throws {
-            guard EvidenceContext.sameAccountRevision(revision, accountRevision), glabPath == executable,
-                  resolvedHost == host, currentUsername == expectedUser.username else {
-                throw GlabError.notAuthenticated
-            }
-            try Task.checkCancellation()
-            guard shouldProceed() else { throw CancellationError() }
-        }
-        try checkSession()
-        let user = try await fetchAuthenticatedUser(host: host, expectedUsername: expectedUser.username)
-        guard user == expectedUser else { throw GlabError.notAuthenticated }
-        try checkSession()
-        let current = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-        try checkSession()
-        guard owns(current, userID: expectedUser.id), current.state == .opened, EvidenceContext.sameHead(headSHA, current.sha),
-              current.webURL.isGitLabMergeRequest(host: host, iid: iid), let draft = current.draft else {
-            throw CancellationError()
-        }
-        if !draft { return current }
-
+    func markReady(_ current: GitLabMergeRequest, host: String, shouldProceed: @escaping CodeHostAuthorization) async throws {
+        guard let executable = service.executableURL else { throw GlabError.cliNotInstalled }
+        let iid = current.iid
         var repository = URLComponents(url: current.webURL, resolvingAgainstBaseURL: false)
         repository?.path = "/" + current.webURL.gitLabProjectPath
         repository?.query = nil
@@ -123,20 +44,13 @@ extension GlabService {
         guard let repositoryURL = repository?.url, !current.webURL.gitLabProjectPath.isEmpty else {
             throw GlabError.decoding("GitLab did not provide the merge request repository")
         }
-        let finalUser = try await fetchAuthenticatedUser(host: host, expectedUsername: expectedUser.username)
-        guard finalUser == expectedUser else { throw GlabError.notAuthenticated }
-        try checkSession()
-        let readyRequest = if ownershipSettings?.treatAssignedMergeRequestsAsOwn != true, current.author.id == expectedUser.id { current }
-            else { try await fetchMergeRequest(projectID: projectID, iid: iid, host: host) }
-        guard readyRequest.isOpen, readyRequest.sha == headSHA, readyRequest.draft == true,
-              readyRequest.webURL == current.webURL, owns(readyRequest, userID: expectedUser.id) else { throw CancellationError() }
         let output: ProcessRunner.Output
         do {
-            output = try await runWriteCommand(
+            output = try await service.runWriteCommand(
                 executable,
                 arguments: ["mr", "update", String(iid), "--ready", "--yes", "--repo", repositoryURL.absoluteString],
-                environment: Self.shellEnvironment,
-                timeout: 30, shouldProceed: { self.owns(readyRequest, userID: expectedUser.id) && shouldProceed() }
+                environment: CodeHostService.shellEnvironment,
+                timeout: 30, shouldProceed: shouldProceed
             )
         } catch ProcessRunner.RunError.timedOut {
             throw GlabError.timedOut
@@ -144,14 +58,6 @@ extension GlabService {
         guard output.exitCode == 0 else {
             throw GlabError.classify(exitCode: output.exitCode, stderr: output.stderr)
         }
-        try checkSession()
-        let updated = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-        try checkSession()
-        guard owns(updated, userID: expectedUser.id), updated.isOpen, EvidenceContext.sameHead(headSHA, updated.sha),
-              updated.webURL == current.webURL, updated.draft == false else {
-            throw GlabError.decoding("GitLab did not confirm the merge request is ready")
-        }
-        return updated
     }
 
     func fetchMergeRequestStackSnapshot(projectID: Int, host: String) async throws -> MergeRequestStackSnapshot {
@@ -166,16 +72,12 @@ extension GlabService {
         return MergeRequestStackSnapshot(requests: open.filter { $0.projectID == projectID }, defaultBranch: defaultBranch)
     }
 
-    func stackPosition(for work: AssistantAutomationRunner.MergeRequestWork) async -> String? {
-        try? await fetchMergeRequestStackSnapshot(projectID: work.projectID, host: work.host).positions[work.iid]
-    }
-
     func fetchMergeRequest(projectID: Int, iid: Int, host: String) async throws -> GitLabMergeRequest {
         let request: GitLabMergeRequest = try await mergeRequestAPI(
             "/projects/\(projectID)/merge_requests/\(iid)",
             host: host
         )
-        guard request.projectID == projectID, request.iid == iid else {
+        guard request.projectID == projectID, request.iid == iid, request.webURL.gitHubPullRequest == nil else {
             throw GlabError.decoding("GitLab returned a different merge request")
         }
         return request
@@ -217,7 +119,7 @@ extension GlabService {
         guard dated.count == versions.count,
               let newest = dated.lazy.filter({ $0.date <= approvedAt }).map(\.date).max() else { return nil }
         let matching = dated.filter { $0.date == newest }
-        guard matching.count == 1, let version = matching.first?.version, Self.isFullGitSHA(version.head) else { return nil }
+        guard matching.count == 1, let version = matching.first?.version, CodeHostService.isFullGitSHA(version.head) else { return nil }
         return version
     }
 
@@ -268,21 +170,21 @@ extension GlabService {
 
     func resolveIssueLinks(_ issues: [RemoteMRIssue], for request: GitLabMergeRequest, host: String) async -> [RemoteMRIssue] {
         guard issues.contains(where: { $0.linkURL == nil }), request.projectID > 0, request.iid > 0,
-              resolvedHost == host, request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) else { return issues }
-        let revision = accountRevision
+              service.resolvedHost == host, request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) else { return issues }
+        let revision = service.accountRevision
         let source = MRIssueAssessor.Input(request: request)
         let text = source.title + "\n" + source.description
         let references = text.matches(of: /(?:^|[^\w.\/#\\%-])(((?:[\w.-]+\/)*[\w.-]*)#([1-9][0-9]*))(?![\w\/#-]|\.\w|\]\()/)
         var resolved = issues
         for (index, issue) in issues.enumerated() where issue.linkURL == nil {
-            guard !Task.isCancelled, revision == accountRevision else { return issues }
+            guard !Task.isCancelled, revision == service.accountRevision else { return issues }
             guard let match = references.first(where: { $0.output.1 == issue.reference })?.output,
                   let iid = Int(match.3),
                   let project = Self.issueProject(match.2, in: request) else { continue }
             do {
                 let response: GitLabClosingIssue = try await mergeRequestAPI("/projects/\(project.id)/issues/\(iid)",
                     host: host, timeout: 8)
-                guard !Task.isCancelled, revision == accountRevision else { return issues }
+                guard !Task.isCancelled, revision == service.accountRevision else { return issues }
                 guard response.iid == iid, let projectID = response.projectID, projectID > 0,
                       Int(project.id).map({ $0 == projectID }) ?? true,
                       let url = response.displayIssue?.linkURL,
@@ -295,7 +197,7 @@ extension GlabService {
                 break
             }
         }
-        return !Task.isCancelled && revision == accountRevision ? resolved : issues
+        return !Task.isCancelled && revision == service.accountRevision ? resolved : issues
     }
 
     private static func issueProject(_ qualifier: Substring, in request: GitLabMergeRequest) -> (id: String, path: String)? {
@@ -418,25 +320,10 @@ extension GlabService {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    func fetchDiscussionCode(_ anchor: MRDiscussionCodeAnchor, in projectID: Int,
-                             for target: MRDiscussionTarget) async throws -> [MRDiscussionCodeAnchor.Line] {
-        let revision = accountRevision
-        guard projectID > 0, resolvedHost == target.host, currentUsername == target.username else {
-            throw GlabError.notAuthenticated
-        }
-        let encoded = try Self.encodeRepositoryFilePath(anchor.path, ref: anchor.revision)
-        let data: Data = try await mergeRequestAPI(
-            "/projects/\(projectID)/repository/files/\(encoded)/raw?ref=\(anchor.revision)",
-            host: target.host, decode: { $0 })
-        try Task.checkCancellation()
-        guard EvidenceContext.sameAccountRevision(revision, accountRevision) else { throw GlabError.notAuthenticated }
-        return anchor.excerpt(from: data)
-    }
-
     private static func encodeRepositoryFilePath(_ path: String, ref: String) throws -> String {
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
-              Self.isFullGitSHA(ref), let encoded = path.addingPercentEncoding(withAllowedCharacters: unreserved) else {
+              CodeHostService.isFullGitSHA(ref), let encoded = path.addingPercentEncoding(withAllowedCharacters: unreserved) else {
             throw GlabError.decoding("Invalid remote source evidence")
         }
         return encoded
@@ -463,20 +350,11 @@ extension GlabService {
         return project.onlyAllowMergeIfAllDiscussionsAreResolved
     }
 
-    func mergeRequestDiscussionsAreResolved(projectID: Int, iid: Int, host: String) async throws -> Bool {
-        let discussions = try await fetchMergeRequestDiscussions(projectID: projectID, iid: iid, host: host)
-        return GitLabMergeRequestDiscussion.allConfirmedResolved(discussions)
-    }
-
     func fetchOwnDraftNotes(projectID: Int, iid: Int, host: String, userID: Int) async throws -> [GitLabDraftNote] {
         let drafts: [GitLabDraftNote] = try await fetchMergeRequestPages(
             "/projects/\(projectID)/merge_requests/\(iid)/draft_notes?per_page=100", host: host
         )
         return drafts.filter { $0.authorID == userID }
-    }
-
-    func fetchOwnDraftNoteCount(projectID: Int, iid: Int, host: String, userID: Int) async throws -> Int {
-        try await fetchOwnDraftNotes(projectID: projectID, iid: iid, host: host, userID: userID).count
     }
 
     func createDraftReply(projectID: Int, iid: Int, host: String, userID: Int, discussionID: String, body: String,
@@ -498,7 +376,7 @@ extension GlabService {
     }
 
     /// Selective publication avoids sending unrelated human replies in the same review.
-    func publishDraftNote(projectID: Int, iid: Int, draftID: Int, host: String, shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws {
+    func publishDraftNote(projectID: Int, iid: Int, draftID: Int, host: String, expected: GitLabDraftNote?, head: String?, shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws {
         struct NoContent: Decodable {}
         let _: NoContent = try await mergeRequestWriteAPI(
             "/projects/\(projectID)/merge_requests/\(iid)/draft_notes/\(draftID)/publish",
@@ -506,7 +384,7 @@ extension GlabService {
         )
     }
 
-    func deleteDraftNote(projectID: Int, iid: Int, draftID: Int, host: String, shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws {
+    func deleteDraftNote(projectID: Int, iid: Int, draftID: Int, host: String, expected: GitLabDraftNote?, shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws {
         struct NoContent: Decodable {}
         let _: NoContent = try await mergeRequestWriteAPI(
             "/projects/\(projectID)/merge_requests/\(iid)/draft_notes/\(draftID)",
@@ -538,44 +416,29 @@ extension GlabService {
             enum CodingKeys: String, CodingKey { case id, bot; case userType = "user_type" }
         }
         guard userID > 0 else { return .unknown }
-        let revision = accountRevision, username = currentUsername
+        let revision = service.accountRevision, username = service.currentUsername
         let account: Account = try await mergeRequestAPI("/users/\(userID)", host: host)
-        guard account.id == userID, let username, resolvedHost == host, currentUsername == username,
-              EvidenceContext.sameAccountRevision(revision, accountRevision), !Task.isCancelled else { return .unknown }
+        guard account.id == userID, let username, service.resolvedHost == host, service.currentUsername == username,
+              EvidenceContext.sameAccountRevision(revision, service.accountRevision), !Task.isCancelled else { return .unknown }
         let kind = AuthorFeedbackPolicy.AccountKind.classify(bot: account.bot, userType: account.userType)
-        notifyFeedbackAccountKind(userID: userID, kind: kind, host: host, username: username, accountRevision: revision)
+        service.notifyFeedbackAccountKind(userID: userID, kind: kind, host: host, username: username, accountRevision: revision)
         return kind
     }
 
-    func isGitLabDuo(userID: Int, host: String) async throws -> Bool {
+    func isNativeReviewAssistant(userID: Int, host: String) async throws -> Bool {
         struct User: Decodable { let id: Int; let username: String; let bot: Bool? }
         let user: User = try await mergeRequestAPI("/users/\(userID)", host: host)
         return user.id == userID && user.bot == true && user.username.lowercased() == "gitlabduo"
     }
 
-    /// Approves the merge request only if its head is still `headSHA`.
-    @discardableResult
-    func approveMergeRequest(projectID: Int, iid: Int, headSHA: String, host: String, userID: Int,
-                             willSubmit: (() -> Void)? = nil,
-                             shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws -> MergeRequestApprovalProgress? {
-        try await submitMergeRequestApproval(projectID: projectID, iid: iid, host: host, userID: userID,
-            headToApprove: headSHA, willSubmit: willSubmit, shouldProceed: shouldProceed)
-    }
-
-    func removeMergeRequestApproval(from expected: GitLabMergeRequest, host: String, userID: Int,
-                                    willSubmit: @escaping () -> Void,
-                                    shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws -> MergeRequestApprovalProgress? {
-        try await submitMergeRequestApproval(projectID: expected.projectID, iid: expected.iid, host: host, userID: userID,
-            headToApprove: nil, requestToUnapprove: expected, willSubmit: willSubmit, shouldProceed: shouldProceed)
-    }
-
-    private func submitMergeRequestApproval(projectID: Int, iid: Int, host: String, userID: Int,
-                                            headToApprove: String?, requestToUnapprove: GitLabMergeRequest? = nil,
+    func submitMergeRequestApproval(projectID: Int, iid: Int, host: String, userID: Int,
+                                            change: ReviewApprovalChange,
                                             willSubmit: (() -> Void)?,
                                             shouldProceed: @escaping @MainActor @Sendable () -> Bool) async throws -> MergeRequestApprovalProgress? {
         let currentUser: GitLabAuthenticatedUser = try await mergeRequestAPI("/user", host: host)
         guard currentUser.id == userID else { throw GlabError.notAuthenticated }
-        if let requestToUnapprove {
+        let headToApprove = change.headToApprove
+        if case let .withdraw(requestToUnapprove) = change {
             // GitLab accepts a SHA for approval only, so read the revision again before removal.
             let current = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
             guard current.state == .opened, MRAttentionRecord.sameContext(current, requestToUnapprove) else {
@@ -596,18 +459,9 @@ extension GlabService {
         return result.progress(projectID: projectID, iid: iid)
     }
 
-    func fetchMergeRequestDiscussions(
-        projectID: Int, iid: Int, host: String, timeout: TimeInterval = 45, cacheResult: Bool = true
-    ) async throws -> [GitLabMergeRequestDiscussion] {
-        let revision = accountRevision, executable = glabPath, readAt = Date()
-        let discussions: [GitLabMergeRequestDiscussion] = try await fetchMergeRequestPages(
-            "/projects/\(projectID)/merge_requests/\(iid)/discussions?per_page=100",
-            host: host, timeout: timeout
-        )
-        if cacheResult, !Task.isCancelled, EvidenceContext.sameAccountRevision(revision, accountRevision), executable == glabPath, host == resolvedHost, currentUsername != nil {
-            rememberDiscussions(discussions, projectID: projectID, iid: iid, readAt: readAt)
-        }
-        return discussions
+    func readDiscussions(projectID: Int, iid: Int, host: String, timeout: TimeInterval) async throws -> [GitLabMergeRequestDiscussion] {
+        try await fetchMergeRequestPages("/projects/\(projectID)/merge_requests/\(iid)/discussions?per_page=100",
+                                         host: host, timeout: timeout)
     }
 
     func fetchReviewAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
@@ -615,22 +469,6 @@ extension GlabService {
             "/merge_requests?scope=all&state=opened&reviewer_id=\(userID)&per_page=100",
             host: host
         )
-    }
-
-    /// Only a fresh, account-bound read can retire a selected follow-up without running an agent.
-    func areFeedbackThreadsResolved(_ noteIDs: Set<Int>, request: GitLabMergeRequest,
-                                    target: MRAutomationScope.Target) async -> Bool {
-        let revision = accountRevision
-        guard !Task.isCancelled, !noteIDs.isEmpty, request.isOpen,
-              request.projectID == target.projectID, request.iid == target.iid,
-              request.webURL.isGitLabMergeRequest(host: target.host, iid: request.iid),
-              resolvedHost == target.host, currentUsername == target.username,
-              let discussions = try? await fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: target.host),
-              GitLabMergeRequestDiscussion.allResolved(noteIDs, in: discussions),
-              let user = try? await fetchAuthenticatedUser(host: target.host, expectedUsername: target.username),
-              owns(request, userID: user.id), !Task.isCancelled, EvidenceContext.sameAccountRevision(revision, accountRevision),
-              resolvedHost == target.host, currentUsername == target.username else { return false }
-        return true
     }
 
     func fetchMergeRequestReviewers(projectID: Int, iid: Int, host: String) async throws -> [GitLabMergeRequestReviewer] {
@@ -649,10 +487,10 @@ extension GlabService {
             let userType: String?
             enum CodingKeys: String, CodingKey { case id, username, bot, state; case userType = "user_type" }
         }
-        guard userID > 0, resolvedHost == host, let username = currentUsername else { return nil }
-        let revision = accountRevision
+        guard userID > 0, service.resolvedHost == host, let username = service.currentUsername else { return nil }
+        let revision = service.accountRevision
         let user: Reviewer = try await mergeRequestAPI("/users/\(userID)", host: host)
-        guard !Task.isCancelled, resolvedHost == host, currentUsername == username, EvidenceContext.sameAccountRevision(revision, accountRevision),
+        guard !Task.isCancelled, service.resolvedHost == host, service.currentUsername == username, EvidenceContext.sameAccountRevision(revision, service.accountRevision),
               user.id == userID, AuthorFeedbackPolicy.AccountKind.classify(bot: user.bot, userType: user.userType) == .regular,
               user.state == "active", !user.username.isEmpty else { return nil }
         return user.username
@@ -726,28 +564,11 @@ extension GlabService {
         return Set(entries.compactMap { $0.mergeRequest.projectID == projectID ? $0.mergeRequest.iid : nil })
     }
 
-    func fetchMergeRequestDependencies(projectID: Int, iid: Int, host: String) async throws -> [GitLabMergeRequest] {
-        try await fetchMergeRequestDependencySnapshot(projectID: projectID, iid: iid, host: host).requests
-    }
-
-    func fetchMergeDependencyReadiness(for request: GitLabMergeRequest, host: String) async throws
-        -> MergeRequestDependencySummary.MergeReadiness {
-        async let stackRead = fetchMergeRequestStackSnapshot(projectID: request.projectID, host: host)
-        async let dependencyRead = fetchMergeRequestDependencySnapshot(projectID: request.projectID, iid: request.iid, host: host)
-        let (stack, dependencies) = try await (stackRead, dependencyRead)
-        var targetBranchRequests: [GitLabMergeRequest]?
-        if request.targetBranch != stack.defaultBranch {
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-            guard let targetProject = request.targetProjectID, targetProject == request.projectID,
-                  !request.targetBranch.isEmpty,
-                  let branch = request.targetBranch.addingPercentEncoding(withAllowedCharacters: allowed) else {
-                return .unavailable
-            }
-            targetBranchRequests = try await fetchMergeRequestPages(
-                "/projects/\(targetProject)/merge_requests?state=all&scope=all&source_branch=\(branch)&per_page=100", host: host)
-        }
-        return MergeRequestDependencySummary.mergeReadiness(request: request, stack: stack,
-            dependencies: dependencies, targetBranchRequests: targetBranchRequests)
+    func branchRequests(projectID: Int, branch: String, host: String) async throws -> [GitLabMergeRequest] {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let encoded = branch.addingPercentEncoding(withAllowedCharacters: allowed) else { throw CancellationError() }
+        return try await fetchMergeRequestPages(
+            "/projects/\(projectID)/merge_requests?state=all&scope=all&source_branch=\(encoded)&per_page=100", host: host)
     }
 
     /// A dependency without its nested MR is inaccessible, rather than absent.
@@ -808,31 +629,15 @@ extension GlabService {
             "/projects/\(projectID)/repository/branches/\(encodedBranch)",
             host: host
         )
-        guard Self.isFullGitSHA(result.commit.id) else {
+        guard CodeHostService.isFullGitSHA(result.commit.id) else {
             throw GlabError.decoding("GitLab did not provide a full branch SHA")
         }
         return result.commit.id
     }
 
-    @discardableResult
-    func mergeMergeRequest(
-        projectID: Int,
-        iid: Int,
-        headSHA: String,
-        host: String,
-        expectedUser: GitLabAuthenticatedUser,
-        expectedContext: MergeRequestDependencySummary.Context? = nil,
-        expectedDiscussionFingerprint: String? = nil,
-        expectedSemanticContextFingerprint: String? = nil,
-        action: MergeSubmissionAction = .mergeNow,
-        expectedPolicy: GitLabMergeActionPolicy? = nil,
-        expectedTrainRecoveryNoteIDs: Set<Int>? = nil,
-        expectedPromptDiscussionDigest: String? = nil,
-        onRecoveryQueueObserved: @MainActor () -> Void = {},
-        permitsRequest: @escaping @MainActor @Sendable (GitLabMergeRequest) -> Bool = { _ in true },
-        beforeWrite: @MainActor (Int?) throws -> Void = { _ in },
-        shouldProceed: @escaping @MainActor @Sendable () -> Bool
-    ) async throws -> MergeSubmissionState {
+    func submitMerge(_ current: GitLabMergeRequest, headSHA: String, host: String, action: MergeSubmissionAction,
+                     expectedPolicy: GitLabMergeActionPolicy?, shouldProceed permitsWrite: @escaping CodeHostAuthorization) async throws -> MergeSubmissionState {
+        let projectID = current.projectID, iid = current.iid
         struct MergeResult: Decodable {
             let projectID: Int
             let iid: Int
@@ -844,145 +649,6 @@ extension GlabService {
             }
         }
 
-        guard Self.isFullGitSHA(headSHA), action != .enqueue || expectedPolicy?.action == .enqueue else {
-            throw GlabError.decoding("GitLab did not provide a verified merge action and source SHA")
-        }
-        guard let executable = glabPath else { throw GlabError.glabNotInstalled }
-        let revision = accountRevision
-        // Authenticate before the final source snapshot. An auth read must not
-        // leave a same-head title/description edit unchecked before the merge.
-        let user = try await fetchAuthenticatedUser(host: host, expectedUsername: expectedUser.username)
-        guard user == expectedUser, glabPath == executable else { throw GlabError.notAuthenticated }
-        let current = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-        let context = MergeRequestDependencySummary.Context(current)
-        guard current.projectID == projectID, current.iid == iid,
-              owns(current, userID: expectedUser.id), EvidenceContext.sameHead(headSHA, current.sha),
-              current.webURL.isGitLabMergeRequest(host: host, iid: iid),
-              expectedContext == nil || expectedContext == context else { throw CancellationError() }
-        let expectedEvidence = EvidenceContext(
-            discussionContent: expectedDiscussionFingerprint.map(DiscussionContentDigest.init),
-            semanticContext: expectedSemanticContextFingerprint.map(SemanticContextDigest.init)
-        )
-        func matchesSubmissionEvidence(_ live: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion]) -> Bool {
-            let observed = EvidenceContext(
-                discussionContent: expectedEvidence.discussionContent == nil ? nil : ReviewVerdict.discussionContentDigest(discussions),
-                semanticContext: expectedEvidence.semanticContext == nil ? nil : live.semanticContextDigest
-            )
-            return expectedEvidence.binds(to: observed, policy: .mergeSubmissionEvidence)
-                && (expectedPromptDiscussionDigest == nil
-                    || AutomaticActionPromptVerifier.digest(discussions) == expectedPromptDiscussionDigest)
-        }
-        func checkedObservation(_ outcome: MergeSubmissionState, live: GitLabMergeRequest) throws -> MergeSubmissionState {
-            guard glabPath == executable, EvidenceContext.sameAccountRevision(revision, accountRevision), resolvedHost == host,
-                  currentUsername == expectedUser.username else { throw GlabError.notAuthenticated }
-            let expectedText = EvidenceContext(semanticContext: expectedEvidence.semanticContext)
-            guard MergeRequestDependencySummary.Context(live) == context, owns(live, userID: expectedUser.id),
-                  expectedTrainRecoveryNoteIDs != nil || expectedEvidence.semanticContext == nil
-                    || expectedText.binds(to: .init(semanticContext: live.semanticContextDigest), policy: .mergeSubmissionEvidence)
-            else { throw CancellationError() }
-            try Task.checkCancellation()
-            return outcome
-        }
-        func rememberRecoveryQueue(_ outcome: MergeSubmissionState) {
-            if expectedTrainRecoveryNoteIDs != nil, outcome.isDelegated, glabPath == executable,
-               EvidenceContext.sameAccountRevision(revision, accountRevision), resolvedHost == host, currentUsername == expectedUser.username {
-                onRecoveryQueueObserved()
-            }
-        }
-        if expectedPolicy != nil {
-            let observed = try await observedMergeSubmission(current, action: action, host: host, usesMergeTrain: expectedPolicy?.usesMergeTrain == true)
-            if observed != .none {
-                rememberRecoveryQueue(observed)
-                // A user may enqueue during this preflight. Recheck the session
-                // and context after the awaited train read before recording it.
-                let live = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-                return try checkedObservation(observed, live: live)
-            }
-            let policy = try await fetchMergeActionPolicy(projectID: projectID, host: host, request: current)
-            guard policy == expectedPolicy, policy.action == action else { throw CancellationError() }
-        }
-        guard permitsRequest(current) else { throw CancellationError() }
-        if expectedPolicy != nil {
-            let approvals = try await fetchMergeRequestApprovalState(projectID: projectID, iid: iid, host: host)
-            guard approvals.allRequiredRulesApproved else { throw CancellationError() }
-        }
-        guard current.isReadyForMergeSubmission(action) else { throw CancellationError() }
-        guard try await fetchMergeDependencyReadiness(for: current, host: host) == .ready else { throw CancellationError() }
-        let trainPreparation = expectedPolicy?.usesMergeTrain == true
-            ? try await fetchMergeTrainPreparation(current, host: host) : nil
-        if let conflict = trainPreparation?.conflict { throw conflict }
-        var recoveredPipeline: GitLabMergeRequest.Pipeline?
-        if let expectedTrainRecoveryNoteIDs {
-            let observed = try await observedMergeSubmission(current, action: action, host: host)
-            if observed.isDelegated {
-                rememberRecoveryQueue(observed)
-                let live = try await fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-                return try checkedObservation(observed, live: live)
-            }
-            guard trainPreparation?.latestNoteID == expectedTrainRecoveryNoteIDs.max() else { throw CancellationError() }
-            recoveredPipeline = try await verifyReplacementPipeline(for: current, host: host)
-        }
-        // Re-read after dependency I/O so same-head retargets cannot reuse the
-        // checked graph. GitLab's merge SHA precondition protects only the source.
-        async let finalRequest = fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-        var replacementContext: GitLabMergeRequest?
-        if let expectedTrainRecoveryNoteIDs {
-            async let drafts = fetchOwnDraftNoteCount(projectID: projectID, iid: iid, host: host, userID: expectedUser.id)
-            let live = try await finalRequest
-            let observed = try await observedMergeSubmission(live, action: action, host: host)
-            if observed != .none {
-                rememberRecoveryQueue(observed)
-                return try checkedObservation(observed, live: live)
-            }
-            let pending = try await drafts
-            let threads = try await fetchMergeRequestDiscussions(projectID: projectID, iid: iid, host: host)
-            guard let sourceProject = context.sourceProjectID else { throw CancellationError() }
-            async let replacement = fetchMergeRequest(projectID: projectID, iid: iid, host: host)
-            async let activeTrain = fetchActiveMergeTrainIIDs(projectID: projectID, host: host).contains(iid)
-            async let source = fetchBranchHeadSHA(projectID: sourceProject, branch: context.source, host: host)
-            let inTrain = try await activeTrain
-            if inTrain { rememberRecoveryQueue(.inTrain) }
-            let checked = try await replacement
-            if inTrain { return try checkedObservation(.inTrain, live: checked) }
-            if checked.hasQueuedMerge {
-                rememberRecoveryQueue(.queued)
-                return try checkedObservation(.queued, live: checked)
-            }
-            guard pending == 0,
-                  try await EvidenceContext.sameHead(headSHA, source),
-                  matchesSubmissionEvidence(checked, discussions: threads),
-                  Set(threads.flatMap(\.notes).compactMap(\.id)) == expectedTrainRecoveryNoteIDs else { throw CancellationError() }
-            replacementContext = checked
-        } else if expectedDiscussionFingerprint != nil || expectedSemanticContextFingerprint != nil || expectedPromptDiscussionDigest != nil {
-            async let discussions = fetchMergeRequestDiscussions(projectID: projectID, iid: iid, host: host)
-            async let drafts = fetchOwnDraftNoteCount(projectID: projectID, iid: iid, host: host, userID: expectedUser.id)
-            let (live, threads, pending) = try await (finalRequest, discussions, drafts)
-            guard pending == 0, matchesSubmissionEvidence(live, discussions: threads) else {
-                throw CancellationError()
-            }
-        }
-        let final = if let replacementContext { replacementContext } else { try await finalRequest }
-        guard MergeRequestDependencySummary.Context(final) == context, final.isReadyForMergeSubmission(action),
-              owns(final, userID: expectedUser.id), permitsRequest(final) else { throw CancellationError() }
-        // Outside merge trains, a successful pipeline changes the offered action to Merge now.
-        if action == .enqueue, expectedPolicy?.usesMergeTrain == false, final.isReadyForMergeSubmission(.mergeNow) {
-            throw CancellationError()
-        }
-        guard glabPath == executable, EvidenceContext.sameAccountRevision(revision, accountRevision), resolvedHost == host,
-              currentUsername == expectedUser.username else { throw GlabError.notAuthenticated }
-        try Task.checkCancellation()
-        guard shouldProceed() else { throw CancellationError() }
-        if let recoveredPipeline {
-            guard let headPipeline = final.headPipeline, headPipeline.status == .success,
-                  headPipeline.id == recoveredPipeline.id, headPipeline.projectID == recoveredPipeline.projectID,
-                  EvidenceContext.sameHead(recoveredPipeline.sha, headPipeline.sha),
-                  headPipeline.ref == nil || headPipeline.ref == recoveredPipeline.ref else { throw CancellationError() }
-        }
-
-        try beforeWrite(trainPreparation?.latestNoteID)
-        let permitsWrite: @MainActor @Sendable () -> Bool = {
-            self.owns(final, userID: expectedUser.id) && permitsRequest(final) && shouldProceed()
-        }
         if action == .enqueue {
             let usesTrain = expectedPolicy?.usesMergeTrain == true
             let endpoint = usesTrain ? "/projects/\(projectID)/merge_trains/merge_requests/\(iid)"
@@ -999,7 +665,7 @@ extension GlabService {
             }
             let outcome = try await observedMergeSubmission(updated, action: action, host: host, usesMergeTrain: usesTrain)
             if outcome == .none, usesTrain,
-               let conflict = try await fetchMergeTrainPreparationConflict(updated, host: host) { throw conflict }
+               let conflict = try await service.fetchMergeTrainPreparationConflict(updated, host: host) { throw conflict }
             guard outcome == .merged || outcome.isDelegated else {
                 throw GlabError.decoding("GitLab did not confirm the merge queue request")
             }
@@ -1017,12 +683,6 @@ extension GlabService {
         return .merged
     }
 
-    nonisolated static func isFullGitSHA(_ sha: String) -> Bool {
-        (sha.utf8.count == 40 || sha.utf8.count == 64) && sha.utf8.allSatisfy {
-            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
-        }
-    }
-
     private func fetchMergeRequestPages<Item: Decodable>(_ endpoint: String, host: String, timeout: TimeInterval = 45) async throws -> [Item] {
         try await mergeRequestAPI(
             endpoint,
@@ -1033,64 +693,4 @@ extension GlabService {
         )
     }
 
-    func mergeRequestAPI<Value: Decodable>(
-        _ endpoint: String,
-        host: String,
-        arguments: [String] = [],
-        timeout: TimeInterval = 15,
-        decode: (Data) throws -> Value = { try JSONDecoder().decode(Value.self, from: $0) }
-    ) async throws -> Value {
-        // Current reads use only pagination. Fields can implicitly turn glab api into POST.
-        guard endpoint != "graphql", arguments.isEmpty || arguments == ["--paginate"] else { throw CancellationError() }
-        return try await performMergeRequestAPI(endpoint, host: host, arguments: arguments, timeout: timeout,
-                                               authorizeLaunch: nil, decode: decode)
-    }
-
-    func mergeRequestWriteAPI<Value: Decodable>(
-        _ endpoint: String, host: String, arguments: [String], timeout: TimeInterval = 15,
-        shouldProceed: @escaping @MainActor @Sendable () -> Bool,
-        decode: (Data) throws -> Value = { try JSONDecoder().decode(Value.self, from: $0) }
-    ) async throws -> Value {
-        try await performMergeRequestAPI(endpoint, host: host, arguments: arguments, timeout: timeout,
-                                        authorizeLaunch: shouldProceed, decode: decode)
-    }
-
-    private func performMergeRequestAPI<Value: Decodable>(
-        _ endpoint: String, host: String, arguments: [String], timeout: TimeInterval,
-        authorizeLaunch: (@MainActor @Sendable () -> Bool)?, decode: (Data) throws -> Value
-    ) async throws -> Value {
-        let data = try await readMergeRequestAPIResponse(endpoint, host: host, arguments: arguments,
-                                                         timeout: timeout, authorizeLaunch: authorizeLaunch)
-        do {
-            return try decode(data)
-        } catch {
-            throw GlabError.decoding(error.localizedDescription)
-        }
-    }
-
-    private func readMergeRequestAPIResponse(
-        _ endpoint: String, host: String, arguments: [String], timeout: TimeInterval,
-        authorizeLaunch: (@MainActor @Sendable () -> Bool)?
-    ) async throws -> Data {
-        guard let glabPath else { throw GlabError.glabNotInstalled }
-        let output: ProcessRunner.Output
-        do {
-            if let authorizeLaunch {
-                output = try await runWriteCommand(glabPath,
-                    arguments: ["api", endpoint, "--hostname", host] + arguments,
-                    environment: Self.shellEnvironment, timeout: timeout, shouldProceed: authorizeLaunch)
-            } else {
-                output = try await runCommand(glabPath,
-                    arguments: ["api", endpoint, "--hostname", host] + arguments,
-                    environment: Self.shellEnvironment, timeout: timeout)
-            }
-        } catch ProcessRunner.RunError.timedOut {
-            throw GlabError.timedOut
-        }
-
-        guard output.exitCode == 0 else {
-            throw GlabError.classify(exitCode: output.exitCode, stderr: output.stderr)
-        }
-        return output.stdout
-    }
 }

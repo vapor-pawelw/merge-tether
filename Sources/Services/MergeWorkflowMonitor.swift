@@ -271,7 +271,7 @@ final class MergeWorkflowMonitor {
         let list = new.map(String.init).joined(separator: ", ")
         let context = new.isEmpty
             ? "A reviewer requested changes to this MR."
-            : "New unresolved review notes. GitLab note IDs: \(list)."
+            : "New unresolved review notes. \(observation.glab.provider.name) note IDs: \(list)."
         return observation.event(
             .newDiscussion, token: new.isEmpty ? "changes-\(request.sha ?? "")" : list, context: context, noteIDs: new
         )
@@ -330,7 +330,7 @@ final class MergeWorkflowMonitor {
                   snapshot.reportedParents.insert(tracked.key).inserted else { return nil }
             return observation.event(
                 .stackDependencyMerged, token: tracked.key,
-                context: "Previously tracked stack parent project \(tracked.projectID), MR !\(tracked.iid), is merged."
+                context: "Previously tracked stack parent project \(tracked.projectID), \(parent.webURL.requestReference(tracked.iid)), is merged."
             )
         }
 
@@ -387,7 +387,7 @@ final class MergeWorkflowMonitor {
         let userIDs = Set(new.map(\.userID)).sorted().map(String.init).joined(separator: ", ")
         return observation.event(
             .reviewWaiting, token: new.map(\.key).sorted().joined(separator: ","),
-            context: "Review wait exceeded the configured threshold. Pending GitLab reviewer IDs: \(userIDs)."
+            context: "Review wait exceeded the configured threshold. Pending \(observation.glab.provider.name) reviewer IDs: \(userIDs)."
         )
     }
 
@@ -534,7 +534,7 @@ final class MergeWorkflowMonitor {
                 else { return false }
                 return AssistantAutomationRunner.recordsReviewVerdict(for: job, history: reviewHistory)
             }
-            let supersededInstructions = "Another GitLab account pushed during the previous review. Review the current diff and discussions at the new head."
+            let supersededInstructions = "Another \(glab.provider.name) account pushed during the previous review. Review the current diff and discussions at the new head."
             let epoch = previous.reviewCoverageEpoch ?? 0
             let changedActiveNotes = if let reviewedNotes = previous.reviewedNoteRevisions, let discussions {
                 MergeRequestDiffDigest.changedNotes(from: reviewedNotes,
@@ -651,7 +651,7 @@ final class MergeWorkflowMonitor {
                 } else if staleUnreported {
                     parts.append("Your recorded review does not cover the current discussion content. Record a fresh verdict after checking what changed.")
                 }
-                let scoped = metadataNeedsReview || changedTarget != nil ? "" : scope.instructions
+                let scoped = metadataNeedsReview || changedTarget != nil ? "" : scope.instructions(for: glab.provider)
                 if !scoped.isEmpty { parts.append(scoped) }
                 let onlyOwnOrRemoved = staleUnreported && changedTarget == nil && !metadataNeedsReview && !changedHead && ids.isEmpty && scope.changedNoteIDs.isEmpty
                     && previous.reviewedNoteRevisions != nil

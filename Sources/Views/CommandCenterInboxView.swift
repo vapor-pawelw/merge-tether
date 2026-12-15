@@ -6,34 +6,35 @@ struct CommandCenterInboxView: View {
     @State private var isMarkingRead = false
 
     var body: some View {
-        let inbox = monitor.commandCenterDisplayFrame.inbox
+        let inbox = monitor.connectedBoard.inbox
         VStack(spacing: 0) {
-            header(inbox, accountRevision: monitor.glab.accountRevision)
+            header(inbox)
             Divider()
             content(inbox)
         }
         .frame(width: 760, height: 700)
         .background(Color(nsColor: .windowBackgroundColor))
         .task {
-            await monitor.attention.observePendingDrafts()
+            await monitor.observeConnectedDrafts()
         }
 
     }
 
-    private func header(_ inbox: CommandCenterDisplayFrame.Inbox, accountRevision: UInt64) -> some View {
+    private func header(_ inbox: CommandCenterDisplayFrame.Inbox) -> some View {
         let count = inbox.items.count
+        let sessions = monitor.visibleServices.map { ($0, $0.glab.accountRevision) }
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(.Board.boardInboxButton).font(.title2.weight(.semibold))
-                    if count > 0 || monitor.inboxRefreshState == .current {
+                    if count > 0 || monitor.connectedBoard.inboxState == .current {
                         Text(count, format: .number)
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .accessibilityLabel(Text(.Board.boardInboxAccessibilityCount(count)))
                     }
                 }
-                if let updated = monitor.lastRefresh {
+                if let updated = monitor.visibleServices.compactMap(\.lastRefresh).min() {
                     Text(.Board.boardInboxTodosUpdated(updated.formatted(date: .abbreviated, time: .shortened)))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -45,7 +46,10 @@ struct CommandCenterInboxView: View {
                 isMarkingRead = true
                 Task {
                     defer { isMarkingRead = false }
-                    await monitor.markInboxNotificationsRead(inbox.notificationIDs, accountRevision: accountRevision)
+                    for (owner, revision) in sessions where owner.sessionEnabled {
+                        let items = inbox.notificationIDs.filter { $0.host == owner.glab.resolvedHost }
+                        await owner.markInboxNotificationsRead(items, accountRevision: revision)
+                    }
                 }
             }
             .disabled(inbox.notificationIDs.isEmpty || isMarkingRead)
@@ -61,7 +65,7 @@ struct CommandCenterInboxView: View {
     @ViewBuilder
     private func content(_ inbox: CommandCenterDisplayFrame.Inbox) -> some View {
         if inbox.items.isEmpty {
-            switch monitor.inboxRefreshState {
+            switch monitor.connectedBoard.inboxState {
             case .syncing:
                 ProgressView()
                     .accessibilityLabel(Text(.Board.boardInitialSync))
@@ -72,7 +76,7 @@ struct CommandCenterInboxView: View {
                 emptyState
             }
         } else {
-            if monitor.inboxRefreshState == .unavailable {
+            if monitor.connectedBoard.inboxState == .unavailable {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -102,9 +106,9 @@ struct CommandCenterInboxView: View {
 
     private var retryButton: some View {
         HStack(spacing: 8) {
-            if monitor.isRefreshingInbox { ProgressView().controlSize(.small) }
-            Button(.Board.boardInboxRetry) { Task { await monitor.refreshManually() } }
-                .disabled(monitor.isRefreshingInbox)
+            if monitor.visibleServices.contains(where: \.isRefreshingInbox) { ProgressView().controlSize(.small) }
+            Button(.Board.boardInboxRetry) { Task { await monitor.refreshConnectedServices() } }
+                .disabled(monitor.visibleServices.contains(where: \.isRefreshingInbox))
         }
     }
 
@@ -163,6 +167,7 @@ struct CommandCenterInboxView: View {
 
     @ViewBuilder
     private func card(for item: MergeRequestBoardSnapshot.OtherCard) -> some View {
+        let monitor = monitor.connections?.monitor(host: item.id.host) ?? monitor
         switch item.content {
         case .completion(let completion):
             BoardMRCompletionCard(completion: completion, monitor: monitor)

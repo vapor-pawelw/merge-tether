@@ -150,17 +150,17 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in GitLab"
+            "value": "Open in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w przeglądarce"}}
       }
     },
     "commandCenter.openGitLab.optionClick": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Open in GitLab (⌥ + click)"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w GitLabie (⌥ + kliknięcie)"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Open in browser (⌥ + click)"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w przeglądarce (⌥ + kliknięcie)"}}
       }
     },
     "commandCenter.add": {
@@ -181,24 +181,24 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paste an open GitLab MR link, or enter its number and choose a repository. Adding it enables automation for this MR under your current rules."
+            "value": "Paste a link to an open PR or MR, or enter its number and choose a repository. Adding it enables automation under your current rules."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wklej link do otwartego MR w GitLabie lub wpisz jego numer i wybierz repozytorium. Dodanie włącza automatyzację tego MR zgodnie z bieżącymi regułami."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wklej link do otwartego PR-a lub MR-a albo wpisz numer i wybierz repozytorium. Dodanie włączy automatyzację zgodnie z bieżącymi regułami."}}
       }
     },
     "commandCenter.add.checking": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Checking GitLab…"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzanie w GitLabie…"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Checking…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzanie…"}}
       }
     },
     "commandCenter.add.reviewer.confirmation": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "You aren’t a reviewer on this MR. Add yourself as a reviewer in GitLab and add the MR to Reviewing?"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie jesteś reviewerem tego MR-a. Dodać Cię jako reviewera w GitLabie i umieścić MR w sekcji Do przeglądu?"}}
+        "en": {"stringUnit": {"state": "translated", "value": "You aren’t a reviewer yet. Add yourself as a reviewer and move this request to Reviewing?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie jesteś jeszcze na liście reviewerów. Dopisać Cię i przenieść tę kartę do sekcji Do przeglądu?"}}
       }
     },
     "commandCenter.add.reviewer.confirm": {
@@ -211,14 +211,14 @@
     "commandCenter.add.reviewer.assigning": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Assigning in GitLab…"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Dopisywanie w GitLabie…"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Assigning…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dopisywanie…"}}
       }
     },
     "commandCenter.add.reviewer.failed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab couldn’t confirm your reviewer assignment. Check your project permissions or try again."}},
+        "en": {"stringUnit": {"state": "translated", "value": "The service couldn’t confirm your reviewer assignment. Check your project permissions or try again."}},
         "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić przypisania Cię jako reviewera. Sprawdź uprawnienia w projekcie lub spróbuj ponownie."}}
       }
     },
@@ -228,10 +228,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab account unavailable"
+            "value": "Account unavailable"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Konto GitLaba niedostępne"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Konto niedostępne"}}
       }
     },
     "commandCenter.refresh": {
@@ -376,8 +376,8 @@
     "commandCenter.inboxActionFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "GitLab action failed" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się wykonać akcji w GitLabie" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t complete the action" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się wykonać akcji" } }
       }
     },
     "commandCenter.close": {

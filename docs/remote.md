@@ -1,16 +1,17 @@
 # iOS companion MVP
 
 The iOS target is `MergeTetheriOS` (iOS 17+). It shows the Mac's three board lanes,
-using the same `TodoMonitorService.boardSnapshot` as the desktop view, including
-pinned ordering, proposals and agent jobs. Managed MR cards use the Mac's shared
+combining the same per-service snapshots as the desktop view, including
+pinned ordering, proposals and agent jobs. The phone has its own service filter.
+With no services enabled, the phone shows where to connect one on the Mac.
+The filter used to send a command is retained for receipt recovery across restarts. Managed MR cards use the Mac's shared
 presentation for author, repository, attention message, status, badges and primary CTA
 labels. Orange marks the same human-action state as the Mac. Read-only CTAs open card
 details even when remote writes are unavailable; writes still require confirmation.
 Cards show the Mac's merge stage, refresh failures and automation holds. The card can
 start or stop review work, publish checked drafts, claim an assignment, submit a
 ready merge, or acknowledge a finished MR when the Mac offers that action.
-It has pairing, card details and actions;
-GitLab credentials and automation settings remain on the Mac.
+Credentials for both services and automation settings remain on the Mac.
 
 On an iPhone MR card, **…** offers link actions and the commands supported by the
 paired Mac. A filled pin shows the Mac's saved pin state in both ordering modes
@@ -102,7 +103,7 @@ IDs and ciphertext, but cannot read tickets or commands. Protect the QR like a
 password and never publish its secrets. Generating a new code rotates device keys,
 secret, room and sessions. Disabling access stops transport before deleting trust;
 a Keychain deletion failure is reported and cannot promise revocation after a
-restart. Already-started GitLab requests can still finish.
+restart. Requests already sent to GitHub or GitLab can still finish.
 
 The relay is self-hosted: public source does not provide a shared hosted service.
 Keep each operator invitation private, outside source control and application builds.

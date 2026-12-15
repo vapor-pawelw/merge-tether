@@ -21,7 +21,7 @@ final class SettingsNavigation {
         var symbol: String {
             switch self {
             case .general: "gearshape"
-            case .integration: "terminal"
+            case .integration: "link"
             case .mergeRequests: "arrow.triangle.pull"
             case .notifications: "bell"
             case .codingAgent: "sparkles"
@@ -69,6 +69,7 @@ struct SettingsView: View {
     let updates: UpdateService
     let updater: AppUpdater
     @State private var editor: SettingsPolicyEditor
+    @State private var lookupService: CodeHost?
     @Bindable private var navigation = SettingsNavigation.shared
 
     init(monitor: TodoMonitorService, updates: UpdateService, updater: AppUpdater) {
@@ -81,7 +82,7 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $navigation.selection) {
             ForEach(SettingsNavigation.Tab.allCases, id: \.self) { tab in
-                page(tab)
+                VStack(spacing: 0) { page(tab) }
                     .tabItem { Label { Text(tab.title) } icon: { tabIcon(tab) } }
                     .tag(tab)
             }
@@ -107,13 +108,26 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func page(_ tab: SettingsNavigation.Tab) -> some View {
+        let owner = monitor.enabledServices.first { $0.provider == lookupService } ?? monitor.enabledServices.first ?? monitor
+        if monitor.enabledServices.count > 1, [.mergeRequests, .codingAgent, .automation].contains(tab) {
+            HStack {
+                Picker(selection: Binding(get: { owner.provider }, set: { lookupService = $0 })) {
+                    ForEach(monitor.enabledServices, id: \.provider) { service in
+                        Text(verbatim: service.provider.name).tag(service.provider)
+                    }
+                } label: { Text(.Settings.settingsServicesLookup) }
+                .pickerStyle(.segmented).fixedSize()
+                .help(Text(.Settings.settingsServicesLookupHint))
+                Spacer()
+            }.padding(.horizontal, 22).padding(.top, 12)
+        }
         switch tab {
         case .general: GeneralSettingsTab(monitor: monitor, updates: updates, updater: updater)
         case .integration: IntegrationSettingsTab(monitor: monitor)
-        case .mergeRequests: MergeRequestSettingsTab(monitor: monitor)
+        case .mergeRequests: MergeRequestSettingsTab(monitor: owner)
         case .notifications: NotificationsSettingsTab(monitor: monitor)
-        case .codingAgent: CodingAgentSettingsTab(monitor: monitor, editor: editor, page: $navigation.agentPage)
-        case .automation: AutomationSettingsTab(monitor: monitor, editor: editor)
+        case .codingAgent: CodingAgentSettingsTab(monitor: owner, editor: editor, page: $navigation.agentPage)
+        case .automation: AutomationSettingsTab(monitor: owner, editor: editor)
         }
     }
 }

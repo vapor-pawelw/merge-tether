@@ -50,7 +50,9 @@ struct ProcessRunnerTests {
     }
 
     @Test func testHostsDoNotDiscoverAnInstalledGlabOrProbeTheLoginShell() async {
-        #expect(await OnboardingDetector.findGlabExecutable() == nil)
+        for provider in CodeHost.allCases {
+            #expect(await OnboardingDetector.findExecutable(for: provider) == nil)
+        }
     }
     #endif
 

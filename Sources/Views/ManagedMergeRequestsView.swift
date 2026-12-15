@@ -116,7 +116,7 @@ struct ManagedMergeRequestsView: View {
                     ForEach(rows) { row in
                         VStack(alignment: .leading, spacing: 6) {
                             Link(destination: row.item.url) {
-                                MergeRequestTitle(title: "!\(row.item.id.iid) · \(row.item.title)",
+                                MergeRequestTitle(title: "\(row.item.url.requestReference(row.item.id.iid)) · \(row.item.title)",
                                                   isDraft: row.item.section == .draftMergeRequests,
                                                   lineLimit: nil, titleColor: .accentColor)
                             }
@@ -151,7 +151,7 @@ struct ManagedMergeRequestsView: View {
                     }
                     ForEach(missing, id: \.self) { target in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(verbatim: "!\(target.iid ?? 0)").font(.subheadline.weight(.semibold))
+                            Text(verbatim: "\(monitor.provider.numberPrefix)\(target.iid ?? 0)").font(.subheadline.weight(.semibold))
                             if let label = scope.repositoryLabel(for: target) {
                                 RepositoryPathText(label)
                             } else {

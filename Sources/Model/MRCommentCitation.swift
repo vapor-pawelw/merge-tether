@@ -105,9 +105,7 @@ struct MRCommentCitation: Identifiable, Sendable {
                                      target: MRDiscussionTarget) -> MRCommentCitation? {
             guard note.system == false, let author = note.author, author.id > 0,
                   let body = note.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            var components = URLComponents(url: target.url, resolvingAgainstBaseURL: false)
-            components?.fragment = "note_\(id)"
-            guard let url = components?.url else { return nil }
+            guard let url = target.url.reviewNoteURL(id) else { return nil }
             return .init(id: id, discussionID: discussionID, note: note, url: url)
         }
     }

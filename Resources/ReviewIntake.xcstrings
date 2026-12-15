@@ -76,8 +76,8 @@
     "reviewIntakeExampleDisplayName": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide MRs labeled “maintenance” if the author’s GitLab display name contains “Bot”." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Ukryj MR-y z etykietą „maintenance”, jeśli nazwa wyświetlana autora w GitLabie zawiera „Bot”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Hide MRs labeled “maintenance” if the author’s display name contains “Bot”." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ukryj MR-y z etykietą „maintenance”, jeśli nazwa wyświetlana autora zawiera „Bot”." } }
       }
     },
     "reviewIntakeSave": {

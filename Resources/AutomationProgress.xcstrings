@@ -502,10 +502,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn’t refresh merge requests from GitLab"
+            "value": "Couldn’t refresh requests"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odświeżyć merge requestów z GitLab"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odświeżyć listy zmian"}}
       }
     },
     "progressRefreshFailedWithCause": {
@@ -552,10 +552,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab unreachable"
+            "value": "Service unreachable"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab jest niedostępny"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis jest niedostępny"}}
       }
     },
     "progressFailureCauseGitLabSignIn": {
@@ -564,10 +564,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab sign-in needed"
+            "value": "Sign-in needed"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wymagane logowanie do GitLab"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wymagane logowanie"}}
       }
     },
     "progressFailureCauseAssistantUnavailable": {

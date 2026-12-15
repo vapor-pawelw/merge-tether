@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AutomationToggleNoticeView: View {
     let notice: AutomationToggleNoticeCenter.Notice
+    let provider: CodeHost
     let dismiss: () -> Void
 
     var body: some View {
@@ -17,10 +18,10 @@ struct AutomationToggleNoticeView: View {
                     Text(active ? .CommandCenter.commandCenterAutomationBannerGlobalActiveMessage
                          : .CommandCenter.commandCenterAutomationBannerGlobalSuspendedMessage).font(.subheadline)
                 case .mergeRequest(let iid, let projectPath, let active):
-                    Text(active ? .CommandCenter.commandCenterAutomationBannerMergeRequestActive("!\(iid)")
-                         : .CommandCenter.commandCenterAutomationBannerMergeRequestPaused("!\(iid)")).font(.headline)
+                    Text(active ? .CommandCenter.commandCenterAutomationBannerMergeRequestActive("\(provider.numberPrefix)\(iid)")
+                         : .CommandCenter.commandCenterAutomationBannerMergeRequestPaused("\(provider.numberPrefix)\(iid)")).font(.headline)
                     if let projectPath, !projectPath.isEmpty {
-                        Text(verbatim: "\(projectPath) !\(iid)")
+                        Text(verbatim: "\(projectPath) \(provider.numberPrefix)\(iid)")
                             .font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -30,7 +31,7 @@ struct AutomationToggleNoticeView: View {
                         Text(.Board.boardApprovalsAutomationOff).font(.subheadline)
                     }
                     if let iid = target.iid {
-                        Text(verbatim: "!\(iid)").font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: "\(provider.numberPrefix)\(iid)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

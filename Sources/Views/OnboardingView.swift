@@ -6,7 +6,8 @@ struct OnboardingView: View {
 
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var steps: [Step]
-    @State private var step: Step = .glabInstall
+    @State private var step: Step = .services
+    @State private var hostname: String
     @State private var automationEnabled = false
     @State private var automationChoice = AutomationPreset.safe
     @State private var assistant: AutomationAssistant?
@@ -14,21 +15,22 @@ struct OnboardingView: View {
 
     init(monitor: TodoMonitorService, crashReporting: CrashReporting) {
         self.monitor = monitor
+        _hostname = State(initialValue: monitor.settings.gitHubHost)
         self.crashReporting = crashReporting
         _steps = State(initialValue: Step.allCases.filter { $0 != .crashReporting || crashReporting.needsConsent })
         let automation = monitor.settings.automation
         _assistant = State(initialValue: automation.selectedAssistant)
         _step = State(initialValue: Self.startingStep(hasCompletedSetup: monitor.settings.onboardingCompleted,
-            cliAvailable: monitor.glab.glabPath != nil))
+            cliAvailable: !monitor.enabledServices.isEmpty && monitor.enabledServices.allSatisfy { $0.glab.executableURL != nil }))
     }
 
     static func startingStep(hasCompletedSetup: Bool, cliAvailable: Bool) -> Step {
-        hasCompletedSetup && cliAvailable ? .glabAuth : .glabInstall
+        hasCompletedSetup && cliAvailable ? .signIn : .services
     }
 
     enum Step: Int, CaseIterable {
-        case glabInstall
-        case glabAuth
+        case services
+        case signIn
         case notifications
         case launchAtLogin
         case crashReporting
@@ -38,7 +40,7 @@ struct OnboardingView: View {
 
         var isSkippable: Bool {
             switch self {
-            case .notifications, .launchAtLogin, .crashReporting: true
+            case .services, .signIn, .notifications, .launchAtLogin, .crashReporting: true
             default: false
             }
         }
@@ -55,10 +57,18 @@ struct OnboardingView: View {
             continueEnabled: canContinue
         ) {
             switch step {
-            case .glabInstall:
-                GlabInstallStep(monitor: monitor)
-            case .glabAuth:
-                GlabAuthStep(monitor: monitor)
+            case .services:
+                ServiceSelectionStep(monitor: monitor, hostname: $hostname)
+            case .signIn:
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Text(.Settings.settingsServicesSkipLogin)
+                            .foregroundStyle(.secondary)
+                        ForEach(monitor.enabledServices, id: \.provider) { owner in
+                            ServiceSignInStep(monitor: owner)
+                        }
+                    }
+                }
             case .notifications:
                 NotificationsStep(monitor: monitor)
             case .launchAtLogin:
@@ -72,10 +82,15 @@ struct OnboardingView: View {
             case .commentAuthorship:
                 CommentAuthorshipStep()
             case .done:
-                OnboardingDoneStep()
+                OnboardingDoneStep(needsConnection: monitor.needsServiceSetup)
             }
         }
-        .frame(minWidth: 560, minHeight: 440)
+        .frame(width: 590, height: 515)
+        .onAppear { monitor.refreshRuntimeAssistantAvailability() }
+        .onChange(of: monitor.settings.gitHubHost) { _, host in hostname = host }
+        .onChange(of: monitor.enabledServices.isEmpty) { _, empty in
+            if empty, step == .signIn { step = .services }
+        }
         .sheet(item: $assistantSetup) { candidate in
             AssistantSetupView(assistant: candidate, onReady: advance)
         }
@@ -83,8 +98,8 @@ struct OnboardingView: View {
 
     private var canContinue: Bool {
         switch step {
-        case .glabInstall: monitor.glab.glabPath != nil
-        case .glabAuth: monitor.glab.currentUsername != nil
+        case .services: Self.canContinueSetup(monitor: monitor, hostname: hostname)
+        case .signIn: !monitor.enabledServices.isEmpty && monitor.enabledServices.allSatisfy(\.signedIn)
         case .automation:
             monitor.settings.automation.packageDecision != .undecided || !automationEnabled
                 || assistant.map(monitor.availableAssistants.contains) == true
@@ -92,9 +107,19 @@ struct OnboardingView: View {
         }
     }
 
+    static func canContinueSetup(monitor: TodoMonitorService, hostname: String) -> Bool {
+        let sessions = monitor.enabledServices
+        guard !sessions.isEmpty, sessions.allSatisfy({ $0.glab.executableURL != nil }) else { return false }
+        let settings = monitor.settings
+        guard settings.gitHubEnabled else { return true }
+        return CodeHost.gitHubHostname(hostname) == settings.gitHubHost
+            && (!settings.gitLabEnabled || settings.resolvedHost?.lowercased() != settings.gitHubHost)
+    }
+
     private func goBack() {
         guard let index = steps.firstIndex(of: step), index > 0 else { return }
-        step = steps[index - 1]
+        let previous = steps[index - 1]
+        step = previous == .signIn && monitor.enabledServices.isEmpty ? .services : previous
     }
 
     private func advance() {
@@ -103,6 +128,11 @@ struct OnboardingView: View {
     }
 
     private func skip() {
+        if step == .services || step == .signIn {
+            monitor.connections?.skipSetup(keepAuthenticated: step == .signIn)
+            step = .notifications
+            return
+        }
         if step == .crashReporting { crashReporting.setEnabled(false) }
         advance()
     }
@@ -128,7 +158,7 @@ struct OnboardingView: View {
         monitor.settings.automation = updated
         monitor.settings.onboardingCompleted = true
         monitor.applySettings()
-        monitor.start()
+        monitor.enabledServices.forEach { $0.start() }
         dismissWindow(id: "onboarding")
     }
 }

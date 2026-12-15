@@ -9,6 +9,13 @@ final class AgentQuestionConversation {
         let assistant: AutomationAssistant
         let host: String?
         let username: String?
+        struct Account: Codable, Hashable, Sendable {
+            let service: CodeHost
+            let host: String?
+            let username: String?
+            let userID: Int?
+        }
+        var accounts: [Account]? = nil
     }
 
     struct Message: Codable, Equatable, Identifiable {
@@ -85,12 +92,12 @@ final class AgentQuestionConversation {
 
     private final class SteeringRequest {
         let transport: AgentQuestionCLI.Transport
-        let revision: UInt64
+        let revision: [UInt64]
         var wire: AgentQuestionProcess?
         var included = Set<UUID>()
         var priorReplies: [AgentQuestionCLI.Reply] = []
 
-        init(transport: AgentQuestionCLI.Transport, revision: UInt64) {
+        init(transport: AgentQuestionCLI.Transport, revision: [UInt64]) {
             self.transport = transport
             self.revision = revision
         }
@@ -163,7 +170,7 @@ final class AgentQuestionConversation {
         guard self.owner == owner, monitor.agentQuestionOwner == owner else { return }
         let cleaned = GlabService.redactWorkflowEvidence(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !cleaned.isEmpty, let questions = recordSubmission(cleaned), let latest = questions.last else { return }
-        let revision = monitor.glab.accountRevision
+        let revision = monitor.agentQuestionRevisions
         if let steering, steering.revision == revision {
             steering.wire?.offer(.init(id: latest.id, question: latest.text))
             return
@@ -378,9 +385,9 @@ final class AgentQuestionConversation {
                                              configuration: configuration, directory: directory, input: input)
     }
 
-    private func current(_ id: UUID, owner: Owner, revision: UInt64, monitor: TodoMonitorService) -> Bool {
+    private func current(_ id: UUID, owner: Owner, revision: [UInt64], monitor: TodoMonitorService) -> Bool {
         !Task.isCancelled && requestID == id && self.owner == owner
-            && monitor.agentQuestionOwner == owner && monitor.glab.accountRevision == revision
+            && monitor.agentQuestionOwner == owner && monitor.agentQuestionRevisions == revision
     }
 
     func prepareForTermination() -> Task<Void, Never>? {
@@ -426,15 +433,28 @@ final class AgentQuestionConversation {
     }
 
     nonisolated static func mentionedIIDs(in text: String) -> [Int] {
-        text.matches(of: /!([0-9]{1,10})\b/).compactMap { Int($0.1) }
+        text.matches(of: /[!#]([0-9]{1,10})\b/).compactMap { Int($0.1) }
     }
 }
 
 @MainActor extension TodoMonitorService {
+    var agentQuestionRevisions: [UInt64] { enabledServices.map(\.glab.accountRevision) }
+
     var agentQuestionOwner: AgentQuestionConversation.Owner? {
-        guard let assistant = settings.automation.selectedAssistant else { return nil }
-        if glab.currentUsername == nil, glab.authStatus == .unknown { return nil }
-        return .init(assistant: assistant, host: glab.resolvedHost, username: glab.currentUsername)
+        let sessions = enabledServices
+        guard let assistant = settings.automation.selectedAssistant,
+              let first = sessions.first, sessions.contains(where: {
+                  $0.glab.currentUsername != nil || $0.glab.authStatus != .unknown
+              }) else { return nil }
+        var owner = AgentQuestionConversation.Owner(assistant: assistant, host: first.glab.resolvedHost,
+                                                   username: first.glab.currentUsername)
+        if sessions.contains(where: { $0.provider == .gitHub }) {
+            owner.accounts = sessions.map {
+                .init(service: $0.provider, host: $0.glab.resolvedHost, username: $0.glab.currentUsername,
+                      userID: $0.glab.authenticatedUserID)
+            }
+        }
+        return owner
     }
 
     var agentQuestionConfiguration: AgentQuestionCLI.Configuration {

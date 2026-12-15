@@ -10,12 +10,15 @@ extension GlabService {
         try await fetchMergeTrainPreparation(request, host: host).conflict
     }
 
+}
+
+extension GitLabProvider {
     func fetchMergeTrainPreparation(_ request: GitLabMergeRequest, host: String) async throws -> MergeTrainPreparationObservation {
         guard request.isOpen, !request.hasQueuedMerge,
               request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) else {
             return .init(latestNoteID: 0, conflict: nil)
         }
-        let discussions = try await fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: host)
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: host)
         let latestNoteID = discussions.flatMap(\.notes).compactMap(\.id).max() ?? 0
         func observation(_ conflict: MergeTrainPreparationConflict? = nil) -> MergeTrainPreparationObservation {
             .init(latestNoteID: latestNoteID, conflict: conflict)
@@ -32,7 +35,7 @@ extension GlabService {
     func verifyFailedTrainPipeline(_ receipt: MergeSubmissionReceipt, replacement: GitLabMergeRequest,
                                    activeQueue: Bool, host: String) async throws -> Set<Int>? {
         guard let baseline = receipt.trainNoteIDBeforeAttempt else { return nil }
-        let discussions = try await fetchMergeRequestDiscussions(projectID: replacement.projectID, iid: replacement.iid, host: host)
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: replacement.projectID, iid: replacement.iid, host: host)
         let notes = discussions.flatMap(\.notes)
         let trainEvents = notes.filter { note in
             guard note.system == true, (note.id ?? 0) > baseline, let body = note.body else { return false }
@@ -116,7 +119,7 @@ extension GlabService {
 
     func verifyReplacementPipeline(for request: GitLabMergeRequest, host: String) async throws -> GitLabMergeRequest.Pipeline {
         guard let head = request.headPipeline, head.status == .success, let id = head.id, id > 0,
-              let project = head.projectID, project > 0, let sha = head.sha, Self.isFullGitSHA(sha),
+              let project = head.projectID, project > 0, let sha = head.sha, CodeHostService.isFullGitSHA(sha),
               let source = request.sha else { throw CancellationError() }
         let pipeline: GitLabMergeRequest.Pipeline = try await mergeRequestAPI("/projects/\(project)/pipelines/\(id)", host: host)
         guard pipeline.status == .success, pipeline.id == id, pipeline.projectID == project, EvidenceContext.sameHead(sha, pipeline.sha),
@@ -133,7 +136,7 @@ extension GlabService {
             guard EvidenceContext.sameHead(sha, commit.id), commit.parentIDs.count == 2,
                   EvidenceContext.sameHead(source, commit.parentIDs.last),
                   let base = commit.parentIDs.first, !EvidenceContext.sameHead(source, base),
-                  Self.isFullGitSHA(base) else { throw CancellationError() }
+                  CodeHostService.isFullGitSHA(base) else { throw CancellationError() }
         } else {
             let sourceBranch = ref == request.sourceBranch && project == request.sourceProjectID
             let mrHead = ref == "refs/merge-requests/\(request.iid)/head"

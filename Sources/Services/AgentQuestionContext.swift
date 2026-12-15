@@ -202,6 +202,23 @@ struct AgentQuestionContext: Encodable, Sendable {
 
 @MainActor extension TodoMonitorService {
     func agentQuestionContext() -> AgentQuestionContext {
+        let sessions = visibleServices
+        guard sessions.count > 1 else { return (sessions.first ?? self).localAgentQuestionContext() }
+        let parts = sessions.map { $0.localAgentQuestionContext() }
+        let allCards = parts.flatMap(\.cards)
+        let board = connectedBoard
+        let byURL = Dictionary(allCards.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = board.own + board.reviewed + board.otherMergeRequests
+        let cards = rows.prefix(180).compactMap { byURL[$0.displayURL] }
+        let inboxDates = parts.compactMap(\.lastInboxRefresh)
+        let requestDates = parts.compactMap(\.lastAuthoredRefresh)
+        return .init(capturedAt: .now, lastInboxRefresh: inboxDates.count == sessions.count ? inboxDates.min() : nil,
+            lastAuthoredRefresh: requestDates.count == sessions.count ? requestDates.min() : nil,
+            boardState: String(describing: board.state), settings: parts[0].settings, cards: cards,
+            omittedCards: rows.count - cards.count)
+    }
+
+    private func localAgentQuestionContext() -> AgentQuestionContext {
         let board = boardSnapshot
         let configured = settings.configuredAutomation
         let options = AgentQuestionContext.Settings(profile: configured.baselinePreset?.rawValue,
@@ -242,7 +259,19 @@ struct AgentQuestionContext: Encodable, Sendable {
     }
 
     func freshAgentQuestionDetails(for iids: [Int]) async -> [AgentQuestionContext.Detail] {
-        let rows = agentQuestionRows(for: iids)
+        let sessions = visibleServices
+        let rows = sessions.map { $0.agentQuestionRows(for: iids) }
+        let count = rows.reduce(0) { $0 + $1.count }
+        guard count > 0 else { return [] }
+        var details: [AgentQuestionContext.Detail] = []
+        for (index, service) in sessions.enumerated() {
+            let limit = sessions.count == 1 ? 8 : max(4, 8 - (count - rows[index].count))
+            details += await service.localAgentQuestionDetails(Array(rows[index].prefix(limit)), bodyBudget: 48_000 / min(8, count))
+        }
+        return details
+    }
+
+    private func localAgentQuestionDetails(_ rows: [MergeRequestBoardSnapshot.Row], bodyBudget: Int) async -> [AgentQuestionContext.Detail] {
         guard !rows.isEmpty, let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
         let targets = rows.compactMap { row -> MRDiscussionTarget? in
             guard row.displayURL.isGitLabMergeRequest(host: host, iid: row.id.iid),
@@ -250,12 +279,11 @@ struct AgentQuestionContext: Encodable, Sendable {
             return .init(host: host, username: username, projectID: row.id.projectID, iid: row.id.iid, url: row.displayURL)
         }
         guard !targets.isEmpty, !Task.isCancelled else { return [] }
-        let revision = glab.accountRevision, executable = glab.glabPath
+        let revision = glab.accountRevision, executable = glab.executableURL
         func isCurrent() -> Bool {
-            !Task.isCancelled && glab.accountRevision == revision && glab.glabPath == executable
+            !Task.isCancelled && glab.accountRevision == revision && glab.executableURL == executable
                 && glab.resolvedHost == host && glab.currentUsername == username
         }
-        let bodyBudget = 48_000 / rows.count
         let user: GitLabAuthenticatedUser
         do {
             user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
@@ -339,7 +367,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         let openDiscussions = openExcerpt?.map { note -> AgentQuestionContext.Detail.OpenDiscussion in
             let actor = note.author?.person
             let (body, truncated) = questionBody(note.body, budget: &discussionBudget)
-            return .init(noteURL: note.id.flatMap(url.gitLabNoteURL), actor: actor?.displayName.map(cleanQuestionEvidence),
+            return .init(noteURL: note.id.flatMap(url.reviewNoteURL), actor: actor?.displayName.map(cleanQuestionEvidence),
                 actorURL: actor.flatMap { AgentQuestionContext.Detail.PersonLink($0, on: url)?.url },
                 location: note.position?.location.map(cleanQuestionEvidence), body: body, bodyTruncated: truncated)
         }
@@ -497,16 +525,16 @@ struct AgentQuestionContext: Encodable, Sendable {
             detail = .init(id: event.id, date: event.createdAt, source: "MergeTether", title: String(localized: decision.title),
                 status: decision.state.rawValue, origin: decision.origin.rawValue, reason: decision.message.map(cleanQuestionEvidence),
                 head: decision.approvedHeadSHA, actor: person.displayName, actorURL: actorURL(person),
-                noteURL: decision.publishedNoteID.flatMap(url.gitLabNoteURL), discussionID: decision.publication?.discussionID,
+                noteURL: decision.publishedNoteID.flatMap(url.reviewNoteURL), discussionID: decision.publication?.discussionID,
                 draftID: decision.publication?.draftID, location: decision.publication?.location.map(cleanQuestionEvidence),
                 jobID: decision.jobID, relatedJobID: decision.relatedJobID, intentID: decision.intentID)
             (detail.body, detail.bodyTruncated) = questionBody(decision.publication?.body, budget: &remaining,
                                                                alreadyTruncated: decision.publication?.bodyTruncated == true)
         case .gitLab(let activity, let receipt):
-            detail = .init(id: event.id, date: event.createdAt, source: "GitLab",
+            detail = .init(id: event.id, date: event.createdAt, source: url.requestProvider.name,
                 title: String(localized: receipt?.action == .publication ? receipt?.title ?? activity.title : activity.title),
                 status: receipt?.state.rawValue, origin: receipt?.origin.rawValue, actor: activity.actor.map(cleanQuestionEvidence),
-                actorURL: actorURL(activity.person), noteURL: activity.noteID.flatMap(url.gitLabNoteURL),
+                actorURL: actorURL(activity.person), noteURL: activity.noteID.flatMap(url.reviewNoteURL),
                 discussionID: activity.discussionID, draftID: receipt?.publication?.draftID,
                 location: (activity.location ?? receipt?.publication?.location).map(cleanQuestionEvidence),
                 updatedAt: activity.updatedAt, resolved: activity.resolved)

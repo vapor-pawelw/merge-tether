@@ -521,7 +521,7 @@ private struct CommandCenterMRCardContent: View {
 
     private var newReviewActionLabel: LocalizedStringResource? {
         guard isNewReview else { return nil }
-        return .Board.boardReviewAssignmentSeenFor(row.displayTitle, "\(row.displayURL.gitLabProjectPath) !\(item.id.iid)")
+        return .Board.boardReviewAssignmentSeenFor(row.displayTitle, "\(row.displayURL.gitLabProjectPath) \(row.displayURL.requestReference(item.id.iid))")
     }
 
     private var newReviewHelp: Text {

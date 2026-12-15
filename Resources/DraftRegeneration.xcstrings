@@ -211,13 +211,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Review the new wording before saving it as a private GitLab draft."
+            "value": "Review the new wording before saving it as a private draft."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sprawdź nowe brzmienie przed zapisaniem go jako prywatnego draftu w GitLabie."
+            "value": "Sprawdź nowe brzmienie przed zapisaniem go jako prywatnego draftu."
           }
         }
       }
@@ -245,13 +245,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You’ll lose any proposals from this run. Your GitLab drafts keep their current text."
+            "value": "You’ll lose any proposals from this run. Your drafts keep their current text."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Propozycje z tego uruchomienia zostaną odrzucone. Drafty w GitLabie zachowają obecną treść."
+            "value": "Propozycje z tego uruchomienia zostaną odrzucone. Drafty zachowają obecną treść."
           }
         }
       }

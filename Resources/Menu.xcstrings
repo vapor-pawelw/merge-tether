@@ -151,10 +151,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paste the GitLab URL of a repository or open merge request to enable automation for it."
+            "value": "Paste a repository, PR or MR link to enable automation for it."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wklej adres GitLaba do repozytorium lub otwartego merge requesta, aby włączyć jego automatyzację."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wklej adres repozytorium, PR-a lub MR-a, aby włączyć dla niego automatyzację."}}
       }
     },
     "menu.scope.url": {
@@ -163,10 +163,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab URL"
+            "value": "Repository, PR or MR URL"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Adres GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Adres repozytorium, PR-a lub MR-a"}}
       }
     },
     "menu.scope.cancel": {
@@ -354,8 +354,8 @@
     "menu.workflow.blocker.mergeable": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab reports that the branches can merge cleanly."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab zgłasza, że gałęzie można scalić bez konfliktów."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The branches can merge cleanly."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Gałęzie można scalić bez konfliktów."}}
       }
     },
     "menu.workflow.blocker.mergeTime": {
@@ -800,10 +800,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Couldn't read the glab response: %@"
+            "value": "Couldn’t read the response. %@"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odczytać odpowiedzi glab: %@"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odczytać odpowiedzi. %@"}}
       }
     },
     "menu.error.generic.%@": {
@@ -812,10 +812,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab request failed: %@"
+            "value": "Request failed. %@"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Żądanie GitLaba nie powiodło się: %@"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Żądanie nie powiodło się. %@"}}
       }
     },
     "menu.error.glabNotInstalled": {
@@ -824,10 +824,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "glab is not installed. Open Setup to install it."
+            "value": "The command line tool is missing. Open Connections in Settings."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie zainstalowano glab. Otwórz konfigurację, aby je zainstalować."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Brakuje narzędzia wiersza poleceń. Otwórz Połączenia w Ustawieniach."}}
       }
     },
     "menu.error.network.%@": {
@@ -848,10 +848,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "glab isn't signed in. Open Setup to authenticate."
+            "value": "Sign in to the service, then recheck the connection in Settings."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Glab wymaga logowania. Otwórz konfigurację, aby się zalogować."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do serwisu i ponownie sprawdź połączenie w Ustawieniach."}}
       }
     },
     "menu.error.openSetup": {
@@ -872,10 +872,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "glab took too long to respond."
+            "value": "The service took too long to respond."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przekroczono czas oczekiwania na odpowiedź glab."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Upłynął limit czasu oczekiwania na odpowiedź serwisu."}}
       }
     },
     "menu.undo.action": {
@@ -956,10 +956,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Edit in GitLab"
+            "value": "Edit in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Edytuj w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Edytuj w przeglądarce"}}
       }
     },
     "menu.confirm.reply": {
@@ -1016,10 +1016,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That didn’t go through. Try again, or check the merge request in GitLab."
+            "value": "That didn’t go through. Try again, or check the merge request."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Działanie się nie powiodło. Spróbuj ponownie albo sprawdź merge request w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Działanie się nie powiodło. Spróbuj ponownie albo sprawdź merge request."}}
       }
     },
     "menu.confirm.changed": {
@@ -1052,10 +1052,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in GitLab to merge"
+            "value": "Open in browser to merge"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w GitLabie, aby scalić"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz w przeglądarce, aby scalić"}}
       }
     },
     "menu.mr.draftBadge": {

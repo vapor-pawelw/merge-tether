@@ -8,6 +8,9 @@ extension GlabService {
         enum CodingKeys: String, CodingKey { case base = "base_sha", start = "start_sha", head = "head_sha" }
     }
 
+}
+
+extension GitLabProvider {
     func reviewDiffRefs(projectID: Int, iid: Int, host: String) async throws -> ReviewDiffRefs {
         struct Details: Decodable {
             let diff_refs: ReviewDiffRefs
@@ -32,7 +35,7 @@ extension GlabService {
         var payload: [String: Any] = ["note": draft.body, "resolve_discussion": false]
         if let line = draft.line {
             guard let position, let refs, position.newPath == draft.path, position.containsNewLine(line),
-                  refs.head == target.sha, [refs.base, refs.start, refs.head].allSatisfy(Self.isFullGitSHA) else { throw CancellationError() }
+                  refs.head == target.sha, [refs.base, refs.start, refs.head].allSatisfy(CodeHostService.isFullGitSHA) else { throw CancellationError() }
             payload["position"] = ["position_type": "text", "old_path": position.oldPath, "new_path": position.newPath,
                 "new_line": line, "base_sha": refs.base, "start_sha": refs.start, "head_sha": refs.head]
         }

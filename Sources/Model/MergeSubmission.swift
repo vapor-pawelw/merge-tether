@@ -19,7 +19,7 @@ enum MergeSubmissionState: String, Codable, Sendable {
     }
 }
 
-struct GitLabMergeActionPolicy: Equatable, Sendable {
+struct MergeActionPolicy: Equatable, Sendable {
     let action: MergeSubmissionAction?
     let requiresResolvedDiscussions: Bool?
     var usesMergeTrain = false
@@ -34,9 +34,7 @@ struct MergeTrainPreparationConflict: Error, Codable, Hashable, Sendable {
     let targetSHA: String
 
     var noteURL: URL {
-        var components = URLComponents(url: context.url, resolvingAgainstBaseURL: false)
-        components?.fragment = "note_\(noteID)"
-        return components?.url ?? context.url
+        return context.url.reviewNoteURL(noteID) ?? context.url
     }
 
     func matches(_ request: GitLabMergeRequest) -> Bool { context == .init(request) }

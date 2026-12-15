@@ -19,10 +19,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approves this merge request in GitLab."
+            "value": "Approves this revision on the connected service."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zatwierdza ten merge request w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zatwierdza tę wersję w podłączonym serwisie."}}
       }
     },
     "confirmPipelineHandoff": {
@@ -43,10 +43,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starts an agent that diagnoses the failed pipeline. For your own merge request, a stale pipeline is first retried in GitLab when automatic writes are allowed."
+            "value": "Starts an agent that diagnoses the failed pipeline. For your own merge request, a stale pipeline is first retried when automatic writes are allowed."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Uruchamia agenta, który diagnozuje nieudany pipeline. W przypadku własnego merge requestu nieaktualny pipeline jest najpierw ponawiany w GitLabie, gdy dozwolone są automatyczne zapisy."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Uruchamia agenta, który diagnozuje nieudany pipeline. W przypadku własnego merge requestu nieaktualny pipeline jest najpierw ponawiany, gdy dozwolone są automatyczne zapisy."}}
       }
     },
     "finishCommentReview": {
@@ -55,10 +55,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ends your comment review in MergeTether. Nothing is sent to GitLab."
+            "value": "Ends your comment review in MergeTether. Nothing is published."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kończy przegląd komentarzy w MergeTether. Nic nie jest wysyłane do GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Kończy przegląd komentarzy w MergeTether. Żaden komentarz nie zostanie opublikowany."}}
       }
     },
     "handleFeedback": {
@@ -129,10 +129,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab action (no AI)"
+            "value": "Repository action (no AI)"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Działanie GitLaba (bez AI)"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Działanie w repozytorium (bez AI)"}}
       }
     },
     "kindLocal": {
@@ -153,10 +153,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marks this draft merge request ready in GitLab."
+            "value": "Marks this draft as ready for review."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Oznacza ten szkic merge requestu jako gotowy w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Oznacza ten szkic jako gotowy do przeglądu."}}
       }
     },
     "merge": {
@@ -177,10 +177,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Publishes the comments to GitLab."
+            "value": "Publishes the selected comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Publikuje komentarze w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Publikuje wybrane komentarze."}}
       }
     },
     "refreshFromGitLab": {
@@ -189,10 +189,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reloads this merge request from GitLab."
+            "value": "Reloads the latest request details."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Ponownie wczytuje ten merge request z GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Pobiera aktualne szczegóły zmian."}}
       }
     },
     "requestReReview": {
@@ -201,10 +201,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Asks the reviewers for another review in GitLab after checking the merge request again."
+            "value": "Asks the reviewers for another review after checking the merge request again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Po ponownym sprawdzeniu merge requestu prosi recenzentów o kolejny przegląd w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Po ponownym sprawdzeniu merge requestu prosi recenzentów o kolejny przegląd."}}
       }
     },
     "resolveConflicts": {
@@ -225,10 +225,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checks which threads are addressed, using the selected CLI when no current check exists. You confirm before threads are resolved in GitLab."
+            "value": "Checks which threads are addressed, using the selected CLI when no current check exists. You confirm before threads are resolved."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdza, które wątki zostały obsłużone, używając wybranego CLI, jeśli nie ma aktualnej kontroli. Przed rozwiązaniem wątków w GitLabie wymagane jest potwierdzenie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdza, które wątki zostały obsłużone, używając wybranego CLI, jeśli nie ma aktualnej kontroli. Przed rozwiązaniem wątków wymagane jest potwierdzenie."}}
       }
     },
     "retryDraftVerification": {
@@ -309,10 +309,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Then: automation allowed by your Settings can run right away, including agents and GitLab actions."
+            "value": "Agents and repository actions allowed in Settings can run immediately afterwards."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Następnie: automatyzacja dozwolona w Ustawieniach może uruchomić się od razu, w tym agenci i działania GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaraz potem mogą uruchomić się agenci i działania w repozytorium dozwolone w Ustawieniach."}}
       }
     },
     "verifyFeedback": {
@@ -393,10 +393,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab merge with a possible AI check"
+            "value": "Merge with a possible AI check"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Scalenie w GitLabie z możliwą kontrolą AI"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Scalanie z opcjonalną weryfikacją przez AI"}}
       }
     }
   },

@@ -55,10 +55,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge outcome unconfirmed. Check GitLab before trying again."
+            "value": "Merge outcome unconfirmed. Check the request in your browser before trying again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wynik scalania niepotwierdzony. Sprawdź GitLaba przed ponowieniem."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wynik scalania niepotwierdzony. Sprawdź stan w przeglądarce przed ponowieniem."}}
       }
     },
     "mergeActions.changed": {
@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge queue context changed. Review the queue in GitLab."
+            "value": "Merge queue context changed. Review the queue."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kontekst kolejki scalania się zmienił. Sprawdź kolejkę w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Kontekst kolejki scalania się zmienił. Sprawdź kolejkę."}}
       }
     },
     "mergeActions.checkGitLab": {
@@ -79,10 +79,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check merge in GitLab"
+            "value": "Check merge in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź scalanie w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź scalanie w przeglądarce"}}
       }
     },
     "mergeActions.unavailable": {
@@ -91,10 +91,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge capability could not be verified. Check GitLab."
+            "value": "Merge capability could not be verified. Check the request in your browser."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić możliwości scalenia. Sprawdź GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić możliwości scalenia. Sprawdź stan w przeglądarce."}}
       }
     },
     "mergeActions.confirmMerge": {
@@ -115,10 +115,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The current source, target, dependencies, approvals and feedback will be checked again. GitLab controls queued merges after submission. New feedback or setting changes are detected on refresh; the app does not cancel or replace queued work."
+            "value": "The source, target, dependencies, approvals and feedback will be checked again. The repository service controls queued merges. Refresh to see new feedback or settings. MergeTether leaves queued work in place."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Źródło, gałąź docelowa, zależności, zatwierdzenia i uwagi zostaną sprawdzone ponownie. Po przekazaniu kolejką scalania zarządza GitLab. Odświeżenie wykryje nowe uwagi i zmiany ustawień. Obsługa anulowania lub zastąpienia pozycji w kolejce należy do GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Aplikacja ponownie sprawdzi źródło, cel, zależności, zatwierdzenia i uwagi. Po zgłoszeniu kolejką scalania zarządza serwis. Odśwież dane, aby zobaczyć nowe uwagi lub ustawienia. MergeTether pozostawia zgłoszone zmiany w kolejce."}}
       }
     },
     "mergeActions.resolveAll": {
@@ -223,10 +223,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The action could not be verified. Refresh and check GitLab."
+            "value": "The action could not be verified. Refresh and check the request in your browser."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić działania. Odśwież dane i sprawdź GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić działania. Odśwież dane i sprawdź stan w przeglądarce."}}
       }
     },
     "mergeActions.checkThreads": {
@@ -319,10 +319,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge readiness has not been checked for this MR yet. Refresh from GitLab."
+            "value": "Merge readiness has not been checked for this MR yet. Refresh."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Gotowość do scalenia tego MR czeka na sprawdzenie. Odśwież dane z GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Gotowość do scalenia tego MR czeka na sprawdzenie. Odśwież dane z serwisu."}}
       }
     },
     "mergeActions.feedback": {
@@ -403,10 +403,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto-merge requires GitLab to enforce resolved discussions."
+            "value": "Auto-merge requires a repository rule that enforces resolved discussions."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczne scalanie wymaga, aby GitLab egzekwował zamknięcie dyskusji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczne scalanie wymaga reguły repozytorium wymuszającej zamknięcie dyskusji."}}
       }
     },
     "mergeActions.discussions": {
@@ -487,10 +487,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab reports that you do not have permission to merge this request."
+            "value": "The service reports that you do not have permission to merge this request."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab zgłasza brak uprawnień do scalenia tego merge requesta."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis zgłasza brak uprawnień do scalenia tego merge requesta."}}
       }
     },
     "mergeActions.evidenceUnavailable": {
@@ -499,10 +499,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge requirements could not be fully verified. Refresh or check GitLab."
+            "value": "Merge requirements could not be fully verified. Refresh or check the request in your browser."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wymagań do scalenia nie udało się w pełni sprawdzić. Odśwież dane lub sprawdź GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wymagań do scalenia nie udało się w pełni sprawdzić. Odśwież dane lub sprawdź stan w przeglądarce."}}
       }
     },
     "mergeActions.feedbackChecking": {
@@ -643,10 +643,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The current conversation has not been read. Refresh from GitLab before checking feedback."
+            "value": "The current conversation has not been read. Refresh before checking feedback."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Bieżąca dyskusja czeka na odczyt. Odśwież dane z GitLaba przed sprawdzeniem uwag."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Bieżąca dyskusja czeka na odczyt. Odśwież dane z serwisu przed sprawdzeniem uwag."}}
       }
     },
     "mergeActions.feedbackChecksPaused": {

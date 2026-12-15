@@ -126,6 +126,17 @@ import Testing
         #expect(reference.label == example.label)
     }
 
+    @Test func githubIssuesKeepTheOwnerAndMatchOnlyTheSameRepositoryAndHost() throws {
+        let pr = try #require(URL(string: "https://hub.example.test/team/backend/pull/42"))
+        for (root, label) in [("hub.example.test/team", "#7"), ("hub.example.test/tools", "backend #7"),
+                              ("github.com/team", "backend #7")] {
+            let item = RemoteMRIssue(reference: "#7", url: URL(string: "https://\(root)/backend/issues/7"))
+            let reference = item.displayReference(relativeTo: pr)
+            #expect(reference.label == label)
+            #expect(reference.projectPath == "\(root.split(separator: "/").last!)/backend")
+        }
+    }
+
     @Test func issueNamesCanBeTrimmedToFitWithoutLosingTheirLinksOrBoardActions() throws {
         var card = RemoteCard(id: "mr:1:2", title: "Fix retries", project: "g/p", url: nil,
             detail: String(repeating: "x", count: 130_200), actions: [.init(id: "review", kind: .runReview, token: "current")])

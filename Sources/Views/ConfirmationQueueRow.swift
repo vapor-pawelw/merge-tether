@@ -31,7 +31,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
             if showHeader {
                 Button(action: onOpen) {
                     HStack(alignment: .top, spacing: 10) {
-                        MergeRequestTitle(title: "!\(item.id.iid) · \(item.title)",
+                        MergeRequestTitle(title: "\(item.url.requestReference(item.id.iid)) · \(item.title)",
                                           isDraft: item.section == .draftMergeRequests)
                         Image(systemName: "arrow.up.right")
                             .foregroundStyle(.secondary)
@@ -75,7 +75,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                 ForEach(Array(item.remainingApprovalFindings.enumerated()), id: \.offset) { _, finding in
                     if let title = finding.level.title {
                         if let id = finding.noteID,
-                           let url = URL(string: "#note_\(id)", relativeTo: item.url) {
+                           let url = item.url.reviewNoteURL(id) {
                             Link(destination: url) { Text(title) }
                         } else {
                             Text(title)

@@ -9,7 +9,14 @@ extension TodoMonitorService {
         let revision = glab.accountRevision
         async let authenticatedUser = glab.fetchAuthenticatedUser(host: host, expectedUsername: account)
         async let resolvedIdentity = glab.resolvePublicationUser(username: username, host: host)
-        let (user, identity) = try await (authenticatedUser, resolvedIdentity)
+        let user: CodeHostUser
+        do {
+            user = try await authenticatedUser
+        } catch CodeHostError.notAuthenticated where glab.accountRevision == revision &&
+            settings.accountPersistenceFailed(provider, host: host, username: account) {
+            throw ReviewParticipationError.persistence
+        }
+        let identity = try await resolvedIdentity
         guard !Task.isCancelled, glab.accountRevision == revision,
               glab.resolvedHost == host, glab.currentUsername == account,
               identity.host == host else { throw CancellationError() }

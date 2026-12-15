@@ -43,10 +43,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab could not confirm this merge request is ready. Refresh its status and try again."
+            "value": "The service could not confirm this merge request is ready. Refresh its status and try again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie potwierdził gotowości merge requesta. Odśwież jego stan i spróbuj ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie potwierdził gotowości merge requesta. Odśwież jego stan i spróbuj ponownie."}}
       }
     },
     "accountChanged": {
@@ -55,10 +55,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The GitLab account changed or sign-in could not be verified. Refresh and check your GitLab account."
+            "value": "The account changed or sign-in could not be verified. Refresh and check your account."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Konto GitLaba się zmieniło lub logowania nie udało się zweryfikować. Odśwież dane i sprawdź konto."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Konto się zmieniło lub logowania nie udało się zweryfikować. Odśwież dane i sprawdź konto."}}
       }
     },
     "changed": {
@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The merge request or account changed before this action could finish. Refresh its GitLab status."
+            "value": "The merge request or account changed before this action could finish. Refresh its status."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przed zakończeniem działania zmienił się merge request lub konto. Odśwież stan w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przed zakończeniem działania zmienił się merge request lub konto. Odśwież stan."}}
       }
     },
     "ok": {

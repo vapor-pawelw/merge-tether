@@ -2,6 +2,193 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "board.services.noneRemote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On your Mac, open MergeTether → Settings → Connections and connect GitHub, GitLab or both."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na Macu otwórz MergeTether → Ustawienia → Połączenia i podłącz GitHuba, GitLaba lub oba serwisy."
+          }
+        }
+      }
+    },
+    "board.services.configure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open connection settings"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz ustawienia połączeń"
+          }
+        }
+      }
+    },
+    "board.services.emptyTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No services connected"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brak podłączonych serwisów"
+          }
+        }
+      }
+    },
+    "board.services.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect GitHub, GitLab or both to see your pull requests, merge requests and notifications in one place."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podłącz GitHuba, GitLaba lub oba serwisy, aby zobaczyć swoje pull requesty, merge requesty i powiadomienia w jednym miejscu."
+          }
+        }
+      }
+    },
+    "board.services.githubWriteFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub didn’t confirm the action. Refresh before trying again."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub nie potwierdził operacji. Odśwież dane przed ponowną próbą."
+          }
+        }
+      }
+    },
+    "board.services.githubFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t refresh GitHub. Previously loaded items remain available."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się odświeżyć GitHuba. Wcześniej pobrane elementy są nadal dostępne."
+          }
+        }
+      }
+    },
+    "board.services.githubSignIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the GitHub CLI installation and sign-in for %@."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdź instalację GitHub CLI i logowanie do %@."
+          }
+        }
+      }
+    },
+    "board.services.showBackup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show backup in Finder"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż kopię w Finderze"
+          }
+        }
+      }
+    },
+    "board.services.recovery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some private review comments are still backed up on this Mac. Retry restoration after reconnecting to GitHub."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Część prywatnych komentarzy nadal ma kopię na tym Macu. Ponów przywracanie po połączeniu z GitHubem."
+          }
+        }
+      }
+    },
+    "board.services.filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Service"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serwis"
+          }
+        }
+      }
+    },
+    "board.services.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All services"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wszystkie serwisy"
+          }
+        }
+      }
+    },
     "board.assignment.awaitingClaim": {
       "extractionState": "manual",
       "localizations": {
@@ -118,15 +305,15 @@
     "board.reviewAssignment.leaveExplanation": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Remove yourself from the reviewers in GitLab. The merge request will leave Reviewing." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Usuń siebie z listy reviewerów w GitLabie. MR zniknie z kolumny „Do przeglądu”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Remove yourself from the reviewers. The merge request will leave Reviewing." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Usuń siebie z listy reviewerów. MR zniknie z kolumny „Do przeglądu”." } }
       }
     },
     "board.reviewAssignment.leaveHiddenExplanation": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Remove yourself from the reviewers in GitLab." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Usuń siebie z listy reviewerów w GitLabie." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Remove yourself from the reviewers." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Usuń siebie z listy reviewerów." } }
       }
     },
     "board.reviewAssignment.seen": {
@@ -320,8 +507,8 @@
     "board.reviewers.uncertain": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "GitLab did not confirm the change. Refresh the reviewer list." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "GitLab nie potwierdził zmiany. Odśwież listę reviewerów." } }
+        "en": { "stringUnit": { "state": "translated", "value": "The service did not confirm the change. Refresh the reviewer list." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Serwis nie potwierdził zmiany. Odśwież listę reviewerów." } }
       }
     },
     "board.approvals.approve": {
@@ -334,8 +521,8 @@
     "board.approvals.approveHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Approve this revision in GitLab as the signed-in user." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zatwierdź tę wersję w GitLabie jako zalogowany użytkownik." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Approve this revision as the signed-in user." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zatwierdź tę wersję jako zalogowany użytkownik." } }
       }
     },
     "board.approvals.remove": {
@@ -452,15 +639,15 @@
     "board.person.openProfile": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Opens the GitLab profile" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Otwiera profil w GitLabie" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Opens this person’s profile" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Otwiera profil użytkownika" } }
       }
     },
     "board.person.usernameHint": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Shows the GitLab username" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Pokazuje nazwę użytkownika GitLab" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Shows the username" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Pokazuje nazwę użytkownika" } }
       }
     },
     "board.person.viewerSuffix": {
@@ -611,8 +798,8 @@
     "board.inbox.emptyMessage": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "New proposals, unrecognized GitLab to-dos, assistant issues and finished-MR updates will show up here." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Pojawią się tu nowe propozycje, nierozpoznane zadania GitLaba, problemy asystenta i informacje o zakończonych MR-ach." } }
+        "en": { "stringUnit": { "state": "translated", "value": "New proposals, other notifications, assistant issues and updates about finished requests will appear here." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Tu zobaczysz nowe propozycje, pozostałe powiadomienia, problemy z asystentem i informacje o zakończonych PR-ach i MR-ach." } }
       }
     },
     "board.inbox.unavailable": {
@@ -625,8 +812,8 @@
     "board.inbox.todosUpdated": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "GitLab to-dos last updated %@" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zadania z GitLaba odświeżono %@" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Notifications last updated %@" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Powiadomienia odświeżono %@" } }
       }
     },
     "board.inbox.stale": {
@@ -794,10 +981,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not refresh GitLab. Previously loaded items are still available."
+            "value": "Refresh failed. Previously loaded items are still available."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odświeżyć GitLaba. Wcześniej wczytane elementy są nadal dostępne."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się odświeżyć danych. Wcześniej wczytane elementy są nadal dostępne."}}
       }
     },
     "board.stale.retry": {
@@ -993,10 +1180,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Read in GitLab"
+            "value": "Read in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przeczytaj w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przeczytaj w przeglądarce"}}
       }
     },
     "board.intent.cliRequired": {

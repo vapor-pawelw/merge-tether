@@ -21,14 +21,28 @@ struct MRBoardManualOrder: Codable, Equatable {
         /// A review that just arrived in Reviewing; it stays in the active block until the user acts on it.
         var isNew = false
 
+        // An ordinary snapshot belongs to a single account. Only the combined board
+        // explicitly groups cards across its exact, currently visible sessions.
+        var sessions: [CodeHostSession]? = nil
+        enum Scope: Hashable {
+            case single(CodeHostAccount)
+            case connected([CodeHostSession])
+        }
+
         struct MoveGroup: Hashable {
-            let account: GitLabAccountIdentity
+            let scope: Scope
             let group: Group
             let promotedReview: Bool
         }
 
         var moveGroup: MoveGroup {
-            .init(account: target.account, group: group, promotedReview: isNew && !group.automationEnabled)
+            let scope: Scope
+            if let sessions, sessions.contains(where: { $0.account.matches(target.account) }) {
+                scope = .connected(sessions)
+            } else {
+                scope = .single(target.account)
+            }
+            return .init(scope: scope, group: group, promotedReview: isNew && !group.automationEnabled)
         }
     }
 
@@ -69,7 +83,7 @@ struct MRBoardManualOrder: Codable, Equatable {
     }
 
     mutating func move(_ source: Target, to destination: Target, in entries: [Entry]) -> Bool {
-        guard source != destination, source.host == destination.host, source.username == destination.username,
+        guard source != destination,
               let dragged = entries.first(where: { $0.target == source }),
               let droppedOn = entries.first(where: { $0.target == destination }),
               dragged.moveGroup == droppedOn.moveGroup else { return false }

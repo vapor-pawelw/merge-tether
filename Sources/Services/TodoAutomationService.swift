@@ -536,7 +536,7 @@ final class TodoAutomationService {
         let title = context.render(titleTemplate.isEmpty ? "{repo} !{iid} ({author})" : titleTemplate,
                                    titleAuthor: context.author.assistantTitleName(viewerUsername: username))
         if let assistant = invocation.assistant {
-            let scope = feedbackNoteIDs.isEmpty ? "" : "\n\nFocus on GitLab note IDs: \(feedbackNoteIDs.map(String.init).joined(separator: ", "))."
+            let scope = feedbackNoteIDs.isEmpty ? "" : "\n\nFocus on \(context.url.requestProvider.name) note IDs: \(feedbackNoteIDs.map(String.init).joined(separator: ", "))."
             let task = switch context.event {
             case .reviewRequested: AssistantAutomationRunner.TaskIntent.todoReview
             case .authorFeedback: "Task: Follow up on review feedback on my merge request."
@@ -552,7 +552,7 @@ final class TodoAutomationService {
             case .authorFeedback:
                 "Check the current head and only the indicated feedback, or unresolved feedback when no notes are specified. Verify it against the code. For warranted fixes follow the mandatory implement, test, commit, authorized push and remote-content verification sequence before saving any response drafts. If push is off, pending or failed, report the result in the run summary and save no response drafts."
             }
-            let suppliedEvidence = invocation.access == .gitLabRead ? "" : "\n\n<gitlab-evidence>\n" + evidence + "\n</gitlab-evidence>"
+            let suppliedEvidence = invocation.access == .gitLabRead ? "" : context.url.requestProvider.evidenceBlock(evidence)
             let verifiedContext = verifiedFeedbackMarker.map {
                 "\n\n\($0)\nThe verifier identified possible remaining expectations or a missing reply. Include general comments and conditions attached to an advance approval. Decide whether each request is justified. Correlate summaries with their underlying findings and substantive author replies across all discussions. A correction delivered for another comment still needs a reply in each actionable feedback thread: verify the remote correction, then save a brief private reply here linking the original feedback or published explanation. Do not repeat delivered code changes or duplicate replies within the same thread. Purely informational summaries without a distinct request need no reply. A summary's distinct unanswered request still requires work or an evidence-based answer. Implement and test warranted corrections; for an unwarranted request, prepare an evidence-based explanation instead of unnecessary code changes. Some indicated concerns may already be fixed and only need a verified response. Follow the existing push and publication permissions."
             } ?? ""
@@ -611,7 +611,7 @@ final class TodoAutomationService {
                             directory: URL = ReviewVerdictStore.directory) -> String {
         guard let verdict = ReviewVerdictStore.authenticatedVerdict(host: work.host, projectID: work.projectID, iid: work.iid,
             user: reviewer, settings: settings, in: directory) else { return "" }
-        let text = IncrementalReviewScope(reviewedHead: verdict.headSHA).instructions
+        let text = IncrementalReviewScope(reviewedHead: verdict.headSHA).instructions(for: settings.codeHost(for: work.host))
         return text.isEmpty ? "" : "\n\n" + text
     }
 
@@ -648,7 +648,7 @@ final class TodoAutomationService {
             This is a bounded investigation of the indicated code path, not a fresh general review.
             If a meaningful in-scope defect is confirmed on my own MR, implement and verify a warranted
             correction under the existing follow-up and push permissions. Confirm ownership, account,
-            HEAD and scope first; no fix on another author's MR and no extra GitLab permissions.
+            HEAD and scope first; no fix on another author's MR and no extra repository permissions.
             If the hypothesis is false or outside scope, report the concrete source evidence and reason.
             In the run summary record the disposition and supporting source/test evidence for each
             question, separately from the original comments, so the final verifier can recheck it.

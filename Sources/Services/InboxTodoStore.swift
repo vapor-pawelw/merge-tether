@@ -187,7 +187,7 @@ final class InboxTodoStore {
         let host = self.host
         let username = glab.currentUsername
         var authorizationRejected = false
-        let result = await glab.markAsDone(id: todo.id, host: host) {
+        let result = await glab.markAsDone(id: todo.id, host: host, event: todo) {
             let allowed = !Task.isCancelled && self.host == host && self.username == username
                 && self.glab.currentUsername == username && self.accountRevision == revision
                 && self.glab.accountRevision == revision && (!automatically || self.settings.automaticPublicWritesAllowed)
@@ -206,7 +206,7 @@ final class InboxTodoStore {
         guard !allTodos.contains(where: { $0.id == todo.id && $0.feedbackIdentity != todo.feedbackIdentity }) else { return .uncertain }
         acknowledge([todo.id], from: [todo])
         onAcknowledged?(todo.id)
-        settings.lastSeenTodoIDs.remove(todo.id)
+        if glab.provider == .gitLab { settings.lastSeenTodoIDs.remove(todo.id) }
         if let host, let username {
             settings.pendingTodoAcknowledgements.remove(.init(host: host, username: username, todo: todo.feedbackIdentity))
         }

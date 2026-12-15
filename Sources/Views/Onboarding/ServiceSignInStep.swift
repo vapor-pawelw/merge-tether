@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-struct GlabAuthStep: View {
+struct ServiceSignInStep: View {
     let monitor: TodoMonitorService
 
     @State private var isRechecking = false
@@ -31,6 +31,7 @@ struct GlabAuthStep: View {
                     Text(.Onboarding.onboardingRecheck)
                 }
                 .disabled(isRechecking)
+                if isRechecking { ProgressView().controlSize(.small) }
             }
         }
     }
@@ -40,7 +41,7 @@ struct GlabAuthStep: View {
         case .wrongDefaultHost:
             .Onboarding.onboardingAuthWrongHostTitle
         default:
-            .Onboarding.onboardingAuthTitle
+            .Settings.settingsServicesAuth(monitor.provider.executable)
         }
     }
 
@@ -60,13 +61,9 @@ struct GlabAuthStep: View {
 
     private var authenticatedBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(.Onboarding.onboardingAuthBody)
-                .foregroundStyle(.secondary)
-
-            CommandBox(command: "glab auth login")
-
             Label {
                 Text(.Onboarding.onboardingAuthSignedIn(monitor.glab.currentUsername ?? ""))
+                if let host = monitor.glab.resolvedHost { Text(verbatim: host).foregroundStyle(.secondary) }
             } icon: {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
@@ -76,13 +73,13 @@ struct GlabAuthStep: View {
 
     private var notAuthenticatedBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(.Onboarding.onboardingAuthBody)
+            Text(.Settings.settingsServicesLoginHelp(monitor.provider.name, monitor.provider.executable))
                 .foregroundStyle(.secondary)
 
-            CommandBox(command: "glab auth login")
+            CommandBox(command: monitor.signInCommand)
 
             Label {
-                Text(.Onboarding.onboardingAuthNotAuthenticated)
+                Text(.Settings.settingsIntegrationAuthNotAuthenticated)
             } icon: {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(.red)

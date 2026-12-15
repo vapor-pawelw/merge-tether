@@ -1,5 +1,5 @@
 /// The host-local GitLab ID is stable across changes to the account's username.
-struct GitLabAccountIdentity: Codable, Hashable, Sendable {
+struct CodeHostAccount: Codable, Hashable, Sendable {
     let host: String
     let username: String
     let userID: Int?
@@ -32,7 +32,7 @@ struct GitLabAccountIdentity: Codable, Hashable, Sendable {
     static func normalize(_ value: String) -> String { value.lowercased() }
 }
 
-struct GitLabAccountSession: Hashable, Sendable {
+struct CodeHostSession: Hashable, Sendable {
     let account: GitLabAccountIdentity
     let revision: UInt64
 
@@ -46,7 +46,7 @@ struct GitLabAccountSession: Hashable, Sendable {
 }
 
 /// A merge request within an already established GitLab host and account.
-struct GitLabMergeRequestID: Codable, Hashable, Sendable {
+struct ChangeRequestID: Codable, Hashable, Sendable {
     let projectID: Int
     let iid: Int
 }

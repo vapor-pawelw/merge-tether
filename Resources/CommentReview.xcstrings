@@ -74,8 +74,8 @@
     "commentReview.publication.discussionChanged": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab returned a discussion that differed from the one reviewed for this selection."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Dyskusja odczytana z GitLaba różniła się od sprawdzonej przy wyborze tych szkiców."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The service returned a discussion that differed from the one reviewed for this selection."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dyskusja odczytana z serwisu różniła się od sprawdzonej przy wyborze tych szkiców."}}
       }
     },
     "commentReview.publication.draftsChanged": {
@@ -88,15 +88,15 @@
     "commentReview.publication.readFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "A GitLab read needed to verify publication failed."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udał się odczyt GitLaba potrzebny do sprawdzenia publikacji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the information needed to verify publication."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się pobrać danych potrzebnych do sprawdzenia publikacji."}}
       }
     },
     "commentReview.publication.unconfirmed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab did not confirm the publication request."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie potwierdził żądania publikacji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The service did not confirm the publication request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie potwierdził żądania publikacji."}}
       }
     },
     "commentReview.aiDraftStillPrivate": {
@@ -126,8 +126,8 @@
     "commentReview.aiReplyUncertain": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Choice saved. Check GitLab for the publication result."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zapisano wybór. Sprawdź wynik publikacji w GitLabie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Choice saved. Check the request in your browser to confirm publication."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wybór zapisany. Sprawdź w przeglądarce, czy komentarz został opublikowany."}}
       }
     },
     "commentReview.delete": {
@@ -160,10 +160,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MergeTether will remove the draft from GitLab. The review verdict still applies. Any concern raised in this draft can still block approval or come up again in a later review. When you’re done with the drafts, choose Finish comment review."
+            "value": "MergeTether will remove the draft. The review verdict still applies. Any concern raised in this draft can still block approval or come up again in a later review. When you’re done with the drafts, choose Finish comment review."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z GitLaba. Zapisana ocena MR-a nadal obowiązuje. Uwaga ze szkicu może dalej blokować zatwierdzenie albo wrócić w kolejnym przeglądzie. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z serwisu. Zapisana ocena MR-a nadal obowiązuje. Uwaga ze szkicu może dalej blokować zatwierdzenie albo wrócić w kolejnym przeglądzie. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
       }
     },
     "commentReview.ignore": {
@@ -183,8 +183,8 @@
     "commentReview.ignoreHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will remove the draft from GitLab and remember your decision for this merge request. Future reviews will skip this finding when assessing whether the merge request can be approved. When you’re done with the drafts, choose Finish comment review."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z GitLaba i zapamięta Twoją decyzję dla tego MR-a. W kolejnych przeglądach pominie tę uwagę przy ocenie, czy MR można zatwierdzić. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will remove the draft and remember your decision for this merge request. Future reviews will skip this finding when assessing whether the merge request can be approved. When you’re done with the drafts, choose Finish comment review."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z serwisu i zapamięta Twoją decyzję dla tego MR-a. W kolejnych przeglądach pominie tę uwagę przy ocenie, czy MR można zatwierdzić. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
       }
     },
     "commentReview.finish": {

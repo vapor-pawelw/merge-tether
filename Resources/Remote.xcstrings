@@ -560,13 +560,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in GitLab"
+            "value": "Open in browser"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otwórz w GitLabie"
+            "value": "Otwórz w przeglądarce"
           }
         }
       }
@@ -645,13 +645,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The result could not be confirmed. Check GitLab before repeating the action."
+            "value": "The result could not be confirmed. Check the request in your browser before repeating the action."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się potwierdzić wyniku. Sprawdź GitLaba przed ponowieniem akcji."
+            "value": "Nie udało się potwierdzić wyniku. Sprawdź stan w przeglądarce przed ponowieniem akcji."
           }
         }
       }
@@ -1356,13 +1356,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh board from GitLab"
+            "value": "Refresh board"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odśwież tablicę z GitLaba"
+            "value": "Odśwież tablicę"
           }
         }
       }
@@ -1560,13 +1560,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Mac re-checks this draft against the current MR and publishes only this comment on GitLab. Other drafts stay private."
+            "value": "The Mac re-checks this draft against the current MR and publishes only this comment. Other drafts stay private."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac ponownie sprawdzi ten szkic względem bieżącego MR i opublikuje w GitLabie tylko ten komentarz. Pozostałe szkice pozostaną prywatne."
+            "value": "Mac ponownie sprawdzi ten szkic względem bieżącego MR i opublikuje tylko ten komentarz. Pozostałe szkice pozostaną prywatne."
           }
         }
       }
@@ -1662,13 +1662,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents stop raising this concern for this MR until the comment changes or you restore it. GitLab is not changed."
+            "value": "Agents stop raising this concern for this MR until the comment changes or you restore it. This only changes local settings."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agenci przestaną zgłaszać tę uwagę w tym MR, dopóki komentarz się nie zmieni lub jej nie przywrócisz. GitLab nie zostanie zmieniony."
+            "value": "Agenci przestaną zgłaszać tę uwagę w tym MR, dopóki komentarz się nie zmieni lub jej nie przywrócisz. Zmiana dotyczy tylko ustawień lokalnych."
           }
         }
       }
@@ -1696,13 +1696,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents may raise this concern again on the next feedback check. GitLab is not changed."
+            "value": "Agents may raise this concern again on the next feedback check. This only changes local settings."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agenci mogą ponownie zgłosić tę uwagę przy następnym sprawdzeniu opinii. GitLab nie zostanie zmieniony."
+            "value": "Agenci mogą ponownie zgłosić tę uwagę przy następnym sprawdzeniu opinii. Zmiana dotyczy tylko ustawień lokalnych."
           }
         }
       }
@@ -1730,13 +1730,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Marks this draft merge request ready in GitLab. Configured automation may resume. This does not merge the request."
+            "value": "Marks this draft merge request ready. Configured automation may resume. This does not merge the request."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oznacza ten roboczy merge request jako gotowy w GitLabie. Skonfigurowana automatyzacja może zostać wznowiona. Ta akcja nie scala zmian."
+            "value": "Oznacza ten roboczy merge request jako gotowy. Skonfigurowana automatyzacja może zostać wznowiona. Ta akcja nie scala zmian."
           }
         }
       }

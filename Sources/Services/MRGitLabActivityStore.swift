@@ -69,6 +69,11 @@ final class MRGitLabActivityStore {
     /// The caller owns the account and MR checks around this read.
     static func readResources(for target: MRDiscussionTarget, glab: GlabService, timeout: TimeInterval = 45) async
         -> [MRGitLabActivity.Resource: [MRGitLabActivity]] {
+        await glab.api.activity(for: target, timeout: timeout)
+    }
+
+    static func gitLabResources(for target: MRDiscussionTarget, glab: GitLabProvider, timeout: TimeInterval) async
+        -> [MRGitLabActivity.Resource: [MRGitLabActivity]] {
         async let states = fetch(.state, for: target, glab: glab, timeout: timeout)
         async let labels = fetch(.label, for: target, glab: glab, timeout: timeout)
         async let milestones = fetch(.milestone, for: target, glab: glab, timeout: timeout)
@@ -87,7 +92,7 @@ final class MRGitLabActivityStore {
     }
 
     private static func fetch(_ resource: MRGitLabActivity.Resource, for target: MRDiscussionTarget,
-                              glab: GlabService, timeout: TimeInterval) async -> [MRGitLabActivity]? {
+                              glab: GitLabProvider, timeout: TimeInterval) async -> [MRGitLabActivity]? {
         let endpoint = "/projects/\(target.projectID)/merge_requests/\(target.iid)/resource_\(resource.rawValue)_events?per_page=100"
         let records: [MRGitLabActivity.ResourceEvent]? = try? await glab.mergeRequestAPI(
             endpoint, host: target.host, arguments: ["--paginate"], timeout: timeout,

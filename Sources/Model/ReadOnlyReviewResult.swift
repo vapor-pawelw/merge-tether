@@ -43,7 +43,7 @@ struct ReadOnlyReviewResult: Decodable, Sendable {
     }
 }
 
-struct GitLabReviewDiff: Decodable, Sendable {
+struct ReviewDiff: Decodable, Sendable {
     let oldPath: String
     let newPath: String
     let diff: String

@@ -98,12 +98,12 @@ extension TodoMonitorService {
     private func readFeedbackDecisionEvidence(for target: MRAutomationScope.Target,
                                               confirmation: FeedbackSuggestionDecisionConfirmation?) async throws
         -> (user: GitLabAuthenticatedUser, discussions: [GitLabMergeRequestDiscussion], revision: UInt64) {
-        guard let iid = target.iid, let executable = glab.glabPath else { throw FeedbackSuggestionDecisionError.unavailable }
+        guard let iid = target.iid, let executable = glab.executableURL else { throw FeedbackSuggestionDecisionError.unavailable }
         let revision = glab.accountRevision
         let user = try await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username)
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: target.projectID, iid: iid, host: target.host)
         let request = try await glab.fetchMergeRequest(projectID: target.projectID, iid: iid, host: target.host)
-        guard !Task.isCancelled, glab.accountRevision == revision, glab.glabPath == executable,
+        guard !Task.isCancelled, glab.accountRevision == revision, glab.executableURL == executable,
               glab.resolvedHost == target.host, glab.currentUsername == target.username else {
             throw FeedbackSuggestionDecisionError.accountChanged
         }

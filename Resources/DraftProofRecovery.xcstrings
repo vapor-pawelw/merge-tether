@@ -52,8 +52,8 @@
     "draftProofRecoveryFileMissing": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab could not find a source or test file needed to verify this draft at the current commit. Review the draft or verify it again when the evidence is available."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab nie znalazł w bieżącym commicie pliku źródłowego lub testu potrzebnego do zweryfikowania szkicu. Przejrzyj szkic lub zweryfikuj go ponownie, gdy plik będzie dostępny."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The service could not find a source or test file needed to verify this draft at the current commit. Review the draft or verify it again when the evidence is available."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis nie znalazł w bieżącym commicie pliku źródłowego lub testu potrzebnego do zweryfikowania szkicu. Przejrzyj szkic lub zweryfikuj go ponownie, gdy plik będzie dostępny."}}
       }
     },
     "draftProofRecoveryFailed": {
@@ -62,10 +62,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Draft verification could not establish current proof. Check the agent and GitLab connection, then verify the drafts again."
+            "value": "Draft verification could not establish current proof. Check the agent and connection, then verify the drafts again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja szkiców nie dała aktualnego potwierdzenia. Sprawdź asystenta i połączenie z GitLabem, a następnie sprawdź szkice ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja szkiców nie dała aktualnego potwierdzenia. Sprawdź asystenta i połączenie z serwisem, a następnie sprawdź szkice ponownie."}}
       }
     },
     "draftProofRecoveryChecking": {

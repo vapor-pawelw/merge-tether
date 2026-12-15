@@ -11,6 +11,7 @@ struct CommandCenterView: View {
     @State private var showingAgentQuestion = false
     @State private var pendingQuestionLink: URL?
     @State private var questionMergeRequest: URL?
+    @State private var regenerationOwner: TodoMonitorService?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
@@ -46,51 +47,65 @@ struct CommandCenterView: View {
     }
 
     private func isQuestionMergeRequestLink(_ url: URL) -> Bool {
-        let board = monitor.boardSnapshot
+        let board = monitor.connectedBoard
         return (board.own + board.reviewed + board.otherMergeRequests).contains { $0.displayURL == url }
     }
 
     var body: some View {
-        let initialRefresh = monitor.boardRefreshState
-        let display = monitor.commandCenterDisplayFrame
+        let display = monitor.connectedBoard
+        let initialRefresh = display.state
         VStack(spacing: 0) {
-            statusBanners
-            if initialRefresh == .syncing {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(.Board.boardInitialSync)
-                    Spacer()
+            if monitor.needsServiceSetup {
+                ServiceSetupPlaceholder {
+                    SettingsNavigation.shared.showIntegration { openSettings() }
                 }
-                .font(.caption).padding(10)
-                .help(Text(.Board.boardInitialSyncHelp))
+            } else {
+                statusBanners
+                if initialRefresh == .syncing {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(.Board.boardInitialSync)
+                        Spacer()
+                    }
+                    .font(.caption).padding(10)
+                    .help(Text(.Board.boardInitialSyncHelp))
+                }
+                NotificationPermissionView(notifications: monitor.notifications,
+                                           enabled: monitor.settings.notificationsEnabled)
+                    .padding(.horizontal, 18)
+                CommandCenterBoardView(monitor: monitor, board: display, refreshState: initialRefresh,
+                                           questionMergeRequest: $questionMergeRequest)
+                ForEach(monitor.enabledServices, id: \.provider) { owner in
+                    ForEach(owner.undoableReviewRemovals, id: \.automatic) { removal in
+                        ReviewRemovalBanner(removal: removal, monitor: owner)
+                    }
+                    if let todo = owner.undoableTodo { undoBanner(todo, monitor: owner) }
+                }
+                accountFooter
             }
-            NotificationPermissionView(notifications: monitor.notifications,
-                                       enabled: monitor.settings.notificationsEnabled)
-                .padding(.horizontal, 18)
-            CommandCenterBoardView(monitor: monitor, board: display.board, refreshState: initialRefresh,
-                                       questionMergeRequest: $questionMergeRequest)
-                .id("\(monitor.glab.resolvedHost ?? "")|\(monitor.glab.currentUsername ?? "")")
-            ForEach(monitor.undoableReviewRemovals, id: \.automatic) { removal in
-                ReviewRemovalBanner(removal: removal, monitor: monitor)
-            }
-            if let todo = monitor.undoableTodo { undoBanner(todo) }
-            accountFooter
         }
         .frame(minWidth: 640, minHeight: 680)
         .overlay(alignment: .bottomTrailing) {
             VStack(alignment: .trailing, spacing: 10) {
-                if let notice = monitor.automationToggleNotices.current {
-                    AutomationToggleNoticeView(notice: notice) { monitor.automationToggleNotices.dismiss(notice.id) }
-                }
-                if let event = monitor.autoHandledEventBanner {
-                    AutoHandledEventBannerView(event: event) { monitor.dismissAutoHandledEventBanner(event.id) }
+                ForEach(monitor.visibleServices, id: \.provider) { owner in
+                    if let notice = owner.automationToggleNotices.current {
+                        AutomationToggleNoticeView(notice: notice, provider: owner.provider) { owner.automationToggleNotices.dismiss(notice.id) }
+                    }
+                    if let event = owner.autoHandledEventBanner {
+                        AutoHandledEventBannerView(event: event, provider: owner.provider) { owner.dismissAutoHandledEventBanner(event.id) }
+                    }
                 }
             }
             .padding(18)
         }
         .navigationTitle(Text(.Board.boardTitle))
         .toolbar {
-            if monitor.agentQuestionOwner != nil, monitor.selectedAssistantReady {
+            if let connections = monitor.connections, connections.enabled.count > 1 {
+                ToolbarItem(placement: .navigation) {
+                    CodeHostFilterPicker(connections: connections)
+                }
+            }
+            if !monitor.needsServiceSetup, monitor.agentQuestionOwner != nil, monitor.selectedAssistantReady {
                 ToolbarItem(placement: .primaryAction) {
                     agentQuestionButton
                 }
@@ -98,16 +113,18 @@ struct CommandCenterView: View {
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
             }
-            ToolbarItemGroup(placement: .primaryAction) {
-                globalAutomationToggle
-                Button { Task { await monitor.refreshManually() } } label: {
-                    Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
-                        if monitor.showsGlobalRefreshProgress { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "arrow.clockwise") }
+            if !monitor.needsServiceSetup {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    globalAutomationToggle
+                    Button { Task { await monitor.refreshConnectedServices() } } label: {
+                        Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
+                            if monitor.showsConnectedRefreshProgress { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "arrow.clockwise") }
+                        }
                     }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .disabled(monitor.showsConnectedRefreshProgress)
                 }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(monitor.showsGlobalRefreshProgress)
             }
             if AppUpdateControls.showsInToolbar(updater.presentation.phase) {
                 ToolbarItem(placement: .primaryAction) {
@@ -119,33 +136,35 @@ struct CommandCenterView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 appActionsMenu
-                Button { showingInbox.toggle() } label: {
-                    Label {
-                        Text(.Board.boardInboxButton)
-                    } icon: {
-                        Image(systemName: "tray")
-                            .overlay(alignment: .topTrailing) {
-                                let count = display.inbox.items.count
-                                if count > 0 {
-                                    Text(count > 99 ? "99+" : String(count))
-                                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 3)
-                                        .frame(minWidth: 14, minHeight: 14)
-                                        .background(.red, in: Capsule())
-                                        .offset(x: 7, y: -7)
-                                        .accessibilityHidden(true)
+                if !monitor.needsServiceSetup {
+                    Button { showingInbox.toggle() } label: {
+                        Label {
+                            Text(.Board.boardInboxButton)
+                        } icon: {
+                            Image(systemName: "tray")
+                                .overlay(alignment: .topTrailing) {
+                                    let count = display.inbox.items.count
+                                    if count > 0 {
+                                        Text(count > 99 ? "99+" : String(count))
+                                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 3)
+                                            .frame(minWidth: 14, minHeight: 14)
+                                            .background(.red, in: Capsule())
+                                            .offset(x: 7, y: -7)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
-                            }
+                        }
                     }
-                }
-                .help(Text(.Board.boardInboxButton))
-                .accessibilityLabel(
-                    !display.inbox.items.isEmpty || monitor.inboxRefreshState == .current
-                        ? Text(.Board.boardInboxAccessibilityCount(display.inbox.items.count))
-                        : Text(.Board.boardInboxButton))
-                .popover(isPresented: $showingInbox, arrowEdge: .top) {
-                    CommandCenterInboxView(monitor: monitor)
+                    .help(Text(.Board.boardInboxButton))
+                    .accessibilityLabel(
+                        !display.inbox.items.isEmpty || display.inboxState == .current
+                            ? Text(.Board.boardInboxAccessibilityCount(display.inbox.items.count))
+                            : Text(.Board.boardInboxButton))
+                    .popover(isPresented: $showingInbox, arrowEdge: .top) {
+                        CommandCenterInboxView(monitor: monitor)
+                    }
                 }
                 Button { openSettings() } label: {
                     Label { Text(.CommandCenter.commandCenterSettings) } icon: { Image(systemName: "gearshape") }
@@ -156,61 +175,80 @@ struct CommandCenterView: View {
             showingAgentQuestion = false
             agentQuestion.activate(owner)
         }
-        .onChange(of: monitor.glab.accountRevision) { _, _ in
+        .onChange(of: monitor.agentQuestionRevisions) { _, _ in
             showingAgentQuestion = false
             pendingQuestionLink = nil
             questionMergeRequest = nil
+            regenerationPresentation = nil
+            regenerationOwner = nil
         }
         .sheet(isPresented: $showingAgentQuestion, onDismiss: {
             questionMergeRequest = pendingQuestionLink
             pendingQuestionLink = nil
         }) { agentQuestionSheet }
-        .sheet(item: $regenerationPresentation) { monitor.draftRegenerationSheet($0) }
-        .onChange(of: monitor.glab.accountRevision) { _, _ in regenerationPresentation = nil }
+        .sheet(item: $regenerationPresentation) { (regenerationOwner ?? monitor).draftRegenerationSheet($0) }
         .alert(Text(.DraftMR.failed), isPresented: Binding(
-            get: { monitor.markMergeRequestReadyError != nil },
-            set: { if !$0 { monitor.markMergeRequestReadyError = nil } })) {
-                Button(role: .cancel) { monitor.markMergeRequestReadyError = nil } label: { Text(.DraftMR.ok) }
+            get: { readyFailure?.markMergeRequestReadyError != nil },
+            set: { if !$0 { readyFailure?.markMergeRequestReadyError = nil } })) {
+                Button(role: .cancel) { readyFailure?.markMergeRequestReadyError = nil } label: { Text(.DraftMR.ok) }
             } message: {
-                if let error = monitor.markMergeRequestReadyError { Text(verbatim: error) }
+                if let error = readyFailure?.markMergeRequestReadyError { Text(verbatim: error) }
             }
         .task { await prepareWindow() }
         .task {
             while !Task.isCancelled {
-                monitor.refreshRuntimeAssistantAvailability()
+                monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
                 do { try await Task.sleep(for: .seconds(600), tolerance: .seconds(30)) } catch { return }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            monitor.refreshRuntimeAssistantAvailability()
+            monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
         }
         .onAppear {
             MainWindowPresentation.openWindow = { openWindow(id: "main") }
             SettingsNavigation.shared.openSettingsWindow = { openSettings() }
-            monitor.authoredMergeRequests.setVisible(true)
+            monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(true) }
             monitor.markMenuOpened()
         }
-        .onDisappear { monitor.authoredMergeRequests.setVisible(false) }
+        .onChange(of: monitor.enabledServices.map(\.provider)) { _, _ in
+            monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible($0.sessionEnabled) }
+        }
+        .onDisappear { monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(false) } }
+    }
+
+    private var readyFailure: TodoMonitorService? {
+        monitor.enabledServices.first { $0.markMergeRequestReadyError != nil }
     }
 
     private var appActionsMenu: some View {
-        let regeneration = monitor.draftRegeneration
-        let phase = regeneration.batch?.phase
+        let phases = monitor.visibleServices.compactMap { $0.draftRegeneration.batch?.phase }
+        let phase = phases.first(where: { $0 == .ready }) ?? phases.first
         return Menu {
             Button { openWindow(id: "remote-access") } label: {
                 Label(.Remote.remoteMacPairPhone, systemImage: "iphone")
             }
             ClearAssistantRunFilesMenuItem(monitor: monitor)
-            if let phase {
-                Button(phase.regenerationTitle) { regenerationPresentation = .init(scope: nil) }
-                    .accessibilityIdentifier("draft-regeneration.resume")
-            } else {
-                Button(.DraftRegeneration.draftRegenerationAllAction) {
-                    guard requireCodingAssistant(monitor) else { return }
-                    regenerationPresentation = .init(scope: .all)
+            ForEach(monitor.visibleServices, id: \.provider) { owner in
+                let regeneration = owner.draftRegeneration
+                Section {
+                    if let phase = regeneration.batch?.phase {
+                        Button(phase.regenerationTitle) {
+                            regenerationOwner = owner
+                            regenerationPresentation = .init(scope: nil)
+                        }
+                        .accessibilityIdentifier("draft-regeneration.resume")
+                    } else {
+                        Button(.DraftRegeneration.draftRegenerationAllAction) {
+                            guard requireCodingAssistant(owner) else { return }
+                            regenerationOwner = owner
+                            regenerationPresentation = .init(scope: .all)
+                        }
+                        .disabled(!regeneration.isAvailable || regeneration.count(for: .all) == 0)
+                        .accessibilityIdentifier("draft-regeneration.all")
+                    }
+                } header: {
+                    if monitor.enabledServices.count > 1 { Text(verbatim: owner.provider.name) }
                 }
-                .disabled(!regeneration.isAvailable || regeneration.count(for: .all) == 0)
-                .accessibilityIdentifier("draft-regeneration.all")
             }
         } label: {
             Label { Text(.CommandCenter.commandCenterMoreActions) } icon: {
@@ -262,7 +300,40 @@ struct CommandCenterView: View {
             }
             .font(.caption).padding(10).background(.orange.opacity(0.1))
         }
-        if let error = monitor.lastError {
+        ForEach(monitor.enabledServices, id: \.provider) { owner in
+            connectionStatus(owner)
+        }
+        if monitor.settings.onboardingCompleted {
+            AssistantCLIHealthBanner(monitor: monitor)
+        }
+    }
+
+    @ViewBuilder private func connectionStatus(_ monitor: TodoMonitorService) -> some View {
+        if monitor.draftRecoveryFailed, let directory = monitor.glab.api.draftRecoveryDirectory {
+            HStack {
+                Label(.Board.boardServicesRecovery, systemImage: "lock.doc")
+                Spacer()
+                Button(.Board.boardServicesShowBackup) {
+                    NSWorkspace.shared.open(directory)
+                }
+                Button(.Board.boardStaleRetry) { Task { await monitor.refreshManually() } }
+            }
+            .font(.caption).padding(10).background(.orange.opacity(0.1))
+        }
+        if monitor.provider == .gitHub && (monitor.lastError != nil || monitor.inboxRefreshState == .unavailable) {
+            HStack {
+                Image(systemName: "exclamationmark.triangle")
+                if monitor.glab.currentUsername == nil || monitor.lastError == .notAuthenticated {
+                    Text(.Board.boardServicesGithubSignIn(monitor.settings.gitHubHost))
+                } else {
+                    Text(.Board.boardServicesGithubFailed)
+                }
+                Spacer()
+                Button(.GitLabConnection.integrationSettings) { SettingsNavigation.shared.showIntegration { openSettings() } }
+                Button(.Board.boardStaleRetry) { Task { await monitor.refreshManually() } }
+            }
+            .font(.caption).padding(10).background(.orange.opacity(0.1))
+        } else if let error = monitor.lastError {
             ErrorBannerView(error: error, authStatus: monitor.glab.authStatus, isRetrying: monitor.isLoading,
                 onRetry: { Task { await monitor.refreshManually() } },
                 onOpenSetup: { openWindow(id: "onboarding") },
@@ -289,9 +360,13 @@ struct CommandCenterView: View {
         if let error = monitor.lastInboxActionError {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                Text(.CommandCenter.commandCenterInboxActionFailed)
-                Text(GlabErrorPresentation(error: error, authStatus: monitor.glab.authStatus).title)
-                    .foregroundStyle(.secondary)
+                if monitor.provider == .gitHub {
+                    Text(.Board.boardServicesGithubWriteFailed)
+                } else {
+                    Text(.CommandCenter.commandCenterInboxActionFailed)
+                    Text(GlabErrorPresentation(error: error, authStatus: monitor.glab.authStatus).title)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 0)
                 Button { monitor.dismissInboxActionFailure() } label: {
                     Image(systemName: "xmark").accessibilityLabel(Text(.CommandCenter.commandCenterClose))
@@ -299,9 +374,6 @@ struct CommandCenterView: View {
                 .buttonStyle(.borderless)
             }
             .font(.caption).padding(10)
-        }
-        if monitor.settings.onboardingCompleted {
-            AssistantCLIHealthBanner(monitor: monitor)
         }
         if let error = monitor.assistantJobActionError {
             Text(verbatim: error).font(.caption).foregroundStyle(.orange).padding(8)
@@ -312,8 +384,7 @@ struct CommandCenterView: View {
         }
     }
 
-    /// Your GitLab name and avatar come from an authored merge request when one is loaded.
-    private var accountPerson: PersonIdentity {
+    private func accountPerson(_ monitor: TodoMonitorService) -> PersonIdentity {
         guard let username = monitor.glab.currentUsername else { return .init(name: nil, username: nil) }
         let own = monitor.authoredMergeRequests.requests.lazy.map(\.request.author)
             .first { $0.username.caseInsensitiveCompare(username) == .orderedSame }
@@ -322,8 +393,12 @@ struct CommandCenterView: View {
 
     private var accountFooter: some View {
         HStack(spacing: 12) {
-            PersonLabel(person: accountPerson, fallback: Text(.CommandCenter.commandCenterAccountUnavailable))
-            if let host = monitor.glab.resolvedHost { Text(verbatim: host).foregroundStyle(.secondary) }
+            ForEach(monitor.enabledServices, id: \.provider) { owner in
+                HStack(spacing: 5) {
+                    PersonLabel(person: accountPerson(owner), fallback: Text(.CommandCenter.commandCenterAccountUnavailable))
+                    if let host = owner.glab.resolvedHost { Text(verbatim: host).foregroundStyle(.secondary) }
+                }.lineLimit(1)
+            }
             Spacer()
             if monitor.settings.onboardingCompleted {
                 Button { SettingsNavigation.shared.showCodingAgent(openSettings: { openSettings() }) } label: {
@@ -344,7 +419,7 @@ struct CommandCenterView: View {
         .background(.bar)
     }
 
-    private func undoBanner(_ todo: Todo) -> some View {
+    private func undoBanner(_ todo: Todo, monitor: TodoMonitorService) -> some View {
         HStack {
             Text(.Board.boardEventRead(todo.displayTitle)).lineLimit(1)
             Spacer()
@@ -355,7 +430,7 @@ struct CommandCenterView: View {
     }
 
     private func prepareWindow() async {
-        monitor.refreshRuntimeAssistantAvailability()
+        monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
         if !monitor.settings.onboardingCompleted {
             NSApplication.shared.activate(ignoringOtherApps: true)
             openWindow(id: "onboarding")
@@ -372,7 +447,7 @@ struct CommandCenterView: View {
 extension TodoMonitorService {
     func draftRegenerationSheet(_ presentation: DraftRegenerationPresentation) -> some View {
         let coordinator = draftRegeneration
-        return DraftRegenerationSheet(presentation: presentation, isAvailable: { coordinator.isAvailable },
+        return DraftRegenerationSheet(presentation: presentation, provider: provider, isAvailable: { coordinator.isAvailable },
             batch: { coordinator.batch }, count: { coordinator.count(for: $0) },
             mergeRequestCount: { coordinator.mergeRequestCount },
             start: { scope, guidance in
@@ -385,5 +460,48 @@ extension TodoMonitorService {
             },
             apply: { await coordinator.apply($0, batchID: $1) },
             discard: { coordinator.discard($0) })
+    }
+}
+
+struct CodeHostFilterPicker: View {
+    let connections: CodeHostConnections
+
+    var body: some View {
+        Picker(selection: Binding(get: { connections.settings.codeHostFilter }, set: connections.filter)) {
+            Text(.Board.boardServicesAll).tag(CodeHost?.none)
+            ForEach(CodeHost.allCases) { provider in
+                Text(verbatim: provider.name).tag(Optional(provider))
+            }
+        } label: { Text(.Board.boardServicesFilter) }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityIdentifier("command-center.service-filter")
+    }
+}
+
+private struct ServiceSetupPlaceholder: View {
+    let openConnections: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label {
+                Text(.Board.boardServicesEmptyTitle)
+            } icon: {
+                Image(systemName: "arrow.triangle.pull")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.accentColor)
+            }
+        } description: {
+            Text(.Board.boardServicesNone)
+                .frame(maxWidth: 360)
+                .multilineTextAlignment(.center)
+        } actions: {
+            Button(.Board.boardServicesConfigure, action: openConnections)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("board.setup.connections")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

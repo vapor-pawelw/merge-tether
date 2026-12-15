@@ -57,7 +57,7 @@ struct ReviewRemovalBanner: View {
                 ForEach(removal.reviews) { review in
                     VStack(alignment: .leading, spacing: 2) {
                         Link(review.title, destination: review.url)
-                        Text(verbatim: "\(review.url.gitLabProjectPath) !\(review.target.iid ?? 0)")
+                        Text(verbatim: "\(review.url.gitLabProjectPath) \(review.url.requestReference(review.target.iid ?? 0))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

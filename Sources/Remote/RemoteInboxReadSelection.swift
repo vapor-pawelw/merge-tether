@@ -38,11 +38,18 @@ import MergeTetherRemote
 
     func acknowledge(monitor: TodoMonitorService,
                      isCurrent: @escaping @MainActor @Sendable () -> Bool) async -> RemoteCommandResult.Status {
+        await acknowledge(monitors: [monitor], isCurrent: isCurrent)
+    }
+
+    func acknowledge(monitors: [TodoMonitorService],
+                     isCurrent: @escaping @MainActor @Sendable () -> Bool) async -> RemoteCommandResult.Status {
         var acknowledged = 0
         var uncertain = false
         for entry in entries {
             guard isCurrent() else { break }
             let id = entry.item.id, token = entry.token
+            guard let monitor = monitors.first(where: { $0.glab.resolvedHost == id.host && $0.glab.currentUsername == id.username })
+            else { continue }
             let stillVisible: @MainActor @Sendable () -> Bool = {
                 guard isCurrent(), let current = monitor.inboxItems.first(where: { $0.id == id }) else { return false }
                 return Entry(current)?.token == token

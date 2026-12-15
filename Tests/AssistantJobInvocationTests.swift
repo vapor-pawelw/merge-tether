@@ -105,6 +105,7 @@ struct AssistantJobInvocationTests {
         for executable in [glab, cli] {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         }
+        settings.gitLabEnabled = true
         settings.glabPath = glab
         let handoff = AssistantAutomationRunner.Handoff(id: UUID(),
             key: .init(assistant: assistant, work: .init(host: host, projectID: 7, iid: 11),
@@ -249,6 +250,7 @@ struct AssistantJobInvocationTests {
         for executable in [glab, cli] {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         }
+        settings.gitLabEnabled = true
         settings.glabPath = glab
         var handoff = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: assistant,
             work: .init(host: host, projectID: 7, iid: 11), username: "me", workspace: "", access: .gitLabRead),

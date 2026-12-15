@@ -4,7 +4,7 @@ import SwiftUI
 
 struct CommandCenterBoardView: View {
     let monitor: TodoMonitorService
-    let board: MergeRequestBoardSnapshot
+    let board: ConnectedBoard
     var refreshState: BoardRefreshState = .current
     @Binding var questionMergeRequest: URL?
     private var dimUnverifiedContent: Bool { refreshState != .current }
@@ -33,7 +33,7 @@ struct CommandCenterBoardView: View {
         let item: MergeRequestAttentionMonitor.Item
         let section: CommandCenterMRDetailSection
         let account: GlabService.AuthedHost?
-        var id: MergeRequestAttentionMonitor.Item.ID { item.id }
+        var id: URL { item.url }
     }
     enum LaneEntry: Identifiable {
         enum ID: Hashable {
@@ -59,6 +59,10 @@ struct CommandCenterBoardView: View {
             }
         }
     }
+    private struct ScopedLaneID: Hashable {
+        let entry: LaneEntry.ID
+        let url: URL?
+    }
     @State private var selected: Selection?
     @State private var showingAdd = false
     @State private var compactLane: Lane = .own
@@ -69,9 +73,20 @@ struct CommandCenterBoardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
-    private var account: GlabService.AuthedHost? {
-        guard let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername else { return nil }
+    private func account(_ owner: TodoMonitorService) -> GlabService.AuthedHost? {
+        guard let host = owner.glab.resolvedHost, let username = owner.glab.currentUsername else { return nil }
         return .init(host: host, username: username)
+    }
+
+    private func owner(_ row: MergeRequestBoardSnapshot.Row) -> TodoMonitorService {
+        monitor.session(for: row.displayURL) ?? monitor
+    }
+
+    private var accounts: [GitLabAccountSession] {
+        monitor.visibleServices.compactMap { service in
+            guard let identity = account(service) else { return nil }
+            return .init(host: identity.host, username: identity.username, revision: service.glab.accountRevision)
+        }
     }
 
     var body: some View {
@@ -87,7 +102,7 @@ struct CommandCenterBoardView: View {
                     lane(.reviewing, contentWidth: contentWidth, leadingInset: 0)
                 }
             }
-            .id(account)
+            .id(accounts)
             .padding(.vertical, 14)
             .sheet(item: $selected) { selection in
                 detailSheet(selection, availableWidth: max(1, geometry.size.width - 24))
@@ -99,10 +114,10 @@ struct CommandCenterBoardView: View {
             guard let url else { return }
             questionMergeRequest = nil
             if let row = (board.own + board.reviewed + board.otherMergeRequests).first(where: { $0.displayURL == url }) {
-                selected = Selection(item: row.item, section: .overview, account: account)
+                selected = Selection(item: row.item, section: .overview, account: account(owner(row)))
             }
         }
-        .onChange(of: account) { _, _ in
+        .onChange(of: accounts) { _, _ in
             selected = nil
             laneFilters.removeAll()
             hiddenExpanded = false
@@ -111,8 +126,8 @@ struct CommandCenterBoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             if (notification.object as? NSWindow)?.identifier?.rawValue == "main" { selected = nil }
         }
-        .task {
-            await monitor.attention.observePendingDrafts()
+        .task(id: monitor.enabledServices.map(\.provider)) {
+            await monitor.observeConnectedDrafts()
         }
     }
 
@@ -129,7 +144,7 @@ struct CommandCenterBoardView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
             Divider()
-            if selection.account == account {
+            if let monitor = monitor.session(for: selection.item.url), selection.account == account(monitor) {
                 CommandCenterMRDetail(item: selection.item, monitor: monitor, initialSection: selection.section)
                     .id(selection.id)
             }
@@ -142,15 +157,18 @@ struct CommandCenterBoardView: View {
 
     @ViewBuilder private func card(_ row: MergeRequestBoardSnapshot.Row, removable: Bool,
                                    neighbors: BoardCardDrag.Neighbors?) -> some View {
-        let moveButtons: BoardCardMoveButtons? = if let entry = row.manualOrderEntry, let neighbors, refreshState == .current {
+        let monitor = owner(row)
+        let moveButtons: BoardCardMoveButtons? = if let entry = row.manualOrderEntry, let neighbors, monitor.boardRefreshState == .current {
             .init(drag: .init(entry: entry, accountRevision: monitor.glab.accountRevision),
                   neighbors: neighbors, monitor: monitor)
         } else { nil }
         let content = CommandCenterMRCard(row: row, monitor: monitor, allowsRemoval: removable, moveButtons: moveButtons, onAttention: { section in
-            selected = Selection(item: row.item, section: section, account: account)
+            selected = Selection(item: row.item, section: section, account: account(owner(row)))
         }, onDetails: {
-            selected = Selection(item: row.item, section: .overview, account: account)
+            selected = Selection(item: row.item, section: .overview, account: account(owner(row)))
         })
+        .disabled(monitor.session(for: row.displayURL) == nil)
+        .opacity(monitor.boardRefreshState == .current || dimUnverifiedContent ? 1 : 0.6)
         if let drag = moveButtons?.drag {
             content
                 .contentShape([.interaction, .dragPreview], RoundedRectangle(cornerRadius: 8))
@@ -163,15 +181,18 @@ struct CommandCenterBoardView: View {
     }
 
     private func dropTarget(at anchor: MRAutomationScope.Target, fixedInsertion: BoardOrderInsertion? = nil) -> BoardInsertionDrop {
+        func sourceOwner(_ source: BoardCardDrag) -> TodoMonitorService? {
+            monitor.visibleServices.first { $0.glab.resolvedHost == source.entry.target.host &&
+                $0.glab.currentUsername == source.entry.target.username && $0.glab.accountRevision == source.accountRevision }
+        }
         func destination(_ insertion: BoardOrderInsertion) -> MRAutomationScope.Target? {
-            guard refreshState == .current, let source = dragSession.source,
-                  source.accountRevision == monitor.glab.accountRevision else { return nil }
-            return source.destination(beside: anchor, insertion: insertion, in: monitor.boardSnapshot.manualOrderEntries)
+            guard let source = dragSession.source, sourceOwner(source)?.boardRefreshState == .current else { return nil }
+            return source.destination(beside: anchor, insertion: insertion, in: monitor.connectedBoard.manualOrderEntries)
         }
         return .init(type: BoardCardDrag.type, fixedInsertion: fixedInsertion, allows: { destination($0) != nil }, move: {
-            guard let source = dragSession.source, let target = destination($0) else { return false }
+            guard let source = dragSession.source, let target = destination($0), let owner = sourceOwner(source) else { return false }
             defer { dragSession.finish() }
-            return monitor.moveBoardCard(source.entry.target, to: target, accountRevision: source.accountRevision)
+            return owner.moveBoardCard(source.entry.target, to: target, accountRevision: source.accountRevision)
         })
     }
 
@@ -214,7 +235,7 @@ struct CommandCenterBoardView: View {
         let entries = Self.laneEntries(rows, automationOffExpanded: automationOffExpanded?.wrappedValue ?? true,
             showsAutomationOn: usesManualOrder, hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded,
             activity: activity) { row in
-            MRCardPresentation(row: row, monitor: monitor, allowsRemoval: removable).humanAction != nil
+            MRCardPresentation(row: row, monitor: owner(row), allowsRemoval: removable).humanAction != nil
         }
         let lastBoardEntry = entries.last { entry in
             switch entry {
@@ -238,7 +259,16 @@ struct CommandCenterBoardView: View {
 
     private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?) -> some View {
         // Keep SwiftUI's identity lookups from copying the full row payload during layout.
-        let positions = entries.indices.map { (index: $0, id: entries[$0].id) }
+        let positions = entries.indices.map { index in
+            let scope: URL?
+            switch entries[index] {
+            case let .card(row, _): scope = row.displayURL
+            case .manualSection where entries.indices.contains(index + 1):
+                if case let .card(row, _) = entries[index + 1] { scope = row.displayURL } else { scope = nil }
+            default: scope = nil
+            }
+            return (index: index, id: ScopedLaneID(entry: entries[index].id, url: scope))
+        }
         let neighbors = BoardCardDrag.neighbors(in: entries.compactMap { entry in
             guard case .card(let row, _) = entry else { return nil }
             return row.manualOrderEntry
@@ -285,7 +315,7 @@ struct CommandCenterBoardView: View {
                 .padding(.horizontal, 4)
                 .padding(.bottom, 5)
             case let .hiddenCard(review):
-                BoardHiddenAssignmentCard(review: review, monitor: monitor)
+                BoardHiddenAssignmentCard(review: review, monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor)
                     .padding(.vertical, 5)
                     .transition(cardTransition)
             }
@@ -302,10 +332,11 @@ struct CommandCenterBoardView: View {
     }
 
     private func activity(_ row: MergeRequestBoardSnapshot.Row) -> MRBoardActivity.Group {
-        monitor.boardActivityGroup(for: row)
+        owner(row).boardActivityGroup(for: row)
     }
 
     private func isPinned(_ row: MergeRequestBoardSnapshot.Row) -> Bool {
+        let account = account(owner(row))
         guard let pin = BoardCardPin.mergeRequest(host: account?.host, username: account?.username,
             projectID: row.id.projectID, iid: row.id.iid) else { return false }
         return monitor.settings.boardPins.contains(pin)
@@ -334,7 +365,7 @@ struct CommandCenterBoardView: View {
         guard selection.isActive else { return allRows }
         return allRows.filter { row in
             selection.matches(row, activity: activity(row), isPinned: isPinned(row),
-                              isNew: lane == .reviewing && monitor.isNewReviewAssignment(row))
+                              isNew: lane == .reviewing && owner(row).isNewReviewAssignment(row))
         }
     }
 
@@ -343,8 +374,8 @@ struct CommandCenterBoardView: View {
         let filter = Binding(get: { laneFilters[lane] ?? .init() }, set: { laneFilters[lane] = $0 })
         let selection = filter.wrappedValue
         let rows = visibleRows(in: lane, matching: selection)
-        let cardIDs = rows.map(\.id)
-        let hiddenReviews = reviewing ? monitor.hiddenReviewAssignments : []
+        let cardIDs = rows.map(\.displayURL)
+        let hiddenReviews = reviewing ? monitor.visibleServices.flatMap(\.hiddenReviewAssignments) : []
         let settings = monitor.settings
         let expansionKey = reviewing ? \SettingsManager.reviewingAutomationOffExpanded : \SettingsManager.ownAutomationOffExpanded
         let automationOffExpanded = Binding(

@@ -23,13 +23,13 @@ extension MRDiscussionSnapshot.OriginBadge {
 
     static func load(source: GitLabMergeRequest, drafts: [GitLabDraftNote], glab: GlabService,
                      criteriaOverride: String? = nil) async throws -> Result {
-        let revision = glab.accountRevision, executable = glab.glabPath
+        let revision = glab.accountRevision, executable = glab.executableURL
         guard let host = glab.resolvedHost, let username = glab.currentUsername,
               source.webURL.isGitLabMergeRequest(host: host, iid: source.iid),
               let context = RemoteBoardAdapter.contextRevision(source) else { throw ReadError.changed }
         func check(_ request: GitLabMergeRequest) throws {
             try Task.checkCancellation()
-            guard glab.accountRevision == revision, glab.glabPath == executable,
+            guard glab.accountRevision == revision, glab.executableURL == executable,
                   glab.resolvedHost == host, glab.currentUsername == username,
                   RemoteBoardAdapter.contextRevision(request) == context else { throw ReadError.changed }
         }
@@ -43,8 +43,7 @@ extension MRDiscussionSnapshot.OriginBadge {
         async let discussionRead: Void = store.refresh(target: target, glab: glab, criteriaOverride: criteriaOverride)
         async let resourceRead = MRGitLabActivityStore.readResources(for: target, glab: glab, timeout: 15)
         async let counts = try? glab.fetchMergeRequestApprovalProgress(projectID: source.projectID, iid: source.iid, host: host)
-        async let rules: RemoteApprovalRuleState? = try? glab.mergeRequestAPI(
-            "/projects/\(source.projectID)/merge_requests/\(source.iid)/approval_state", host: host)
+        async let rules = try? glab.api.approvalRules(projectID: source.projectID, iid: source.iid, host: host)
         async let reviewers = try? glab.fetchMergeRequestReviewers(projectID: source.projectID, iid: source.iid, host: host)
         let (progress, ruleState, reviewerHistory, resources, _) = await (counts, rules, reviewers, resourceRead, discussionRead)
         let latest = try await glab.fetchMergeRequest(projectID: source.projectID, iid: source.iid, host: host)
@@ -95,13 +94,12 @@ extension MRDiscussionSnapshot.OriginBadge {
                     location: thread.location, notes: thread.notes.enumerated().map { index, note in
                         let sourceOrigin = note.id.flatMap { thread.origins[$0] }
                         let isManual = sourceOrigin?.isManual == true
-                        var components = URLComponents(url: request.webURL, resolvingAgainstBaseURL: false)
-                        components?.fragment = note.id.map { "note_\($0)" }
+                        let sourceURL = note.id.flatMap(request.webURL.reviewNoteURL) ?? request.webURL
                         let extraContext = extraContexts.forNote(note.id)
                         return RemoteDetailNote(id: note.id.map(String.init) ?? "unidentified/\(index)",
                             author: note.author?.person.displayName, username: note.author?.username, body: note.body ?? "",
                             location: MRDiscussionLocation(position: note.position)?.full,
-                            createdAt: MergeRequestReviewHistory.date(note.createdAt), url: components?.url, origin: sourceOrigin?.badge.remoteOrigin,
+                            createdAt: MergeRequestReviewHistory.date(note.createdAt), url: sourceURL, origin: sourceOrigin?.badge.remoteOrigin,
                             authorID: note.author?.id, authorKind: (note.author?.id).flatMap { id in
                                 switch authorKinds[id] {
                                 case .regular: .regular

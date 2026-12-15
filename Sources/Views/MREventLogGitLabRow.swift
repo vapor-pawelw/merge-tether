@@ -38,7 +38,7 @@ struct MREventLogGitLabRow: View {
                         : .AutomationHistory.automationHistoryOriginManual)
                         .foregroundStyle(.secondary)
                 }
-                if let noteID = event.noteID, let url = mergeRequestURL.gitLabNoteURL(noteID) {
+                if let noteID = event.noteID, let url = mergeRequestURL.reviewNoteURL(noteID) {
                     if case .comment = event.kind, let openDiscussion {
                         Button {
                             if !openDiscussion(noteID, event.discussionID) { openURL(url) }

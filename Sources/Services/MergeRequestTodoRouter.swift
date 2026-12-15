@@ -314,7 +314,7 @@ final class MergeRequestTodoRouter {
            !candidate.requiresFreshReview(forSemanticContext: intent.request.semanticContextFingerprint) {
             scope = """
                 The previous run reported reviewing this exact current commit, but its completion could not be authenticated.
-                Verify which code and discussions it actually assessed from its saved review evidence and current GitLab data.
+                Verify which code and discussions it actually assessed from its saved review evidence and current \(glab.provider.name) data.
                 If the evidence confirms coverage of this code, retain it and check only new or edited notes in active threads.
                 If coverage cannot be established, check the uncovered parts of the current diff before recording a verdict.
                 """
@@ -725,7 +725,7 @@ final class MergeRequestTodoRouter {
         }
         // Durable acceptance is required for both automatic routing and manual Add/handle.
         guard settings.save(), permits() else { return false }
-        switch await glab.markAsDone(id: todo.id, host: target.host, shouldProceed: permits) {
+        switch await glab.markAsDone(id: todo.id, host: target.host, event: todo, shouldProceed: permits) {
         case .success:
             // Acceptance is already durable. Re-inserting an unbound target here could
             // project the old event onto a replacement account after the suspension.
@@ -1091,7 +1091,9 @@ final class MergeRequestTodoRouter {
         case .conflict, .refresh: nil
         }
         let task: String = switch intent.kind {
-        case .review: AssistantAutomationRunner.TaskIntent.routedReview
+        case .review: glab.provider == .gitHub
+            ? "Review or re-review this pull request. Save warranted findings as private GitHub review drafts."
+            : AssistantAutomationRunner.TaskIntent.routedReview
         case .followUp: "First assess the specified reviewer comments on my MR against the current code and discussion. Informational summaries or accepted feedback require no code changes or reply. For warranted actionable feedback only, implement fixes, verify and push only within the configured author-follow-up permission, then save verified private replies."
         case .pipeline: AssistantAutomationRunner.TaskIntent.routedPipeline
         case .conflict: "Resolve conflicts in an isolated worktree. Do not push unless the separate conflict-push permission below authorizes it."
@@ -1108,7 +1110,8 @@ final class MergeRequestTodoRouter {
             && settings.automation.permitsConflictPush(project: intent.request.webURL.gitLabProjectPath, manual: manual)
         let isolation = workflow == .followUp || intent.kind == .conflict
             ? "\n" + AssistantAutomationRunner.isolatedFixInstructions : ""
-        let prompt = task + AssistantAutomationRunner.TaskIntent.routedNotes + intent.noteIDs.sorted().map(String.init).joined(separator: ", ")
+        let notes = glab.provider == .gitHub ? "\nFocus on these MergeTether note IDs: " : AssistantAutomationRunner.TaskIntent.routedNotes
+        let prompt = task + notes + intent.noteIDs.sorted().map(String.init).joined(separator: ", ")
             + (custom.map { AssistantAutomationRunner.TaskIntent.customInstructions + $0 } ?? "") + isolation
             + (conflictPush ? "\nSeparate conflict-push permission is ON for this MR; push only the verified in-scope conflict resolution." : "")
         let permittedTools = settings.automation.permitsAssistantTools(project: intent.request.webURL.gitLabProjectPath)

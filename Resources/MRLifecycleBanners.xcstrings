@@ -19,10 +19,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The merge request was merged on GitLab."
+            "value": "Changes merged."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Merge request został scalony w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiany zostały scalone."}}
       }
     },
     "mrLifecycleBannersClosedTitle": {
@@ -43,10 +43,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The merge request was closed on GitLab."
+            "value": "Request closed."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Merge request został zamknięty w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zgłoszenie zostało zamknięte."}}
       }
     },
     "mrLifecycleBannersReadyTitle": {

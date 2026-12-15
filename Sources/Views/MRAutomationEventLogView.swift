@@ -166,7 +166,7 @@ struct MRAutomationEventLogRow: View {
                 } else {
                     raw(.AutomationHistory.automationHistoryError, event.message.map(AssistantJobExecutor.ExecutionError.displayMessage))
                 }
-                if let note = event.publishedNoteID, let url = sourceURL?.gitLabNoteURL(note) {
+                if let note = event.publishedNoteID, let url = sourceURL?.reviewNoteURL(note) {
                     Link(destination: url) { Text(.CommandCenter.commandCenterOpenGitLab) }
                 }
                 raw(.AutomationHistory.automationHistoryIntentID, event.intentID?.uuidString)

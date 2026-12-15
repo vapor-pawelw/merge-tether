@@ -99,7 +99,7 @@ struct AttentionAutomationTests {
         let row = MergeRequestBoardSnapshot.Row(item: original, latestJob: nil, intents: [], attentionPresentation: visible)
         let action = try #require(MRHumanAction(row: row, assistantReady: true))
         #expect(action.action == .reviewFeedback)
-        #expect(action.explanation == "GitLab reports requested changes. Review the current feedback.")
+        #expect(action.explanation == String(localized: .MRHumanAction.mrHumanActionChangesRequested))
         #expect(original.needsChanges && original.feedback.count == 1)
         original.feedback.append(.init(id: 10, author: .init(id: 8, username: "alice", name: nil),
             system: false, resolvable: true, resolved: false, resolvedBy: nil, body: "Another request"))

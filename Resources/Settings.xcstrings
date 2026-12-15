@@ -1,6 +1,312 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "settings.services.doneLater": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect GitHub or GitLab in Settings → Connections when you’re ready to fill your board."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gdy zechcesz zacząć korzystać z tablicy, podłącz GitHuba lub GitLaba w Ustawieniach → Połączenia."
+          }
+        }
+      }
+    },
+    "settings.services.loginHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to %@ using %@ in Terminal, then check again."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się do serwisu %@ za pomocą %@ w Terminalu i sprawdź połączenie ponownie."
+          }
+        }
+      }
+    },
+    "settings.services.skipLogin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to the services you selected. If you skip this step, only accounts already signed in will stay connected."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się do wybranych serwisów. Jeśli pominiesz ten krok, pozostaną podłączone tylko zalogowane konta."
+          }
+        }
+      }
+    },
+    "settings.services.skipChoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can skip this step and connect your accounts later in Settings → Connections."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Możesz pominąć ten krok i podłączyć konta później w Ustawieniach → Połączenia."
+          }
+        }
+      }
+    },
+    "settings.services.download": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pobierz %@"
+          }
+        }
+      }
+    },
+    "settings.services.cli": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable GitLab, GitHub or both. Install any missing command line tools, then check again."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włącz GitLaba, GitHuba lub oba serwisy. Zainstaluj brakujące narzędzia wiersza poleceń, a następnie sprawdź ponownie."
+          }
+        }
+      }
+    },
+    "settings.services.choice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose your services"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz serwisy"
+          }
+        }
+      }
+    },
+    "settings.services.auth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się przez %@"
+          }
+        }
+      }
+    },
+    "settings.services.lookupHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this account for repository and user lookups. The automation settings apply to both services."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To konto służy do wyszukiwania repozytoriów i użytkowników. Ustawienia automatyzacji są wspólne dla obu serwisów."
+          }
+        }
+      }
+    },
+    "settings.services.lookup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look up accounts and repositories on"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wyszukuj konta i repozytoria w serwisie"
+          }
+        }
+      }
+    },
+    "settings.services.automation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your current automation profile and permissions apply to all connected services. Filtering the board keeps background tasks running."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obecny profil automatyzacji i uprawnienia obowiązują we wszystkich podłączonych serwisach. Filtrowanie tablicy nie zatrzymuje zadań w tle."
+          }
+        }
+      }
+    },
+    "settings.services.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ not found"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znaleziono %@"
+          }
+        }
+      }
+    },
+    "settings.services.path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Path to %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ścieżka do %@"
+          }
+        }
+      }
+    },
+    "settings.services.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a hostname without a protocol or path. GitHub and GitLab must use different hosts."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podaj host bez protokołu i ścieżki. GitHub i GitLab muszą używać różnych hostów."
+          }
+        }
+      }
+    },
+    "settings.services.switch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply host"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zastosuj host"
+          }
+        }
+      }
+    },
+    "settings.services.hostHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use github.com or your GitHub Enterprise hostname. MergeTether uses the account signed in with gh on this host."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wpisz github.com lub host GitHub Enterprise. MergeTether używa konta zalogowanego w gh na tym hoście."
+          }
+        }
+      }
+    },
+    "settings.services.host": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub hostname"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Host GitHuba"
+          }
+        }
+      }
+    },
+    "settings.services.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to %@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Połącz z serwisem %@"
+          }
+        }
+      }
+    },
     "settings.automation.requireAssignmentClaim": {
       "extractionState": "manual",
       "localizations": {
@@ -286,10 +592,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Track review waiting locally. This event never starts an agent or creates GitLab comments."
+            "value": "Track review waiting locally. This event never starts an agent or creates comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Rejestruj lokalnie oczekiwanie na przegląd. To zdarzenie dotyczy tylko śledzenia stanu, bez uruchamiania agenta i tworzenia komentarzy w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Rejestruj lokalnie oczekiwanie na przegląd. To zdarzenie dotyczy tylko śledzenia stanu, bez uruchamiania agenta i tworzenia komentarzy."}}
       }
     },
     "settings.automation.profilePermissionsHelp": {
@@ -442,10 +748,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "After feedback is verified as addressed and replies are published, ask reviewers who haven’t accepted it to review again. GitLab may reset an earlier approval."
+            "value": "After feedback is verified as addressed and replies are published, ask reviewers who haven’t accepted it to review again. The service may reset an earlier approval."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Po zweryfikowaniu, że uwagi zostały uwzględnione, i opublikowaniu odpowiedzi poproś o ponowny przegląd osoby, które jeszcze ich nie zaakceptowały. GitLab może wycofać wcześniejsze zatwierdzenie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Po zweryfikowaniu, że uwagi zostały uwzględnione, i opublikowaniu odpowiedzi poproś o ponowny przegląd osoby, które jeszcze ich nie zaakceptowały. Serwis może wycofać wcześniejsze zatwierdzenie."}}
       }
     },
     "settings.automation.reviewModel": {
@@ -1277,10 +1583,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter exact GitLab project paths such as group/repo, separated by commas. Leave empty to match any project."
+            "value": "Enter exact repository paths such as owner/repo, separated by commas. Leave empty to include all repositories."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wpisz dokładne ścieżki projektów GitLaba, np. group/repo, oddzielone przecinkami. Puste pole pasuje do dowolnego projektu."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wpisz dokładne ścieżki repozytoriów, np. owner/repo, oddzielone przecinkami. Pozostaw puste pole, aby uwzględnić wszystkie repozytoria."}}
       }
     },
     "settings.automation.workflow.retry": {
@@ -1416,10 +1722,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check GitLab for updates"
+            "value": "Check for updates"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzaj aktualizacje w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzaj aktualizacje"}}
       }
     },
     "settings.general.refresh.section": {
@@ -1641,10 +1947,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab"
+            "value": "Connections"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Połączenia"}}
       }
     },
     "settings.refreshInterval.15m": {

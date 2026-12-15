@@ -11,7 +11,7 @@ struct GlabWriteAuthorizationTests {
         defer { gitlab.close() }
         let glab = gitlab.service(host: "gitlab.example.test", username: "me")
         gitlab.handler = { _ in InMemoryGitLab.output(#"{"id":17}"#) }
-        let value: Response = try await glab.mergeRequestAPI("/projects/1", host: "gitlab.example.test")
+        let value: Response = try await GitLabProvider(service: glab).mergeRequestAPI("/projects/1", host: "gitlab.example.test")
         #expect(value.id == 17)
         #expect(gitlab.requests.count == 1 && gitlab.requests[0].method == "GET")
     }
@@ -31,7 +31,7 @@ struct GlabWriteAuthorizationTests {
         }
         var rejected = false
         do {
-            let _: Response = try await glab.mergeRequestAPI(method == "graphql" ? "graphql" : "/projects/1",
+            let _: Response = try await GitLabProvider(service: glab).mergeRequestAPI(method == "graphql" ? "graphql" : "/projects/1",
                 host: "gitlab.example.test", arguments: arguments)
         } catch { rejected = true }
         #expect(rejected)

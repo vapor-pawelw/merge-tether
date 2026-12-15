@@ -1,0 +1,556 @@
+import Foundation
+import MergeTetherRemote
+import Testing
+@testable import MergeTether
+
+@MainActor
+struct GitHubProviderTests {
+    @Test func bothServicesImplementOneInterface() {
+        let gitLab: any CodeHostProvider = CodeHostService(provider: .gitLab).api
+        let gitHub: any CodeHostProvider = CodeHostService(provider: .gitHub).api
+        #expect(!gitLab.submitsReviewAsUnit)
+        #expect(gitHub.submitsReviewAsUnit)
+    }
+
+    @Test(arguments: ["github.com", "code.example.test"])
+    func accountUsesPinnedCLIHostAndExplicitEnvironment(host: String) async throws {
+        let executable = URL(fileURLWithPath: "/fixture/gh")
+        let service = CodeHostService(provider: .gitHub) { tool, args, env, _, authorization in
+            #expect(tool == executable)
+            #expect(args == ["api", "--hostname", host, "user"])
+            #expect(authorization == nil)
+            #expect(env["HOME"] != nil && env["PATH"] != nil && env["GH_PROMPT_DISABLED"] == "1")
+            #expect(env["GH_TOKEN"] == nil && env["GITHUB_TOKEN"] == nil && env["GH_HOST"] == nil)
+            return .init(stdout: Data(#"{"login":"reader","id":9}"#.utf8), stderr: "", exitCode: 0)
+        }
+        service.glabPath = executable
+        service.resolvedHost = host
+        let error = await service.api.authenticate(executable: executable)
+        #expect(error == nil)
+        #expect(service.authenticatedUserID == 9)
+        #expect(service.currentUsername == "reader")
+        await #expect(throws: GlabError.self) {
+            _ = try await service.api.readAuthenticatedUser(host: "different.example.test")
+        }
+    }
+
+    @Test func commentReferencesAreReversibleAndDoNotCollide() throws {
+        var ids: Set<Int> = []
+        for kind in GitHubCommentKind.allCases {
+            let id = try #require(kind.noteID(4_295_000_000))
+            #expect(ids.insert(id).inserted)
+            #expect(GitHubCommentKind.noteID(fragment: "\(kind.fragment)4295000000") == id)
+            #expect(GitHubCommentKind.unpack(id)?.databaseID == 4_295_000_000)
+            #expect(GitHubCommentKind.unpack(id)?.kind == kind)
+        }
+    }
+}
+
+
+extension GitHubProviderTests {
+    @Test func commonRequestReadsAndOwnershipUseTheConnectedUser() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let requested = try await service.fetchReviewAssignedMergeRequests(userID: api.userID, host: api.host)
+        let request = try #require(requested.first)
+        #expect(request.webURL == api.url)
+        #expect(request.webURL.gitLabProjectPath == "org/example")
+        #expect(request.webURL.requestReference(request.iid) == "#13")
+        #expect(request.isOpen && request.sha == api.head && request.diffRefs?.baseSHA == api.base)
+        #expect(request.reviewers?.first?.id == api.userID)
+        #expect(request.labels == ["backend"])
+        #expect(request.headPipeline?.status == .success)
+        #expect(!service.owns(request, userID: api.userID))
+        #expect(api.searches == ["is:pr is:open review-requested:@me"])
+        api.authorID = api.userID
+        let owned = try await service.fetchOwnedMergeRequests(userID: api.userID, host: api.host)
+        #expect(owned.count == 1 && owned.first?.author.id == api.userID)
+        #expect(api.searches.last == "is:pr is:open author:@me")
+        api.transformPull = { $0["url"] = "https://other.example.test/org/example/pull/13" }
+        await #expect(throws: (any Error).self) {
+            _ = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        }
+    }
+
+    @Test(arguments: ["github.com", "hub.example.test", "org.ghe.com"])
+    func notificationsAreHostScopedAndMarkOnlyTheObservedEvent(host: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.host = host
+        let service = try await api.connect()
+        let root = host == "github.com" || host.hasSuffix(".ghe.com") ? "https://api.\(host)" : "https://\(host)/api/v3"
+        var subject: InMemoryGitHub.JSON = ["type": "PullRequest", "title": "Feature",
+            "url": "\(root)/repos/org/example/pulls/13", "latest_comment_url": "\(root)/repos/org/example/pulls/comments/43"]
+        let repo: InMemoryGitHub.JSON = ["id": 7, "node_id": "repo", "full_name": "org/example"]
+        var stamp = api.date
+        var calls: [String] = []
+        api.additionalEndpoint = { target, args, _ in
+            let row: InMemoryGitHub.JSON = ["id": "90214", "unread": true, "reason": "review_requested",
+                                            "subject": subject, "repository": repo, "updated_at": stamp]
+            if target == "notifications?all=false&per_page=100", args.contains("--slurp") { return [[row]] }
+            guard target == "notifications/threads/90214" else { throw InMemoryGitHub.Failure.unexpected }
+            if args.contains("PATCH") { calls.append(target); return Data() }
+            return row
+        }
+        let result = await service.fetchTodos(host: host)
+        let event = try #require(try result.get().first)
+        #expect(event.actionName == .reviewRequested)
+        #expect(event.targetURL.absoluteString == "\(api.url.absoluteString)#discussion_r43")
+        #expect(event.linkedNoteID == GitHubCommentKind.inline.noteID(43))
+        #expect(event.author.id == 0)
+        stamp = "2026-04-04T10:00:00Z"
+        let stale = await service.markAsDone(id: event.id, host: host, event: event) { true }
+        #expect(throws: (any Error).self) { try stale.get() }
+        #expect(calls.isEmpty)
+        stamp = api.date
+        try await service.markAsDone(id: event.id, host: host, event: event) { true }.get()
+        #expect(calls.count == 1)
+        subject["url"] = "https://attacker.example.test/repos/org/example/pulls/13"
+        let invalid = try await service.fetchTodos(host: host).get()
+        #expect(invalid.first?.targetURL.host == host)
+        #expect(invalid.first?.targetType != .mergeRequest)
+    }
+
+    @Test func approvalsAreBoundToTheHeadAndNeverPublishPendingReviewComments() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        api.summary = "A private draft"
+        await #expect(throws: (any Error).self) {
+            try await service.approveMergeRequest(projectID: 7, iid: 13, headSHA: api.head, host: api.host, userID: 9) { true }
+        }
+        #expect(api.operations.isEmpty)
+        api.pendingReview = nil
+        api.summary = ""
+        await #expect(throws: (any Error).self) {
+            try await service.approveMergeRequest(projectID: 7, iid: 13, headSHA: api.base, host: api.host, userID: 9) { true }
+        }
+        #expect(api.operations.isEmpty)
+        try await service.approveMergeRequest(projectID: 7, iid: 13, headSHA: api.head, host: api.host, userID: 9) { true }
+        #expect(try await service.hasCurrentApproval(projectID: 7, iid: 13, host: api.host, userID: 9))
+        _ = try await service.removeMergeRequestApproval(from: request, host: api.host, userID: 9, willSubmit: {}) { true }
+        #expect(try await !service.hasCurrentApproval(projectID: 7, iid: 13, host: api.host, userID: 9))
+        #expect(api.operations == ["addPullRequestReview", "dismissPullRequestReview"])
+        #expect(api.submitted.isEmpty)
+    }
+
+    @Test(arguments: ["queue", "direct", "auto"])
+    func readyAndMergeRespectCurrentPolicyAndHead(_ kind: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.isDraft = true
+        api.queueEnabled = kind == "queue"
+        if kind == "auto" { api.checkState = "PENDING" }
+        let service = try await api.connect()
+        let ready = try await service.markMergeRequestReady(projectID: 7, iid: 13, headSHA: api.head,
+            host: api.host, expectedUser: .init(id: 9, username: api.login)) { true }
+        #expect(!ready.isDraft)
+        let policy = try await service.fetchMergeActionPolicy(projectID: 7, host: api.host, request: ready)
+        let action = try #require(policy.action)
+        #expect(action == (kind == "direct" ? .mergeNow : .enqueue))
+        await #expect(throws: (any Error).self) {
+            try await service.api.submitMerge(ready, headSHA: api.base, host: api.host, action: action, expectedPolicy: policy) { true }
+        }
+        #expect(api.operations == ["markPullRequestReadyForReview"])
+        let observed = try await service.mergeMergeRequest(projectID: api.project, iid: api.iid, headSHA: api.head,
+            host: api.host, expectedUser: .init(id: api.userID, username: api.login),
+            expectedContext: .init(ready), expectedDiscussionFingerprint: ReviewVerdict.fingerprint([]),
+            expectedSemanticContextFingerprint: ready.semanticContextFingerprint,
+            action: action, expectedPolicy: policy) { true }
+        let expected: MergeSubmissionState = kind == "direct" ? .merged : kind == "auto" ? .queued : .inTrain
+        #expect(observed == expected)
+    }
+
+    @Test func partialAndDuplicatePagesAreNeverTreatedAsComplete() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let adapter = GitHubProvider(service: service)
+        var calls = 0
+        await #expect(throws: CodeHostError.self) {
+            let _: [Int] = try await adapter.pages { cursor in
+                calls += 1
+                return .init(nodes: [calls], pageInfo: .init(hasNextPage: true, endCursor: "again"), totalCount: 3)
+            }
+        }
+        #expect(calls == 2)
+        api.inline(5, "comment", submitted: true)
+        api.transformPull = { pull in
+            var page = pull["reviewThreads"] as? InMemoryGitHub.JSON
+            page?["totalCount"] = 2
+            pull["reviewThreads"] = page
+        }
+        await #expect(throws: CodeHostError.self) {
+            try await service.fetchMergeRequestDiscussions(projectID: 7, iid: 13, host: api.host)
+        }
+        let snapshot = await service.fetchPendingDraftRead(projectID: 7, iid: 13, host: api.host, userID: 9)
+        #expect(snapshot.drafts == nil && snapshot.discussions == nil)
+    }
+}
+
+extension GitHubProviderTests {
+    @Test(arguments: ["approved", "withdrawn", "reset", "changes"])
+    func historyOnlyDropsTheApprovalBoundaryOnExplicitWithdrawal(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.pendingReview = nil
+        api.publishedReviews = [api.review(27, state: scenario == "approved" ? "APPROVED" : "DISMISSED")]
+        if scenario != "approved" {
+            let actor: InMemoryGitHub.JSON = scenario == "withdrawn" ? api.actor : ["login": "maintainer", "databaseId": 84]
+            api.dismissals = [["review": ["id": "review27"], "actor": actor, "createdAt": api.date,
+                               "previousReviewState": scenario == "changes" ? "CHANGES_REQUESTED" : "APPROVED"]]
+        }
+        let service = try await api.connect()
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: api.project, iid: api.iid, host: api.host)
+        #expect(ReviewVerdict.fingerprint(discussions) == ReviewVerdict.fingerprint([]))
+        let scope = await IncrementalReviewScope.approvalScope(glab: service,
+            target: .mergeRequest(host: api.host, username: api.login, projectID: api.project, iid: api.iid),
+            userID: api.userID, discussions: discussions, localDecision: nil)
+        #expect(scope.head == (["approved", "reset"].contains(scenario) ? api.head : nil))
+        #expect(scope.instructions.contains("explicitly withdrew") == (scenario == "withdrawn"))
+        #expect(scope.instructions.isEmpty == (scenario == "changes"))
+    }
+}
+
+extension GitHubProviderTests {
+    @Test(arguments: ["stale", "timeout", "wrongJob", "otherHost", "status", "changedHead", "revoked", "completedDuringAuth"])
+    func checksRetryOnlyAnIdentifiedInfrastructureJob(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.checkState = "FAILURE"
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        let pipeline = try #require(request.headPipeline?.id)
+        let sha = api.head
+        let host = api.host
+        let base = "repos/org/example"
+        let runLink = "https://\(host)/api/v3/\(base)/check-runs/83"
+        let jobHost = scenario == "otherHost" ? "other.test" : host
+        let checkResult = scenario == "timeout" ? "timed_out" : "stale"
+        var attempts = 0
+        api.additionalEndpoint = { path, args, _ in
+            switch path {
+            case "\(base)/commits/\(sha)/check-runs?filter=latest&per_page=100":
+                let run: InMemoryGitHub.JSON = ["id": 83, "head_sha": sha, "status": "completed", "conclusion": checkResult,
+                    "app": ["slug": "github-actions"], "url": runLink,
+                    "details_url": "https://\(jobHost)/org/example/actions/runs/50/job/300"]
+                #expect(args.contains("--paginate") && args.contains("--slurp"))
+                return [["total_count": 1, "check_runs": [run]] as InMemoryGitHub.JSON]
+            case "\(base)/commits/\(sha)/status?per_page=100":
+                let statuses: [InMemoryGitHub.JSON] = scenario == "status"
+                    ? [["state": "error", "context": "external", "id": 83]] : []
+                return [["total_count": statuses.count, "statuses": statuses, "sha": sha] as InMemoryGitHub.JSON]
+            case "\(base)/actions/jobs/300":
+                return ["run_id": 50, "id": 300, "head_sha": sha, "status": "completed", "conclusion": checkResult,
+                        "check_run_url": scenario == "wrongJob" ? "unexpected" : runLink] as InMemoryGitHub.JSON
+            case "\(base)/actions/jobs/300/rerun":
+                #expect(args.contains("POST"))
+                attempts += 1
+                return Data()
+            default: throw InMemoryGitHub.Failure.unexpected
+            }
+        }
+        let jobs = try await service.fetchPipelineFailedJobs(projectID: api.project, pipelineID: pipeline, host: host)
+        #expect(jobs.first?.id == 83 && PipelineJob.blockingFailureIDs(jobs).count == (scenario == "status" ? 2 : 1))
+        if scenario == "changedHead" { api.head = api.base }
+        if scenario == "completedDuringAuth" {
+            api.onRead = { [unowned api] path in if path == "user" { api.checkState = "SUCCESS" } }
+        }
+        var allowed = true
+        do {
+            try await service.retryVerifiedInfrastructureJob(83, pipelineID: pipeline, projectID: api.project, host: host,
+                beforeRetry: { allowed = scenario != "revoked" }, shouldProceed: { allowed })
+            #expect(scenario == "stale")
+        } catch is CancellationError {
+            #expect(scenario != "stale")
+        }
+        #expect(attempts == (scenario == "stale" ? 1 : 0))
+    }
+
+    @Test func diffReviewUsesTheCompleteFileListAndPinnedSource() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let head = api.head
+        let path = "Sources/a + b?.swift"
+        let hunk = "@@ -8,1 +8,2 @@\n before\n+after"
+        var partial = false
+        api.additionalEndpoint = { target, args, _ in
+            switch target {
+            case "repos/org/example/pulls/13/files?per_page=100":
+                #expect(args.contains("--slurp") && args.contains("--paginate"))
+                return partial ? [[]] : [[["filename": path, "previous_filename": "old.swift", "patch": hunk]]]
+            case "repos/org/example/contents/Sources/a%20%2B%20b%3F.swift?ref=\(head)":
+                #expect(args.contains("Accept: application/vnd.github.raw+json"))
+                return Data("source".utf8)
+            case "repos/org/example/branches/feature%2Fplatform":
+                return ["name": "feature/platform", "commit": ["sha": head]] as InMemoryGitHub.JSON
+            case "repos/org/example/pulls/13":
+                #expect(args.contains("Accept: application/vnd.github.diff"))
+                return Data(hunk.utf8)
+            default: throw InMemoryGitHub.Failure.unexpected
+            }
+        }
+        let files = try await service.api.reviewDiffs(projectID: 7, iid: 13, host: api.host)
+        let file = try #require(files.first)
+        #expect(file.newPath == path && file.oldPath == "old.swift" && file.containsNewLine(9) && !file.containsNewLine(10))
+        let diff = try await service.api.rawDiff(projectID: 7, iid: 13, host: api.host)
+        #expect(diff == Data(hunk.utf8))
+        let contents = try await service.api.fetchReviewSourceFile(projectID: 7, path: path, head: head, host: api.host)
+        #expect(contents == Data("source".utf8))
+        let branch = try await service.fetchBranchHeadSHA(projectID: 7, branch: "feature/platform", host: api.host)
+        #expect(branch == head)
+        partial = true
+        await #expect(throws: CodeHostError.self) {
+            _ = try await service.api.reviewDiffs(projectID: 7, iid: 13, host: api.host)
+        }
+        await #expect(throws: CodeHostError.self) {
+            _ = try await service.api.fetchReviewSourceFile(projectID: 7, path: "../danger", head: head, host: api.host)
+        }
+    }
+
+    @Test func aNewReplyDuringAuthenticationStopsResolution() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(67, "Published", submitted: true)
+        let service = try await api.connect()
+        api.onRead = { [unowned api] path in
+            guard path == "user" else { return }
+            let reply = api.comment(69, "New concern", submitted: true, parent: "node67")
+            api.threads[0]["comments"] = api.connection(api.comments(0) + [reply])
+        }
+        await #expect(throws: CancellationError.self) {
+            try await service.api.resolveAcceptedDiscussion(projectID: 7, iid: 13,
+                discussionID: "thread67", host: api.host) { true }
+        }
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test func resolvesOnlyTheRequestedPublishedThread() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(67, "Published", submitted: true)
+        api.inline(68, "Private draft")
+        let service = try await api.connect()
+        for id in ["thread68", "otherThread"] {
+            await #expect(throws: CancellationError.self) {
+                try await service.api.resolveAcceptedDiscussion(projectID: 7, iid: 13, discussionID: id, host: api.host) { true }
+            }
+        }
+        let result = try await service.api.resolveAcceptedDiscussion(projectID: 7, iid: 13,
+            discussionID: "thread67", host: api.host) { true }
+        #expect(result.id == "thread67" && result.isResolvedForReview)
+        #expect(api.operations == ["resolveReviewThread"])
+        #expect(api.pending.count == 1)
+    }
+}
+
+extension GitHubProviderTests {
+    @Test(arguments: ["matched", "stale", "differentPull", "missing", "updatedDuringWrite"])
+    func mentionRequiresAnExactLinkedComment(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let root = "https://\(api.host)/api/v3/repos/org/example"
+        let subject: InMemoryGitHub.JSON = ["type": "PullRequest", "title": "Feature",
+            "url": "\(root)/pulls/13", "latest_comment_url": "\(root)/issues/comments/517"]
+        let repo: InMemoryGitHub.JSON = ["id": 7, "node_id": "repo", "full_name": "org/example"]
+        let date = api.date
+        let later = "2026-03-20T13:03:00Z"
+        var stamp = date
+        var patched = false
+        let number = scenario == "differentPull" ? 22 : 13
+        let html = "https://\(api.host)/org/example/pull/\(number)#issuecomment-517"
+        api.additionalEndpoint = { target, args, _ in
+            let row: InMemoryGitHub.JSON = ["id": "90214", "unread": true, "reason": "mention",
+                                            "subject": subject, "repository": repo, "updated_at": stamp]
+            switch target {
+            case "notifications?all=false&per_page=100": return [[row]]
+            case "repos/org/example/issues/comments/517":
+                if scenario == "missing" { throw InMemoryGitHub.Failure.unexpected }
+                return ["id": 517, "html_url": html, "updated_at": scenario == "stale" ? later : date,
+                        "user": ["id": 16, "login": "contributor"] as InMemoryGitHub.JSON] as InMemoryGitHub.JSON
+            case "notifications/threads/90214":
+                if args.contains("PATCH") { patched = true; return Data() }
+                return row
+            default: throw InMemoryGitHub.Failure.unexpected
+            }
+        }
+        let result = try await service.fetchTodos(host: api.host).get()
+        let event = try #require(result.first)
+        #expect(event.actionName == .mentioned && event.linkedNoteID == GitHubCommentKind.issue.noteID(517))
+        #expect(event.author.id == (["matched", "updatedDuringWrite"].contains(scenario) ? 16 : 0))
+        if scenario == "updatedDuringWrite" {
+            api.onRead = { if $0 == "user" { stamp = later } }
+            let result = await service.markAsDone(id: event.id, host: api.host, event: event) { true }
+            #expect(throws: (any Error).self) { try result.get() }
+            #expect(!patched)
+        }
+    }
+
+    @Test func anOutstandingReviewRequestExistsBeforeAnyReviewAndHasItsOwnStartDate() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.pendingReview = nil
+        let date = "2026-03-19T13:42:00Z"
+        api.transformPull = { [unowned api] in
+            $0["timelineItems"] = api.connection([
+                ["requestedReviewer": api.actor, "createdAt": "2026-01-02T03:04:05Z"],
+                ["requestedReviewer": api.actor, "createdAt": date],
+                ["requestedReviewer": ["databaseId": 18], "createdAt": "2026-03-20T14:00:00Z"]
+            ])
+        }
+        let service = try await api.connect()
+        let reviewers = try await service.fetchMergeRequestReviewers(projectID: 7, iid: 13, host: api.host)
+        #expect(reviewers.count == 1 && reviewers.first?.user.id == api.userID)
+        #expect(reviewers.first?.state == .unreviewed && reviewers.first?.createdAt == date)
+        api.pendingReview = 20
+        let started = try await service.fetchMergeRequestReviewers(projectID: 7, iid: 13, host: api.host)
+        #expect(started.count == 1 && started.first?.state == .reviewStarted)
+        api.pendingReview = nil
+        api.publishedReviews = [api.review(20, state: "COMMENTED")]
+        api.transformPull = { [unowned api] in $0["reviewRequests"] = api.connection([]) }
+        let completed = try await service.fetchMergeRequestReviewers(projectID: 7, iid: 13, host: api.host)
+        #expect(completed.count == 1 && completed.first?.state == .reviewed)
+    }
+
+    @Test func reviewerSearchAssignmentAndReRequestUseTheLiveAccount() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        let service = try await api.connect()
+        var reviewers: [InMemoryGitHub.JSON] = []
+        let person: InMemoryGitHub.JSON = ["databaseId": 18, "login": "alice", "name": "Alice"]
+        var calls: [String] = []
+        api.transformPull = { [unowned api] in $0["reviewRequests"] = api.connection(reviewers) }
+        api.additionalEndpoint = { [unowned api] target, args, body in
+            switch target {
+            case "graphql":
+                #expect(args.contains("term=ali"))
+                let node: InMemoryGitHub.JSON = ["databaseId": 7, "assignableUsers": ["nodes": [person]]]
+                return ["data": ["viewer": api.actor, "node": node]]
+            case "user/18": return ["id": 18, "login": "alice", "type": "User"] as InMemoryGitHub.JSON
+            case "repos/org/example/pulls/13/requested_reviewers", "repos/org/example/pulls/13/requested_reviewers/rerequest":
+                #expect(body?["reviewers"] as? [String] == ["alice"])
+                if args.contains("DELETE") {
+                    reviewers = []
+                    calls.append("remove")
+                } else {
+                    #expect(args.contains("POST"))
+                    reviewers = [["requestedReviewer": person]]
+                    calls.append(target.hasSuffix("rerequest") ? "again" : "request")
+                }
+                return Data()
+            default: throw InMemoryGitHub.Failure.unexpected
+            }
+        }
+        let people = try await service.searchProjectReviewers(projectID: 7, query: "ali", host: api.host)
+        #expect(people.map(\.username) == ["alice"])
+        let request = try await service.fetchMergeRequest(projectID: 7, iid: 13, host: api.host)
+        await #expect(throws: CancellationError.self) {
+            _ = try await service.changeMergeRequestReviewers([.init(.add, reviewerID: 18, username: "stale")],
+                of: request, host: api.host, username: api.login) { true }
+        }
+        let added = try await service.changeMergeRequestReviewers([.init(.add, reviewerID: 18, username: "alice")],
+            of: request, host: api.host, username: api.login) { true }
+        #expect(added.reviewers?.first?.id == 18)
+        try await service.requestReReview(of: added, userID: 18, host: api.host) { true }
+        let removed = try await service.changeMergeRequestReviewers([.init(.remove, reviewerID: 18, username: "alice")],
+            of: added, host: api.host, username: api.login) { true }
+        #expect(removed.reviewers?.isEmpty == true)
+        #expect(calls == ["request", "again", "remove"])
+    }
+
+    @Test func authorFollowUpKeepsNativeLinksAndScriptVariables() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.inline(615, "Review", submitted: true)
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: 7, iid: 13, host: api.host)
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: 7, iid: 13, host: api.host)
+        let context = TodoAutomationContext(request: request, feedback: discussions.flatMap(\.notes))
+        let title = context.render("{repo} !{iid} ({author})")
+        #expect(title == "example #13 (reviewer)")
+        let env = context.environment(taskTitle: title)
+        #expect(env["MERGETETHER_CODE_HOST"] == "gitHub")
+        #expect(env["MERGETETHER_REQUEST_NUMBER"] == "13")
+        #expect(env["MERGETETHER_REQUEST_URL"] == "\(api.url.absoluteString)#discussion_r615")
+        #expect(env["GITHUB_PR_URL"] == env["MERGETETHER_REQUEST_URL"])
+        #expect(env["GITLAB_MR_URL"] == nil)
+    }
+}
+
+extension GitHubProviderTests {
+    @Test(arguments: ["retarget", "newDraft", "mergeRetarget", "lostPermission"])
+    func finalAccountCheckCannotAuthorizeAChangedRequest(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let merge = scenario == "mergeRetarget" || scenario == "lostPermission"
+        if merge { api.authorID = api.userID }
+        api.pendingReview = nil
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: 7, iid: 13, host: api.host)
+        api.onRead = { [unowned api] path in
+            guard path == "user" else { return }
+            switch scenario {
+            case "lostPermission": api.authorID = 404
+            case "newDraft":
+                api.pendingReview = 50
+                api.inline(81, "Private")
+            default: api.branch = "release"
+            }
+        }
+        if merge {
+            await #expect(throws: CancellationError.self) {
+                try await service.api.submitMerge(request, headSHA: api.head, host: api.host,
+                                                  action: .mergeNow, expectedPolicy: nil) { true }
+            }
+        } else {
+            await #expect(throws: CancellationError.self) {
+                try await service.approveMergeRequest(projectID: api.project, iid: api.iid, headSHA: api.head,
+                                                      host: api.host, userID: api.userID) { true }
+            }
+        }
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test(arguments: ["retarget", "comment", "edited"])
+    func approvalRetainsTheGateEvidenceWhileTheProviderRechecksPermissions(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.pendingReview = nil
+        if scenario == "edited" { api.issues = [api.comment(10, "Before", submitted: true)] }
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: 7, iid: 13, host: api.host)
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: 7, iid: 13, host: api.host)
+        if scenario == "retarget" { api.branch = "release" }
+        else { api.issues = [api.comment(10, "Changed", submitted: true)] }
+        var started = false
+        await #expect(throws: CancellationError.self) {
+            try await service.approveMergeRequest(projectID: 7, iid: 13, headSHA: api.head,
+                host: api.host, userID: api.userID, expected: request, discussions: discussions,
+                willSubmit: { started = true }) { true }
+        }
+        #expect(!started && api.operations.isEmpty)
+    }
+
+    @Test func readQueriesRejectMutationsAndReservedFields() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let adapter = try await GitHubProvider(service: api.connect())
+        let before = api.requested
+        await #expect(throws: CancellationError.self) {
+            let _: GitHubProvider.Viewer = try await adapter.query("mutation Write { x }", host: api.host, fields: [:])
+        }
+        await #expect(throws: CancellationError.self) {
+            let _: GitHubProvider.Viewer = try await adapter.query("query User { viewer { login } }",
+                host: api.host, fields: ["query": "mutation Write { x }"])
+        }
+        #expect(before == api.requested)
+    }
+}

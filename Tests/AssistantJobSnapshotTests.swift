@@ -11,6 +11,7 @@ import Testing
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsManager(defaults: defaults)
         settings.automation.applyPreset(.full, for: .codex)
+        settings.gitLabEnabled = true
         settings.glabPath = URL(fileURLWithPath: "/in-memory/glab")
         let host = "gitlab.example.test"
         let sha = String(repeating: "a", count: 40)
@@ -85,6 +86,7 @@ import Testing
             esac
             """.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        settings.gitLabEnabled = true
         settings.glabPath = executable
         let coordinator = AssistantJobCoordinator(execute: { _, _ in
             .init(result: .init(status: .succeeded, summary: "Fixture worker ran"), output: "")
@@ -132,6 +134,7 @@ import Testing
         esac
         """.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        settings.gitLabEnabled = true
         settings.glabPath = executable
         let coordinator = AssistantJobCoordinator(execute: { _, _ in
             .init(result: .init(status: .blocked, summary: "Fixture boundary", blocker: "No commands executed."), output: "")

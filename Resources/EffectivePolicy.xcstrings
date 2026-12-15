@@ -231,8 +231,8 @@
     "policy.workerAudit": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Automation paused until MergeTether checks the agent’s activity in GitLab."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja wstrzymana do czasu sprawdzenia działań agenta w GitLabie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Automation paused until MergeTether checks the agent’s activity."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja wstrzymana do czasu sprawdzenia działań agenta."}}
       }
     },
     "policy.verification": {

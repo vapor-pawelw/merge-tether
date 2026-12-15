@@ -223,6 +223,12 @@ enum AssistantWorkerAudit {
 
     private static func sourcePushActor(projectID: Int, branch: String, previous: String, current: String,
                                         startedAt: Date, observedAt: Date, host: String, glab: GlabService) async -> Int? {
+        await glab.api.pushActor(projectID: projectID, branch: branch, previous: previous, current: current,
+                                 startedAt: startedAt, observedAt: observedAt, host: host)
+    }
+
+    static func gitLabPushActor(projectID: Int, branch: String, previous: String, current: String,
+                                startedAt: Date, observedAt: Date, host: String, glab: GitLabProvider) async -> Int? {
         guard projectID > 0, !branch.isEmpty, startedAt <= observedAt else { return nil }
         let pageSize = 100
         let previousDay = startedAt.addingTimeInterval(-86_400)

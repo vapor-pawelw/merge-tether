@@ -31,8 +31,7 @@ extension AutomationAssistant {
         }
         let configuration = settings.automation
         guard let assistant = configuration.selectedAssistant else { throw ReReviewVerifier.VerificationError.unavailable }
-        let diff: Data = try await glab.mergeRequestAPI(
-            "/projects/\(request.projectID)/merge_requests/\(request.iid)/raw_diffs", host: host, decode: { $0 })
+        let diff: Data = try await glab.api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
         guard settings.automation == configuration, !Task.isCancelled else { throw CancellationError() }
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: request.projectID, iid: request.iid)
         let model = configuration.assistant == .codex ? configuration.codexVerificationModel.rawValue : configuration.claudeVerificationModel.rawValue

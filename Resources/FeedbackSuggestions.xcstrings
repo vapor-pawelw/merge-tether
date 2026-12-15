@@ -43,10 +43,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open comment in GitLab"
+            "value": "Open comment in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz komentarz w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz komentarz w przeglądarce"}}
       }
     },
     "feedbackSuggestions.expandComment": {
@@ -115,10 +115,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab user #%lld"
+            "value": "User #%lld"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Użytkownik GitLaba nr %lld"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Użytkownik nr %lld"}}
       }
     },
     "feedbackSuggestions.threadOpenedBy": {
@@ -170,10 +170,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This ignores only the displayed suggestion for this version of the source comment. Other requirements in the comment still apply. No GitLab discussion will be resolved. You can restore the suggestion in Details → Ignored suggestions."
+            "value": "This ignores only the displayed suggestion for this version of the source comment. Other requirements in the comment still apply. No discussion will be resolved. You can restore the suggestion in Details → Ignored suggestions."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Pominięcie dotyczy tylko wyświetlonej sugestii w tej wersji komentarza. Pozostałe wymagania z komentarza nadal obowiązują. Dyskusje GitLaba zachowają swój stan. Sugestię możesz przywrócić w sekcji Szczegóły → Pominięte sugestie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Pominięcie dotyczy tylko wyświetlonej sugestii w tej wersji komentarza. Pozostałe wymagania z komentarza nadal obowiązują. Dyskusje zachowają swój stan. Sugestię możesz przywrócić w sekcji Szczegóły → Pominięte sugestie."}}
       }
     },
     "feedbackSuggestions.concern": {
@@ -254,10 +254,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restore all ignored suggestions for this MR and request a fresh assessment. GitLab discussions and saved task history remain unchanged."
+            "value": "Restore all ignored suggestions for this MR and request a fresh assessment. Discussions and saved task history remain unchanged."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przywróć wszystkie pominięte sugestie dla tego MR i zleć nową ocenę. Dyskusje GitLaba i zapisana historia zadań zostaną zachowane."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przywróć wszystkie pominięte sugestie dla tego MR i zleć nową ocenę. Dyskusje i zapisana historia zadań zostaną zachowane."}}
       }
     },
     "feedbackSuggestions.resetConfirm": {
@@ -314,10 +314,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your GitLab account changed. Reopen this MR before updating its decisions."
+            "value": "Your account changed. Reopen this MR before updating its decisions."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Twoje konto GitLaba się zmieniło. Otwórz ponownie ten MR przed aktualizacją decyzji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoje konto się zmieniło. Otwórz ponownie ten MR przed aktualizacją decyzji."}}
       }
     },
     "feedbackSuggestions.invalidConcern": {
@@ -350,10 +350,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This comes from GitLab’s MR status; no specific source comment was provided."
+            "value": "The request status indicates this issue. No specific comment was provided."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Informacja pochodzi ze stanu MR w GitLabie. Konkretny komentarz źródłowy jest niedostępny."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Informacja pochodzi ze stanu zmian. Konkretny komentarz źródłowy jest niedostępny."}}
       }
     },
     "feedbackSuggestions.sourceLoading": {

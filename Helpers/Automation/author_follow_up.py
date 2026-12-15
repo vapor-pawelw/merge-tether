@@ -189,7 +189,7 @@ class AuthorFollowUpVerifier:
             paths.add(path)
             remote = self.read(host, f"/projects/{source}/repository/files/{quote(path, safe='')}?ref={headSHA}")
             if remote.get("encoding") != "base64" or remote.get("file_path") != path:
-                raise ValueError("GitLab returned a different source file")
+                raise ValueError("The code host returned a different source file")
             content = base64.b64decode(re.sub(r"\s", "", remote["content"]), validate=True)
             if hashlib.sha256(content).hexdigest() != checksum:
                 raise ValueError("The claimed fix is absent from the remote source file")
@@ -227,7 +227,7 @@ class AuthorFollowUpVerifier:
         proof = {"version": 1, "sealed": False, "verificationID": str(uuid.uuid4()), "runID": run["runID"],
                  "host": host, "projectID": int(projectID), "iid": int(iid), "username": user["username"], "userID": user["id"],
                  "headSHA": headSHA, "sourceProjectID": source, "sourceBranch": mr["source_branch"], "files": files,
-                 "discussionFingerprint": fingerprint,
+                 "discussionFingerprint": fingerprint, "drafts": [],
                  "baselineDrafts": [{"id": d["id"], "bodySHA256": digest(d["note"])} for d in before
                                     if previously_sealed.get(d["id"]) != digest(d["note"])]}
         if repair_scope:
@@ -323,8 +323,8 @@ def main():
     parser.add_argument("--verification-id")
     parser.add_argument("--draft-ids", help="JSON array, e.g. [12,13]")
     args = parser.parse_args()
-    from evidence import ROOT, gitlab_get
-    verifier = AuthorFollowUpVerifier(ROOT, gitlab_get)
+    from evidence import ROOT, provider_get
+    verifier = AuthorFollowUpVerifier(ROOT, provider_get)
     try:
         if args.action == "status":
             if not args.run_id: parser.error("status requires --run-id")

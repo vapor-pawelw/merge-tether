@@ -236,7 +236,7 @@ struct LeaveReviewButton: View {
 
     private func leaveReview() {
         let revision = monitor.glab.accountRevision
-        let reference = "\(request.webURL.gitLabProjectPath) !\(request.iid)"
+        let reference = "\(request.webURL.gitLabProjectPath) \(request.webURL.requestReference(request.iid))"
         guard confirmMRAction(id: "leaveReview", title: .Board.boardReviewAssignmentLeave,
             message: reference + "\n\n" + String(localized: confirmationExplanation)) else { return }
         leaving = true

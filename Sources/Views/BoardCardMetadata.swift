@@ -115,6 +115,8 @@ struct BoardCardAuthor: View {
 
 /// One wrapping line keeps the repository, MR number and predecessor links together.
 struct MRDependencyRow: View {
+    @Environment(\.gitLabPersonSourceURL) private var sourceURL
+    private var service: CodeHost { sourceURL?.requestProvider ?? .gitLab }
     let summary: MergeRequestDependencySummary?
     let projectID: Int
     var iid: Int? = nil
@@ -128,8 +130,8 @@ struct MRDependencyRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let iid, summary?.predecessors.isEmpty != false {
-                let numberLabel = Text(.Board.boardMergeRequestNumber(iid))
-                referenceLine(Text(verbatim: "!\(iid)"))
+                let numberLabel = service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid))
+                referenceLine(Text(verbatim: "\(service.numberPrefix)\(iid)"))
                     .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(repositoryPath), \(numberLabel)"))
             } else {
                 let description = description
@@ -146,7 +148,8 @@ struct MRDependencyRow: View {
     }
 
     @ViewBuilder private func referenceLine(_ reference: Text, hasReference: Bool = true) -> some View {
-        let repository = Text(verbatim: repositoryName).foregroundStyle(Color.accentColor)
+        let label = service == .gitHub ? "GitHub · " + repositoryName : repositoryName
+        let repository = Text(verbatim: label).foregroundStyle(Color.accentColor)
         let separator = Text(verbatim: repositoryName.isEmpty || !hasReference ? "" : " ")
         let reference = reference.monospacedDigit().foregroundStyle(.secondary)
         let line = Text("\(repository)\(separator)\(reference)")
@@ -177,7 +180,7 @@ struct MRDependencyRow: View {
         var text = AttributedString()
         guard let summary else { return text }
         if let iid {
-            text = AttributedString("!\(iid)")
+            text = AttributedString("\(service.numberPrefix)\(iid)")
         } else if let position = summary.stackPosition {
             text = AttributedString(String(localized: .MRDependencies.mrDependenciesStackPosition(position)))
         }

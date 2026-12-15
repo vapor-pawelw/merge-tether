@@ -14,7 +14,7 @@ extension GitLabStringValue {
     }
 }
 
-enum GitLabMergeRequestState: GitLabStringValue {
+enum ChangeRequestState: GitLabStringValue {
     case opened
     case closed
     case merged
@@ -45,7 +45,7 @@ enum GitLabMergeRequestState: GitLabStringValue {
     }
 }
 
-enum GitLabDetailedMergeStatus: GitLabStringValue {
+enum DetailedMergeStatus: GitLabStringValue {
     case approvalsSyncing
     case blockedStatus
     case checking
@@ -139,7 +139,7 @@ enum GitLabDetailedMergeStatus: GitLabStringValue {
     }
 }
 
-enum GitLabPipelineStatus: GitLabStringValue {
+enum PipelineStatus: GitLabStringValue {
     case canceled
     case created
     case failed
@@ -188,7 +188,7 @@ enum GitLabPipelineStatus: GitLabStringValue {
     }
 }
 
-enum GitLabReviewerState: GitLabStringValue {
+enum ReviewerState: GitLabStringValue {
     case approved
     case requestedChanges
     case reviewStarted

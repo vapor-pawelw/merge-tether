@@ -193,7 +193,7 @@ import Testing
 
     private final class Readiness { var ready = false }
     private enum LaunchFailure: Error { case rejected }
-    private final class ProbeGate {
+    @MainActor private final class ProbeGate {
         var entered = false
         private var released = false
         var continuation: CheckedContinuation<Bool, Never>?
@@ -1780,7 +1780,7 @@ import Testing
         await router.refreshCompletionEvidence(host: target.host, username: target.username)
 
         // then
-        let explanation = "The previous review was interrupted. Review the latest commit."
+        let explanation = String(localized: .MRHumanAction.mrHumanActionReviewInterruptedHeadChanged)
         #expect(action.explanation == explanation)
         #expect(action.retryIntent?.id == intent.id)
         #expect(f.settings.mrActionIntents.first?.error == explanation)

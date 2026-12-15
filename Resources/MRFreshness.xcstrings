@@ -7,10 +7,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The GitLab account changed. Refresh the MR and check GitLab sign-in."
+            "value": "The account changed. Refresh and check your sign-in."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Konto GitLaba się zmieniło. Odśwież MR i sprawdź logowanie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Konto się zmieniło. Odśwież dane i sprawdź stan logowania."}}
       }
     },
     "mr.freshness.inactive": {
@@ -19,10 +19,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This merge request is no longer open. Refresh its GitLab status."
+            "value": "This merge request is no longer open. Refresh its status."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Ten merge request nie jest już otwarty. Odśwież jego stan w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Ten merge request nie jest już otwarty. Odśwież jego stan."}}
       }
     },
     "mr.freshness.pipelinePassed": {
@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh from GitLab"
+            "value": "Refresh status"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Odśwież z GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Odśwież stan"}}
       }
     },
     "mr.freshness.startFailed": {
@@ -91,10 +91,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The MR changed before this action could start. Refresh its GitLab status."
+            "value": "The MR changed before this action could start. Refresh its status."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "MR się zmienił przed rozpoczęciem działania. Odśwież jego stan w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "MR się zmienił przed rozpoczęciem działania. Odśwież jego stan."}}
       }
     },
     "mr.freshness.historicalRun": {
@@ -103,10 +103,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This run is historical. Current GitLab status no longer requires retrying its pipeline failure."
+            "value": "This run is historical. Current status no longer requires retrying its pipeline failure."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "To zadanie historyczne. Bieżący stan GitLaba nie wymaga ponawiania obsługi jego błędu pipeline’u."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "To zadanie historyczne. Bieżący stan zmian nie wymaga ponawiania obsługi jego błędu pipeline’u."}}
       }
     }
   },

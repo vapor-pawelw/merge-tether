@@ -3,11 +3,12 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CommandRecoveryStoreTests {
-    @Test func lastPhoneCommandSurvivesStoreRecreationUntilExplicitAcknowledgement() throws {
+    @Test(arguments: [nil, CodeHost.gitLab, CodeHost.gitHub])
+    func lastPhoneCommandSurvivesStoreRecreationUntilExplicitAcknowledgement(filter: CodeHost?) throws {
         let memory = InMemorySecurity(), session = UUID()
         let store = RemoteCommandRecoveryStore(service: "phone", security: memory.client)
         let command = RemoteCommand(hostSession: UUID(), account: "me@host", cardID: "mr:1:2", actionID: "approve", token: "bound-content")
-        let recovery = RemoteCommandRecovery(pairingSession: session, command: command)
+        let recovery = RemoteCommandRecovery(pairingSession: session, command: command, serviceFilter: filter)
         try store.save(recovery)
         let restarted = RemoteCommandRecoveryStore(service: "phone", security: memory.client)
         #expect(try restarted.load() == recovery)

@@ -43,10 +43,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open file changes in GitLab"
+            "value": "Open file changes in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz zmiany w pliku w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz zmiany w pliku w przeglądarce"}}
       }
     },
     "mrDiscussions.title": {
@@ -235,10 +235,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open comment in GitLab"
+            "value": "Open comment in browser"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz komentarz w GitLabie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz komentarz w przeglądarce"}}
       }
     },
     "mrDiscussions.aiLegend": {
@@ -559,10 +559,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Feedback status comes from the current code and discussion assessment. Replies and GitLab resolution are shown separately."
+            "value": "Feedback status comes from the current code and discussion assessment. Replies and resolution are shown separately."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Stan uwag wynika z oceny bieżącego kodu i dyskusji. Odpowiedzi i stan rozwiązania w GitLabie są pokazane osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Stan uwag wynika z oceny bieżącego kodu i dyskusji. Odpowiedzi i stan rozwiązania są pokazane osobno."}}
       }
     },
     "mrDiscussions.branches.%@.%@": {
@@ -631,10 +631,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The comment may have changed on GitLab, or the classification couldn’t be saved. Refresh the conversation and try again."
+            "value": "The comment may have changed, or the classification couldn’t be saved. Refresh the conversation and try again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Komentarz mógł się zmienić w GitLabie albo zapis klasyfikacji się nie powiódł. Odśwież rozmowę i spróbuj ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Komentarz mógł się zmienić albo zapis klasyfikacji się nie powiódł. Odśwież rozmowę i spróbuj ponownie."}}
       }
     },
     "mrDiscussions.originResume.%lld": {
@@ -732,7 +732,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MergeTether's explanation for you. It stays in the app and is never posted to GitLab."
+            "value": "MergeTether's explanation for you. It stays in the app and is never posted to the service."
           }
         },
         "pl": {"stringUnit": {"state": "translated", "value": "Wyjaśnienie MergeTether, dostępne tylko dla Ciebie w aplikacji."}}
@@ -744,10 +744,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All requested concerns have been handled through verified corrections in the current remote merge-request code or metadata, substantive answers, or justified decisions not to implement a suggestion. Required published replies and GitLab thread resolution are shown separately."
+            "value": "All requested concerns have been handled through verified corrections in the current remote merge-request code or metadata, substantive answers, or justified decisions not to implement a suggestion. Required published replies and thread resolution are shown separately."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wszystkie zgłoszone uwagi zostały obsłużone poprzez zweryfikowane poprawki w bieżącym zdalnym kodzie lub metadanych MR, merytoryczne odpowiedzi lub uzasadnione decyzje o pominięciu sugestii. Wymagane opublikowane odpowiedzi i stan rozwiązania dyskusji w GitLabie są pokazane osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wszystkie zgłoszone uwagi zostały obsłużone poprzez zweryfikowane poprawki w bieżącym zdalnym kodzie lub metadanych MR, merytoryczne odpowiedzi lub uzasadnione decyzje o pominięciu sugestii. Wymagane opublikowane odpowiedzi i stan rozwiązania dyskusji są pokazane osobno."}}
       }
     }
   },

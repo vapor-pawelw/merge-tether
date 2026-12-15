@@ -40,22 +40,22 @@
     "menuBar.setupRequired": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab setup required"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Wymagana konfiguracja GitLaba"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Connect a service"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Podłącz serwis"}}
       }
     },
     "menuBar.syncing": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Syncing with GitLab…"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Synchronizowanie z GitLabem…"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Syncing…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Synchronizowanie…"}}
       }
     },
     "menuBar.syncFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "GitLab sync failed"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Synchronizacja z GitLabem nie powiodła się"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Sync failed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Synchronizacja nie powiodła się"}}
       }
     },
     "menuBar.quit": {

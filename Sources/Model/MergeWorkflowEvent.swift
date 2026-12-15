@@ -174,7 +174,7 @@ struct MergeBlockerDiagnosis: Codable, Equatable, Sendable {
     }
 }
 
-struct GitLabMergeRequestReviewer: Decodable, Sendable {
+struct ChangeReviewer: Decodable, Sendable {
     let user: GitLabWorkflowUser
     let state: GitLabReviewerState
     let createdAt: String?
@@ -185,7 +185,7 @@ struct GitLabMergeRequestReviewer: Decodable, Sendable {
     }
 }
 
-struct GitLabWorkflowUser: Codable, Sendable {
+struct WorkflowUser: Codable, Sendable {
     let id: Int
     let username: String?
     let name: String?
@@ -198,7 +198,7 @@ struct GitLabWorkflowUser: Codable, Sendable {
     }
 }
 
-struct GitLabMergeRequestDiscussion: Codable, Sendable {
+struct ReviewDiscussion: Codable, Sendable {
     var id: String? = nil
     let notes: [Note]
 
@@ -214,8 +214,20 @@ struct GitLabMergeRequestDiscussion: Codable, Sendable {
         var updatedAt: String? = nil
         var position: GitLabDraftNote.Position? = nil
 
+        enum Approval: String, Codable, Sendable { case approved, withdrawn }
+        var approval: Approval? = nil
+        var approvalEvent: Approval? {
+            guard system == true else { return nil }
+            if let approval { return approval }
+            switch body {
+            case "approved this merge request": return .approved
+            case "unapproved this merge request": return .withdrawn
+            default: return nil
+            }
+        }
+
         enum CodingKeys: String, CodingKey {
-            case id, author, system, resolvable, resolved, body, position
+            case id, author, system, resolvable, resolved, body, position, approval
             case resolvedBy = "resolved_by"
             case createdAt = "created_at"
             case updatedAt = "updated_at"
@@ -327,7 +339,7 @@ struct MergeRequestReviewHistory: Equatable, Sendable {
         let notes = discussions.flatMap(\.notes)
         for note in notes {
             guard let id = note.id, id > 0, let user = note.author, user.id > 0, user.id != authorID else { continue }
-            let approval = note.system == true && note.body.map { ["approved this merge request", "unapproved this merge request"].contains($0) } == true
+            let approval = note.approvalEvent != nil
             let comment = note.system == false || (note.system == true && note.body == "left review comments")
             guard approval || comment else { continue }
             var activity = activities[user.id] ?? Activity()
@@ -395,7 +407,7 @@ struct ReReviewReceipt: Codable {
     }
 }
 
-struct GitLabPipelineJob: Decodable, Sendable {
+struct PipelineJob: Decodable, Sendable {
     let id: Int
     let status: GitLabPipelineStatus
     let allowFailure: Bool?

@@ -276,9 +276,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     }
 
     private func replySourceURL(_ noteID: Int) -> URL? {
-        var components = URLComponents(url: item.url, resolvingAgainstBaseURL: false)
-        components?.fragment = "note_\(noteID)"
-        return components?.url
+        return item.url.reviewNoteURL(noteID)
     }
 
     private func reviewFeedback() {

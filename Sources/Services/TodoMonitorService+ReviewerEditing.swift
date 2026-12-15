@@ -71,59 +71,6 @@ extension TodoMonitorService {
 extension GlabService {
     enum ReviewerEditIntent { case edit, assignSelf }
 
-    func searchProjectReviewers(projectID: Int, query: String, host: String) async throws -> [ReviewerCandidate] {
-        guard projectID > 0, query.utf8.count <= 128 else { return [] }
-        struct Member: Decodable {
-            let id: Int
-            let name: String
-            let username: String
-            let state: String
-            let avatarURL: URL?
-            enum CodingKeys: String, CodingKey {
-                case id, name, username, state
-                case avatarURL = "avatar_url"
-            }
-        }
-        var queryParts = URLComponents()
-        queryParts.queryItems = query.isEmpty ? [.init(name: "per_page", value: "100")] :
-            [.init(name: "search", value: query), .init(name: "per_page", value: "30")]
-        let encoded = queryParts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
-        async let activity = projectReviewerActivity(projectID: projectID, host: host)
-        let people: [Member] = try await mergeRequestAPI("/projects/\(projectID)/users?\(encoded)", host: host)
-        let ranks = await activity
-        try Task.checkCancellation()
-        let candidates = people.filter { $0.id > 0 && $0.state == "active" && !$0.username.isEmpty }
-            .sorted { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
-        return candidates.prefix(30).map { .init(id: $0.id, name: $0.name, username: $0.username, avatarURL: $0.avatarURL) }
-    }
-
-    private func projectReviewerActivity(projectID: Int, host: String) async -> [Int: Int] {
-        if Task.isCancelled { return [:] }
-        if let cached = reviewerActivity[projectID], cached.host == host, cached.expiresAt > Date() {
-            return await cached.ranks.value
-        }
-        struct Event: Decodable {
-            let authorID: Int?
-            enum CodingKeys: String, CodingKey { case authorID = "author_id" }
-        }
-        reviewerActivity[projectID]?.ranks.cancel()
-        let ranks = Task { [weak self] in
-            guard let self, let events: [Event] = try? await mergeRequestAPI(
-                "/projects/\(projectID)/events?sort=desc&per_page=100", host: host, timeout: 4
-            ) else { return [Int: Int]() }
-            var result: [Int: Int] = [:]
-            for (index, event) in events.enumerated() {
-                if let id = event.authorID, result[id] == nil { result[id] = index }
-            }
-            return result
-        }
-        reviewerActivity[projectID] = (host, Date().addingTimeInterval(300), ranks)
-        if reviewerActivity.count > 16, let oldest = reviewerActivity.min(by: { $0.value.expiresAt < $1.value.expiresAt }) {
-            reviewerActivity.removeValue(forKey: oldest.key)?.ranks.cancel()
-        }
-        return await ranks.value
-    }
-
     @discardableResult
     func changeMergeRequestReviewers(_ changes: [ReviewerChange], of displayed: GitLabMergeRequest, host: String,
                                      username: String, intent: ReviewerEditIntent = .edit, willSubmit: () -> Void = {},
@@ -154,16 +101,91 @@ extension GlabService {
         if adding && !joiningReview {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for change in pending {
-                    group.addTask { try await self.validateReviewer(change, host: host) }
+                    group.addTask { try await self.api.validateReviewer(change, host: host) }
                 }
                 try await group.waitForAll()
             }
         } else if !adding {
-            guard reviewers.contains(where: { $0.id == first.reviewerID && $0.username == first.username }) else {
+            guard pending.allSatisfy({ change in
+                reviewers.contains { $0.id == change.reviewerID && $0.username == change.username }
+            }) else {
                 throw CancellationError()
             }
         }
 
+        guard shouldProceed() else { throw CancellationError() }
+        willSubmit()
+        try await api.applyReviewers(pending, adding: adding, to: live, host: host, shouldProceed: shouldProceed)
+        let confirmed = try await fetchMergeRequest(projectID: live.projectID, iid: live.iid, host: host)
+        guard shouldProceed() else { throw CancellationError() }
+        guard confirmed.mergeRequestID == live.mergeRequestID,
+              confirmed.webURL.isGitLabMergeRequest(host: host, iid: live.iid),
+              confirmed.webURL.gitLabProjectPath == live.webURL.gitLabProjectPath,
+              let assignedIDs = confirmed.reviewers.map({ Set($0.map(\.id)) }),
+              changes.allSatisfy({ assignedIDs.contains($0.reviewerID) == adding }) else {
+            throw GlabError.decoding("The code host did not return the requested reviewer assignment")
+        }
+        return confirmed
+    }
+
+}
+
+extension GitLabProvider {
+    func searchProjectReviewers(projectID: Int, query: String, host: String) async throws -> [ReviewerCandidate] {
+        guard projectID > 0, query.utf8.count <= 128 else { return [] }
+        struct Member: Decodable {
+            let id: Int
+            let name: String
+            let username: String
+            let state: String
+            let avatarURL: URL?
+            enum CodingKeys: String, CodingKey {
+                case id, name, username, state
+                case avatarURL = "avatar_url"
+            }
+        }
+        var queryParts = URLComponents()
+        queryParts.queryItems = query.isEmpty ? [.init(name: "per_page", value: "100")] :
+            [.init(name: "search", value: query), .init(name: "per_page", value: "30")]
+        let encoded = queryParts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") ?? ""
+        async let activity = projectReviewerActivity(projectID: projectID, host: host)
+        let people: [Member] = try await mergeRequestAPI("/projects/\(projectID)/users?\(encoded)", host: host)
+        let ranks = await activity
+        try Task.checkCancellation()
+        let candidates = people.filter { $0.id > 0 && $0.state == "active" && !$0.username.isEmpty }
+            .sorted { (ranks[$0.id] ?? Int.max) < (ranks[$1.id] ?? Int.max) }
+        return candidates.prefix(30).map { .init(id: $0.id, name: $0.name, username: $0.username, avatarURL: $0.avatarURL) }
+    }
+
+    private func projectReviewerActivity(projectID: Int, host: String) async -> [Int: Int] {
+        if Task.isCancelled { return [:] }
+        if let cached = service.reviewerActivity[projectID], cached.host == host, cached.expiresAt > Date() {
+            return await cached.ranks.value
+        }
+        struct Event: Decodable {
+            let authorID: Int?
+            enum CodingKeys: String, CodingKey { case authorID = "author_id" }
+        }
+        service.reviewerActivity[projectID]?.ranks.cancel()
+        let ranks = Task { [weak service] in
+            guard let service, let events: [Event] = try? await GitLabProvider(service: service).mergeRequestAPI(
+                "/projects/\(projectID)/events?sort=desc&per_page=100", host: host, timeout: 4
+            ) else { return [Int: Int]() }
+            var result: [Int: Int] = [:]
+            for (index, event) in events.enumerated() {
+                if let id = event.authorID, result[id] == nil { result[id] = index }
+            }
+            return result
+        }
+        service.reviewerActivity[projectID] = (host, Date().addingTimeInterval(300), ranks)
+        if service.reviewerActivity.count > 16, let oldest = service.reviewerActivity.min(by: { $0.value.expiresAt < $1.value.expiresAt }) {
+            service.reviewerActivity.removeValue(forKey: oldest.key)?.ranks.cancel()
+        }
+        return await ranks.value
+    }
+
+    func applyReviewers(_ pending: [ReviewerChange], adding: Bool, to live: GitLabMergeRequest, host: String,
+                        shouldProceed: @escaping CodeHostAuthorization) async throws {
         struct Response: Decodable {
             struct Payload: Decodable {
                 struct Request: Decodable { let iid: String }
@@ -187,7 +209,6 @@ extension GlabService {
             """
         guard shouldProceed() else { throw CancellationError() }
         let fields = zip(variables, pending).flatMap { ["--raw-field", "\($0.0)=\($0.1.username)"] }
-        willSubmit()
         let result: Response = try await mergeRequestWriteAPI("graphql", host: host, arguments: [
             "--raw-field", "query=\(query)", "--raw-field", "projectPath=\(live.webURL.gitLabProjectPath)",
             "--raw-field", "iid=\(live.iid)"
@@ -196,19 +217,9 @@ extension GlabService {
               payload.errors.isEmpty, payload.mergeRequest?.iid == String(live.iid) else {
             throw GlabError.decoding("GitLab did not confirm the reviewer change")
         }
-        let confirmed = try await fetchMergeRequest(projectID: live.projectID, iid: live.iid, host: host)
-        guard shouldProceed() else { throw CancellationError() }
-        guard confirmed.mergeRequestID == live.mergeRequestID,
-              confirmed.webURL.isGitLabMergeRequest(host: host, iid: live.iid),
-              confirmed.webURL.gitLabProjectPath == live.webURL.gitLabProjectPath,
-              let assignedIDs = confirmed.reviewers.map({ Set($0.map(\.id)) }),
-              changes.allSatisfy({ assignedIDs.contains($0.reviewerID) == adding }) else {
-            throw GlabError.decoding("GitLab did not return the requested reviewer assignment")
-        }
-        return confirmed
     }
 
-    private func validateReviewer(_ change: ReviewerChange, host: String) async throws {
+    func validateReviewer(_ change: ReviewerChange, host: String) async throws {
         struct Account: Decodable { let id: Int; let username: String; let state: String }
         let target: Account = try await mergeRequestAPI("/users/\(change.reviewerID)", host: host)
         guard target.id == change.reviewerID, target.state == "active", target.username == change.username else {

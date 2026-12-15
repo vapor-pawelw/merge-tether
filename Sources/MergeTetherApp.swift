@@ -10,7 +10,19 @@ enum MergeTetherMain {
             return
         }
         if arguments.first == "--review-cli" {
-            let reply = ReviewToolClient.call(Array(arguments.dropFirst()))
+            var command = Array(arguments.dropFirst())
+            if command == ["provider", "save"] {
+                var input = Data()
+                do {
+                    while let chunk = try FileHandle.standardInput.read(upToCount: 24_577 - input.count), !chunk.isEmpty {
+                        input.append(chunk)
+                        guard input.count <= 24_576 else { exit(1) }
+                    }
+                } catch { exit(1) }
+                guard let json = String(data: input, encoding: .utf8) else { exit(1) }
+                command.append(json)
+            }
+            let reply = ReviewToolClient.call(command)
             let stream = reply.failed ? FileHandle.standardError : .standardOutput
             stream.write(Data((reply.text + "\n").utf8))
             exit(reply.failed ? 1 : 0)
@@ -59,7 +71,8 @@ private final class MergeTetherTestHostDelegate: NSObject, NSApplicationDelegate
 
 @MainActor
 final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
-    let monitor = TodoMonitorService()
+    let connections = CodeHostConnections()
+    var monitor: TodoMonitorService { connections.primary }
     let agentQuestion = AgentQuestionConversation()
     let avatarCache = AvatarCache()
     let updates = UpdateService()
@@ -70,16 +83,16 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
         _ = remote
         NSApplication.shared.setActivationPolicy(.regular)
         monitor.notifications.onOpenMainWindow = { MainWindowPresentation.show() }
-        updater.start { [weak self] in self?.monitor.hasActiveWorkForUpdate ?? false }
+        updater.start { [weak self] in self?.connections.hasActiveWorkForUpdate ?? false }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
-        if updater.presentation.phase == .restarting, monitor.hasActiveWorkForUpdate {
+        if updater.presentation.phase == .restarting, connections.hasActiveWorkForUpdate {
             Task { @MainActor in
                 // Sparkle requests termination asynchronously. Let work admitted in the meantime finish as well.
-                while monitor.hasActiveWorkForUpdate { try? await Task.sleep(for: .seconds(1)) }
+                while connections.hasActiveWorkForUpdate { try? await Task.sleep(for: .seconds(1)) }
                 finishTermination(sender)
             }
         } else {
@@ -90,11 +103,11 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishTermination(_ sender: NSApplication) {
         let question = agentQuestion.prepareForTermination()
-        let draftRegeneration = monitor.draftRegeneration.prepareForTermination()
-        monitor.prepareForTermination()
+        let draftRegenerations = connections.all.compactMap { $0.draftRegeneration.prepareForTermination() }
+        connections.all.forEach { $0.prepareForTermination() }
         Task { @MainActor in
             await AssistantAutomationRunner.waitForTermination()
-            await draftRegeneration?.value
+            for task in draftRegenerations { await task.value }
             await question?.value
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -157,12 +170,15 @@ struct MergeTetherApp: App {
 
         Window(String(localized: .CommandCenter.commandCenterAutomationActivity), id: "automation-activity") {
             let monitor = appDelegate.monitor
-            let workflow = monitor.authoredMergeRequests.workflow
+            let entries = monitor.visibleServices.flatMap { $0.authoredMergeRequests.workflow.entries }
+                .sorted { $0.createdAt > $1.createdAt }
             VSplitView {
                 AssistantJobHistoryView(monitor: monitor).frame(minHeight: 250)
-                MergeWorkflowActivityView(entries: workflow.entries, onHandoff: { id in
-                    guard requireCodingAssistant(monitor) else { return }
-                    workflow.confirmPipelineHandoff(id)
+                MergeWorkflowActivityView(entries: entries, onHandoff: { id in
+                    guard let entry = entries.first(where: { $0.id == id }),
+                          let owner = monitor.session(for: entry.event.mergeRequest.webURL),
+                          requireCodingAssistant(owner) else { return }
+                    owner.authoredMergeRequests.workflow.confirmPipelineHandoff(id)
                 })
                     .frame(minHeight: 180)
             }

@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove this finished merge request from the managed board. Its history and GitLab drafts are preserved."
+            "value": "Remove this finished merge request from the managed board. Its history and drafts are preserved."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Usuń zakończony merge request z zarządzanej tablicy. Historia i szkice w GitLabie zostaną zachowane."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Usuń zakończony merge request z zarządzanej tablicy. Historia i szkice zostaną zachowane."}}
       }
     },
     "completionMerged": {

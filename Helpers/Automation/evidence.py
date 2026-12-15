@@ -1,4 +1,4 @@
-"""Standalone GitLab evidence helper; reads GitLab and writes local proof only."""
+"""Read remote review evidence and write local proof only."""
 
 import argparse
 import contextlib
@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import uuid
 from installation_storage import storage_root
+from urllib.parse import unquote
 
 ROOT = storage_root() / "Automation Evidence"
 GLAB_PATH = str(Path.home() / ".local/bin") + ":/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin"
@@ -47,6 +48,52 @@ def gitlab_get(host, endpoint):
         return json.loads(result.stdout)
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as error:
         raise ValueError("Could not read from GitLab using the local glab session") from error
+
+
+def provider_get(host, endpoint):
+    """Use the app's account-bound adapter for a GitHub worker, including logical draft IDs."""
+    service = os.environ.get("MERGETETHER_CODE_HOST", "gitLab")
+    if service == "gitLab":
+        return gitlab_get(host, endpoint)
+    if service != "gitHub" or not HOST_PATTERN.fullmatch(host) or host != os.environ.get("MERGETETHER_WORK_HOST"):
+        raise ValueError("Unexpected provider or host")
+    project = os.environ.get("MERGETETHER_WORK_PROJECT")
+    number = os.environ.get("MERGETETHER_WORK_NUMBER")
+    if not all(re.fullmatch(r"[1-9][0-9]*", value or "") for value in (project, number)):
+        raise ValueError("Invalid worker target")
+    request = f"/projects/{project}/merge_requests/{number}"
+    collection = re.fullmatch(re.escape(request) + r"/(discussions|draft_notes)\?per_page=100&page=([1-9][0-9]?)", endpoint)
+    source = re.fullmatch(r"/projects/([1-9][0-9]*)/repository/(branches|files)/([^/?]+)(?:\?ref=([0-9a-f]{40}|[0-9a-f]{64}))?", endpoint)
+    if endpoint == "/user":
+        args = ["user"]
+    elif endpoint == request:
+        args = ["request"]
+    elif collection:
+        args = ["drafts" if collection[1] == "draft_notes" else "discussions"]
+    elif source and (source[2] == "files") == bool(source[4]):
+        args = ["file" if source[4] else "branch", source[1], unquote(source[3], errors="strict")]
+        if source[4]:
+            args.append(source[4])
+    else:
+        raise ValueError("Unsupported evidence read")
+    env = {key: os.environ[key] for key in ("HOME", "MERGETETHER_REVIEW_PORT", "MERGETETHER_REVIEW_SESSION")
+           if os.environ.get(key)}
+    if len(env) != 3:
+        raise ValueError("The provider session is unavailable")
+    try:
+        result = subprocess.run(["/bin/sh", str(Path(__file__).with_name("mergetether")), "provider", *args],
+                                env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90, check=True)
+        if len(result.stdout) > 2_500_000:
+            raise ValueError("Provider response is too large")
+        value = json.loads(result.stdout)
+    except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as error:
+        raise ValueError("Could not verify the current provider session") from error
+    if collection:
+        if not isinstance(value, list):
+            raise ValueError("Incomplete provider response")
+        offset = (int(collection[2]) - 1) * 100
+        return value[offset:offset + 100]
+    return value
 
 
 def write_object(path, data):
@@ -233,7 +280,7 @@ def main():
     parser.add_argument("--non-blocking-duo-note", action="append", default=[], metavar="NOTE_ID:BODY_SHA256")
     args = parser.parse_args()
     try:
-        result = ReviewEvidenceRecorder(ROOT).record_verdict(args.host, args.project_id, args.iid, args.head_sha, args.verdict,
+        result = ReviewEvidenceRecorder(ROOT, provider_get).record_verdict(args.host, args.project_id, args.iid, args.head_sha, args.verdict,
                                                             username=args.username, run_id=args.run_id,
                                                             findings=args.findings_json, non_blocking_duo_notes=args.non_blocking_duo_note)
         print(json.dumps(result))

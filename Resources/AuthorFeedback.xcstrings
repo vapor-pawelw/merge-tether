@@ -148,10 +148,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not verify reviewer feedback. Retry or inspect the discussion in GitLab."
+            "value": "Could not verify reviewer feedback. Retry or inspect the discussion."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zweryfikować uwag. Ponów próbę lub sprawdź dyskusję w GitLabie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zweryfikować uwag. Ponów próbę lub sprawdź dyskusję."}}
       }
     },
     "authorFeedback.waitingPublication.%lld": {
@@ -383,10 +383,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This author account is identified as automated by GitLab or a local setting. This is separate from whether the message used AI."
+            "value": "This author account is identified as automated by the service or a local setting. This is separate from whether the message used AI."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab lub lokalne ustawienia identyfikują konto autora jako automatyczne. Udział AI w powstaniu wiadomości jest oceniany osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwis lub lokalne ustawienia identyfikują konto autora jako automatyczne. Udział AI w powstaniu wiadomości jest oceniany osobno."}}
       }
     },
     "authorFeedback.needsMoreApprovals.%lld": {

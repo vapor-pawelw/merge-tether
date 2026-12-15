@@ -26,7 +26,7 @@ struct GlabConnectionTests {
     }
 
     @Test func setupAuthenticationPermissionsAndBadResponsesHaveDifferentRecoveryActions() {
-        #expect(GlabErrorPresentation(error: .glabNotInstalled).action == .setup)
+        #expect(GlabErrorPresentation(error: .cliNotInstalled).action == .setup)
         #expect(GlabErrorPresentation(error: .notAuthenticated).action == .signIn)
         #expect(GlabErrorPresentation(error: .notAuthenticated,
             authStatus: .wrongDefaultHost(authedHosts: [])).kind == .hostConfiguration)
@@ -49,15 +49,15 @@ struct GlabConnectionTests {
 
     @Test func recoveryActionsUseRetrySetupOrIntegrationWithoutChangingSettings() {
         var actions: [String] = []
-        for error in [GlabError.network("dial tcp timeout"), .notAuthenticated, .glabNotInstalled,
+        for error in [GlabError.network("dial tcp timeout"), .notAuthenticated, .cliNotInstalled,
                       .nonZeroExit(code: 1, stderr: "403 Forbidden")] {
             GlabErrorPresentation(error: error).perform(onRetry: { actions.append("retry") },
                 onOpenSetup: { actions.append("setup") }, onOpenIntegration: { actions.append("integration") })
         }
         #expect(actions == ["retry", "setup", "setup", "integration"])
-        #expect(OnboardingView.startingStep(hasCompletedSetup: true, cliAvailable: true) == .glabAuth)
-        #expect(OnboardingView.startingStep(hasCompletedSetup: true, cliAvailable: false) == .glabInstall)
-        #expect(OnboardingView.startingStep(hasCompletedSetup: false, cliAvailable: true) == .glabInstall)
+        #expect(OnboardingView.startingStep(hasCompletedSetup: true, cliAvailable: true) == .signIn)
+        #expect(OnboardingView.startingStep(hasCompletedSetup: true, cliAvailable: false) == .services)
+        #expect(OnboardingView.startingStep(hasCompletedSetup: false, cliAvailable: true) == .services)
         let navigation = SettingsNavigation()
         var opened: SettingsNavigation.Tab?
         navigation.showIntegration { opened = navigation.selection }

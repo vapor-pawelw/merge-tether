@@ -127,10 +127,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Start a separate conversation with this GitLab link. Hold Option to choose another app."
+            "value": "Start a separate conversation with this link. Hold Option to choose another app."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Rozpocznij osobną rozmowę z tym linkiem do GitLaba. Przytrzymaj Option, aby wybrać inną aplikację."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Rozpocznij osobną rozmowę z tym linkiem do serwisu. Przytrzymaj Option, aby wybrać inną aplikację."}}
       }
     },
     "assistant.context.startIn": {

@@ -42,7 +42,7 @@ struct CommandCenterMRDetail: View {
                 if let notice = monitor.automationToggleNotices.current,
                    case .approvalChanged(let target, _) = notice.kind,
                    target == monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) {
-                    AutomationToggleNoticeView(notice: notice) { monitor.automationToggleNotices.dismiss(notice.id) }
+                    AutomationToggleNoticeView(notice: notice, provider: monitor.provider) { monitor.automationToggleNotices.dismiss(notice.id) }
                         .padding(18)
                 }
             }
@@ -1148,9 +1148,7 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private func noteURL(_ id: Int) -> URL? {
-        guard id > 0, var components = URLComponents(url: item.url, resolvingAgainstBaseURL: false) else { return nil }
-        components.fragment = "note_\(id)"
-        return components.url
+        item.url.reviewNoteURL(id)
     }
 
     private var sourceUnavailable: some View {

@@ -412,7 +412,8 @@ def run_tests(args, root):
             for phase, action in actions:
                 command = base[:]
                 if phase == "test":
-                    command += ["-resultBundlePath", str(bundle)]
+                    # Presentation assertions use the English catalog even on Polish developer machines.
+                    command += ["-testLanguage", "en", "-resultBundlePath", str(bundle)]
                     command += [f"-only-testing:{identifier}" for identifier in args.only_testing]
                 command.append(action)
                 code = 1

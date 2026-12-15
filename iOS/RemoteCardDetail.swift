@@ -122,7 +122,7 @@ struct RemoteCardDetail: View {
                 }
             }
             .navigationTitle(Text(verbatim: current.mergeRequestIID.map {
-                current.repositoryName + " · !\($0)"
+                current.repositoryName + " · \(current.service.numberPrefix)\($0)"
             } ?? current.title))
             .navigationBarTitleDisplayMode(.inline)
             .alert(Text(confirmationTitle), isPresented: Binding(
@@ -175,6 +175,7 @@ struct RemoteCardDetail: View {
             }
             .onDisappear { model.cancelApproval(); model.cancelDetails() }
             .environment(\.gitLabPersonSourceURL, current.url)
+            .environment(\.gitLabViewerUsername, current.viewer(in: model.state.board?.account ?? ""))
         }
     }
 
@@ -386,7 +387,7 @@ struct RemoteCardDetail: View {
 
     private var draftMergeRequest: (projectID: Int, iid: Int)? {
         guard let card = boardCard else { return nil }
-        let parts = card.id.split(separator: ":")
+        let parts = card.localID.split(separator: ":")
         guard parts.count == 3, parts[0] == "mr", let projectID = Int(parts[1]), let iid = Int(parts[2]),
               projectID > 0, iid > 0 else { return nil }
         return (projectID, iid)

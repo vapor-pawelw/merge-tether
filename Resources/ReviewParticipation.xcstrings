@@ -19,10 +19,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab username"
+            "value": "Username"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nazwa użytkownika GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nazwa użytkownika"}}
       }
     },
     "reviewParticipationExclude": {
@@ -55,10 +55,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not verify this GitLab username. Check the account and try again."
+            "value": "Could not verify this username. Check the account and try again."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zweryfikować nazwy użytkownika GitLaba. Sprawdź konto i spróbuj ponownie."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zweryfikować nazwy użytkownika. Sprawdź konto i spróbuj ponownie."}}
       }
     },
     "reviewParticipationHelp": {
@@ -67,10 +67,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved immediately for the current GitLab account and host. Excluded participants receive no automatic replies, acknowledgements or review invitations. Their technical findings remain actionable. Explicit manual publication is separate. This does not remove existing reviewers or change automation permissions."
+            "value": "Saved immediately for the current account and host. Excluded participants receive no automatic replies, acknowledgements or review invitations. Their technical findings remain actionable. Explicit manual publication is separate. This does not remove existing reviewers or change automation permissions."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zapisuje się od razu dla bieżącego konta i hosta GitLaba. Wykluczeni uczestnicy nie otrzymują automatycznych odpowiedzi, potwierdzeń ani zaproszeń do przeglądu. Ich uwagi techniczne nadal wymagają obsługi. Ręczna publikacja działa niezależnie. Dotychczasowi recenzenci oraz uprawnienia automatyzacji zostają zachowani."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapisuje się od razu dla bieżącego konta i hosta. Wykluczeni uczestnicy nie otrzymują automatycznych odpowiedzi, potwierdzeń ani zaproszeń do przeglądu. Ich uwagi techniczne nadal wymagają obsługi. Ręczna publikacja działa niezależnie. Dotychczasowi recenzenci oraz uprawnienia automatyzacji zostają zachowani."}}
       }
     },
     "reviewParticipationSaveFailed": {
@@ -115,10 +115,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use GitLab account type"
+            "value": "Use the service’s account type"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Użyj typu konta z GitLaba"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Użyj typu konta z serwisu"}}
       }
     },
     "reviewParticipationAutomationOwnAccount": {
@@ -151,10 +151,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These accounts are treated as bots for this GitLab host and signed-in account. Verified, answered feedback can be resolved automatically when your automation settings allow it. Other review and merge requirements still apply. Removing an entry restores GitLab’s account type."
+            "value": "These accounts are treated as bots for this host and signed-in account. Verified, answered feedback can be resolved automatically when your automation settings allow it. Other review and merge requirements still apply. Removing an entry restores the service’s account type."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Te konta traktuje się jako boty dla bieżącego hosta i zalogowanego konta GitLaba. Zweryfikowane uwagi z odpowiedzią można zamknąć automatycznie, jeśli pozwalają na to ustawienia. Pozostałe wymagania przeglądu i scalania nadal obowiązują. Usunięcie wpisu przywraca typ konta z GitLaba."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Te konta traktuje się jako boty dla bieżącego hosta i zalogowanego konta. Zweryfikowane uwagi z odpowiedzią można zamknąć automatycznie, jeśli pozwalają na to ustawienia. Pozostałe wymagania przeglądu i scalania nadal obowiązują. Usunięcie wpisu przywraca typ konta z serwisu."}}
       }
     }
   },

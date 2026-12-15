@@ -17,6 +17,14 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     let relayConfiguration: RemoteRelayConfiguration
     private(set) var relayMismatch = false
     var state = RemotePhoneState()
+    var serviceFilter: CodeHost? { state.board?.serviceFilter }
+
+    func selectService(_ provider: CodeHost?) async {
+        guard state.pending == nil, !state.isRecoveringCommand,
+              let services = state.board?.connectedServices, services.count > 1,
+              provider.map(services.contains) != false, provider != serviceFilter else { return }
+        await requestBoard(force: true, fromGitLab: false, filter: provider)
+    }
     private(set) var avatarThumbnails: [URL: Data] = [:]
     private var avatarSnapshotChallenge: UUID?
     private var detailAvatarURLs: Set<URL> = []
@@ -454,6 +462,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         shouldRecoverCommand = recovery != nil; receiptChallenge = nil; receiptRevision = nil
     }
     func refresh(force: Bool = false, fromGitLab: Bool = false) async {
+        let filter = state.isRecoveringCommand ? recovery?.serviceFilter : serviceFilter
+        await requestBoard(force: force, fromGitLab: fromGitLab, filter: filter)
+    }
+
+    private func requestBoard(force: Bool, fromGitLab: Bool, filter: CodeHost?) async {
         let requestState = state
         let now = now()
         if let restoredCommand, requestState.isRecoveringCommand, now >= restoredCommand.deadline {
@@ -470,7 +483,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                            RemoteMessage.cardActionsCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
                            RemoteMessage.draftFindingDismissalCapability],
             refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
-                .filter { avatarThumbnails[$0] != nil }.prefix(64)))) }
+                .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {
             guard !Task.isCancelled, self.connection === connection, self.state === requestState else { return }
             if requestState.refreshFailed(challenge: challenge) {
@@ -823,7 +836,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         let requestState = state, revision = connectionRevision
         guard !recoveryUnavailable, recovery == nil, let pairing, let connection,
               let command = requestState.command(card: card, action: action, argument: argument, now: now()) else { return nil }
-        let pending = RemoteCommandRecovery(pairingSession: pairing.sessionID, command: command.receiptIdentity)
+        let pending = RemoteCommandRecovery(pairingSession: pairing.sessionID, command: command.receiptIdentity,
+                                            serviceFilter: serviceFilter)
         do { try saveRecovery(pending); recovery = pending }
         catch {
             self.error = true
@@ -938,7 +952,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     }
 
     private func regenerationDraftIDs(projectID: Int, iid: Int, board: RemoteBoard) -> Set<Int> {
-        guard let card = board.cards.first(where: { $0.id == "mr:\(projectID):\(iid)" }),
+        guard let card = board.cards.first(where: { $0.localID == "mr:\(projectID):\(iid)" }),
               card.head != nil else { return [] }
         let grouped = Dictionary(grouping: card.drafts, by: \.id)
         return Set(grouped.compactMap { id, drafts in

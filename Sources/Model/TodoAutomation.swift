@@ -372,9 +372,14 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         set { startNewReviewsAutomatically = !newValue }
     }
 
-    var reviewRequested = AutomationRule(promptTemplate: """
+    private static let previousReviewPrompt = """
         Review the GitLab merge request at {url} using the installed MR skill and repository instructions.
         Verify findings against the current head and save warranted comments as private GitLab drafts via glab.
+        """
+
+    var reviewRequested = AutomationRule(promptTemplate: """
+        Review the change at {url} using the installed review skill and repository instructions.
+        Verify findings against the current head and save warranted comments as private review drafts.
         """)
 
     var authorFeedback = AutomationRule(promptTemplate: """
@@ -453,7 +458,12 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         }
         workflowRules = try values.decodeIfPresent(MergeWorkflowRules.self, forKey: .workflowRules) ?? MergeWorkflowRules()
         scope = try values.decodeIfPresent(MRAutomationScope.self, forKey: .scope) ?? MRAutomationScope()
-        reviewRequested = try values.decodeIfPresent(AutomationRule.self, forKey: .reviewRequested) ?? reviewRequested
+        if var storedReview = try values.decodeIfPresent(AutomationRule.self, forKey: .reviewRequested) {
+            if storedReview.promptTemplate == Self.previousReviewPrompt {
+                storedReview.promptTemplate = reviewRequested.promptTemplate
+            }
+            reviewRequested = storedReview
+        }
         if var storedFeedback = try values.decodeIfPresent(AutomationRule.self, forKey: .authorFeedback) {
             if storedFeedback.promptTemplate == Self.previousFeedbackPrompt {
                 storedFeedback.promptTemplate = authorFeedback.promptTemplate
@@ -918,9 +928,8 @@ struct TodoAutomationContext {
         iid = request.iid
         project = request.webURL.gitLabProjectPath
         title = request.title
-        var link = URLComponents(url: request.webURL, resolvingAgainstBaseURL: false)
-        if feedback.count == 1, let id = feedback.first?.id { link?.fragment = "note_\(id)" }
-        url = link?.url ?? request.webURL
+        let link = feedback.count == 1 ? feedback.first?.id.flatMap(request.webURL.reviewNoteURL) : nil
+        url = link ?? request.webURL
         let reviewers = Dictionary(grouping: feedback.compactMap(\.author), by: \.id)
             .values.compactMap(\.first).sorted { $0.id < $1.id }
         actorName = reviewers.compactMap { $0.name ?? $0.username }.joined(separator: ", ")
@@ -944,39 +953,51 @@ struct TodoAutomationContext {
             "{todoId}": todoID.map(String.init) ?? "",
             "{project}": project,
         ]
+        let template = template.replacingOccurrences(of: "!{iid}", with: url.requestProvider.numberPrefix + "{iid}")
         return template.replacing(/\{[a-zA-Z]+\}/) { values[String($0.output)] ?? String($0.output) }
     }
 
     func environment(taskTitle: String) -> [String: String] {
-        [
-            "GITLAB_TODO_ID": todoID.map(String.init) ?? "",
-            "GITLAB_TODO_EVENT": event.rawValue,
-            "GITLAB_TODO_ACTOR": actorName,
-            "GITLAB_TODO_ACTOR_USERNAME": actorUsername,
-            "GITLAB_MR_IID": String(iid),
-            "GITLAB_MR_URL": url.absoluteString,
-            "GITLAB_MR_TITLE": title,
-            "GITLAB_MR_AUTHOR": author.name,
-            "GITLAB_PROJECT_PATH": project,
-            "GITLAB_TASK_TITLE": taskTitle,
+        let provider = url.requestProvider
+        let request = provider == .gitHub ? "PR" : "MR"
+        var environment = [
+            "MERGETETHER_CODE_HOST": provider.rawValue,
+            "MERGETETHER_REQUEST_NUMBER": String(iid),
+            "MERGETETHER_REQUEST_URL": url.absoluteString,
+            "MERGETETHER_REQUEST_TITLE": title,
+            "MERGETETHER_REQUEST_AUTHOR": author.name,
         ]
+        let values = [
+            "TODO_ID": todoID.map(String.init) ?? "",
+            "TODO_EVENT": event.rawValue,
+            "TODO_ACTOR": actorName,
+            "TODO_ACTOR_USERNAME": actorUsername,
+            "\(request)_IID": String(iid),
+            "\(request)_URL": url.absoluteString,
+            "\(request)_TITLE": title,
+            "\(request)_AUTHOR": author.name,
+            "PROJECT_PATH": project,
+            "TASK_TITLE": taskTitle,
+        ]
+        for (key, value) in values {
+            environment[provider.name.uppercased() + "_" + key] = value
+            environment["MERGETETHER_" + key] = value
+        }
+        return environment
     }
 }
 
 extension URL {
-    func gitLabNoteURL(_ id: Int) -> URL? {
-        guard id > 0, var components = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return nil }
-        components.query = nil
-        components.fragment = "note_\(id)"
-        return components.url
-    }
+    // Compatibility for the existing GitLab workflows and imported evidence.
+    var gitLabProjectPath: String { codeHostProjectPath }
 
-    var gitLabProjectPath: String {
-        path.components(separatedBy: "/-/merge_requests/").first?
+    var codeHostProjectPath: String {
+        if let pull = gitHubPullRequest { return pull.repository }
+        return path.components(separatedBy: "/-/merge_requests/").first?
             .trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
     }
 
-    func isGitLabMergeRequest(host: String, iid: Int) -> Bool {
+    func belongsToCodeHost(_ host: String) -> Bool {
         guard let expected = URLComponents(string: "https://\(host)"),
               let target = URLComponents(url: self, resolvingAgainstBaseURL: false),
               let actualHost = target.host, let expectedHost = expected.host,
@@ -987,6 +1008,13 @@ extension URL {
 
         let defaultPort = target.scheme == "https" ? 443 : 80
         return (target.port ?? defaultPort) == (expected.port ?? defaultPort)
-            && path.hasSuffix("/-/merge_requests/\(iid)")
+    }
+
+    func isGitLabMergeRequest(host: String, iid: Int) -> Bool {
+        isChangeRequest(host: host, iid: iid)
+    }
+
+    func isChangeRequest(host: String, iid: Int) -> Bool {
+        belongsToCodeHost(host) && (path.hasSuffix("/-/merge_requests/\(iid)") || gitHubPullRequest?.number == iid)
     }
 }

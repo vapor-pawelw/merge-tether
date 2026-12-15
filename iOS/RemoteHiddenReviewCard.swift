@@ -47,7 +47,8 @@ struct RemoteHiddenReviewCard: View {
         .contextMenu { menuItems }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote.card.\(card.id)")
-        .environment(\.gitLabPersonSourceURL, nil)
+        .environment(\.gitLabPersonSourceURL, card.url)
+        .environment(\.gitLabViewerUsername, card.viewer(in: model.state.board?.account ?? ""))
         .confirmationDialog(Text(.Board.boardReviewAssignmentLeave), isPresented: Binding(
             get: { reviewToLeave != nil }, set: { if !$0 { reviewToLeave = nil } }
         ), titleVisibility: .visible, presenting: reviewToLeave) { selected in
@@ -64,7 +65,7 @@ struct RemoteHiddenReviewCard: View {
             Text(verbatim: card.repositoryName)
                 .fontWeight(.medium).lineLimit(1).truncationMode(.middle).foregroundStyle(.tint)
             if let iid = card.mergeRequestIID {
-                Text(verbatim: "!\(iid)").monospacedDigit().fixedSize()
+                Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
             }
         }
         .font(.caption).foregroundStyle(.secondary)

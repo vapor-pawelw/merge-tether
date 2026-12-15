@@ -293,10 +293,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitLab"
+            "value": "Repository"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "GitLab"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Repozytorium"}}
       }
     },
     "automationHistory.source.mergeTether": {
@@ -497,10 +497,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Some GitLab activity could not be loaded."
+            "value": "Some repository activity could not be loaded."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się wczytać części aktywności GitLab."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się wczytać części aktywności w repozytorium."}}
       }
     },
     "automationHistory.loading": {
@@ -509,10 +509,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loading GitLab activity"
+            "value": "Loading repository activity"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wczytywanie aktywności GitLab"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Wczytywanie aktywności w repozytorium"}}
       }
     },
     "automationHistory.action.approved": {

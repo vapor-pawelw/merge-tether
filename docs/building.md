@@ -5,7 +5,7 @@
 - macOS 14+
 - Xcode 26+ (Swift 6 and generated string-catalog symbols)
 - [mise](https://mise.jdx.dev) — `brew install mise`
-- [glab](https://gitlab.com/gitlab-org/cli) — `brew install glab`, then run `glab auth login`
+- For a live board, use [gh](https://cli.github.com/), [glab](https://gitlab.com/gitlab-org/cli) or both. [Connect your accounts](code-hosts.md).
 
 ## First-time setup
 
@@ -23,7 +23,7 @@ open MergeTether.xcworkspace
 
 Build and run the `MergeTether` scheme from Xcode. MergeTether is a regular Dock application with a resizable main window. Closing the window keeps background monitoring active until the app is quit.
 
-Manual GitLab management requires authenticated `glab`. Agent automation additionally requires a compatible, signed-in Codex CLI or Claude CLI.
+The Mac uses the authenticated CLI for each enabled service. You can complete setup without connecting either service. Agent automation additionally requires a compatible, signed-in Codex CLI or Claude CLI.
 
 ## Local relay configuration
 
@@ -318,23 +318,21 @@ The report/retention tests run without Xcode or GitLab:
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/TestTools
 ```
 
-Workflow tests inject `InMemoryGitLab` through `GlabService`'s command runner.
-The real command construction, JSON decoding, workflow logic and authorization
-checks still execute; API state and rendezvous barriers are in memory. Evidence
-store and restart tests keep isolated persistence where that is the behavior
-under test. Production uses the existing `ProcessRunner` by default. This small
-transport seam avoids a broad service-protocol rewrite and lets adapter tests
-continue testing the real subprocess boundary independently.
+Workflow tests inject `InMemoryGitLab` or `InMemoryGitHub` through the
+`CodeHostService` command runner. Both exercise the production `CodeHostProvider`
+adapters, command construction, decoding and authorization checks. API state
+and rendezvous barriers stay in memory. Evidence and restart tests use isolated
+storage. The app tests run in English so presentation assertions use a consistent
+catalog across developer machines.
 
 Adapter tests inject temporary `glab` scripts returning synthetic local data, or
 leave the executable unset. Paths to installed CLIs in settings tests are only
 persistence fixtures. Assistant CLI tests likewise inject local scripts/probes.
 Real shell/Python processes remain in adapter tests to cover pipe capture, exit
-codes, timeouts, cancellation and descendant cleanup. No live GitLab account or
-installed `glab` is required. Debug test hosts reject direct launches of `glab`,
-`codex` and `claude` outside the temporary fixture directory, including symlinked
+codes, timeouts, cancellation and descendant cleanup. Tests require no live account or installed service CLI.
+Debug test hosts reject direct launches of `gh`, `glab`, `codex` and `claude` outside the temporary fixture directory, including symlinked
 paths. The runner also marks its isolated HOME explicitly to permit classifier
-fixtures installed there. Discovery does not probe installed `glab` or a login
+fixtures installed there. Discovery does not probe installed service CLIs or a login
 shell in a test host, and assistant discovery considers only its isolated HOME
 fixture rather than desktop bundles or global binaries. Guard rejections make the runner fail even if application
 code catches the launch error. Ordinary application launches retain their existing behavior.

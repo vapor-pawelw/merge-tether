@@ -566,8 +566,7 @@ final class ReReviewCoordinator {
                     let diff: Data
                     do {
                         diff = try await ReadOnlyAssessmentRetry.run(isCurrent: isCurrentVerification, wait: retryWait) {
-                            try await glab.mergeRequestAPI("/projects/\(request.projectID)/merge_requests/\(request.iid)/raw_diffs",
-                                host: host, decode: { $0 })
+                            try await glab.api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
                         }
                     } catch {
                         guard isCurrentVerification(), !(error is CancellationError) else { return }

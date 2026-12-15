@@ -42,7 +42,9 @@ extension RemoteConnection: RemoteHostTransport {}
     private var connection: (any RemoteHostTransport)?
     private var hostSession = UUID()
     private var account = ""
-    private var accountRevision: UInt64?
+    private var serviceFilter: CodeHost?
+    private var source: RemoteConnectedBoard { .init(monitor, filter: serviceFilter) }
+    private var sourceAccounts: [RemoteConnectedBoard.Identity] = []
     private let gate: RemoteCommandGate
     private let now: () -> Date
     private var phoneSupportsCommentReview = false
@@ -99,8 +101,8 @@ extension RemoteConnection: RemoteHostTransport {}
             }
         }
     }
-    private var originObserver: UUID?
-    private var authorKindObserver: UUID?
+    private var originObservers: [CodeHost: UUID] = [:]
+    private var authorKindObservers: [CodeHost: UUID] = [:]
     private var originSubscription: RemoteDetailOriginSubscription?
     @ObservationIgnored private var originUpdateTask: Task<Void, Never>?
     @ObservationIgnored private(set) var detailTask: Task<Void, Never>?
@@ -189,10 +191,12 @@ extension RemoteConnection: RemoteHostTransport {}
         } catch { failed = true }
     }
     func disable() {
-        if let originObserver { monitor.attention.displayAIOriginCoordinator?.removeOriginObserver(originObserver) }
-        originObserver = nil
-        if let authorKindObserver { monitor.glab.removeFeedbackAccountObserver(authorKindObserver) }
-        authorKindObserver = nil
+        for session in monitor.connections?.all ?? [monitor] {
+            if let id = originObservers[session.provider] { session.attention.displayAIOriginCoordinator?.removeOriginObserver(id) }
+            if let id = authorKindObservers[session.provider] { session.glab.removeFeedbackAccountObserver(id) }
+        }
+        originObservers.removeAll()
+        authorKindObservers.removeAll()
         startupGeneration = UUID(); startupLoadTask?.cancel()
         connection?.stop(); connection = nil; pairing = nil; connected = false
         recentDetails.removeAll()
@@ -235,14 +239,16 @@ extension RemoteConnection: RemoteHostTransport {}
     }
     private func start(_ pair: RemotePairing) {
         do {
-            if authorKindObserver == nil {
-                authorKindObserver = monitor.glab.observeFeedbackAccountKinds { [weak self] event in
-                    self?.receiveFeedbackAccountKind(event)
+            for session in monitor.connections?.all ?? [monitor] {
+                if authorKindObservers[session.provider] == nil {
+                    authorKindObservers[session.provider] = session.glab.observeFeedbackAccountKinds { [weak self] event in
+                        self?.receiveFeedbackAccountKind(event)
+                    }
                 }
-            }
-            if originObserver == nil, let coordinator = monitor.attention.displayAIOriginCoordinator {
-                originObserver = coordinator.observePersistedOrigins { [weak self] event in
-                    self?.receivePersistedOrigins(event)
+                if originObservers[session.provider] == nil, let coordinator = session.attention.displayAIOriginCoordinator {
+                    originObservers[session.provider] = coordinator.observePersistedOrigins { [weak self] event in
+                        self?.receivePersistedOrigins(event)
+                    }
                 }
             }
             resetConnectionSession()
@@ -318,6 +324,7 @@ extension RemoteConnection: RemoteHostTransport {}
         switch message.type {
         case .hello:
             guard let challenge = message.challenge else { return }
+            serviceFilter = message.serviceFilter
             avatarTask?.cancel(); avatarTask = nil; snapshotChallenge = challenge
             boardReadyTask?.cancel(); boardReadyTask = nil
             phoneSupportsCommentReview = message.capabilities?.contains(RemoteMessage.commentReviewCapability) == true
@@ -341,11 +348,11 @@ extension RemoteConnection: RemoteHostTransport {}
             if !phoneSupportsOriginUpdates { clearOriginSubscription() }
             let fresh: Bool
             if message.refresh == true {
-                monitor.markBoardIssueRefresh()
+                source.monitors.forEach { $0.markBoardIssueRefresh() }
                 fresh = await refreshSource(deadline: .now + .seconds(35))
             } else {
                 let settled = await waitForSource(deadline: .now + .seconds(4))
-                fresh = settled && monitor.lastRefresh != nil
+                fresh = settled && source.refreshed
             }
             guard connection === active else { return }
             var board = snapshot()
@@ -365,7 +372,7 @@ extension RemoteConnection: RemoteHostTransport {}
         case .boardOrderRequest:
             guard phoneSupportsBoardOrder, let challenge = message.challenge, let move = message.boardOrderMove else { return }
             var board = snapshot()
-            if monitor.lastRefresh == nil { board.partial = true }
+            if !source.refreshed { board.partial = true }
             let applied = board.permitsOrderMove(move) && applyBoardOrderMove(move)
             if applied { board = snapshot() }
             do { try await active.send(.init(type: .snapshot, challenge: challenge, board: board,
@@ -412,12 +419,12 @@ extension RemoteConnection: RemoteHostTransport {}
             let deadline = ContinuousClock.now + .seconds(35)
             let fresh: Bool
             if handlesReviewAssignment {
-                fresh = monitor.lastRefresh != nil
+                fresh = source.refreshed
             } else if handlesInboxUpdate || command.isFeedbackSuggestionDecision || command.isDraftRegeneration || refreshesItself {
                 fresh = true
             } else if Self.validatesTargetWithoutRefreshingBoard(command, cardChange: cardChange) {
                 let settled = await waitForSource(deadline: deadline)
-                fresh = settled && monitor.lastRefresh != nil
+                fresh = settled && source.refreshed
             } else {
                 fresh = await refreshSource(deadline: deadline)
             }
@@ -444,20 +451,21 @@ extension RemoteConnection: RemoteHostTransport {}
                     guard action.kind == .markDone, command.argument == nil else { return .changed }
                     let connectionID = ObjectIdentifier(active), pairingSession = pairing.sessionID
                     let session = current.hostSession, account = current.account
-                    let revision = self.monitor.glab.accountRevision
+                    let revisions = self.source.identities
                     let isCurrent: @MainActor @Sendable () -> Bool = {
                         !Task.isCancelled && self.connected && self.connection.map(ObjectIdentifier.init) == connectionID
                             && self.pairing?.sessionID == pairingSession && self.hostSession == session
-                            && self.account == account && self.monitor.glab.accountRevision == revision
-                            && !self.monitor.isLoading
+                            && self.account == account && self.source.identities == revisions
+                            && !self.source.monitors.contains(where: \.isLoading)
                     }
                     if command.isInboxRead {
-                        guard let selection = RemoteInboxReadSelection(self.monitor.inboxItems),
+                        guard let selection = self.source.inbox,
                               selection.action(hostSession: session, account: account) == action else { return .changed }
-                        return await selection.acknowledge(monitor: self.monitor, isCurrent: isCurrent)
+                        return await selection.acknowledge(monitors: self.source.monitors, isCurrent: isCurrent)
                     }
-                    return await RemoteInboxReadSelection.acknowledgeTodo(card: card, action: action,
-                        account: account, monitor: self.monitor, isCurrent: isCurrent)
+                    guard let owner = self.source.owner(of: card.id) else { return .changed }
+                    return await RemoteInboxReadSelection.acknowledgeTodo(card: RemoteConnectedBoard.local(card), action: action,
+                        account: owner.remoteAccount, monitor: owner, isCurrent: isCurrent)
                 }
                 return await MRActionSource.$isMobile.withValue(true) {
                     await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
@@ -487,9 +495,10 @@ extension RemoteConnection: RemoteHostTransport {}
 
     private func searchReviewers(_ search: RemoteReviewerSearch, cachedAvatarURLs: [URL], connection active: any RemoteHostTransport) async {
         let board = snapshot()
+        guard let monitor = source.owner(of: search.cardID) else { return }
         let revision = monitor.glab.accountRevision
         var candidates: [ReviewerCandidate]?
-        if search.matches(board), let request = reviewerEditingRequest(cardID: search.cardID) {
+        if search.matches(board), let request = reviewerEditingRequest(cardID: CodeHost.localCardID(search.cardID), monitor: monitor) {
             candidates = try? await monitor.searchReviewers(of: request, query: search.query, accountRevision: revision)
         }
         guard !Task.isCancelled, connection === active, revision == monitor.glab.accountRevision else { return }
@@ -504,25 +513,26 @@ extension RemoteConnection: RemoteHostTransport {}
         await withTaskCancellationHandler { await thumbnails.value } onCancel: { thumbnails.cancel() }
     }
 
-    private func reviewerEditingRequest(cardID: String) -> GitLabMergeRequest? {
+    private func reviewerEditingRequest(cardID: String, monitor: TodoMonitorService) -> GitLabMergeRequest? {
         monitor.boardSnapshot.own.first { "mr:\($0.id.projectID):\($0.id.iid)" == cardID }?.displayRequest
     }
     private func deliverAvatarThumbnails(_ candidates: [URL], challenge: UUID, session: UUID, excluding cached: [URL],
                                          over active: any RemoteHostTransport,
                                          isCurrent: @escaping @MainActor (RemoteHostController) -> Bool) -> Task<Void, Never>? {
-        guard connection === active, hostSession == session,
-              accountRevision == monitor.glab.accountRevision,
-              let host = monitor.glab.resolvedHost, let gitLab = URLComponents(string: "https://\(host)") else { return nil }
-        let revision = monitor.glab.accountRevision
+        let identities = source.identities
+        guard connection === active, hostSession == session, sourceAccounts == identities else { return nil }
+        let hosts = source.monitors.compactMap { $0.glab.resolvedHost.flatMap { URLComponents(string: "https://\($0)") } }
+        let includesGitHub = source.monitors.contains { $0.provider == .gitHub }
         let cached = Set(cached)
         let urls = candidates.filter { url in
             guard let hostname = url.host?.lowercased(), url.user == nil, url.password == nil, !cached.contains(url)
             else { return false }
             let port = url.port ?? 443
-            let gitLabAvatar = hostname == gitLab.host?.lowercased() && port == (gitLab.port ?? 443)
+            let hostAvatar = hosts.contains { hostname == $0.host?.lowercased() && port == ($0.port ?? 443) }
+            let githubAvatar = includesGitHub && hostname == "avatars.githubusercontent.com" && port == 443
             let gravatar = ["gravatar.com", "www.gravatar.com", "secure.gravatar.com"].contains(hostname)
                 && port == 443 && url.path.hasPrefix("/avatar/")
-            return gitLabAvatar || gravatar
+            return hostAvatar || githubAvatar || gravatar
         }
         guard !urls.isEmpty else { return nil }
         return Task { [weak self, weak active, readAvatarThumbnail] in
@@ -545,7 +555,7 @@ extension RemoteConnection: RemoteHostTransport {}
                 }
                 guard !Task.isCancelled, let self, let active, connection === active,
                       isCurrent(self), hostSession == session,
-                      monitor.glab.accountRevision == revision else { return }
+                      source.identities == identities else { return }
                 guard !thumbnails.isEmpty else { continue }
                 do { try await active.send(.init(type: .avatarThumbnails, challenge: challenge, avatarThumbnails: thumbnails)) }
                 catch { return }
@@ -563,21 +573,25 @@ extension RemoteConnection: RemoteHostTransport {}
                               connection active: any RemoteHostTransport) {
         guard request.isValid, activeDetailRequest != request else { return }
         let board = snapshot()
+        guard let monitor = self.source.owner(of: request.cardID) else {
+            Task { try? await active.send(.init(type: .details, detailResponse: .init(request: request, status: .changed))) }
+            return
+        }
         let sourceBoard = monitor.boardSnapshot
         let proposals = sourceBoard.proposals.compactMap { proposal in
             proposal.item.map { MergeRequestBoardSnapshot.Row(item: $0, latestJob: proposal.latestJob, intents: proposal.intents) }
         }
         let rows = sourceBoard.own + sourceBoard.reviewed + sourceBoard.otherMergeRequests + proposals
         guard request.matches(board), let pairingSession = pairing?.sessionID,
-              let row = rows.first(where: { "mr:\($0.id.projectID):\($0.id.iid)" == request.cardID }),
+              let row = rows.first(where: { "mr:\($0.id.projectID):\($0.id.iid)" == CodeHost.localCardID(request.cardID) }),
               let source = row.displayRequest,
-              let card = board.cards.first(where: { $0.id == request.cardID }),
+              let card = board.cards.first(where: { $0.id == CodeHost.localCardID(request.cardID) }),
               card.contextRevision == RemoteBoardAdapter.contextRevision(source) else {
             Task { try? await active.send(.init(type: .details, detailResponse: .init(request: request, status: .changed))) }
             return
         }
         if phoneSupportsReviewBoard, monitor.lastRefresh != nil, let action = request.reviewSeenAction(in: board) {
-            _ = RemoteBoardAdapter.acknowledgeReviewAssignment(card, action: action, monitor: monitor, account: board.account)
+            _ = RemoteBoardAdapter.acknowledgeReviewAssignment(RemoteConnectedBoard.local(card), action: action, monitor: monitor, account: monitor.remoteAccount)
         }
         cancelDetailAvatars()
         clearOriginSubscription()
@@ -606,12 +620,12 @@ extension RemoteConnection: RemoteHostTransport {}
             do {
                 if cachedOnly {
                     guard let username = monitor.glab.currentUsername else { throw RemoteMRDetailLoader.ReadError.changed }
-                    let details = await cachedDetails(request, source: source, row: row, username: username,
+                    let details = await cachedDetails(request, source: source, row: row, monitor: monitor, username: username,
                         digest: digest, checkedAt: board.updatedAt ?? now())
                     response = .init(request: request, status: .current, details: details)
                 } else {
                     if phoneSupportsDetailPreviews, let username = monitor.glab.currentUsername {
-                        let details = await cachedDetails(request, source: source, row: row, username: username,
+                        let details = await cachedDetails(request, source: source, row: row, monitor: monitor, username: username,
                             digest: digest, checkedAt: board.updatedAt ?? now())
                         let preview = RemoteDetailResponse(request: request, status: .current, details: details, isPreview: true)
                         let bounded = await Task.detached(priority: .userInitiated) { preview.bounded() }.value
@@ -687,7 +701,7 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func cachedDetails(_ request: RemoteDetailRequest, source: GitLabMergeRequest, row: MergeRequestBoardSnapshot.Row,
-                               username: String, digest: String?, checkedAt: Date) async -> RemoteMRDetails {
+                               monitor: TodoMonitorService, username: String, digest: String?, checkedAt: Date) async -> RemoteMRDetails {
         let criteriaOverride = monitor.settings.automation.aiCommentCriteriaOverride
         let cached = recentDetails[request.cardID].flatMap { $0.digest == digest && $0.criteriaOverride == criteriaOverride ? $0 : nil }
         let discussionRead = monitor.glab.cachedDiscussions(projectID: source.projectID, iid: source.iid)
@@ -740,7 +754,8 @@ extension RemoteConnection: RemoteHostTransport {}
         guard originUpdateTask == nil, phoneSupportsOriginUpdates, phoneSupportsDetails, connected,
               let active = connection, let pairingSession = pairing?.sessionID,
               let subscription = originSubscription, subscription.isDelivered else { return }
-        guard subscription.accountRevision == monitor.glab.accountRevision,
+        guard let monitor = source.owner(of: subscription.request.cardID),
+              subscription.accountRevision == monitor.glab.accountRevision,
               subscription.request.matches(snapshot()), originSubscription === subscription else {
             clearOriginSubscription(); return
         }
@@ -767,11 +782,21 @@ extension RemoteConnection: RemoteHostTransport {}
         }
     }
     private func refreshSource(deadline: ContinuousClock.Instant) async -> Bool {
-        await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: { self.sourceIsRefreshing },
-            refresh: { await self.monitor.refreshNow() }, validate: {
-            await self.monitor.attention.refreshPendingDrafts()
-            return self.monitor.lastError == nil && !self.monitor.attention.hasError && !self.monitor.authoredMergeRequests.hasError
-        })
+        let services = source.monitors
+        let identities = source.identities
+        return await RemoteRefreshBarrier.refresh(deadline: deadline, isRefreshing: { self.sourceIsRefreshing },
+            refresh: {
+                await withTaskGroup(of: Void.self) { group in
+                    for service in services { group.addTask { await service.refreshNow() } }
+                }
+            }, validate: {
+                await withTaskGroup(of: Void.self) { group in
+                    for service in services { group.addTask { await service.attention.refreshPendingDrafts() } }
+                }
+                return !services.isEmpty && self.source.identities == identities && services.allSatisfy {
+                    $0.lastError == nil && !$0.attention.hasError && !$0.authoredMergeRequests.hasError
+                }
+            })
     }
 
     private func waitForSource(deadline: ContinuousClock.Instant) async -> Bool {
@@ -779,51 +804,49 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func notifyWhenBoardSettles(challenge: UUID, session: UUID, over active: any RemoteHostTransport) {
-        let revision = monitor.glab.accountRevision
+        let identities = source.identities
         boardReadyTask = Task { [weak self, weak active] in
             guard let self, let active, await self.waitForSource(deadline: .now + .seconds(35)),
                   !Task.isCancelled, self.connection === active, self.hostSession == session,
-                  self.snapshotChallenge == challenge, self.monitor.glab.accountRevision == revision else { return }
+                  self.snapshotChallenge == challenge, self.source.identities == identities else { return }
             try? await active.send(.init(type: .hostReady))
         }
     }
 
-    private var sourceIsRefreshing: Bool {
-        monitor.isLoading || monitor.attention.isLoading || monitor.authoredMergeRequests.isLoading
-    }
+    private var sourceIsRefreshing: Bool { source.refreshing }
 
     private func snapshot() -> RemoteBoard {
-        let currentAccount = "\(monitor.glab.currentUsername ?? "")@\(monitor.glab.resolvedHost ?? "")"
-        if account != currentAccount || accountRevision != monitor.glab.accountRevision {
+        let context = source
+        if account != context.account || sourceAccounts != context.identities {
             clearOriginSubscription()
             recentDetails.removeAll()
-            account = currentAccount; accountRevision = monitor.glab.accountRevision; hostSession = UUID()
+            account = context.account
+            sourceAccounts = context.identities
+            hostSession = UUID()
             resolutionPreviews.removeAll()
             regenerationPreview = nil
         }
-        var board = RemoteBoardAdapter.board(monitor: monitor, session: hostSession, account: account,
-            includesBoardOrder: phoneSupportsBoardOrder, includesCardActions: phoneSupportsCardActions,
-            includesReviewBoard: phoneSupportsReviewBoard)
+        var board = context.project(session: hostSession, order: phoneSupportsBoardOrder,
+                                    actions: phoneSupportsCardActions, reviews: phoneSupportsReviewBoard)
         if phoneSupportsCardActions {
             let preferred = monitor.settings.conversationDestination
             let available = AssistantContextLauncher.availableDestinations()
             let ordered = available.filter { $0 == preferred } + available.filter { $0 != preferred }
             board.cardAssistants = ordered.compactMap { RemoteCardAssistant(rawValue: $0.rawValue) }
         }
-        if !board.partial {
-            let items = monitor.boardSnapshot.own.map(\.item)
+        if !board.partial, !resolutionPreviews.isEmpty {
             for lane in board.lanes.indices {
                 for index in board.lanes[lane].cards.indices {
                     let card = board.lanes[lane].cards[index]
-                    if let prepared = resolutionPreviews[card.id],
-                       let item = items.first(where: { "mr:\($0.id.projectID):\($0.id.iid)" == card.id }) {
-                        board.lanes[lane].cards[index] = RemoteBoardAdapter.resolutionPreview(card, item: item, prepared: prepared, monitor: monitor)
-                    }
+                    guard let prepared = resolutionPreviews[card.id], let owner = context.owner(of: card.id),
+                          let item = owner.boardSnapshot.own.first(where: { "mr:\($0.id.projectID):\($0.id.iid)" == card.localID })?.item
+                    else { continue }
+                    board.lanes[lane].cards[index] = RemoteBoardAdapter.resolutionPreview(card, item: item, prepared: prepared, monitor: owner)
                 }
             }
         }
-        if phoneSupportsDraftRegeneration {
-            board.draftRegeneration = draftRegenerationControl(isPartial: board.partial)
+        if phoneSupportsDraftRegeneration, context.monitors.count == 1, let monitor = context.monitors.first {
+            board.draftRegeneration = draftRegenerationControl(monitor: monitor, isPartial: board.partial)
         }
         return board.forClient(supportsCommentReview: phoneSupportsCommentReview, supportsMergeActions: phoneSupportsMergeActions,
             supportsMRControls: phoneSupportsMRControls, supportsCommentOrigins: phoneSupportsCommentOrigins,
@@ -834,15 +857,18 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {
-        let targets = monitor.boardSnapshot.manualOrderEntries.map(\.target)
-        guard let source = targets.first(where: { RemoteBoardAdapter.boardOrderCardID($0) == move.source.cardID }),
-              let destination = targets.first(where: { RemoteBoardAdapter.boardOrderCardID($0) == move.destinationID }) else {
-            return false
+        let board = source
+        func target(for id: String) -> MRAutomationScope.Target? {
+            board.owner(of: id)?.boardSnapshot.manualOrderEntries.first {
+                RemoteBoardAdapter.boardOrderCardID($0.target) == CodeHost.localCardID(id)
+            }?.target
         }
-        return monitor.moveBoardCard(source, to: destination, accountRevision: monitor.glab.accountRevision)
+        guard let monitor = board.owner(of: move.source.cardID), let from = target(for: move.source.cardID),
+              let to = target(for: move.destinationID) else { return false }
+        return monitor.moveBoardCard(from, to: to, accountRevision: monitor.glab.accountRevision, monitors: board.monitors)
     }
 
-    private func draftRegenerationControl(isPartial: Bool) -> RemoteDraftRegenerationControl? {
+    private func draftRegenerationControl(monitor: TodoMonitorService, isPartial: Bool) -> RemoteDraftRegenerationControl? {
         let coordinator = monitor.draftRegeneration
         let batch = coordinator.batch
         let count = coordinator.count(for: .all)
@@ -882,9 +908,9 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func draftRegenerationPage(for request: RemoteDraftRegenerationPageRequest) -> RemoteDraftRegenerationPage {
-        let currentAccount = "\(monitor.glab.currentUsername ?? "")@\(monitor.glab.resolvedHost ?? "")"
-        guard request.hostSession == hostSession, request.account == account, account == currentAccount,
-              accountRevision == monitor.glab.accountRevision, let batch = monitor.draftRegeneration.batch,
+        guard request.hostSession == hostSession, request.account == account, account == source.account,
+              sourceAccounts == source.identities, source.monitors.count == 1, let monitor = source.monitors.first,
+              let batch = monitor.draftRegeneration.batch,
               batch.id == request.batchID, batch.phase == .ready || batch.phase == .finished,
               let preview = regenerationPreview, preview.batchID == batch.id, preview.proposals == batch.proposals,
               preview.token == request.previewToken, let bytes = preview.bytes,
@@ -897,7 +923,8 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func executeDraftRegeneration(_ action: RemoteAction, argument: String?) async -> RemoteCommandResult.Status {
-        guard phoneSupportsDraftRegeneration, let operation = RemoteDraftRegenerationOperation(argument: argument) else { return .changed }
+        guard phoneSupportsDraftRegeneration, source.monitors.count == 1, let monitor = source.monitors.first,
+              let operation = RemoteDraftRegenerationOperation(argument: argument) else { return .changed }
         let coordinator = monitor.draftRegeneration
         switch (action.kind, operation) {
         case (.startDraftRegeneration, .start(let scope, let count, let instructions, let style)):
@@ -922,6 +949,13 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     private func execute(_ card: RemoteCard, action: RemoteAction, argument: String?, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
+        if card.id == RemoteDraftRegenerationControl.cardID {
+            return await executeDraftRegeneration(action, argument: argument)
+        }
+        guard let monitor = source.owner(of: card.id) else { return .changed }
+        let account = monitor.remoteAccount
+        let wireID = card.id
+        let card = RemoteConnectedBoard.local(card)
         if action.id == RemoteAction.reviewSeenID || action.id == RemoteAction.restoreHiddenReviewID {
             guard phoneSupportsReviewBoard, action.kind == .markDone, argument == nil else { return .changed }
             if action.id == RemoteAction.reviewSeenID {
@@ -934,9 +968,6 @@ extension RemoteConnection: RemoteHostTransport {}
                   let context = RemoteCardActionContext(card: card, board: monitor.boardSnapshot, monitor: monitor)
             else { return .changed }
             return await context.execute(change)
-        }
-        if card.id == RemoteDraftRegenerationControl.cardID {
-            return await executeDraftRegeneration(action, argument: argument)
         }
         if card.id.hasPrefix("completion:") {
             let handled = RemoteBoardAdapter.acknowledgeCompletion(card, action: action, monitor: monitor, account: account)
@@ -985,26 +1016,26 @@ extension RemoteConnection: RemoteHostTransport {}
         }
         if action.kind == .setCommentOrigin {
             guard phoneSupportsCommentOrigins, let request = RemoteCommentOriginRequest(argument: argument) else { return .changed }
-            let result = await executeCommentOrigin(request, item: item, refresh: refresh)
-            if result == .completed { recentDetails[card.id] = nil }
+            let result = await executeCommentOrigin(request, item: item, monitor: monitor, refresh: refresh)
+            if result == .completed { recentDetails[wireID] = nil }
             return result
         }
         if RemoteActionKind.mrControls.contains(action.kind) {
             guard phoneSupportsMRControls else { return .changed }
-            return await executeControl(action, item: item, row: row)
+            return await executeControl(action, item: item, monitor: monitor, row: row)
         }
         if action.kind == .editReviewers {
             guard phoneSupportsReviewerEditing,
-                  let request = reviewerEditingRequest(cardID: card.id) else { return .changed }
+                  let request = reviewerEditingRequest(cardID: card.id, monitor: monitor) else { return .changed }
             let changes: [ReviewerChange]
             if let single = ReviewerChange(argument: argument) {
                 changes = [single]
             } else if phoneSupportsReviewerBatches, let batch = ReviewerChange.Batch(argument: argument) {
                 changes = batch.changes
             } else { return .changed }
-            recentDetails[card.id] = nil
+            recentDetails[wireID] = nil
             let result = await monitor.changeReviewers(changes, of: request, accountRevision: monitor.glab.accountRevision)
-            recentDetails[card.id] = nil
+            recentDetails[wireID] = nil
             return result
         }
         switch action.kind {
@@ -1032,15 +1063,15 @@ extension RemoteConnection: RemoteHostTransport {}
         case .checkThreads:
             guard phoneSupportsMergeActions, let request = item.authoredRequest else { return .changed }
             do {
-                resolutionPreviews[card.id] = try await ManualDiscussionResolution.prepare(request, monitor: monitor,
+                resolutionPreviews[wireID] = try await ManualDiscussionResolution.prepare(request, monitor: monitor,
                     expectedFingerprint: item.observedDiscussionFingerprint)
                 return .checked
             } catch { return .changed }
         case .resolveThreads:
-            guard phoneSupportsMergeActions, let prepared = resolutionPreviews[card.id],
+            guard phoneSupportsMergeActions, let prepared = resolutionPreviews[wireID],
                   action.id == ManualDiscussionResolution.actionID(prepared.plan.eligibleIDs),
                   !prepared.plan.eligibleIDs.isEmpty else { return .changed }
-            resolutionPreviews[card.id] = nil
+            resolutionPreviews[wireID] = nil
             let result = await ManualDiscussionResolution.resolve(prepared, glab: monitor.glab, settings: monitor.settings)
             return result.isComplete ? .completed : result.resolved > 0 ? .partial : .changed
         case .finishCommentReview:
@@ -1111,7 +1142,7 @@ extension RemoteConnection: RemoteHostTransport {}
 
     /// Applies the phone's origin verdict only to comments that still match what the phone displayed.
     private func executeCommentOrigin(_ request: RemoteCommentOriginRequest,
-                                      item: MergeRequestAttentionMonitor.Item, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
+                                      item: MergeRequestAttentionMonitor.Item, monitor: TodoMonitorService, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
         guard let expected = item.mergeRequest,
               let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return .changed }
         let center = monitor.commentOrigins
@@ -1164,7 +1195,7 @@ extension RemoteConnection: RemoteHostTransport {}
     }
 
     /// Runs one MR control after the gate matched its token against the host board.
-    private func executeControl(_ action: RemoteAction, item: MergeRequestAttentionMonitor.Item,
+    private func executeControl(_ action: RemoteAction, item: MergeRequestAttentionMonitor.Item, monitor: TodoMonitorService,
                                 row: MergeRequestBoardSnapshot.Row?) async -> RemoteCommandResult.Status {
         func suffix(_ prefix: String) -> String? {
             action.id.hasPrefix(prefix) ? String(action.id.dropFirst(prefix.count)) : nil

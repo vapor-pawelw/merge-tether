@@ -586,8 +586,8 @@
     "remoteDetail.activityPartial": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Some GitLab activity is unavailable."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Część aktywności GitLab jest niedostępna."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Some repository activity is unavailable."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Część aktywności w repozytorium jest niedostępna."}}
       }
     },
     "remoteDetail.openDiscussion": {
@@ -671,13 +671,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open comment in GitLab"
+            "value": "Open comment in browser"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Otwórz komentarz w GitLabie"
+            "value": "Otwórz komentarz w przeglądarce"
           }
         }
       }
@@ -797,13 +797,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh this merge request from GitLab"
+            "value": "Refresh request details"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odśwież ten merge request z GitLaba"
+            "value": "Odśwież szczegóły zmian"
           }
         }
       }
@@ -831,13 +831,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This is a limited excerpt. Open GitLab for the full discussion and merge request."
+            "value": "This is a limited excerpt. Open the request in a browser for the full discussion and merge request."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "To ograniczony fragment. Otwórz GitLaba, aby zobaczyć pełną dyskusję i merge request."
+            "value": "To ograniczony fragment. Otwórz stronę zmian, aby zobaczyć pełną dyskusję i merge request."
           }
         }
       }
@@ -1141,10 +1141,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Feedback status comes from the current code and discussion assessment. Replies and GitLab resolution are shown separately."
+            "value": "Feedback status comes from the current code and discussion assessment. Replies and resolution are shown separately."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Stan uwag wynika z oceny bieżącego kodu i dyskusji. Odpowiedzi i rozstrzygnięcia w GitLabie są wyświetlane osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Stan uwag wynika z oceny bieżącego kodu i dyskusji. Odpowiedzi i rozstrzygnięcia są wyświetlane osobno."}}
       }
     },
     "remoteDetail.branches.%@.%@": {
@@ -1300,13 +1300,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MergeTether's explanation for you. It stays in the app and is never posted to GitLab."
+            "value": "MergeTether's explanation for you. It stays in the app and is never posted to the service."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wyjaśnienie MergeTether dla Ciebie. Pozostaje w aplikacji i nigdy nie trafia do GitLaba."
+            "value": "Wyjaśnienie MergeTether dla Ciebie. Pozostaje w aplikacji i nigdy nie trafia do serwisu."
           }
         }
       }
@@ -1317,13 +1317,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Known bot or automation account, confirmed by GitLab metadata or your local bot list. Its comments are classified as Bot without distinguishing scripts from AI. This classification cannot be changed here. Automatic bot replies require their separate publication permission."
+            "value": "Known bot or automation account, confirmed by account metadata or your local bot list. Its comments are classified as Bot without distinguishing scripts from AI. This classification cannot be changed here. Automatic bot replies require their separate publication permission."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konto bota lub automatyzacji, potwierdzone przez dane GitLaba albo lokalną listę botów. Jego komentarze mają etykietę Bot bez rozróżniania skryptów i AI. Nie można tutaj zmienić tej klasyfikacji. Automatyczne odpowiedzi botom wymagają osobnego uprawnienia do publikacji."
+            "value": "Konto bota lub automatyzacji, potwierdzone przez dane serwisu albo lokalną listę botów. Jego komentarze mają etykietę Bot bez rozróżniania skryptów i AI. Nie można tutaj zmienić tej klasyfikacji. Automatyczne odpowiedzi botom wymagają osobnego uprawnienia do publikacji."
           }
         }
       }
@@ -1334,13 +1334,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All requested concerns have been handled through verified corrections in the current remote merge-request code or metadata, substantive answers, or justified decisions not to implement a suggestion. Required published replies and GitLab thread resolution are shown separately."
+            "value": "All requested concerns have been handled through verified corrections in the current remote merge-request code or metadata, substantive answers, or justified decisions not to implement a suggestion. Required published replies and thread resolution are shown separately."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wszystkie zgłoszone kwestie zostały obsłużone przez zweryfikowane poprawki w aktualnym zdalnym kodzie lub metadanych merge requesta, merytoryczne wyjaśnienia albo uzasadnioną decyzję o niewprowadzaniu sugestii. Wymagane opublikowane odpowiedzi i rozwiązanie wątku w GitLabie są pokazywane osobno."
+            "value": "Wszystkie zgłoszone kwestie zostały obsłużone przez zweryfikowane poprawki w aktualnym zdalnym kodzie lub metadanych merge requesta, merytoryczne wyjaśnienia albo uzasadnioną decyzję o niewprowadzaniu sugestii. Wymagane opublikowane odpowiedzi i rozwiązanie wątku są pokazywane osobno."
           }
         }
       }

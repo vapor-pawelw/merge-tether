@@ -860,7 +860,7 @@ final class MergeWorkflowAutomation {
             assessmentInstructions = """
                 This is a NEW current-state assessment, not a retry of an earlier worker. An old local pipeline claim has no recorded worker.
                 Do not replay any prior task, command, push, job retry, draft operation or claimed result.
-                First reconcile live GitLab account, MR/source head \(source), target \(current.targetBranch) at \(targetSHA),
+                First reconcile live \(glab.provider.name) account, MR/source head \(source), target \(current.targetBranch) at \(targetSHA),
                 pipeline \(pipelineID), current jobs and retry history, recent commits, discussions and existing drafts before any writes.
                 The old receipt alone does not require a user decision: the configured permissions authorize a fresh diagnosis of the CURRENT state.
                 Identify work already delivered or underway and avoid duplicate fixes, retries and replies. If ownership, delivery or the current
@@ -889,7 +889,7 @@ final class MergeWorkflowAutomation {
         case .blockerChange, .stackDependencyMerged: nil
         }
         let isolation = mrWorkflow == .followUp ? "\n\n\(AssistantAutomationRunner.isolatedFixInstructions)" : ""
-        let suppliedEvidence = readsInCodex ? "" : "\n\n<gitlab-evidence>\n" + evidence + "\n</gitlab-evidence>"
+        let suppliedEvidence = readsInCodex ? "" : glab.provider.evidenceBlock(evidence)
         let bindLaunchSnapshot = event.kind == .reviewUpdate || blocker != nil || entry.pipelineClaimAssessment != nil
             || failureAfterInfrastructureRetry != nil
         if let failureAfterInfrastructureRetry, let handoff {
@@ -915,7 +915,7 @@ final class MergeWorkflowAutomation {
         do {
             job = try await AssistantAutomationRunner.launch(
                 settingsBeforeLaunch.assistant,
-                title: "\(repository) !\(latest.iid) (\(latest.author.assistantTitleName(viewerUsername: entry.user.username)))",
+                title: "\(repository) \(latest.webURL.requestReference(latest.iid)) (\(latest.author.assistantTitleName(viewerUsername: entry.user.username)))",
                 stackPosition: stackPosition,
                 mergeRequestURL: latest.webURL,
                 prompt: context + isolation + suppliedEvidence,
@@ -1128,11 +1128,11 @@ private extension MergeWorkflowTrigger {
         case .newDiscussion:
             "Evaluate the new review threads on my MR. For warranted fixes, implement, verify, commit, push when authorized, and verify remote HEAD/content before saving response drafts. With push off, pending or failed, report the result in the run summary."
         case .blockerChange:
-            "Explain which GitLab merge blocker changed and what will unblock this MR."
+            "Explain which merge blocker changed and what will unblock this MR."
         case .stackDependencyMerged:
             "The parent MR in this stack was merged. Identify the correct target and prepare a rebase or retarget plan, showing which diff should remain. Leave the remote target and branches for the user."
         case .reviewWaiting:
-            "Track review waiting locally. Do not create reminders or other GitLab comments."
+            "Track review waiting locally. Do not create reminders or other comments."
         }
     }
 }

@@ -135,7 +135,7 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
     /// request or "#42" for an issue. Empty when the target type has no iid.
     var relativeIdentifier: String {
         guard let iid = target.iid else { return "" }
-        let prefix = targetType.identifierPrefix
+        let prefix = targetType == .mergeRequest && targetURL.gitHubPullRequest != nil ? "#" : targetType.identifierPrefix
         guard !prefix.isEmpty else { return "" }
         return "\(prefix)\(iid)"
     }
@@ -146,6 +146,9 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
     }
 
     var linkedNoteID: Int? {
+        if targetURL.gitHubPullRequest != nil, let fragment = targetURL.fragment {
+            return GitHubCommentKind.noteID(fragment: fragment)
+        }
         guard let fragment = targetURL.fragment, fragment.hasPrefix("note_"),
               let id = Int(fragment.dropFirst("note_".count)), id > 0 else { return nil }
         return id

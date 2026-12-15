@@ -54,7 +54,7 @@ struct BoardCardMoveButtons: View {
 
     private func move(_ anchor: MRAutomationScope.Target, insertion: BoardOrderInsertion) {
         guard let destination = drag.destination(beside: anchor, insertion: insertion,
-            in: monitor.boardSnapshot.manualOrderEntries), destination == anchor else { return }
+            in: monitor.connectedBoard.manualOrderEntries), destination == anchor else { return }
         _ = monitor.moveBoardCard(drag.entry.target, to: destination, accountRevision: drag.accountRevision)
     }
 }

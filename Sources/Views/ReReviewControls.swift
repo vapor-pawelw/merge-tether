@@ -105,9 +105,7 @@ struct ReReviewControls: View {
     }
 
     private func noteURL(_ id: Int) -> URL {
-        var components = URLComponents(url: item.url, resolvingAgainstBaseURL: false)
-        components?.fragment = "note_\(id)"
-        return components?.url ?? item.url
+        return item.url.reviewNoteURL(id) ?? item.url
     }
 
     private func blockers(for readiness: ReReviewReadiness) -> [ReReviewReadiness.Blocker]? {

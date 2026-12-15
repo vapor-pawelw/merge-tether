@@ -1,12 +1,14 @@
 import SwiftUI
 
 struct OnboardingDoneStep: View {
+    let needsConnection: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(.Onboarding.onboardingDoneTitle)
                 .font(.title3.weight(.semibold))
 
-            Text(.Onboarding.onboardingDoneBody)
+            Text(needsConnection ? .Settings.settingsServicesDoneLater : .Onboarding.onboardingDoneBody)
                 .foregroundStyle(.secondary)
 
             Image(systemName: "checkmark.seal.fill")

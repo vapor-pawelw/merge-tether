@@ -32,10 +32,28 @@ final class SettingsManager {
     @ObservationIgnored var onAutomationChanged: ((AutomationSettings) -> Void)?
     @ObservationIgnored private var changedMRKeys: Set<String> = []
     @ObservationIgnored private var mrSettingsArchive = MRSettingsArchive()
-    @ObservationIgnored private var activeGitLabAccount: GitLabAccountIdentity?
-    var requiresAuthenticatedGitLabAccount = false
-    private var accountBindingSaved = false
-    var accountReadyForWrites: Bool { !requiresAuthenticatedGitLabAccount || accountBindingSaved }
+    private var activeAccounts: [CodeHost: GitLabAccountIdentity] = [:]
+    var requiresAuthenticatedAccount = false
+    private var savedAccounts: Set<CodeHost> = []
+    var accountReadyForWrites: Bool { !requiresAuthenticatedAccount || !savedAccounts.isEmpty }
+
+    func accountReadyForWrites(_ target: MRAutomationScope.Target) -> Bool {
+        guard requiresAuthenticatedAccount else { return true }
+        return savedAccounts.contains { provider in
+            guard let account = activeAccounts[provider] else { return false }
+            return account.host == target.host && account.username == target.username &&
+                (target.userID == nil || target.userID == account.userID)
+        }
+    }
+
+    func accountPersistenceFailed(_ provider: CodeHost, host: String, username: String) -> Bool {
+        guard let account = activeAccounts[provider], account.host == host, account.username == username else { return false }
+        return !savedAccounts.contains(provider)
+    }
+
+    private func activeAccount(on host: String) -> GitLabAccountIdentity? {
+        activeAccounts.values.first { $0.host == host }
+    }
 
     private struct ThreadPublicationKey: Codable, Hashable {
         let host: String
@@ -47,7 +65,7 @@ final class SettingsManager {
     private var threadPublicationChoices: [ThreadPublicationKey: MRAutomationPreference] = [:]
 
     func threadPublicationPermissions(for target: MRAutomationScope.Target) -> [String: MRAutomationPreference] {
-        guard accountReadyForWrites, let userID = authenticatedAccountID(host: target.host, username: target.username),
+        guard accountReadyForWrites(target), let userID = authenticatedAccountID(host: target.host, username: target.username),
               target.userID == nil || target.userID == userID, let iid = target.iid else { return [:] }
         let request = GitLabMergeRequestID(projectID: target.projectID, iid: iid)
         return threadPublicationChoices.reduce(into: [:]) { choices, entry in
@@ -60,7 +78,7 @@ final class SettingsManager {
     @discardableResult
     func setThreadPublication(_ preference: MRAutomationPreference, discussionID: String,
                               for target: MRAutomationScope.Target) -> Bool {
-        guard accountReadyForWrites, let userID = authenticatedAccountID(host: target.host, username: target.username),
+        guard accountReadyForWrites(target), let userID = authenticatedAccountID(host: target.host, username: target.username),
               target.userID == nil || target.userID == userID, target.projectID > 0, let iid = target.iid, iid > 0,
               !discussionID.isEmpty else { return false }
         let key = ThreadPublicationKey(host: target.host, userID: userID,
@@ -113,36 +131,42 @@ final class SettingsManager {
         })
     }
 
-    /// Called synchronously after a successful, session-bound read of GitLab's /user.
+    /// Rebinding an account must not reassign the other service's permissions or jobs.
     func bindAuthenticatedAccount(_ account: GitLabAccountIdentity) -> Bool {
-        guard let id = account.userID, id > 0, !account.host.isEmpty, !account.username.isEmpty else { return false }
-        if activeGitLabAccount == account, activeGitLabAccount?.username == account.username {
-            if !accountBindingSaved { accountBindingSaved = save() }
-            return accountBindingSaved
+        bindAuthenticatedAccount(account, provider: .gitLab)
+    }
+
+    func bindAuthenticatedAccount(_ account: GitLabAccountIdentity, provider: CodeHost) -> Bool {
+        guard let id = account.userID, id > 0, !account.host.isEmpty, !account.username.isEmpty,
+              provider != .gitLab || !gitHubEnabled || account.host.caseInsensitiveCompare(gitHubHost) != .orderedSame,
+              !activeAccounts.contains(where: { $0.key != provider && $0.value.host.caseInsensitiveCompare(account.host) == .orderedSame }) else { return false }
+        let previous = activeAccounts[provider]
+        if previous == account, previous?.username == account.username {
+            if !savedAccounts.contains(provider), save() { savedAccounts.insert(provider) }
+            return savedAccounts.contains(provider)
         }
 
-        let previous = activeGitLabAccount
-        accountBindingSaved = false
+        savedAccounts.remove(provider)
         if mrSettingsArchive.accountNames.last(where: { $0 == account })?.username != account.username
             || mrSettingsArchive.accountNames.last(where: { $0.host == account.host && $0.username == account.username }) != account {
             mrSettingsArchive.accountNames.append(account)
         }
-        activeGitLabAccount = account
+        activeAccounts[provider] = account
         assistantHandoffs = assistantHandoffs.map { handoff in
-            guard handoff.accountUserID == nil else { return handoff }
+            guard handoff.accountUserID == nil, handoff.key.work.host == account.host || handoff.key.work.host == previous?.host
+            else { return handoff }
             var bound = handoff
             bound.accountUserID = reboundTarget(handoff.key.automationTarget, projectedFor: previous).userID
             return bound
         }
         reprojectAccountTargets(from: previous)
-        accountBindingSaved = save()
-        return accountBindingSaved
+        if save() { savedAccounts.insert(provider) }
+        return savedAccounts.contains(provider)
     }
 
-    func clearAuthenticatedAccount() {
-        guard let previous = activeGitLabAccount else { return }
-        activeGitLabAccount = nil
-        accountBindingSaved = false
+    func clearAuthenticatedAccount(provider: CodeHost = .gitLab) {
+        guard let previous = activeAccounts.removeValue(forKey: provider) else { return }
+        savedAccounts.remove(provider)
         reprojectAccountTargets(from: previous)
     }
 
@@ -170,7 +194,7 @@ final class SettingsManager {
     }
 
     func authenticatedAccountID(host: String, username: String) -> Int? {
-        guard let account = activeGitLabAccount, account.host == host, account.username == username else { return nil }
+        guard let account = activeAccount(on: host), account.host == host, account.username == username else { return nil }
         return account.userID
     }
 
@@ -206,7 +230,7 @@ final class SettingsManager {
                                projectedFor previous: GitLabAccountIdentity?,
                                unboundSafety: Bool = false) -> MRAutomationScope.Target {
         let canonical = canonicalTarget(target, projectedFor: previous)
-        guard canonical.userID == nil, let account = activeGitLabAccount, canonical.account.matches(account) else {
+        guard canonical.userID == nil, let account = activeAccount(on: canonical.host), canonical.account.matches(account) else {
             return canonical
         }
         // An unbound safety preference must take effect in the session that binds it.
@@ -217,7 +241,7 @@ final class SettingsManager {
     }
 
     private func projectedTarget(_ target: MRAutomationScope.Target) -> MRAutomationScope.Target {
-        guard let account = activeGitLabAccount, target.account == account else { return target }
+        guard let account = activeAccount(on: target.host), target.account == account else { return target }
         return target.forAccount(.init(host: account.host, username: account.username))
     }
 
@@ -257,6 +281,34 @@ final class SettingsManager {
     var onboardingCompleted: Bool
     var glabPath: URL?
     var resolvedHost: String?
+    var gitLabEnabled = false
+    var gitHubEnabled = false
+    var gitHubHost = "github.com"
+    var ghPath: URL?
+    var codeHostFilter: CodeHost?
+
+    func isEnabled(_ provider: CodeHost) -> Bool {
+        provider == .gitHub ? gitHubEnabled : gitLabEnabled
+    }
+
+    func executable(for provider: CodeHost) -> URL? {
+        provider == .gitHub ? ghPath : glabPath
+    }
+
+    func host(for provider: CodeHost) -> String? {
+        provider == .gitHub ? CodeHost.gitHubHostname(gitHubHost) : resolvedHost
+    }
+
+    func rememberConnection(_ service: CodeHostService) {
+        switch service.provider {
+        case .gitLab:
+            glabPath = service.executableURL
+            resolvedHost = service.resolvedHost
+        case .gitHub:
+            ghPath = service.executableURL
+        }
+    }
+
     var launchAtLoginPreference: Bool
     var lastMenuOpenedAt: Date?
     /// Managed MRs where the user turned off automatic approval.
@@ -346,7 +398,7 @@ final class SettingsManager {
     @discardableResult
     func reconcileHiddenReview(_ target: MRAutomationScope.Target, request: GitLabMergeRequest,
                                reviewerID: Int, hideID: UUID?) -> Bool {
-        let owner = canonicalTarget(target, projectedFor: activeGitLabAccount).userID
+        let owner = canonicalTarget(target, projectedFor: activeAccount(on: target.host)).userID
         guard hiddenMergeRequests.targets.contains(target),
               hiddenMergeRequests.details[target]?.hideID == hideID,
               owner == nil || owner == reviewerID,
@@ -617,6 +669,15 @@ final class SettingsManager {
         self.onboardingCompleted = defaults.bool(forKey: Key.onboardingCompleted)
         self.launchAtLoginPreference = defaults.bool(forKey: Key.launchAtLoginPreference)
         self.resolvedHost = defaults.string(forKey: Key.resolvedHost)
+        // Existing installations predate service switches. A fresh setup starts
+        // with no account and must not probe a CLI before the user chooses it.
+        let legacyGitLab = defaults.bool(forKey: Key.onboardingCompleted)
+            || defaults.string(forKey: Key.resolvedHost) != nil || defaults.string(forKey: Key.glabPath) != nil
+        self.gitLabEnabled = defaults.object(forKey: Key.gitLabEnabled) as? Bool ?? legacyGitLab
+        self.gitHubEnabled = defaults.bool(forKey: Key.gitHubEnabled)
+        self.gitHubHost = defaults.string(forKey: Key.gitHubHost).flatMap(CodeHost.gitHubHostname) ?? "github.com"
+        if let path = defaults.string(forKey: Key.ghPath), !path.isEmpty { self.ghPath = URL(fileURLWithPath: path) }
+        self.codeHostFilter = defaults.string(forKey: Key.codeHostFilter).flatMap(CodeHost.init(rawValue:))
         let storedMenuOpenedAt = defaults.double(forKey: Key.lastMenuOpenedAt)
         self.lastMenuOpenedAt = storedMenuOpenedAt > 0
             ? Date(timeIntervalSince1970: storedMenuOpenedAt)
@@ -673,7 +734,7 @@ final class SettingsManager {
         var storedAutomation = automation
         let accountScope: MRAutomationScope?
         if !mrSettingsArchive.accountNames.isEmpty {
-            storedAutomation.scope.mapAccountTargets { canonicalTarget($0, projectedFor: activeGitLabAccount) }
+            storedAutomation.scope.mapAccountTargets { canonicalTarget($0, projectedFor: activeAccount(on: $0.host)) }
             accountScope = storedAutomation.scope
             storedAutomation.scope.mapAccountTargets(mirrorTarget)
         } else { accountScope = nil }
@@ -711,6 +772,11 @@ final class SettingsManager {
         defaults.set(addNewReviewsToReviewed, forKey: Key.addNewReviewsToReviewed)
         defaults.set(treatAssignedMergeRequestsAsOwn, forKey: Key.treatAssignedMergeRequestsAsOwn)
         defaults.set(onboardingCompleted, forKey: Key.onboardingCompleted)
+        defaults.set(gitLabEnabled, forKey: Key.gitLabEnabled)
+        defaults.set(gitHubEnabled, forKey: Key.gitHubEnabled)
+        defaults.set(gitHubHost, forKey: Key.gitHubHost)
+        defaults.set(ghPath?.path, forKey: Key.ghPath)
+        defaults.set(codeHostFilter?.rawValue, forKey: Key.codeHostFilter)
         defaults.set(launchAtLoginPreference, forKey: Key.launchAtLoginPreference)
         if let glabPath {
             defaults.set(glabPath.path, forKey: Key.glabPath)
@@ -942,6 +1008,11 @@ final class SettingsManager {
         static let autoHandledEventBannersEnabled = "autoHandledEventBannersEnabled"
         static let lastSeenTodoIDs = "lastSeenTodoIDs"
         static let onboardingCompleted = "onboardingCompleted"
+        static let gitLabEnabled = "gitLabEnabled"
+        static let gitHubEnabled = "gitHubEnabled"
+        static let gitHubHost = "gitHubHost"
+        static let ghPath = "ghPath"
+        static let codeHostFilter = "codeHostFilter"
         static let glabPath = "glabPath"
         static let resolvedHost = "resolvedHost"
         static let launchAtLoginPreference = "launchAtLoginPreference"
@@ -1064,7 +1135,7 @@ extension SettingsManager {
                     if !persistenceStore.save(value, forKey: key, changed: false) { failedKeys.insert(key) }
                     return
                 }
-                let canonical = mapped(split(value)) { canonicalTarget($0, projectedFor: activeGitLabAccount) }
+                let canonical = mapped(split(value)) { canonicalTarget($0, projectedFor: activeAccount(on: $0.host)) }
                 let mirror: Value
                 if !archive.accountNames.isEmpty, let mirrorEntry {
                     mirror = combine(canonical.compactMap(mirrorEntry))
@@ -1246,10 +1317,10 @@ extension SettingsManager {
         ordered(\.mrActionIntents, \.mrActionIntents, Key.mrActionIntents, target: \.target, scope: { MRSettingsKey($0.target) })
         targetSet(\.routedMRTodoReceipts, \.routedMRTodoReceipts, Key.routedMRTodoReceipts, target: \.target)
         lazy var todoTargets = Dictionary(grouping: routedMRTodoReceipts) {
-            let target = canonicalTarget($0.target, projectedFor: activeGitLabAccount)
+            let target = canonicalTarget($0.target, projectedFor: activeAccount(on: $0.target.host))
             return TodoAutomationReceipt(host: target.host, username: target.username, accountUserID: target.userID, todoID: $0.event.id)
         }.compactMapValues { routes -> MRSettingsKey? in
-            let targets = Set(routes.map { canonicalTarget($0.target, projectedFor: activeGitLabAccount) })
+            let targets = Set(routes.map { canonicalTarget($0.target, projectedFor: activeAccount(on: $0.target.host)) })
             guard targets.count == 1, let target = targets.first else { return nil }
             return MRSettingsKey(target)
         }
@@ -1296,7 +1367,7 @@ extension SettingsManager {
         }
         if updatedKeys.contains(Key.newReviewTargets) {
             archive.replace(\.newReviewGenerations, with: newReviewGenerations.map {
-                .init(target: canonicalTarget($0.key, projectedFor: activeGitLabAccount), value: $0.value)
+                .init(target: canonicalTarget($0.key, projectedFor: activeAccount(on: $0.key.host)), value: $0.value)
             },
                 keyedBy: { MRSettingsKey($0.target) })
         }

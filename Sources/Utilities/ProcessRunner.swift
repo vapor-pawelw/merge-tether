@@ -6,7 +6,7 @@ enum ProcessRunner {
     static func permitsTestExecutable(_ executable: URL, environment: [String: String], temporaryDirectory: URL) -> Bool {
         guard ApplicationLaunchMode.resolve(environment: environment) == .testHost else { return true }
         let resolved = executable.resolvingSymlinksInPath()
-        let serviceCLIs: Set<String> = ["glab", "codex", "claude"]
+        let serviceCLIs: Set<String> = ["glab", "gh", "codex", "claude"]
         guard serviceCLIs.contains(executable.lastPathComponent.lowercased())
                 || serviceCLIs.contains(resolved.lastPathComponent.lowercased()) else { return true }
         if resolved.path.hasPrefix(temporaryDirectory.resolvingSymlinksInPath().path + "/") { return true }

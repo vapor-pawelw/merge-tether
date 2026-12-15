@@ -71,7 +71,7 @@ final class DraftRegenerationCoordinator {
 
     private var account: Account? {
         guard let host = glab.resolvedHost, !host.isEmpty, let username = glab.currentUsername, !username.isEmpty,
-              let executable = glab.glabPath else { return nil }
+              let executable = glab.executableURL else { return nil }
         return .init(host: host, username: username, revision: glab.accountRevision, executable: executable)
     }
 

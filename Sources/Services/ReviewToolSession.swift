@@ -22,7 +22,8 @@ final class ReviewToolSession {
     nonisolated private static let queue = DispatchQueue(label: "com.vaporpw.MergeTether.review-tool")
     private let listener: NWListener
     private let token = UUID().uuidString + UUID().uuidString
-    private let service: ReviewReadService
+    private let service: ReviewReadService?
+    private let worker: WorkerCodeHostAccess?
     private var startup: CheckedContinuation<Endpoint, any Error>?
     private var reads = 0
     private var active = true
@@ -30,12 +31,17 @@ final class ReviewToolSession {
     private(set) var issue: String?
 
     var readRequiredEvidence: Bool {
-        [.context, .diff, .discussions].allSatisfy(requiredReads.contains)
+        guard let service else { return false }
+        return [.context, .diff, .discussions].allSatisfy(requiredReads.contains)
             && (service.approvalScope.head == nil || requiredReads.contains(.approvedDiff))
     }
 
-    init(service: ReviewReadService) throws {
+    convenience init(service: ReviewReadService) throws { try self.init(service: service, worker: nil) }
+    convenience init(worker: WorkerCodeHostAccess) throws { try self.init(service: nil, worker: worker) }
+
+    private init(service: ReviewReadService?, worker: WorkerCodeHostAccess?) throws {
         self.service = service
+        self.worker = worker
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
@@ -44,7 +50,7 @@ final class ReviewToolSession {
         }
         listener.newConnectionHandler = { [weak self] connection in
             connection.start(queue: Self.queue)
-            ReviewToolWire.receive(on: connection, maximum: 4096) { data in
+            ReviewToolWire.receive(on: connection, maximum: worker == nil ? 4096 : 65_536) { data in
                 Task { @MainActor in
                     guard let self else { connection.cancel(); return }
                     let reply = await self.reply(to: data)
@@ -68,6 +74,7 @@ final class ReviewToolSession {
 
     func stop() {
         active = false
+        worker?.stop()
         listener.cancel()
         startup?.resume(throwing: CancellationError())
         startup = nil
@@ -86,7 +93,20 @@ final class ReviewToolSession {
 
     private func reply(to data: Data?) async -> ReviewToolReply {
         guard active, let data, let request = try? JSONDecoder().decode(ReviewToolRequest.self, from: data),
-              request.token == token, let command = try? ReviewCommand(arguments: request.arguments) else {
+              request.token == token else {
+            return .init(text: "Invalid review command or session.", failed: true)
+        }
+        if let worker {
+            guard request.arguments.first == "provider", reads < 1_000 else {
+                return .init(text: "Invalid worker command or call limit reached.", failed: true)
+            }
+            reads += 1
+            do { return .init(text: try await worker.perform(Array(request.arguments.dropFirst()))) }
+            catch {
+                return .init(text: "The provider could not verify the current account, request or operation. Refresh evidence before retrying.", failed: true)
+            }
+        }
+        guard let service, let command = try? ReviewCommand(arguments: request.arguments) else {
             return .init(text: "Invalid review command or session.", failed: true)
         }
         guard reads < 128 else { return .init(text: "Review read limit reached.", failed: true) }
@@ -96,7 +116,7 @@ final class ReviewToolSession {
             if [.context, .diff, .approvedDiff, .discussions].contains(command) { requiredReads.append(command) }
             return .init(text: text)
         } catch {
-            let message = (error as? ReviewReadService.Error)?.localizedDescription ?? "GitLab could not provide the requested context."
+            let message = (error as? ReviewReadService.Error)?.localizedDescription ?? "The service could not provide the requested context."
             issue = message
             return .init(text: message, failed: true)
         }
@@ -137,10 +157,12 @@ enum ReviewToolClient {
     }
 
     static func call(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> ReviewToolReply {
-        guard let command = try? ReviewCommand(arguments: arguments) else {
-            return .init(text: "Unsupported command. Run mergetether --help.", failed: true)
+        if arguments.first != "provider" {
+            guard let command = try? ReviewCommand(arguments: arguments) else {
+                return .init(text: "Unsupported command. Run mergetether --help.", failed: true)
+            }
+            if command == .help { return .init(text: ReviewCommand.helpText) }
         }
-        if command == .help { return .init(text: ReviewCommand.helpText) }
         guard let value = environment["MERGETETHER_REVIEW_PORT"], let port = NWEndpoint.Port(value),
               let token = environment["MERGETETHER_REVIEW_SESSION"] else {
             return .init(text: "No active MergeTether review session.", failed: true)

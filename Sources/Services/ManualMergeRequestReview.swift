@@ -95,7 +95,7 @@ extension TodoMonitorService {
                 [.manualReview]
             }
             try await AssistantAutomationRunner.launch(assistant,
-                title: "\(request.webURL.gitLabProjectPath) !\(request.iid) — \(request.title)",
+                title: "\(request.webURL.gitLabProjectPath) \(request.webURL.requestReference(request.iid)) — \(request.title)",
                 mergeRequestURL: request.webURL,
                 prompt: """
                 \(IncrementalReviewScope.manualReviewIntroduction)

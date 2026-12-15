@@ -14,11 +14,11 @@ extension TodoMonitorService {
     func markMergeRequestReady(for item: MergeRequestAttentionMonitor.Item) async throws {
         guard canMarkMergeRequestReady(item), let request = item.mergeRequest, let sha = request.sha,
               let host = glab.resolvedHost, let username = glab.currentUsername,
-              let executable = glab.glabPath else { throw CancellationError() }
+              let executable = glab.executableURL else { throw CancellationError() }
         let revision = glab.accountRevision
         let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
         let sameAccount: @MainActor @Sendable () -> Bool = {
-            self.glab.accountRevision == revision && self.glab.glabPath == executable
+            self.glab.accountRevision == revision && self.glab.executableURL == executable
                 && self.glab.resolvedHost == host && self.glab.currentUsername == username
         }
         guard sameAccount() else { throw GlabError.notAuthenticated }

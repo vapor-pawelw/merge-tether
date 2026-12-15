@@ -1,20 +1,22 @@
 import Foundation
 
 enum OnboardingDetector {
-    static let defaultCandidates: [String] = [
-        "/opt/homebrew/bin/glab",
-        "/usr/local/bin/glab",
-        "/opt/local/bin/glab",
-        "/usr/bin/glab",
+    static let installationDirectories: [String] = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/opt/local/bin",
+        "/usr/bin",
     ]
 
     /// Probes the well-known install locations first, then falls back to a
     /// login-interactive shell so PATH entries from zprofile/zshrc apply.
-    static func findGlabExecutable() async -> URL? {
+    static func findExecutable(for provider: CodeHost) async -> URL? {
         #if DEBUG
         guard ApplicationLaunchMode.resolve(environment: ProcessInfo.processInfo.environment) == .application else { return nil }
         #endif
-        for path in defaultCandidates where FileManager.default.isExecutableFile(atPath: path) {
+        for candidate in installationDirectories {
+            let path = URL(fileURLWithPath: candidate).appendingPathComponent(provider.executable).path
+            guard FileManager.default.isExecutableFile(atPath: path) else { continue }
             return URL(fileURLWithPath: path)
         }
 
@@ -23,7 +25,7 @@ enum OnboardingDetector {
         do {
             output = try await ProcessRunner.run(
                 shell,
-                arguments: ["-lic", "command -v glab"],
+                arguments: ["-lic", "command -v \(provider.executable)"],
                 environment: minimalShellEnvironment,
                 timeout: 5
             )
