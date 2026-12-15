@@ -42,6 +42,7 @@ final class InMemoryGitHub {
     var afterWrite: ((String) throws -> Void)?
     var onRead: ((String) throws -> Void)?
     var additionalEndpoint: ((String, [String], JSON?) throws -> Any)?
+    var pullListingResponse: (([String]) throws -> Any)?
     var transformPull: ((inout JSON) -> Void)?
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let date = "2026-03-20T13:00:00Z"
@@ -88,10 +89,11 @@ final class InMemoryGitHub {
                     if query.contains("query Inbox(") {
                         guard let search = arguments.first(where: { $0.hasPrefix("search=") }) else { throw Failure.unexpected }
                         searches.append(String(search.dropFirst(7)))
-                        result = ["data": ["viewer": actor, "search": connection([pull()])]]
+                        result = try pullListingResponse?(arguments) ?? ["data": ["viewer": actor, "search": connection([pull()])]]
                     } else if query.contains("query RepositoryPulls(") {
                         guard arguments.contains("repo=repo") else { throw Failure.unexpected }
-                        result = ["data": ["viewer": actor, "node": ["databaseId": project, "pullRequests": connection([pull()])] as JSON]]
+                        result = try pullListingResponse?(arguments) ?? ["data": ["viewer": actor,
+                            "node": ["databaseId": project, "pullRequests": connection([pull()])] as JSON]]
                     } else if query.contains("query Pull(") {
                         guard arguments.contains("repository=repo"), arguments.contains("number=13") else { throw Failure.unexpected }
                         result = ["data": ["viewer": actor, "node": ["databaseId": project, "pullRequest": pull()] as JSON]]

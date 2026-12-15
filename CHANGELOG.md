@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.
 - Changes to the agent, its models, reasoning and task timeouts take effect when you close Mac Settings. The Agent banner offers **Apply Now**.
 - Fixed macOS Debug and Release build failures with the Swift 6.3.1 compiler.
