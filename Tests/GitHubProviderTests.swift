@@ -98,6 +98,63 @@ struct GitHubProviderTests {
 
 
 extension GitHubProviderTests {
+    @Test(arguments: [false, true])
+    func listingRetriesTheFailedCursorWithSmallerPages(_ repository: Bool) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        var calls: [[String]] = []
+        var nextNumber = api.iid
+        api.pullListingResponse = { args in
+            calls.append(args.filter { $0.hasPrefix("pageSize=") || $0.hasPrefix("cursor=") })
+            if calls.count == 2 {
+                return ProcessRunner.Output(stdout: Data(), stderr: "gh: server error (HTTP 502)", exitCode: 1)
+            }
+            let number = nextNumber
+            nextNumber += 1
+            var pull = api.pull()
+            pull["number"] = number
+            pull["id"] = "pr\(number)"
+            pull["url"] = api.url.deletingLastPathComponent().appendingPathComponent(String(number)).absoluteString
+            var page = api.connection([pull])
+            page["totalCount"] = 3
+            if number < api.iid + 2 {
+                page["pageInfo"] = ["hasNextPage": true, "endCursor": "after-\(number)"]
+            }
+            let node: InMemoryGitHub.JSON = ["databaseId": api.project, "pullRequests": page]
+            var data: InMemoryGitHub.JSON = ["viewer": api.actor]
+            if repository { data["node"] = node } else { data["search"] = page }
+            return ["data": data]
+        }
+
+        let requests = if repository {
+            try await service.fetchMergeRequestStackSnapshot(projectID: api.project, host: api.host).requests
+        } else {
+            try await service.fetchReviewAssignedMergeRequests(userID: api.userID, host: api.host)
+        }
+        #expect(requests.map(\.iid) == [13, 14, 15])
+        #expect(calls == [["pageSize=10"], ["pageSize=10", "cursor=after-13"],
+                         ["pageSize=3", "cursor=after-13"], ["pageSize=3", "cursor=after-14"]])
+    }
+
+    @Test(arguments: [403, 502, 504])
+    func persistentListingFailuresAreSurfacedWithBoundedRetries(_ status: Int) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        var calls: [String] = []
+        let error = CodeHostError.nonZeroExit(code: 1, stderr: "gh: request failed (HTTP \(status))")
+        api.pullListingResponse = { args in
+            calls.append(try #require(args.first { $0.hasPrefix("pageSize=") }))
+            return ProcessRunner.Output(stdout: Data(), stderr: "gh: request failed (HTTP \(status))", exitCode: 1)
+        }
+
+        await #expect(throws: error) {
+            _ = try await service.api.branchRequests(projectID: api.project, branch: "feature", host: api.host)
+        }
+        #expect(calls == (status == 403 ? ["pageSize=10"] : ["pageSize=10", "pageSize=3"]))
+    }
+
     @Test func commonRequestReadsAndOwnershipUseTheConnectedUser() async throws {
         let api = InMemoryGitHub()
         defer { api.cleanup() }

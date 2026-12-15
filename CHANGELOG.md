@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Start an MR conversation in OpenCode Desktop or OpenCode CLI. Choose the default in **Settings → Agent** or pick either destination from the MR menu.
 
+- GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Use OpenCode for merge-request jobs, verification and board questions. Select OpenCode and enter a provider/model in **Settings → Agent**.
 
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.

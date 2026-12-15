@@ -271,12 +271,30 @@ extension GitHubProvider {
         case authored = "author:@me", assigned = "assignee:@me", reviewing = "review-requested:@me"
     }
 
+    private func pullPages(_ read: (String?, Int) async throws -> Connection<Pull>) async throws -> [Pull] {
+        let revision = service.accountRevision
+        var pageSize = 10
+        return try await pages { cursor in
+            guard revision == service.accountRevision else { throw CancellationError() }
+            do {
+                return try await read(cursor, pageSize)
+            } catch CodeHostError.nonZeroExit(_, let diagnostic) where pageSize == 10
+                && (CodeHostError.hasHTTPStatus(502, in: diagnostic) || CodeHostError.hasHTTPStatus(504, in: diagnostic)) {
+                try Task.checkCancellation()
+                guard revision == service.accountRevision else { throw CancellationError() }
+                // Retry the same cursor once and keep the smaller page size for the rest of the listing.
+                pageSize = 3
+                return try await read(cursor, pageSize)
+            }
+        }
+    }
+
     func search(_ scope: Search, host: String) async throws -> [ChangeRequest] {
         struct Response: Decodable { let viewer: Viewer; let search: Connection<Pull> }
         let operation = """
-            query Inbox($search:String!, $cursor:String) {
+            query Inbox($search:String!, $cursor:String, $pageSize:Int!) {
               viewer { databaseId login }
-              search(query:$search, type:ISSUE, first:30, after:$cursor) {
+              search(query:$search, type:ISSUE, first:$pageSize, after:$cursor) {
                 totalCount:issueCount pageInfo { hasNextPage endCursor }
                 nodes { ... on PullRequest { \(Self.pullFields) } }
               }
@@ -292,9 +310,10 @@ extension GitHubProvider {
         for owner in owners {
             var search = "is:pr is:open \(scope.rawValue)"
             if let owner { search += owner == username ? " user:\(owner)" : " org:\(owner)" }
-            let pulls: [Pull] = try await pages { cursor in
+            let pulls = try await pullPages { cursor, pageSize in
                 guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
-                let response: Response = try await query(operation, host: host, fields: ["search": search], cursor: cursor,
+                let response: Response = try await query(operation, host: host, fields: ["search": search],
+                                                          numbers: ["pageSize": pageSize], cursor: cursor,
                                                           diagnosticLabel: "PR search (\(scope))")
                 try validateViewer(response.viewer)
                 return response.search
@@ -317,12 +336,14 @@ extension GitHubProvider {
             let viewer: Viewer
             let node: Repo
         }
+        let revision = service.accountRevision
         let repo = try await repository(projectID, host)
+        guard revision == service.accountRevision else { throw CancellationError() }
         let operation = """
-            query RepositoryPulls($repo:ID!, $cursor:String\(source != nil ? ", $source:String!" : "")) {
+            query RepositoryPulls($repo:ID!, $cursor:String, $pageSize:Int!\(source != nil ? ", $source:String!" : "")) {
               viewer { databaseId login }
               node(id:$repo) { ... on Repository {
-                databaseId pullRequests(first:30, after:$cursor, \(source != nil ? "headRefName:$source" : "states:[OPEN]")) {
+                databaseId pullRequests(first:$pageSize, after:$cursor, \(source != nil ? "headRefName:$source" : "states:[OPEN]")) {
                   totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.pullFields) }
                 }
               } }
@@ -330,12 +351,14 @@ extension GitHubProvider {
             """
         var fields = ["repo": repo.node_id]
         fields["source"] = source
-        let pulls: [Pull] = try await pages { cursor in
-            let result: Response = try await query(operation, host: host, fields: fields, cursor: cursor)
+        let pulls = try await pullPages { cursor, pageSize in
+            let result: Response = try await query(operation, host: host, fields: fields,
+                                                   numbers: ["pageSize": pageSize], cursor: cursor)
             try validateViewer(result.viewer)
             guard result.node.databaseId == projectID else { throw CodeHostError.decoding("GitHub repository changed") }
             return result.node.pullRequests
         }
+        guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
         guard Set(pulls.map(\.number)).count == pulls.count,
               pulls.allSatisfy({ $0.repository.databaseId == projectID }) else {
             throw CodeHostError.decoding("Inconsistent GitHub repository results")

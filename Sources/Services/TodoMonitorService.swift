@@ -576,7 +576,7 @@ final class TodoMonitorService {
             "Host: \(host)",
             "GitHub CLI available: \(glab.executableURL != nil), signed in: \(signedIn)",
             "Board: \(boardRefreshState), inbox: \(inboxRefreshState)",
-            "Inbox or connection: running=\(isLoading || isCheckingConnection), last success=\(lastSuccess), error=\(inboxError)",
+            "Notifications or connection: running=\(isLoading || isCheckingConnection), last success=\(lastSuccess), error=\(inboxError)",
             "PR catalog and details: running=\(attention.isLoading), synced=\(attention.hasSyncedCurrentCatalog), failed=\(attention.hasError)",
             "Owned PRs: running=\(authoredMergeRequests.isLoading), synced=\(authoredMergeRequests.hasSyncedCurrentCatalog), failed=\(authoredMergeRequests.hasError)"
         ]
