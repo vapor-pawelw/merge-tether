@@ -104,6 +104,23 @@
         }
       }
     },
+    "board.services.githubCopyDiagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy GitHub diagnostics"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiuj diagnostykę GitHuba"
+          }
+        }
+      }
+    },
     "board.services.githubFailed": {
       "extractionState": "manual",
       "localizations": {

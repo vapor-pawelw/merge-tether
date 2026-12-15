@@ -241,6 +241,9 @@ struct CommandCenterView: View {
                 Label(.Remote.remoteMacPairPhone, systemImage: "iphone")
             }
             ClearAssistantRunFilesMenuItem(monitor: monitor)
+            if let github = monitor.enabledServices.first(where: { $0.provider == .gitHub }) {
+                copyGitHubDiagnosticsButton(github)
+            }
             ForEach(monitor.visibleServices, id: \.provider) { owner in
                 let regeneration = owner.draftRegeneration
                 Section {
@@ -333,7 +336,8 @@ struct CommandCenterView: View {
             }
             .font(.caption).padding(10).background(.orange.opacity(0.1))
         }
-        if monitor.provider == .gitHub && (monitor.lastError != nil || monitor.inboxRefreshState == .unavailable) {
+        if monitor.provider == .gitHub && (monitor.lastError != nil || monitor.inboxRefreshState == .unavailable
+            || monitor.attention.hasError || monitor.authoredMergeRequests.hasError) {
             HStack {
                 Image(systemName: "exclamationmark.triangle")
                 if monitor.glab.currentUsername == nil || monitor.lastError == .notAuthenticated {
@@ -342,6 +346,7 @@ struct CommandCenterView: View {
                     Text(.Board.boardServicesGithubFailed)
                 }
                 Spacer()
+                copyGitHubDiagnosticsButton(monitor)
                 Button(.GitLabConnection.integrationSettings) { SettingsNavigation.shared.showIntegration { openSettings() } }
                 Button(.Board.boardStaleRetry) { Task { await monitor.refreshManually() } }
             }
@@ -394,6 +399,13 @@ struct CommandCenterView: View {
         }
         if let id = monitor.failedAutomationTodoID {
             Text(.Menu.menuErrorAutomation(id)).font(.caption).padding(8).foregroundStyle(.orange)
+        }
+    }
+
+    private func copyGitHubDiagnosticsButton(_ monitor: TodoMonitorService) -> some View {
+        Button(.Board.boardServicesGithubCopyDiagnostics) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(monitor.gitHubRefreshReport(), forType: .string)
         }
     }
 

@@ -555,6 +555,27 @@ final class TodoMonitorService {
         isLoading || (settings.onboardingCompleted && (attention.isLoading || authoredMergeRequests.isLoading))
     }
 
+    func gitHubRefreshReport(now: Date = .now) -> String {
+        let version = AppBuildInformation.version ?? "unknown"
+        let build = AppBuildInformation.buildNumber ?? "unknown"
+        let host = glab.resolvedHost ?? settings.gitHubHost
+        let inboxError = lastError.map(GitHubRefreshDiagnostics.reason) ?? "none"
+        let lastSuccess = lastRefresh?.ISO8601Format() ?? "none"
+        let lines = [
+            "MergeTether \(version) (\(build)) — GitHub refresh diagnostics",
+            "Captured: \(now.ISO8601Format())",
+            "Host: \(host)",
+            "GitHub CLI available: \(glab.executableURL != nil), signed in: \(signedIn)",
+            "Board: \(boardRefreshState), inbox: \(inboxRefreshState)",
+            "Inbox or connection: running=\(isLoading || isCheckingConnection), last success=\(lastSuccess), error=\(inboxError)",
+            "PR catalog and details: running=\(attention.isLoading), synced=\(attention.hasSyncedCurrentCatalog), failed=\(attention.hasError)",
+            "Owned PRs: running=\(authoredMergeRequests.isLoading), synced=\(authoredMergeRequests.hasSyncedCurrentCatalog), failed=\(authoredMergeRequests.hasError)"
+        ]
+        let reads = glab.githubRefreshDiagnostics.lines(revision: glab.accountRevision, now: now)
+        return (lines + ["", "GitHub reads"] + (reads.isEmpty ? ["No active or failed reads recorded for this session."] : reads))
+            .joined(separator: "\n")
+    }
+
     private var inboxReadFailed: Bool {
         lastError != nil || (glab.currentUsername == nil && glab.authStatus != .unknown)
             || (settings.onboardingCompleted && (attention.hasError || authoredMergeRequests.hasError))

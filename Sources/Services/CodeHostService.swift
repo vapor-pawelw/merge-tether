@@ -15,6 +15,7 @@ struct FeedbackAccountKindUpdate: Sendable {
 final class CodeHostService {
     let provider: CodeHost
     @ObservationIgnored var githubState = GitHubSession()
+    @ObservationIgnored let githubRefreshDiagnostics = GitHubRefreshDiagnostics()
     var api: any CodeHostProvider {
         switch provider {
         case .gitLab: GitLabProvider(service: self)

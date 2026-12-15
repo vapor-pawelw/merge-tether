@@ -103,6 +103,7 @@ final class InMemoryGitHub {
                 guard let additionalEndpoint else { throw Failure.unexpected }
                 result = try additionalEndpoint(target, arguments, payload)
             }
+            if let output = result as? ProcessRunner.Output { return output }
             if let data = result as? Data { return .init(stdout: data, stderr: "", exitCode: 0) }
             return .init(stdout: try JSONSerialization.data(withJSONObject: result), stderr: "", exitCode: 0)
         }

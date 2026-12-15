@@ -164,15 +164,45 @@ struct GitHubProvider: CodeHostProvider {
     }
 
     func get<T: Decodable>(_ path: String, host: String) async throws -> T {
-        try await decode(T.self, from: request(path, host: host))
+        try await diagnose(Self.readLabel(path)) {
+            try await decode(T.self, from: request(path, host: host))
+        }
     }
 
     func list<T: Decodable>(_ path: String, host: String) async throws -> [T] {
         let endpoint = path + (path.contains("?") ? "&" : "?") + "per_page=100"
-        let data = try await read(endpoint, host: host, format: .pages)
-        let pages = try decode([[T]].self, from: data)
-        guard !pages.isEmpty else { throw CodeHostError.decoding("Missing GitHub pages") }
-        return pages.flatMap { $0 }
+        return try await diagnose(Self.readLabel(path)) {
+            let data = try await read(endpoint, host: host, format: .pages)
+            let pages = try decode([[T]].self, from: data)
+            guard !pages.isEmpty else { throw CodeHostError.decoding("Missing GitHub pages") }
+            return pages.flatMap { $0 }
+        }
+    }
+
+    private static func readLabel(_ endpoint: String) -> String {
+        let path = endpoint.prefix { $0 != "?" }
+        switch path {
+        case "user": return "Account verification"
+        case "notifications": return "Notifications"
+        case "user/orgs": return "Organization listing"
+        default: break
+        }
+        if path.hasPrefix("repositories/") { return "Repository metadata" }
+        if path.hasSuffix("/check-runs") || path.hasSuffix("/status") { return "Commit checks and statuses" }
+        return "Other GitHub REST read"
+    }
+
+    private func diagnose<Value>(_ label: String, read: @MainActor () async throws -> Value) async throws -> Value {
+        let revision = service.accountRevision
+        let diagnostics = service.githubRefreshDiagnostics
+        let id = diagnostics.begin(label, revision: revision)
+        var failure: (any Error)?
+        defer { diagnostics.finish(id, revision: service.accountRevision, error: failure) }
+        do { return try await read() }
+        catch {
+            if !Task.isCancelled { failure = error }
+            throw error
+        }
     }
 
     func pages<T: Decodable & Sendable>(_ read: (String?) async throws -> Connection<T>) async throws -> [T] {
@@ -197,15 +227,20 @@ struct GitHubProvider: CodeHostProvider {
     }
 
     func query<T: Decodable>(_ operation: String, host: String, fields: [String: String],
-                             numbers: [String: Int] = [:], cursor: String? = nil) async throws -> T {
+                             numbers: [String: Int] = [:], cursor: String? = nil,
+                             diagnosticLabel: String? = nil) async throws -> T {
         guard operation.hasPrefix("query "), fields["query"] == nil, numbers["query"] == nil,
               fields["cursor"] == nil, numbers["cursor"] == nil else { throw CancellationError() }
         var args = ["-f", "query=\(operation)"]
         for (key, value) in fields.sorted(by: { $0.key < $1.key }) { args += ["-f", "\(key)=\(value)"] }
         for (key, value) in numbers.sorted(by: { $0.key < $1.key }) { args += ["-F", "\(key)=\(value)"] }
         if let cursor { args += ["-f", "cursor=\(cursor)"] }
-        let data = try await request("graphql", host: host, arguments: args, timeout: 45)
-        return try graphValue(data)
+        func read() async throws -> T {
+            let data = try await request("graphql", host: host, arguments: args, timeout: 45)
+            return try graphValue(data)
+        }
+        let name = operation.dropFirst("query ".count).prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+        return try await diagnose(diagnosticLabel ?? "GraphQL \(name)", read: read)
     }
 
     func graphValue<T: Decodable>(_ data: Data) throws -> T {

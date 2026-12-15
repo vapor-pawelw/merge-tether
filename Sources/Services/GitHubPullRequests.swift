@@ -294,7 +294,8 @@ extension GitHubProvider {
             if let owner { search += owner == username ? " user:\(owner)" : " org:\(owner)" }
             let pulls: [Pull] = try await pages { cursor in
                 guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }
-                let response: Response = try await query(operation, host: host, fields: ["search": search], cursor: cursor)
+                let response: Response = try await query(operation, host: host, fields: ["search": search], cursor: cursor,
+                                                          diagnosticLabel: "PR search (\(scope))")
                 try validateViewer(response.viewer)
                 return response.search
             }

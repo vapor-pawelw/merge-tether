@@ -44,6 +44,46 @@ struct GitHubProviderTests {
         #expect(service.authStatus == .notAuthenticated && service.currentUsername == nil)
     }
 
+    @Test func failedNotificationsAreDiagnosableWhileSuccessfulPullReadsStayAvailable() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.additionalEndpoint = { endpoint, _, _ in
+            guard endpoint.hasPrefix("notifications?") else { throw InMemoryGitHub.Failure.unexpected }
+            return ProcessRunner.Output(stdout: Data(),
+                stderr: "gh: resource not accessible (HTTP 403) private-repo private-token", exitCode: 1)
+        }
+        let service = try await api.connect()
+        let inbox = await service.api.fetchInbox(host: api.host)
+        guard case .failure(.nonZeroExit) = inbox else {
+            Issue.record("Expected an unavailable notification feed")
+            return
+        }
+        let requests = try await service.fetchOwnedMergeRequests(userID: api.userID, host: api.host)
+        #expect(requests.map(\.webURL) == [api.url])
+        let lines = service.githubRefreshDiagnostics.lines(revision: service.accountRevision).joined(separator: "\n")
+        #expect(lines.contains("Notifications — gh exited with code 1, HTTP 403, resource access denied"))
+        #expect(!lines.contains("private-"))
+        #expect(!lines.contains("In progress"))
+    }
+
+    @Test func refreshDiagnosticsKeepConcurrentReadsSeparateAndExcludePreviousSessions() {
+        let diagnostics = GitHubRefreshDiagnostics()
+        let date = Date(timeIntervalSince1970: 100)
+        let failed = diagnostics.begin("PR details", revision: 1, now: date)
+        let pending = diagnostics.begin("PR details", revision: 1, now: date.addingTimeInterval(1))
+        diagnostics.finish(failed, revision: 1, error: CodeHostError.timedOut, now: date.addingTimeInterval(5))
+        let current = diagnostics.lines(revision: 1, now: date.addingTimeInterval(6))
+        #expect(current.first == "In progress: PR details (1 active, oldest 5 s)")
+        #expect(current.last?.contains("Timed out (5 s)") == true)
+        #expect(diagnostics.lines(revision: 2).isEmpty)
+
+        let next = diagnostics.begin("Notifications", revision: 2, now: date)
+        diagnostics.finish(pending, revision: 2, error: CodeHostError.notAuthenticated, now: date)
+        diagnostics.finish(next, revision: 2, error: CancellationError(), now: date)
+        #expect(diagnostics.lines(revision: 2).isEmpty)
+    }
+
     @Test func commentReferencesAreReversibleAndDoNotCollide() throws {
         var ids: Set<Int> = []
         for kind in GitHubCommentKind.allCases {
