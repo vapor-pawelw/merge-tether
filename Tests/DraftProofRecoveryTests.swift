@@ -303,6 +303,28 @@ struct DraftProofRecoveryTests {
         #expect(f.verifierThinking == [thinking])
     }
 
+    @Test func explicitContextRestartDiscardsTheOldDraftAssessmentEvenWhenItIgnoresCancellation() async throws {
+        let f = try Fixture()
+        defer { f.releaseVerification(); f.clean() }
+        let target = MRAutomationScope.Target.mergeRequest(host: f.work.host, username: "me", projectID: 1, iid: 2)
+        try #require(f.settings.bindAuthenticatedAccount(f.snapshot.user.account(on: f.work.host)))
+        try #require(f.settings.saveAgentContext("Original", for: target))
+        f.holdVerification = true
+        let coordinator = f.coordinator()
+        coordinator.schedule(snapshot: f.snapshot, origin: f.proof, configuration: f.settings.automation)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while f.verificationGate == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let registry = f.settings.agentContextVerifications
+        let id = try #require(registry.ids(for: target).first)
+        try #require(f.settings.saveAgentContext("Check tests", for: target))
+        registry.restart(for: target, ids: [id])
+        f.releaseVerification()
+        try await f.settle(coordinator)
+        #expect(f.verifierContexts == ["Original", "Check tests"])
+        #expect(registry.ids(for: target).isEmpty)
+        #expect(f.receipts().count == 1)
+    }
+
     @Test func changingThinkingDoesNotSolicitAnotherOpinionOnARejectedDraft() async throws {
         let f = try Fixture()
         defer { f.clean() }
@@ -2712,6 +2734,7 @@ struct DraftProofRecoveryTests {
         let currentFiles = [FollowUpVerification.FileEvidence(path: "Sources/Fixed.swift",
             sha256: AICommentAssessmentStore.digest("new committed source and tests"))]
         var input = DraftProofRecoveryVerifier.Input(snapshot: f.snapshot, origin: f.proof, currentFiles: currentFiles)
+        input.agentContext = "Check regression coverage"
         #expect(input.thinking == .high)
         input.thinking = thinking
         let result = try await DraftProofRecoveryVerifier.run(input,
@@ -2728,6 +2751,7 @@ struct DraftProofRecoveryTests {
         }
         let payload = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: script.path + ".capture"))) as? [String: Any])
         let target = try #require(payload["target"] as? [String: Any])
+        #expect(payload["agentContext"] as? String == input.agentContext)
         #expect(target["headSHA"] as? String == f.snapshot.request.sha)
         let files = try #require(payload["files"] as? [[String: String]])
         #expect(files == [["path": currentFiles[0].path, "sha256": currentFiles[0].sha256]])
@@ -2889,6 +2913,7 @@ struct DraftProofRecoveryTests {
         var assessments = 0
         var fetches = 0
         var verifierThinking: [VerificationThinking] = []
+        var verifierContexts: [String?] = []
         var automationAvailable = true
         var verifyFails = false
         var verificationFailure: DraftProofRecoveryVerifier.Failure?
@@ -3087,6 +3112,7 @@ struct DraftProofRecoveryTests {
                 }, verify: { [self] input, _, _ in
                     assessments += 1
                     verifierThinking.append(input.thinking)
+                    verifierContexts.append(input.agentContext)
                     if verifyFails { throw DraftProofRecoveryVerifier.Failure.failed }
                     if let verificationFailure { throw verificationFailure }
                     duringAssessment?()

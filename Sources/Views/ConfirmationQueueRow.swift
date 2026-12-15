@@ -13,7 +13,8 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
     var showDraftPreview = true
     var showHeader = true
     var selection: Binding<DraftPublicationSelection>? = nil
-    var onPublishSelected: (([GitLabDraftNote]) async -> Void)? = nil
+    var draftWorkers: Set<UUID> = []
+    var onPublishSelected: (([GitLabDraftNote], Set<UUID>) async -> Void)? = nil
     var requiresSelection = false
     var publicationResult: DraftPublicationResult? = nil
     var onDelete: ((GitLabDraftNote) -> Void)? = nil
@@ -109,6 +110,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                 Text(.PreparedReplies.preparedRepliesDiscussionCheck)
                     .foregroundStyle(.orange)
             }
+            if !draftWorkers.isEmpty && !item.drafts.isEmpty { DraftPreparationWarning() }
             statusLine
             DraftPublicationWarnings(drafts: requiresSelection
                 ? draftSelection.wrappedValue.selectedDrafts(from: item.drafts) : item.drafts)
@@ -120,13 +122,13 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                         Button {
                             guard let onPublishSelected else { return }
                             let publishesAll = selected.count == item.drafts.count
-                            guard confirmSelectedDraftPublication(title: .CommentReview.commentReviewPublishSelected(selected.count),
-                                publishesAll: publishesAll) else { return }
-                            run(.publishing) { await onPublishSelected(selected) }
+                            guard confirmDraftPublication(title: .CommentReview.commentReviewPublishSelected(selected.count),
+                                publishesAll: publishesAll, preparing: !draftWorkers.isEmpty) else { return }
+                            run(.publishing) { await onPublishSelected(selected, draftWorkers) }
                         } label: {
                             MRActionProgressLabel(working: pendingAction == .publishing) {
                                 // Only publishing every draft lets the paused workflow continue.
-                                if selected.count == item.drafts.count {
+                                if draftWorkers.isEmpty && selected.count == item.drafts.count {
                                     MRActionLabel(title: .CommentReview.commentReviewPublishSelected(selected.count), cta: .publishComments)
                                 } else {
                                     Text(.DraftPublication.draftPublicationPublishSelected(selected.count))
@@ -268,5 +270,18 @@ struct PreparedReplyWarning: View {
             AgentDiagnosticDetails(reason: reply.reason)
         }
         .padding(.vertical, 6)
+    }
+}
+
+struct DraftPreparationWarning: View {
+    var body: some View {
+        Label {
+            Text(.CommentReview.commentReviewPublicationPreparing)
+        } icon: { Image(systemName: "pencil.and.list.clipboard") }
+        .font(.callout.weight(.semibold))
+        .foregroundStyle(.orange)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
     }
 }

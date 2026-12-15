@@ -16,6 +16,7 @@ struct RemoteCardDetail: View {
     @State private var confirmationAccount = ""
     @State private var workflowConfirmation: RemoteWorkflowConfirmation?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
+    @State private var agentContextEditor: RemoteAgentContextTarget?
     @Environment(\.dismiss) private var dismiss
     private var boardCard: RemoteCard? { model.state.board?.cards.first { $0.id == original.id } }
     private var current: RemoteCard { boardCard ?? original }
@@ -169,6 +170,9 @@ struct RemoteCardDetail: View {
                 }
             }
             .sheet(item: $regenerationPresentation) { model.draftRegenerationSheet($0) }
+            .sheet(item: $agentContextEditor) { target in
+                RemoteAgentContextContent(target: target, model: model, card: current)
+            }
             .onChange(of: model.state.board?.account) { _, _ in
                 regenerationPresentation = nil
                 workflowConfirmation = nil
@@ -310,6 +314,11 @@ struct RemoteCardDetail: View {
             Button(.RemoteDetail.remoteDetailDiscussions) { proxy.scrollTo(RemoteCardCTA.Destination.discussions, anchor: .top) }
             Button(.RemoteDetail.remoteDetailApprovals) { proxy.scrollTo(RemoteDetailAnchor.approvals, anchor: .top) }
             Button(.RemoteDetail.remoteDetailActivity) { proxy.scrollTo(RemoteCardCTA.Destination.assistantRuns, anchor: .top) }
+            if let boardCard, boardCard.hasAgentContext != nil {
+                Divider()
+                MRAgentContextMenuButton { agentContextEditor = model.agentContextTarget(for: boardCard) }
+                    .disabled(!model.state.canAct() || !model.supportsAgentContext || boardCard.agentContextAction == nil)
+            }
             if let url = current.url, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
                 Divider()
                 Link(destination: url) { Label(.Remote.remoteOpen, systemImage: "arrow.up.right.square") }

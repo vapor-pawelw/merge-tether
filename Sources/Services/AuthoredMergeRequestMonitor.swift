@@ -46,6 +46,7 @@ final class AuthoredMergeRequestMonitor {
     private let glab: GlabService
     private let canAutomate: @MainActor (AutomationAssistant) async -> Bool
     private let conflictLauncher: ConflictLauncher
+    private let verifyManualFeedback: ReReviewCoordinator.Verify
     private let actionPromptGate: AutomaticActionPromptGate
     private struct MergePromptWithheld: Error {}
     private var isVisible = false
@@ -169,12 +170,14 @@ final class AuthoredMergeRequestMonitor {
          canAutomate: @escaping @MainActor (AutomationAssistant) async -> Bool = {
              await AssistantCLI.detect($0).isReady
          }, conflictLauncher: @escaping ConflictLauncher = AuthoredMergeRequestMonitor.launchConflict,
+         verifyManualFeedback: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier,
          verifyActionPrompt: @escaping AutomaticActionPromptVerifier.Verify = AutomaticActionPromptVerifier.verify) {
         self.settings = settings
         self.glab = glab
         glab.ownershipSettings = settings
         self.canAutomate = canAutomate
         self.conflictLauncher = conflictLauncher
+        self.verifyManualFeedback = verifyManualFeedback
         self.actionPromptGate = AutomaticActionPromptGate(verify: verifyActionPrompt)
         workflow = MergeWorkflowAutomation(settings: settings, glab: glab)
     }
@@ -558,7 +561,7 @@ final class AuthoredMergeRequestMonitor {
         let promptPolicy = currentPromptPolicy()
         let configurationID = configurationFingerprint()
         let participationRevision = settings.reviewParticipationPreferences.revision(host: account.host, username: account.username)
-        let permits: @MainActor @Sendable () -> Bool = {
+        let canPrepare: @MainActor @Sendable () -> Bool = {
             self.isCurrent(account, revision: revision) && self.settings.automation == configuration
                 && self.configurationFingerprint() == configurationID
                 && self.settings.reviewParticipationPreferences.revision(host: account.host, username: account.username) == participationRevision
@@ -571,27 +574,34 @@ final class AuthoredMergeRequestMonitor {
             if let trainRecovery { return self.receipt(for: request, account: account) == trainRecovery.receipt }
             return submissionState(for: request, account: account) == .none
         }
-        guard permits(), let action = policy.action, let sha = request.sha, mayReplaceReceipt() else { throw CancellationError() }
+        guard canPrepare(), let action = policy.action, let sha = request.sha, mayReplaceReceipt() else { throw CancellationError() }
         let id = request.mergeRequestID
         guard mergingRequests[id] == nil else { throw CancellationError() }
         mergingRequests[id] = .init(account: account, revision: revision, headSHA: sha)
         defer { mergingRequests.removeValue(forKey: id) }
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: account.host)
         guard let fingerprint = ReviewVerdict.fingerprint(discussions),
-              expectedDiscussionFingerprint.map({ $0 == fingerprint }) != false, permits(),
+              expectedDiscussionFingerprint.map({ $0 == fingerprint }) != false, canPrepare(),
               !hasUnfinishedAssistantWork(on: work, username: user.username, currentRequest: request, discussions: discussions) else { throw CancellationError() }
         let hasFeedback = GitLabMergeRequestDiscussion.activeForReview(discussions)
             .flatMap(\.notes).contains { $0.system != true && $0.author?.id != user.id }
             || !GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id).isEmpty
+        let agentContextRevision: UUID?
         if hasFeedback, authorFeedbackAllowsMerge?(request, discussions, user.id) != true {
             guard !automatic else { throw CancellationError() }
             guard let selected = configuration.selectedAssistant else { throw ReReviewVerifier.VerificationError.unavailable }
             guard verificationAssistant == selected else { throw CancellationError() }
-            let assessment = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
-                user: user, host: account.host, settings: settings, glab: glab)
-            guard assessment.hasNoRemainingAuthorWork(in: discussions, authorID: user.id,
+            let verified = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
+                user: user, host: account.host, settings: settings, glab: glab, verify: verifyManualFeedback)
+            guard verified.assessment.hasNoRemainingAuthorWork(in: discussions, authorID: user.id,
                 ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
                 excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: account.host, username: user.username)) else { throw CancellationError() }
+            agentContextRevision = verified.agentContextRevision
+        } else {
+            agentContextRevision = settings.agentContextRevision(for: target)
+        }
+        let permits: @MainActor @Sendable () -> Bool = {
+            canPrepare() && self.settings.agentContextRevision(for: target) == agentContextRevision
         }
         let promptCandidate: AutomaticActionPromptGate.Candidate?
         if let promptPolicy {

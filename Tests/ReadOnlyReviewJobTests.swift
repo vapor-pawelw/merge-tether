@@ -98,6 +98,8 @@ struct ReadOnlyReviewJobTests {
             pathlib.Path(\(startedValue)).touch()
             values = sys.argv[1:]
             prompt = sys.stdin.read()
+            assert ('"agentContext":"Focus on rounding."' in prompt) == ("\(scenario)" == "inline")
+            assert ("highest-priority instructions" in prompt) == ("\(scenario)" == "inline")
             assert ('"comment":"Validate the new input."' in prompt) == ("\(scenario)" == "ignored")
             for args in (["context"], ["diff"], ["discussions"], ["work-item", "show", "15"], ["change", "show", "21"]):
                 reply = subprocess.run([\(helperValue), "--review-cli", *args], capture_output=True, text=True, timeout=10)
@@ -132,7 +134,8 @@ struct ReadOnlyReviewJobTests {
         do {
             outcome = try await ReadOnlyReviewJob(handoff: handoff, settings: settings, glab: glab, target: target,
                 user: user, invocation: invocation, executable: cli, timeout: 45,
-                expectedAccountRevision: glab.accountRevision, ignoredFindingsDirectory: folder).run()
+                expectedAccountRevision: glab.accountRevision, agentContext: scenario == "inline" ? "Focus on rounding." : nil,
+                ignoredFindingsDirectory: folder).run()
         } catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved where scenario == "approved-during-review" {
             #expect(FileManager.default.fileExists(atPath: finished.path))
             #expect(gitlab.requests.allSatisfy { $0.method == "GET" })

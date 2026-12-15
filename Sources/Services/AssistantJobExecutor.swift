@@ -58,6 +58,9 @@ enum AssistantJobExecutor {
                         detectCLI: @MainActor (AutomationAssistant) async -> AssistantDependencyStatus) async throws -> AssistantJobCoordinator.Outcome {
         let workerTimeout = workerExecutionTimeout(for: handoff)
         try validatePersistence(settings)
+        // Capture at execution, after any queue wait. A save for future runs leaves this input intact.
+        let contextKey = handoff.usesAgentContext ? settings.agentContextKey(for: handoff.key.automationTarget) : nil
+        let agentContext = contextKey.flatMap { settings.agentContexts[$0] }
         guard handoff.manual == true || settings.permitsBoardAutomation(handoff.mergeRequestURL, target: handoff.key.automationTarget) else {
             throw ExecutionError.disabledPermission
         }
@@ -87,6 +90,9 @@ enum AssistantJobExecutor {
         let user = try await glab.fetchAuthenticatedUser(host: handoff.key.work.host, expectedUsername: handoff.key.username,
                                                          expectedUserID: handoff.accountUserID)
         guard glab.accountRevision == accountRevision else { throw ExecutionError.wrongAccount }
+        if let contextKey, contextKey.userID != user.id || contextKey.provider != glab.provider {
+            throw ExecutionError.wrongAccount
+        }
         let request = try await glab.fetchMergeRequest(projectID: handoff.key.work.projectID,
                                                       iid: handoff.key.work.iid, host: handoff.key.work.host)
         guard request.isOpen else { throw ExecutionError.inactiveMergeRequest }
@@ -150,7 +156,7 @@ enum AssistantJobExecutor {
             do {
                 outcome = .success(try await ReadOnlyReviewJob(handoff: handoff, settings: settings, glab: glab,
                     target: request, user: user, invocation: invocation, executable: executable,
-                    timeout: workerTimeout.seconds, expectedAccountRevision: revision).run())
+                    timeout: workerTimeout.seconds, expectedAccountRevision: revision, agentContext: agentContext?.text).run())
             } catch let workerFailure as ProcessRunner.WorkerInterruption {
                 requiresReconciliation = true
                 outcome = .failure(interruptionError(workerFailure, includeStandardOutput: false))
@@ -373,9 +379,11 @@ enum AssistantJobExecutor {
                     review comments are paused. Leave existing drafts untouched and do not submit findings or record a verdict.
                     """ : "")
         try AssistantJobJournal.prepare(handoff.id)
-        let input = Data(instructions.utf8)
+        // Keep private context out of the reusable run file and send only the current revision over stdin.
+        let contextBlock = try MRAgentContextPrompt.block(agentContext?.text)
+        let input = Data((instructions + contextBlock).utf8)
         let instructionsURL = folder.appending(path: "instructions.txt")
-        try input.write(to: instructionsURL, options: .atomic)
+        try Data(instructions.utf8).write(to: instructionsURL, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: instructionsURL.path)
         let output: ProcessRunner.Output
         var capturedOutput: ProcessRunner.Output?
@@ -543,7 +551,7 @@ enum AssistantJobExecutor {
                 do {
                     try await AssistantJobJournal.save(reported, for: handoff, reviewVerdict: review?.verdict,
                         reviewDrafts: review?.drafts, reviewTarget: review?.target, reviewLaunchTarget: review?.launchTarget,
-                        awaitingWorkerAudit: true)
+                        awaitingWorkerAudit: true, agentContextRevision: agentContext?.revision)
                 } catch {
                     Log.monitor.error("Could not preserve the worker outcome while awaiting its audit: \(String(describing: error), privacy: .private)")
                 }
@@ -558,7 +566,7 @@ enum AssistantJobExecutor {
             reviewedRequest: authorization.request)
         let reported = review?.applyingDiscussionSummary(to: outcome) ?? outcome
         do { try await AssistantJobJournal.save(reported, for: handoff, reviewVerdict: review?.verdict, reviewDrafts: review?.drafts,
-            reviewTarget: review?.target, reviewLaunchTarget: review?.launchTarget) }
+            reviewTarget: review?.target, reviewLaunchTarget: review?.launchTarget, agentContextRevision: agentContext?.revision) }
         catch { Log.monitor.error("Could not checkpoint worker completion: \(String(describing: error), privacy: .private)") }
         try Task.checkCancellation()
         return reported

@@ -64,6 +64,7 @@ extension RemoteConnection: RemoteHostTransport {}
     private var phoneSupportsDraftRegeneration = false
     private var phoneSupportsBoardOrder = false
     private var phoneSupportsCardActions = false
+    private var phoneSupportsAgentContext = false
     private var phoneSupportsReviewBoard = false
     private static let boardCapabilities = [
         RemoteMessage.detailsCapability, RemoteMessage.detailContextCapability, RemoteMessage.detailOriginsCapability,
@@ -72,7 +73,7 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.boardOrderCapability, RemoteMessage.personalApprovalCapability, RemoteMessage.reviewerEditingCapability,
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
-        RemoteMessage.draftFindingDismissalCapability
+        RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -231,6 +232,7 @@ extension RemoteConnection: RemoteHostTransport {}
         phoneSupportsMRBoardActions = false
         phoneSupportsDraftRegeneration = false
         phoneSupportsBoardOrder = false
+        phoneSupportsAgentContext = false
         phoneSupportsReviewBoard = false
         regenerationPreview = nil
         clearOriginSubscription()
@@ -342,6 +344,7 @@ extension RemoteConnection: RemoteHostTransport {}
             phoneSupportsDraftRegeneration = message.capabilities?.contains(RemoteMessage.draftRegenerationCapability) == true
             phoneSupportsBoardOrder = message.capabilities?.contains(RemoteMessage.boardOrderCapability) == true
             phoneSupportsCardActions = message.capabilities?.contains(RemoteMessage.cardActionsCapability) == true
+            phoneSupportsAgentContext = phoneSupportsCardActions && message.capabilities?.contains(RemoteMessage.agentContextCapability) == true
             phoneSupportsReviewBoard = message.capabilities?.contains(RemoteMessage.reviewBoardCapability) == true
             phoneSupportsCommentOrigins = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.commentOriginCapability) == true
             phoneSupportsOriginUpdates = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.detailOriginsCapability) == true
@@ -392,6 +395,15 @@ extension RemoteConnection: RemoteHostTransport {}
             if message.detailRequest == activeDetailRequest {
                 detailTask?.cancel(); detailTask = nil; activeDetailRequest = nil
             }
+        case .agentContextRequest:
+            guard phoneSupportsAgentContext, let target = message.agentContextTarget,
+                  let challenge = message.challenge else { return }
+            if sourceIsRefreshing {
+                _ = await waitForSource(deadline: .now + .seconds(4))
+                guard connection === active, phoneSupportsAgentContext else { return }
+            }
+            let context = agentContext(for: target)
+            try? await active.send(.init(type: .agentContextResponse, challenge: challenge, agentContext: context))
         case .reviewerSearch:
             guard phoneSupportsReviewerEditing, let request = message.reviewerSearch else { return }
             reviewerSearchTask?.cancel()
@@ -482,6 +494,8 @@ extension RemoteConnection: RemoteHostTransport {}
     private static func validatesTargetWithoutRefreshingBoard(_ command: RemoteCommand, cardChange: RemoteCardChange?) -> Bool {
         // Merge submission rechecks ownership, readiness and the selected mode against GitLab.
         if command.isMergeSubmission { return true }
+        // Agent context is local to the Mac. The editor checks the saved revision and current task.
+        if command.isAgentContextChange { return true }
         if command.actionID == RemoteAction.commentOriginID, let request = RemoteCommentOriginRequest(argument: command.argument) {
             return request.operation == .set || request.operation == .setThreadPublication
         }
@@ -491,6 +505,13 @@ extension RemoteConnection: RemoteHostTransport {}
         case .acknowledge, .openAssistant: return true
         default: return false
         }
+    }
+
+    private func agentContext(for target: RemoteAgentContextTarget) -> MRAgentContextSnapshot? {
+        guard let card = target.card(in: snapshot()), let owner = source.owner(of: card.id),
+              let item = RemoteCardActionContext(card: RemoteConnectedBoard.local(card),
+                  board: owner.boardSnapshot, monitor: owner)?.item else { return nil }
+        return owner.agentContext(for: item)
     }
 
     private func searchReviewers(_ search: RemoteReviewerSearch, cachedAvatarURLs: [URL], connection active: any RemoteHostTransport) async {
@@ -853,7 +874,8 @@ extension RemoteConnection: RemoteHostTransport {}
             supportsMarkReady: phoneSupportsMarkReady, supportsDraftRegeneration: phoneSupportsDraftRegeneration,
             supportsPersonalApproval: phoneSupportsPersonalApproval, supportsReviewerEditing: phoneSupportsReviewerEditing,
             supportsCardActions: phoneSupportsCardActions, supportsReviewBoard: phoneSupportsReviewBoard,
-            supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal)
+            supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal,
+            supportsAgentContext: phoneSupportsAgentContext)
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {
@@ -962,6 +984,18 @@ extension RemoteConnection: RemoteHostTransport {}
                 return RemoteBoardAdapter.acknowledgeReviewAssignment(card, action: action, monitor: monitor, account: account)
             }
             return RemoteBoardAdapter.restoreHiddenReview(card, action: action, monitor: monitor, account: account)
+        }
+        if action.kind == .editAgentContext {
+            guard phoneSupportsAgentContext, let change = RemoteAgentContextChange(argument: argument),
+                  let item = RemoteCardActionContext(card: card, board: monitor.boardSnapshot, monitor: monitor)?.item,
+                  let current = monitor.agentContext(for: item) else { return .changed }
+            let expected = MRAgentContextSnapshot(text: current.text, revision: change.revision, activityID: change.activityID)
+            switch await monitor.applyAgentContext(change.text, to: item, expected: expected, decision: change.decision) {
+            case .saved: return .completed
+            case .changed: return .changed
+            case .failed: return .failed
+            case .restartFailed: return .partial
+            }
         }
         if action.kind == .editCard {
             guard phoneSupportsCardActions, let change = RemoteCardChange(argument: argument),

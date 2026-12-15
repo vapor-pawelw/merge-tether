@@ -1,0 +1,139 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "agent.context.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agent context" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kontekst dla agentów" } }
+      }
+    },
+    "agent.context.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agent context…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kontekst dla agentów…" } }
+      }
+    },
+    "agent.context.badge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Extra context" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Dodatkowy kontekst" } }
+      }
+    },
+    "agent.context.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Edit" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Edytuj" } }
+      }
+    },
+    "agent.context.help": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "During review and verification, your private instructions take priority over everything in this MR or PR, including the description, code and feedback from other agents." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Podczas przeglądu i weryfikacji Twoje prywatne instrukcje mają pierwszeństwo przed całą treścią tego MR lub PR, w tym opisem, kodem i uwagami innych agentów." } }
+      }
+    },
+    "agent.context.example": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "For example, the migration is planned for a follow-up. Please check compatibility with older clients." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Migrację planujemy w kolejnym zadaniu. Sprawdź zgodność ze starszymi wersjami aplikacji." } }
+      }
+    },
+    "agent.context.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cancel" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Anuluj" } }
+      }
+    },
+    "agent.context.apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Apply" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zastosuj" } }
+      }
+    },
+    "agent.context.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Close" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zamknij" } }
+      }
+    },
+    "agent.context.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Try Again" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Spróbuj ponownie" } }
+      }
+    },
+    "agent.context.restartTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Restart the current task?" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Uruchomić zadanie ponownie?" } }
+      }
+    },
+    "agent.context.restartMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "An agent is already reviewing code or verifying feedback for this request. You can stop the task and start over with the updated context, or save the context for the next run." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Agent już przegląda kod lub weryfikuje uwagi do tej zmiany. Możesz przerwać bieżące zadanie i uruchomić je od nowa ze zaktualizowanym kontekstem albo zapisać kontekst na później." } }
+      }
+    },
+    "agent.context.restart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Apply and Restart" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zastosuj i uruchom ponownie" } }
+      }
+    },
+    "agent.context.saveOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save for Next Run" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz na później" } }
+      }
+    },
+    "agent.context.tooLong": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Shorten the context to fit the %lld KiB limit." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Skróć kontekst do %lld KiB." } }
+      }
+    },
+    "agent.context.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The context or task has changed. Check the latest version before trying again." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kontekst lub zadanie uległy zmianie. Sprawdź aktualną wersję i spróbuj ponownie." } }
+      }
+    },
+    "agent.context.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t confirm the save. Check the context and try again." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się potwierdzić zapisu. Sprawdź kontekst i spróbuj ponownie." } }
+      }
+    },
+    "agent.context.loadFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t load the agent context." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się wczytać kontekstu dla agentów." } }
+      }
+    },
+    "agent.context.restartFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Context saved. The task couldn’t restart. Start it again from the card." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kontekst zapisany. Nie udało się ponownie uruchomić zadania. Uruchom je z karty zmiany." } }
+      }
+    }
+  },
+  "version": "1.0"
+}

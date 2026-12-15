@@ -1707,6 +1707,32 @@ import MergeTetherRemote
         #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [11, 12, 15])
     }
 
+    @Test func detailsKeepsTheClickedSelectionAcrossRefreshAndConfirmation() async throws {
+        let harness = try await manualHarness(); defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let worker = try publicationWorker(harness, authored: false, state: .running)
+        harness.settings.assistantHandoffs.append(worker)
+        var session = DraftPublicationSession()
+        session.open(with: item.drafts)
+        let later = String(manualDrafts.dropLast()) + #",{"id":15,"author_id":3,"note":"Before click"}]"#
+        try harness.write("drafts.json", later)
+        try await harness.poll()
+        let visible = try #require(harness.monitor.currentOpenItems.first?.drafts)
+        session.draftsChanged(visible)
+        let clicked = session.selection.selectedDrafts(from: visible)
+        let workers = harness.monitor.draftWorkerIDs(for: item.id)
+        #expect(clicked.compactMap(\.id) == [11, 12, 14])
+        #expect(workers == [worker.id])
+
+        try harness.write("drafts.json", String(later.dropLast()) + #",{"id":16,"author_id":3,"note":"During confirmation"}]"#)
+        try await harness.poll()
+        session.draftsChanged(try #require(harness.monitor.currentOpenItems.first?.drafts))
+        let result = await harness.monitor.publishDrafts(clicked, for: manualTarget, confirmedWorkers: workers)
+        #expect(result.confirmed == 3)
+        #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [15, 16])
+        #expect(harness.log("publish.log").isEmpty)
+    }
+
     @Test func directMRPublicationPublishesAllDespiteAWindowSpecificSubset() async throws {
         // given
         let harness = try await manualHarness(); defer { harness.cleanUp() }
@@ -1786,6 +1812,50 @@ import MergeTetherRemote
         #expect(harness.monitor.confirmationStates[item.id] == .changed)
     }
 
+    @Test(arguments: ["diagnosis", "readOnly", "unconfirmed", "confirmed", "replaced", "edited", "board"])
+    func manualPublicationDuringAgentWork(scenario: String) async throws {
+        let harness = try await manualHarness(); defer { harness.cleanUp() }
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        var worker = try publicationWorker(harness, authored: false, state: .running)
+        if scenario == "diagnosis" {
+            worker.workflow = nil
+            let request = try #require(item.mergeRequest)
+            worker.blockerDiagnosis = try #require(MergeBlockerDiagnosis(request: request, leftMergeTrain: true))
+        }
+        if scenario == "readOnly" { worker.readOnlyReview = true }
+        harness.settings.assistantHandoffs.append(worker)
+        let writers = harness.monitor.draftWorkerIDs(for: item.id)
+        #expect(writers.isEmpty == ["diagnosis", "readOnly"].contains(scenario))
+        let selected = try manualSelection(harness)
+        if scenario == "edited" {
+            try harness.write("drafts.json", manualDrafts.replacingOccurrences(of: "Second selected comment", with: "Edited"))
+        } else if scenario == "confirmed" {
+            try harness.write("drafts.json", String(manualDrafts.dropLast()) + #",{"id":99,"author_id":3,"note":"New draft"}]"#)
+        } else if scenario == "replaced" {
+            harness.settings.assistantHandoffs.append(try publicationWorker(harness, authored: false, state: .queued))
+        }
+        if scenario == "board" {
+            await harness.monitor.publishDrafts(of: item.id, boardSnapshot: item, confirmedWorkers: writers)
+        } else {
+            await harness.monitor.publishDrafts(selected, for: manualTarget,
+                confirmedWorkers: scenario == "unconfirmed" ? [] : writers)
+        }
+        let log = harness.log("selected.log")
+        if scenario == "unconfirmed" || scenario == "replaced" {
+            #expect(log.isEmpty)
+            #expect(harness.monitor.confirmationStates[item.id] == .workerActive)
+        } else if scenario == "edited" {
+            #expect(log.isEmpty)
+            #expect(harness.monitor.confirmationStates[item.id] == .changed)
+        } else {
+            #expect(log.contains("/draft_notes/11/publish"))
+            #expect(log.contains("/draft_notes/14/publish"))
+            #expect(log.contains("/draft_notes/12/publish") == (scenario == "board"))
+            #expect(!log.contains("/draft_notes/99/publish"))
+        }
+        #expect(harness.log("publish.log").isEmpty)
+    }
+
     @Test(arguments: ["read", "transport"])
     func aWorkerStartingDuringManualPublicationStopsTheCommandBoundary(stage: String) async throws {
         let harness = try await manualHarness(); defer { harness.cleanUp() }
@@ -1807,7 +1877,7 @@ import MergeTetherRemote
         let result = await pending.value
         #expect(result.outcome == .stopped(.CommentReview.commentReviewPublicationWorkerActive))
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
-        #expect(harness.monitor.confirmationStates[item.id] == .changed)
+        #expect(harness.monitor.confirmationStates[item.id] == .workerActive)
     }
 
     @Test func ownPublishedNotesPermitTheNextManualIDButIncomingFeedbackStopsIt() async throws {
@@ -5791,7 +5861,7 @@ import MergeTetherRemote
     }
 
     @Test(arguments: [false, true])
-    func activeWorkBlocksExplicitManualPublication(_ authored: Bool) async throws {
+    func activeWorkBlocksManualPublicationWithoutConfirmation(_ authored: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true, authored: authored, verifyDraftRecovery: { input, _, _ in
             .init(drafts: input.requestedDraftIDs.map { .init(draftID: $0, state: .uncertain, reason: "Reply B remains unverified") })
         })
@@ -5802,7 +5872,7 @@ import MergeTetherRemote
         harness.settings.assistantHandoffs.append(job)
         await harness.monitor.publishDrafts(of: .init(projectID: 1, iid: 2))
         #expect(harness.log("publish.log").isEmpty && harness.log("selected.log").isEmpty)
-        #expect(harness.monitor.confirmationStates[.init(projectID: 1, iid: 2)] == .changed)
+        #expect(harness.monitor.confirmationStates[.init(projectID: 1, iid: 2)] == .workerActive)
         let index = try #require(harness.settings.assistantHandoffs.firstIndex { $0.id == job.id })
         harness.settings.assistantHandoffs[index].execution?.state = .succeeded
         await harness.monitor.publishDrafts(of: .init(projectID: 1, iid: 2))

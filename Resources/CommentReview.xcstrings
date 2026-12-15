@@ -50,11 +50,79 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Ten komentarz od @%@ wygląda na wygenerowany automatycznie."}}
       }
     },
+    "commentReview.publication.publishNowButton": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publish now"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opublikuj teraz"
+          }
+        }
+      }
+    },
+    "commentReview.publication.publishNowDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent is still working. Only the selected, unchanged drafts will be published. New drafts are excluded. The workflow will wait for the agent to finish."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent nadal pracuje. Opublikujemy tylko zaznaczone szkice, których treść się nie zmieniła. Nowe szkice nie zostaną uwzględnione. Dalsze kroki poczekają na zakończenie pracy agenta."
+          }
+        }
+      }
+    },
+    "commentReview.publication.publishNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publish selected drafts now?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opublikować teraz wybrane szkice?"
+          }
+        }
+      }
+    },
+    "commentReview.publication.preparing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An agent is preparing drafts. More may appear."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent przygotowuje szkice. Mogą pojawić się kolejne."
+          }
+        }
+      }
+    },
     "commentReview.publication.workerActive": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "An agent is preparing drafts. Wait for it to finish, then check your selection."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Agent przygotowuje szkice. Poczekaj, aż skończy, i sprawdź zaznaczenie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "An agent is preparing drafts. Check your selection and confirm publication again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent przygotowuje szkice. Sprawdź zaznaczenie i ponownie potwierdź publikację."}}
       }
     },
     "commentReview.publication.evidenceUnavailable": {

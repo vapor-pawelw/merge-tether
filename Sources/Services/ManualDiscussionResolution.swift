@@ -44,6 +44,13 @@ enum ManualDiscussionResolution {
         let plan: Plan
         var reviewFingerprint: String? = nil
         var reviewParticipationRevision = ""
+        var agentContextRevision: UUID? = nil
+
+        @MainActor func hasCurrentAgentContext(in settings: SettingsManager) -> Bool {
+            let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username,
+                projectID: request.projectID, iid: request.iid)
+            return settings.agentContextRevision(for: target) == agentContextRevision
+        }
     }
     struct Result {
         let resolved: Int
@@ -142,21 +149,25 @@ enum ManualDiscussionResolution {
               expectedFingerprint == nil || expectedFingerprint == fingerprint else { throw CancellationError() }
         let drafts = try await glab.fetchOwnDraftNoteCount(projectID: request.projectID, iid: request.iid, host: host, userID: user.id)
         let coordinator = monitor.attention.authorFeedbackCoordinator
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
+        var agentContextRevision = settings.agentContextRevision(for: target)
         var assessment = coordinator?.assessment(for: request, fingerprint: fingerprint)
         if assessment == nil, drafts == 0 {
-            assessment = try await ManualFeedbackVerification.assess(request: request, discussions: threads,
+            let verified = try await ManualFeedbackVerification.assess(request: request, discussions: threads,
                 user: user, host: host, settings: settings, glab: glab)
+            assessment = verified.assessment
+            agentContextRevision = verified.agentContextRevision
         }
-        let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
         let plan = plan(discussions: threads, assessment: assessment, authorID: user.id, pendingDraftCount: drafts,
             ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: threads, for: target),
             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: username),
             ownReviewFindingIDs: Set(GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: user.id).compactMap(\.id)))
         guard glab.accountRevision == revision, glab.resolvedHost == host, glab.currentUsername == username,
+              settings.agentContextRevision(for: target) == agentContextRevision,
               try MergeSubmissionFingerprint.configuration(settings) == configuration,
               settings.reviewParticipationPreferences.revision(host: host, username: username) == participationRevision else { throw CancellationError() }
         return .init(request: request, user: user, host: host, revision: revision, configuration: configuration, plan: plan,
-            reviewFingerprint: fingerprint, reviewParticipationRevision: participationRevision)
+            reviewFingerprint: fingerprint, reviewParticipationRevision: participationRevision, agentContextRevision: agentContextRevision)
     }
 
     @MainActor static func resolve(_ prepared: Prepared, glab: GlabService, settings: SettingsManager) async -> Result {
@@ -167,7 +178,7 @@ enum ManualDiscussionResolution {
             do {
                 let checkSession: @MainActor @Sendable () throws -> Void = {
                     guard glab.accountRevision == prepared.revision, glab.resolvedHost == prepared.host,
-                          glab.currentUsername == prepared.user.username,
+                          glab.currentUsername == prepared.user.username, prepared.hasCurrentAgentContext(in: settings),
                           settings.reviewParticipationPreferences.revision(host: prepared.host, username: prepared.user.username) == prepared.reviewParticipationRevision,
                           try MergeSubmissionFingerprint.configuration(settings) == prepared.configuration else { throw CancellationError() }
                     let work = AssistantAutomationRunner.MergeRequestWork(host: prepared.host, projectID: request.projectID, iid: request.iid)

@@ -264,7 +264,8 @@ final class AssistantJobCoordinator {
                 }
             } catch {
                 self.update(handoff.id, settings: settings) {
-                    $0.state = terminating ? .interrupted : (error is CancellationError ? .cancelled : .failed)
+                    let stopped = error is CancellationError || Task.isCancelled && $0.cancellationOrigin == .agentContext
+                    $0.state = terminating ? .interrupted : (stopped ? .cancelled : .failed)
                     $0.error = GlabService.redactWorkflowEvidence(String(describing: error))
                     if let failure = error as? AssistantJobFailure { $0.output = failure.transcript }
                     $0.finishedAt = Date()
@@ -334,6 +335,13 @@ final class AssistantJobCoordinator {
             $0.summary = String(localized: .AssistantJobs.assistantJobsFeedbackResolved)
             $0.finishedAt = .now
         }
+    }
+
+    /// Keep ownership of the MR until the old process and its cleanup have actually finished.
+    func stopForAgentContext(_ id: UUID) -> Task<Void, Never>? {
+        guard let running = tasks[id], !terminating, !running.task.isCancelled else { return nil }
+        cancel(id, origin: .agentContext)
+        return running.task
     }
 
     func cancel(_ id: UUID, origin: AssistantJobExecution.CancellationOrigin = .user) {

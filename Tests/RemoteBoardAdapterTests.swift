@@ -773,6 +773,7 @@ import MergeTetherRemote
         let monitor = TodoMonitorService(settings: settings, glab: glab)
         defer { monitor.stopTimer() }
         let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(#"{"project_id":1,"iid":2,"author":{"id":3,"username":"me","name":"Me"},"title":"Feature","labels":[],"web_url":"https://gitlab.example.test/g/p/-/merge_requests/2","state":"opened","draft":false,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","source_project_id":1,"target_project_id":1,"source_branch":"feature","target_branch":"main","detailed_merge_status":"discussions_not_resolved","has_conflicts":false,"blocking_discussions_resolved":false,"user":{"can_merge":true}}"#.utf8))
+        try #require(settings.bindAuthenticatedAccount(.init(host: "gitlab.example.test", username: "me", userID: 3)))
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 1, iid: 2), title: request.title, url: request.webURL,
             discussionObservation: .unresolvedIncoming, mergeRequest: request, isAuthored: true)
         let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(#"[{"id":"checked","notes":[{"id":10,"author":{"id":7},"body":"Please fix","system":false,"resolvable":true,"resolved":false},{"id":11,"author":{"id":3},"body":"Fixed and verified","system":false,"resolvable":true,"resolved":false}]}]"#.utf8))
@@ -788,6 +789,14 @@ import MergeTetherRemote
                 authorID: 3, pendingDraftCount: 0), reviewFingerprint: item.observedDiscussionFingerprint)
         let checked = RemoteBoardAdapter.resolutionPreview(card, item: item, prepared: prepared, monitor: monitor)
         #expect(checked.actions.contains { $0.kind == .resolveThreads && $0.id == "resolveThreads:checked" && $0.confirmationText?.contains("Please fix") == true })
+        let target = MRAutomationScope.Target.mergeRequest(host: "gitlab.example.test", username: "me", projectID: 1, iid: 2)
+        try #require(settings.saveAgentContext("Verify compatibility", for: target))
+        let fresh = RemoteBoardAdapter.mergeActions(RemoteBoardAdapter.card(item, account: "me@host"),
+            item: item, status: nil, monitor: monitor, account: "me@host")
+        #expect(fresh.actions.first { $0.kind == .checkThreads }?.token != card.actions.first { $0.kind == .checkThreads }?.token)
+        let stale = RemoteBoardAdapter.resolutionPreview(fresh, item: item, prepared: prepared, monitor: monitor)
+        #expect(!stale.actions.contains { $0.kind == .resolveThreads })
+        try #require(settings.saveAgentContext("", for: target))
         settings.automation.autoMergeEnabled = true
         let changed = RemoteBoardAdapter.resolutionPreview(card, item: item, prepared: prepared, monitor: monitor)
         #expect(!changed.actions.contains { $0.kind == .resolveThreads })

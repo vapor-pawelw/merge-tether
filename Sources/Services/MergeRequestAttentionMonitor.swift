@@ -232,18 +232,19 @@ final class MergeRequestAttentionMonitor {
     }
 
     enum ConfirmationState: Equatable, Sendable {
-        case publishing, approving, removingApproval, deleting, finishingCommentReview, failed, changed, discussionResolved, reviewAlreadyApproved
+        case publishing, approving, removingApproval, deleting, finishingCommentReview, failed, workerActive, changed, discussionResolved, reviewAlreadyApproved
 
         var isBusy: Bool {
             switch self {
             case .publishing, .approving, .removingApproval, .deleting, .finishingCommentReview: true
-            case .failed, .changed, .discussionResolved, .reviewAlreadyApproved: false
+            case .failed, .workerActive, .changed, .discussionResolved, .reviewAlreadyApproved: false
             }
         }
 
         var failureMessage: LocalizedStringResource? {
             switch self {
             case .failed: .Menu.menuConfirmFailed
+            case .workerActive: .CommentReview.commentReviewPublicationWorkerActive
             case .changed: .Menu.menuConfirmChanged
             case .discussionResolved: .CommentReview.commentReviewDiscussionResolved
             case .reviewAlreadyApproved: .CommentReview.commentReviewAlreadyApproved
@@ -528,8 +529,8 @@ final class MergeRequestAttentionMonitor {
         }
         reReviewCoordinator?.onRefreshRequested = { [weak self] context, user in
             guard let self, let account, isCurrent(account), account.host == context.host,
-                  account.username == context.username, glab.accountRevision == context.revision else { return }
-            await refreshReReviewAfterPublication(.init(projectID: context.projectID, iid: context.iid), account: account, user: user)
+                  account.username == context.username, glab.accountRevision == context.revision else { return false }
+            return await refreshReReviewAfterPublication(.init(projectID: context.projectID, iid: context.iid), account: account, user: user)
         }
         draftProofRecoveryCoordinator?.onNeedsRepair = { snapshot, origin, assessment in
             guard let settings else { return nil }
@@ -2304,6 +2305,19 @@ final class MergeRequestAttentionMonitor {
         discussions.allSatisfy { $0.notes.allSatisfy { $0.resolvable != true || $0.resolved == true } }
     }
 
+    /// Only manual publication may proceed alongside a confirmed set of writers.
+    func draftWorkerIDs(for id: Item.ID) -> Set<UUID> {
+        guard let account else { return [] }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: id.projectID, iid: id.iid)
+        return Set(settings?.assistantHandoffs.compactMap { job -> UUID? in
+            guard job.key.work == work, job.key.username == account.username,
+                  job.operationalExecution?.state.isActive == true,
+                  job.blockerDiagnosis == nil, job.foreignPipelineDiagnosis == nil, job.readOnlyReview != true
+            else { return nil }
+            return job.id
+        } ?? [])
+    }
+
     private func hasActiveWorker(for id: Item.ID, account: Account) -> Bool {
         let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: id.projectID, iid: id.iid)
         return settings?.assistantHandoffs.contains {
@@ -2582,8 +2596,10 @@ final class MergeRequestAttentionMonitor {
         func current() -> Bool {
             guard !Task.isCancelled, generation == accountGeneration,
                   EvidenceContext.sameAccountRevision(revision, glab.accountRevision),
-                  isCurrent(account), self.user == user, !hasActiveWorker(for: id, account: account),
+                  isCurrent(account), self.user == user,
                   settings.commentReviewRevision(for: target) == reviewRevision else { return false }
+            if case .manualPublication = proof { return draftWorkerIDs(for: id).isEmpty }
+            guard !hasActiveWorker(for: id, account: account) else { return false }
             if case .automaticPublication(let receipt) = proof {
                 return settings.automaticCommentReviewCompletion(for: target) == receipt
             }
@@ -2668,7 +2684,7 @@ final class MergeRequestAttentionMonitor {
 
     @discardableResult
     func publishDrafts(_ selected: [GitLabDraftNote], for target: MRDiscussionTarget,
-                       preview: DraftPublicationPreview? = nil) async -> DraftPublicationResult {
+                       preview: DraftPublicationPreview? = nil, confirmedWorkers: Set<UUID> = []) async -> DraftPublicationResult {
         let id = target.mergeRequestID
         var publishedNow: [GitLabDraftNote] = []
         var attemptedWrite = false
@@ -2689,13 +2705,16 @@ final class MergeRequestAttentionMonitor {
               item.url == target.url else { return result(.stopped(.CommentReview.commentReviewPublicationContextChanged)) }
         let generation = accountGeneration, revision = glab.accountRevision
         let reviewTarget = commentReviewTarget(id, account: account)
-        func blocked(_ reason: LocalizedStringResource) -> DraftPublicationResult {
-            recordManualPublicationStop(.changed, reason: reason, id: id, account: account)
+        func blocked(_ reason: LocalizedStringResource, state: ConfirmationState = .changed) -> DraftPublicationResult {
+            recordManualPublicationStop(state, reason: reason, id: id, account: account)
             schedulePublicationRefresh(id, account: account, revision: revision)
             return result(.stopped(reason))
         }
-        guard !hasActiveWorker(for: id, account: account) else {
-            return blocked(.CommentReview.commentReviewPublicationWorkerActive)
+        let workersAllowed: @MainActor @Sendable () -> Bool = {
+            self.draftWorkerIDs(for: id).isSubset(of: confirmedWorkers)
+        }
+        guard workersAllowed() else {
+            return blocked(.CommentReview.commentReviewPublicationWorkerActive, state: .workerActive)
         }
         guard let reviewedRequest = item.mergeRequest else {
             return blocked(.CommentReview.commentReviewPublicationEvidenceUnavailable)
@@ -2727,7 +2746,7 @@ final class MergeRequestAttentionMonitor {
             generation == self.accountGeneration && self.isCurrent(account, revision: revision)
         }
         let ready: @MainActor @Sendable () -> Bool = {
-            currentContext() && !self.hasActiveWorker(for: id, account: account)
+            currentContext() && workersAllowed()
                 && MRAttentionRecord.sameContext(reviewedRequest, self.openItems.first(where: { $0.id == id })?.mergeRequest)
         }
         func display(_ drafts: [GitLabDraftNote]) {
@@ -2774,19 +2793,19 @@ final class MergeRequestAttentionMonitor {
         // published notes. Only accept discussion versions verified in this selection.
         var checkedDiscussions: Set<String> = [snapshot.discussionFingerprint]
         let coordinator = CommentReviewCoordinator(glab: glab)
-        func contextFailure() -> LocalizedStringResource {
-            hasActiveWorker(for: id, account: account) ? .CommentReview.commentReviewPublicationWorkerActive
-                : .CommentReview.commentReviewPublicationContextChanged
+        func stopForContextChange(_ draft: GitLabDraftNote?) {
+            if workersAllowed() { stop(.CommentReview.commentReviewPublicationContextChanged, draft: draft) }
+            else { stop(.CommentReview.commentReviewPublicationWorkerActive, state: .workerActive, draft: draft) }
         }
         func preflight(_ draft: GitLabDraftNote) async throws -> CommentReviewCoordinator.Observation? {
             try Task.checkCancellation()
-            guard ready() else { stop(contextFailure(), draft: draft); return nil }
+            guard ready() else { stopForContextChange(draft); return nil }
             let (authenticated, request, discussions) = try await coordinator.readPublicationContext(reviewTarget, iid: id.iid)
             guard currentContext() else { return nil }
             guard authenticated == user else { throw GlabError.notAuthenticated }
             guard ready(), MRAttentionRecord.sameContext(reviewedRequest, request),
                   request.projectID == target.projectID, request.iid == target.iid, request.webURL == target.url else {
-                stop(contextFailure(), draft: draft)
+                stopForContextChange(draft)
                 return nil
             }
             guard snapshot.matches(request, discussions: discussions, publishedDrafts: publicDrafts, userID: user.id),
@@ -2812,7 +2831,7 @@ final class MergeRequestAttentionMonitor {
                 guard let draft = batch.first else { continue }
                 try Task.checkCancellation()
                 guard currentContext() else { return interrupted() }
-                guard ready() else { stop(contextFailure(), draft: draft); break }
+                guard ready() else { stopForContextChange(draft); break }
                 // Origin labels are optional; the mandatory live checks below authorize publication.
                 let origin = await captureGeneratedPublication(batch, id: id, account: account, user: user)
                 let observation: CommentReviewCoordinator.Observation?
@@ -2826,7 +2845,7 @@ final class MergeRequestAttentionMonitor {
                 }
                 guard currentContext() else { return interrupted() }
                 guard let observation else { break }
-                guard ready() else { stop(contextFailure(), draft: draft); break }
+                guard ready() else { stopForContextChange(draft); break }
                 let request = observation.request, discussions = observation.discussions, current = observation.drafts
                 // Details and the board refresh independently. Only advance the original
                 // board read after the server confirms the exact conversation shown in Details.
@@ -2842,7 +2861,7 @@ final class MergeRequestAttentionMonitor {
                           latest.covers(request) else { return false }
                     return checkedDiscussions.contains(latest.discussionFingerprint)
                 }
-                guard admitted() else { stop(contextFailure(), draft: draft); break }
+                guard admitted() else { stopForContextChange(draft); break }
                 // A changed later selection must stop the first write too. Unselected changes are unrelated.
                 if let changed = remaining.first(where: { expected in current.filter { $0.id == expected.id } != [expected] }) {
                     stop(.CommentReview.commentReviewPublicationDraftsChanged, draft: changed)
@@ -2874,7 +2893,7 @@ final class MergeRequestAttentionMonitor {
         } catch {
             if currentContext() {
                 if error is CancellationError && !Task.isCancelled {
-                    stop(contextFailure(), draft: remaining.first)
+                    stopForContextChange(remaining.first)
                 } else if !attemptedWrite, error as? GlabError == .notAuthenticated {
                     stop(.DraftPublication.draftPublicationSessionChanged, state: .failed, draft: remaining.first)
                 } else {
@@ -2942,17 +2961,18 @@ final class MergeRequestAttentionMonitor {
         guard currentContext() else { return interrupted() }
         previousDrafts[id] = attemptedWrite ? nil : item.drafts.filter { !publishedNow.contains($0) }
         if !publishedNow.isEmpty, authenticatedForRefresh {
-            if publishedNow.count < item.drafts.count {
+            let stillPreparing = !draftWorkerIDs(for: id).isEmpty
+            if stillPreparing || publishedNow.count < item.drafts.count {
                 settings?.recordConfirmedCommentPublication(publishedNow, for: reviewTarget, revision: reviewRevision,
                     evidence: .init(request: reviewedRequest, snapshot: snapshot, userID: user.id))
             }
-            let finished = if failure == nil, publishedNow.count == item.drafts.count {
+            let finished = if !stillPreparing, failure == nil, publishedNow.count == item.drafts.count {
                 await completeCommentReviewAfterPublication(id, snapshot: snapshot, published: publicDrafts,
                     account: account, user: user, reviewRevision: reviewRevision)
             } else { false }
             // A partial publication keeps the reviewed preview for continuation. A live
             // context mismatch above already invalidated stale feedback; re-review needs no drafts.
-            if finished || openItems.first(where: { $0.id == id })?.drafts.isEmpty == true {
+            if !stillPreparing, finished || openItems.first(where: { $0.id == id })?.drafts.isEmpty == true {
                 await refreshReReviewAfterPublication(id, account: account, user: user, finishedCommentReview: finished)
             }
         }
@@ -2965,7 +2985,7 @@ final class MergeRequestAttentionMonitor {
     }
 
     @discardableResult
-    func publishDrafts(of id: Item.ID, boardSnapshot: Item? = nil) async -> DraftPublicationResult {
+    func publishDrafts(of id: Item.ID, boardSnapshot: Item? = nil, confirmedWorkers: Set<UUID> = []) async -> DraftPublicationResult {
         func stopped(_ reason: LocalizedStringResource) -> DraftPublicationResult {
             .init(confirmed: 0, selected: boardSnapshot?.draftCount ?? 0, outcome: .stopped(reason))
         }
@@ -2986,7 +3006,7 @@ final class MergeRequestAttentionMonitor {
         let publishable = displayed.publishAllDrafts
         guard !publishable.isEmpty else { return stopped(.CommentReview.commentReviewPublicationDraftsChanged) }
         return await publishDrafts(publishable, for: .init(host: account.host, username: account.username,
-            projectID: id.projectID, iid: id.iid, url: displayed.url))
+            projectID: id.projectID, iid: id.iid, url: displayed.url), confirmedWorkers: confirmedWorkers)
     }
 
     func publishCheckedDrafts(of id: Item.ID, checkedDraftIDs: Set<Int>, explicitAIReply: GitLabDraftNote? = nil) async {
@@ -4119,8 +4139,9 @@ final class MergeRequestAttentionMonitor {
         }
     }
 
+    @discardableResult
     private func refreshReReviewAfterPublication(_ id: Item.ID, account: Account, user: GitLabAuthenticatedUser,
-                                                 finishedCommentReview: Bool = false) async {
+                                                 finishedCommentReview: Bool = false) async -> Bool {
         let generation = accountGeneration, revision = glab.accountRevision
         func current() -> Bool {
             !Task.isCancelled && generation == accountGeneration && EvidenceContext.sameAccountRevision(revision, glab.accountRevision)
@@ -4130,18 +4151,47 @@ final class MergeRequestAttentionMonitor {
         let coordinator = CommentReviewCoordinator(glab: glab)
         guard openItems.first(where: { $0.id == id })?.isAuthored == true,
               let observed = try? await coordinator.read(commentReviewTarget(id, account: account), user: user, isCurrent: current),
-              glab.owns(observed.request, userID: user.id), current() else { return }
+              glab.owns(observed.request, userID: user.id), current() else { return false }
         let request = observed.request, discussions = observed.discussions
         updateItem(id) { $0.observeCommentReviewContext(request, discussions: discussions) }
         authorFeedbackCoordinator?.refresh(request: request, discussions: discussions, drafts: observed.drafts.count,
             host: account.host, user: user)
         await requestReReviewsIfReady(for: request, feedback: ReReviewFeedback(discussions: discussions, authorID: user.id),
                                       draftCount: observed.drafts.count, account: account, user: user, discussions: discussions)
+        return current()
     }
 
     private func reReviewContext(_ id: Item.ID, account: Account) -> ReReviewCoordinator.Context {
         .init(host: account.host, username: account.username, revision: glab.accountRevision,
             projectID: id.projectID, iid: id.iid)
+    }
+
+    func agentContextVerificationIDs(for target: MRAutomationScope.Target) -> [UUID] {
+        guard let id = target.mergeRequestID, isCurrent(target.account), let settings else { return [] }
+        let context = reReviewContext(id, account: target.account)
+        var ids = settings.agentContextVerifications.ids(for: target)
+        if let id = authorFeedbackCoordinator?.verificationID(for: target) { ids.append(id) }
+        if let id = reReviewCoordinator?.verificationID(for: context) { ids.append(id) }
+        return ids
+    }
+
+    func restartAgentContextVerification(for target: MRAutomationScope.Target, ids: [UUID]) async -> Bool {
+        guard let id = target.mergeRequestID, isCurrent(target.account), let settings else { return false }
+        let context = reReviewContext(id, account: target.account)
+        let confirmed = Set(ids)
+        settings.agentContextVerifications.restart(for: target, ids: confirmed)
+        var restarted = true
+        if let coordinator = authorFeedbackCoordinator, let active = coordinator.verificationID(for: target),
+           confirmed.contains(active) {
+            restarted = coordinator.restartAgentContextVerification(for: target, id: active)
+        }
+        if let coordinator = reReviewCoordinator, let active = coordinator.verificationID(for: context),
+           confirmed.contains(active) {
+            guard let user, user.username == target.username else { return false }
+            guard await coordinator.retry(context, user: user),
+                  isCurrent(target.account, revision: context.revision) else { return false }
+        }
+        return restarted
     }
 
     func discussionAssessment(for request: GitLabMergeRequest, fingerprint: String,

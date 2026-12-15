@@ -13,6 +13,7 @@ enum AuthorFeedbackAssessmentStore {
         let assessment: ReReviewAssessment
         var noteRevisions: [Int: String]? = nil
         var diffDigest: String? = nil
+        var agentContextRevision: UUID? = nil
     }
 
     nonisolated static let version = 2
@@ -48,7 +49,7 @@ enum AuthorFeedbackAssessmentStore {
             guard let legacy = latest(legacyTarget, in: directory) else { continue }
             let migrated = Record(version: legacy.version, target: target, keyDigest: legacy.keyDigest,
                 completedFollowUpJobID: legacy.completedFollowUpJobID, assessment: legacy.assessment,
-                noteRevisions: legacy.noteRevisions, diffDigest: legacy.diffDigest)
+                noteRevisions: legacy.noteRevisions, diffDigest: legacy.diffDigest, agentContextRevision: legacy.agentContextRevision)
             try? save(migrated, in: directory)
             return migrated
         }
@@ -67,7 +68,7 @@ enum AuthorFeedbackAssessmentStore {
         let target = record.target
         let legacy = Record(version: record.version, target: target.forAccount(.init(host: target.host, username: target.username)),
             keyDigest: record.keyDigest, completedFollowUpJobID: record.completedFollowUpJobID, assessment: record.assessment,
-            noteRevisions: record.noteRevisions, diffDigest: record.diffDigest)
+            noteRevisions: record.noteRevisions, diffDigest: record.diffDigest, agentContextRevision: record.agentContextRevision)
         try save(legacy, in: directory)
     }
 

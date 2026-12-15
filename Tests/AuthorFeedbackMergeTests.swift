@@ -334,6 +334,27 @@ struct AuthorFeedbackMergeTests {
         }
     }
 
+    @Test(arguments: [2, 3])
+    func mergeRechecksTheAgentContextOfOnlyTheAssessedRequest(_ editedIID: Int) async throws {
+        var state: SettingsManager?
+        try await withFixture(configure: { state = $0 }) { monitor, gitlab, _ in
+            let settings = try #require(state)
+            let host = "gitlab.example.org"
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
+            let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: editedIID)
+            monitor.authorFeedbackAllowsMerge = { _, _, _ in
+                gitlab.beforeCommand = { _ in
+                    gitlab.beforeCommand = nil
+                    try #require(settings.saveAgentContext("An important test is still needed", for: target))
+                }
+                return true
+            }
+            try await refresh(monitor)
+            #expect(settings.agentContextRevision(for: target) != nil)
+            #expect(gitlab.has("merged") == (editedIID != 2))
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func explicitManualMergeWorksWithAutomaticMergeOffOrPaused(_ globallyEnabled: Bool, _ hasRequiredRules: Bool) async throws {
         try await withFixture(configure: { settings in
@@ -362,6 +383,59 @@ struct AuthorFeedbackMergeTests {
             #expect(await monitor.mergeManually(status.request, action: .mergeNow) == .changed)
             #expect(!gitlab.requests.contains { $0.endpoint.hasSuffix("/raw_diffs") })
             #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+        }
+    }
+
+    @Test(arguments: ["restart", "saveOnly", "cancel", "differentRequest", "changedDiscussion", "newBlocker"])
+    func manualMergeRestartsOnlyItsVerificationAndRechecksLiveEvidence(_ action: String) async throws {
+        var state: SettingsManager?
+        try await withFixture(configure: { state = $0; $0.automation.autoMergeEnabled = false }) { _, gitlab, glab in
+            let settings = try #require(state)
+            let host = "gitlab.example.org"
+            let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
+            let other = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 3)
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
+            try #require(settings.saveAgentContext("Original focus", for: target))
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("request.json"))
+            let attention = MergeRequestAttentionMonitor(glab: glab, settings: settings)
+            let discussion = #"[{"id":"general","notes":[{"id":10,"author":{"id":7},"body":"Thank you for the tests","system":false,"resolvable":false}]}]"#
+            gitlab.write("discussions.json", discussion)
+            var inputs: [ReReviewVerifier.Input] = []
+            let monitor = AuthoredMergeRequestMonitor(settings: settings, glab: glab, canAutomate: { _ in true },
+                verifyManualFeedback: { input, _, _ in
+                    inputs.append(input)
+                    if inputs.count == 1 { try? await gitlab.waitFor("release-manual") }
+                    let blocked = action == "newBlocker" && input.agentContext == "Updated focus"
+                    return .init(notes: [.init(noteID: 10, state: blocked ? .blocking : .informational,
+                        reason: blocked ? "Follow-up required" : "No action needed")])
+                })
+            let task = Task { await monitor.mergeManually(request, action: .mergeNow, verificationAssistant: .codex) }
+            defer { task.cancel() }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while inputs.isEmpty {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let ids = attention.agentContextVerificationIDs(for: target)
+            try #require(ids == inputs.compactMap(\.usageCorrelationID) && ids.count == 1)
+            let edited = action == "differentRequest" ? other : target
+            try #require(settings.saveAgentContext("Updated focus", for: edited))
+            if action != "saveOnly" {
+                #expect(await attention.restartAgentContextVerification(for: edited, ids: ids))
+            }
+            if action == "cancel" { task.cancel() }
+            if action == "changedDiscussion" {
+                gitlab.write("discussions.json", discussion.replacingOccurrences(of: "Thank you for the tests", with: "Please add one more test"))
+            }
+            gitlab.write("release-manual")
+            let result = await task.value
+            let shouldMerge = action == "restart" || action == "differentRequest"
+            let restarted = ["restart", "changedDiscussion", "newBlocker"].contains(action)
+            #expect(result == (shouldMerge ? .merged : .changed))
+            #expect(inputs.map(\.agentContext) == (restarted ? ["Original focus", "Updated focus"] : ["Original focus"]))
+            #expect(Set(inputs.compactMap(\.usageCorrelationID)).count == inputs.count)
+            #expect(attention.agentContextVerificationIDs(for: target).isEmpty)
+            #expect(gitlab.requests.filter { $0.method == "PUT" && $0.endpoint.hasSuffix("/merge") }.count == (shouldMerge ? 1 : 0))
         }
     }
 
@@ -418,6 +492,7 @@ struct AuthorFeedbackMergeTests {
             case let path where path.hasPrefix("/merge_requests?"):
                 return InMemoryGitLab.output("[" + gitlab.text("request.json") + "]")
             case "/projects/1/merge_requests/2": return try gitlab.response("request.json")
+            case let path where path.hasSuffix("/raw_diffs"): return InMemoryGitLab.output("diff --git a/A b/A")
             case let path where path.hasSuffix("/approval_state"): return try gitlab.response("approval-state.json")
             case let path where path.contains("/reviewers?"): return InMemoryGitLab.output(code: 100)
             case let path where path.contains("/discussions?"): return try gitlab.response("discussions.json")

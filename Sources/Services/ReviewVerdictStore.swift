@@ -214,7 +214,7 @@ enum ReviewVerdictStore {
               run.accountUserID.map({ $0 == user.id }) ?? (run.key.username == verdict.username),
               run.key.assistant == settings.automation.assistant, run.execution?.state == .succeeded,
               AssistantAutomationRunner.recordsReviewVerdict(for: run, history: settings.assistantHandoffs),
-              AssistantJobJournal.reviewVerdict(for: run) == verdict else { return nil }
+              AssistantJobJournal.reviewVerdict(for: run, settings: settings) == verdict else { return nil }
         return verdict
     }
 

@@ -65,6 +65,9 @@ import MergeTetherRemote
     }
 
     func project(_ card: inout RemoteCard) {
+        if card.id.hasPrefix("mr:"), let item, let contextTarget = monitor.agentContextTarget(for: item) {
+            card.hasAgentContext = monitor.settings.agentContextText(for: contextTarget) != nil
+        }
         if hiddenReview == nil {
             card.pinned = pin.map { monitor.settings.boardPins.contains($0) }
             if !isFinished, editor.isAvailable { card.automation = automation(editor) }

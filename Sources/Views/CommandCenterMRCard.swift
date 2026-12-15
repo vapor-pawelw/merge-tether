@@ -42,6 +42,7 @@ private struct CommandCenterMRCardContent: View {
     @State private var finishingCommentReview = false
     @State private var retryError: String?
     @State private var publicationResult: DraftPublicationResult?
+    @State private var agentContext: MRAgentContextPresentation?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.openSettings) private var openSettings
     private let contentTopInset: CGFloat = 12
@@ -162,6 +163,7 @@ private struct CommandCenterMRCardContent: View {
             background: colorScheme == .dark ? Color(nsColor: .windowBackgroundColor) : Color(white: 0.95),
             backgroundOpacity: contentOpacity, actionLabel: newReviewActionLabel, onActivate: onActivate)
         .contextMenu { menuItems }
+        .sheet(item: $agentContext) { $0.editor(monitor: monitor) }
         .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingApproval))
         .environment(\.gitLabPersonSourceURL, row.displayURL)
         .environment(\.gitLabViewerUsername, monitor.glab.currentUsername)
@@ -275,6 +277,9 @@ private struct CommandCenterMRCardContent: View {
 
     @ViewBuilder private var attentionAndDrafts: some View {
         let drafts = presentation.working ? nil : MRPendingDraftsSummary(item: item)
+        if !item.drafts.isEmpty && !monitor.attention.draftWorkerIDs(for: item.id).isEmpty {
+            DraftPreparationWarning()
+        }
         if humanAction != nil {
             MergeRequestAttentionCallout(message: presentation.message)
                 .font(.callout.weight(.medium))
@@ -351,6 +356,7 @@ private struct CommandCenterMRCardContent: View {
             if let dependencies = RemoteMRDependencies(summary: row.displayItem.dependencies, projectID: item.id.projectID) {
                 MRDependencyBadge(dependencies: dependencies)
             }
+            MRAgentContextBadge(item: item, monitor: monitor, editor: $agentContext)
             if isNewReview {
                 Button(action: markReviewSeen) {
                     Label { Text(.Board.boardReviewAssignmentNew) } icon: {
@@ -478,14 +484,18 @@ private struct CommandCenterMRCardContent: View {
                 case .review:
                     primary(.CommentReview.commentReviewReviewBeforePublishing) { openAttention(.drafts) }
                 case .publishAll:
-                    primary(.CommentReview.commentReviewPublishAll, cta: .publishComments, enabled: scopeTarget != nil) {
-                        guard confirmMRAction(.publishComments, title: .CommentReview.commentReviewPublishAll,
-                            detail: String(localized: .Menu.menuConfirmPublishHelp)) else { return }
+                    let workers = monitor.attention.draftWorkerIDs(for: item.id)
+                    let title: LocalizedStringResource = workers.isEmpty ? .CommentReview.commentReviewPublishAll
+                        : .DraftPublication.draftPublicationPublishSelected(item.publishAllDrafts.count)
+                    primary(title, cta: .publishComments, enabled: scopeTarget != nil) {
                         let displayed = item
+                        guard confirmDraftPublication(title: .CommentReview.commentReviewPublishAll, publishesAll: true,
+                                                      preparing: !workers.isEmpty, board: true) else { return }
                         let revision = monitor.glab.accountRevision
                         publicationResult = nil
                         start {
-                            let result = await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed)
+                            let result = await monitor.attention.publishDrafts(of: displayed.id, boardSnapshot: displayed,
+                                                                                confirmedWorkers: workers)
                             if monitor.glab.accountRevision == revision { publicationResult = result }
                         }
                     }
@@ -588,7 +598,8 @@ private struct CommandCenterMRCardContent: View {
             moveButtons
             Divider()
         }
-        MRCommonMenuItems(item: item, monitor: monitor, boardPin: cardPin, boardGitLabURL: row.displayURL,
+        MRCommonMenuItems(item: item, monitor: monitor, agentContext: $agentContext,
+            boardPin: cardPin, boardGitLabURL: row.displayURL,
             onRemove: allowsRemoval ? { monitor.removeReviewedMergeRequest(row.displayItem) } : nil,
             reviewAssignment: row.displayRequest)
     }

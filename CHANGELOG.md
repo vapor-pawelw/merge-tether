@@ -7,11 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - GitHub refresh diagnostics identify failed steps in the latest PR refresh, including checks that fail after GitHub responds successfully.
+- Give agents private instructions for one GitLab MR or GitHub PR on Mac, iPhone and iPad. **Extra context** opens the saved instructions. During a review or verification, you can restart the active task with the changes or save them for later.
+- GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Start an MR conversation in OpenCode Desktop or OpenCode CLI. Choose the default in **Settings → Agent** or pick either destination from the MR menu.
 
-- GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Use OpenCode for merge-request jobs, verification and board questions. Select OpenCode and enter a provider/model in **Settings → Agent**.
-
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.
 - Changes to the agent, its models, reasoning and task timeouts take effect when you close Mac Settings. The Agent banner offers **Apply Now**.
 - Fixed macOS Debug and Release build failures with the Swift 6.3.1 compiler.
@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - See whether `gh` and `glab` are installed before connecting. Sign in through Terminal and return to check the account automatically. GitHub defaults to `github.com` and shows a domain field when you select Enterprise with a custom domain.
 - Try the current comment authorship and auto-publishing menus during setup. Choices in the example stay local to that screen.
 - Publish selected GitHub review comments while keeping the others private. A local recovery record preserves drafts through an interruption and keeps their IDs stable in MergeTether when GitHub recreates them.
+
+- On Mac, publish selected drafts while an agent is still preparing more. A warning and one-time confirmation protect the selection. Read-only diagnostics no longer block manual publication.
 
 - Start a first review from a new GitLab reviewer assignment even when the review to-do is missing. Your review settings still apply. The first sync leaves existing assignments alone, and a delayed original request joins the same review.
 
