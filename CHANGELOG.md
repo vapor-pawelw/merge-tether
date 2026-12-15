@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- GitHub refresh diagnostics identify failed steps in the latest PR refresh, including checks that fail after GitHub responds successfully.
 - Start an MR conversation in OpenCode Desktop or OpenCode CLI. Choose the default in **Settings → Agent** or pick either destination from the MR menu.
 
 - GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
