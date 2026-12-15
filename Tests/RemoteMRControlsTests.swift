@@ -65,11 +65,11 @@ import MergeTetherRemote
         let actions = RemoteBoardAdapter.mrControls(item: item, row: row, monitor: monitor,
             account: "me@gitlab.example.test", busy: scenario == "busy")
         let ready = actions.first { $0.kind.rawValue == "markReady" }
-        #expect((ready != nil) == (scenario == "eligible"))
-        if scenario == "eligible" {
+        #expect((ready != nil) == ["eligible", "busy"].contains(scenario))
+        if ["eligible", "busy"].contains(scenario) {
             let action = try #require(ready)
             #expect(!action.token.isEmpty)
-            #expect(action.confirmationText?.isEmpty == false)
+            #expect(action.confirmationText == MRActionCTA.markReady.confirmationMessage())
         }
     }
 

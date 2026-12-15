@@ -6,6 +6,7 @@ struct RemoteDraftCard: View {
     let deleteAction: RemoteAction?
     var ignoreFindingAction: RemoteAction? = nil
     var publishAction: RemoteAction? = nil
+    var selection: Binding<Bool>? = nil
     var extraContext: String? = nil
     var proposedSolution = false
     var replyThread: RemoteDetailThread? = nil
@@ -22,6 +23,18 @@ struct RemoteDraftCard: View {
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Color.accentColor.opacity(0.08), in: Capsule())
                 Spacer(minLength: 0)
+                if let selection {
+                    Button { selection.wrappedValue.toggle() } label: {
+                        Image(systemName: selection.wrappedValue ? "checkmark.square.fill" : "square")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(.DraftPublication.draftPublicationSelect))
+                    .accessibilityAddTraits(selection.wrappedValue ? .isSelected : [])
+                    .accessibilityIdentifier("remote.select-draft.\(draft.id)")
+                    .disabled(!canAct)
+                    .discussionControl()
+                }
                 if let onRegenerate {
                     Button(action: onRegenerate) {
                         CodingProviderIcon().frame(minWidth: 44, minHeight: 44)
@@ -101,7 +114,6 @@ struct RemoteDraftCard: View {
                     }
                 }
             }
-            // Drafts with quick actions or thread resolution get no button: the Mac shows their effects.
             if let publishAction {
                 Button { onAction(publishAction) } label: {
                     RemoteActionProgressLabel(running: runningActionID == publishAction.id) {

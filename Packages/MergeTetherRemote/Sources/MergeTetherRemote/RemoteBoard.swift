@@ -37,15 +37,20 @@ public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
     public var confirmationID: String?
     /// A retry can use the original job's provider after the selected provider changes.
     public var codingProvider: String?
+    /// Older phones cannot distinguish a mandatory prompt from a remembered one.
+    public var requiresExplicitConfirmation: Bool?
     public init(id: String, kind: RemoteActionKind, token: String, confirmationText: String? = nil,
-                label: String? = nil, confirmationID: String? = nil, codingProvider: String? = nil) {
+                label: String? = nil, confirmationID: String? = nil, codingProvider: String? = nil,
+                requiresExplicitConfirmation: Bool? = nil) {
         self.id = id; self.kind = kind; self.token = token; self.confirmationText = confirmationText; self.label = label
         self.confirmationID = confirmationID
         self.codingProvider = codingProvider
+        self.requiresExplicitConfirmation = requiresExplicitConfirmation
     }
 
     public var suppressibleConfirmationID: String? {
-        switch kind {
+        guard requiresExplicitConfirmation != true else { return nil }
+        return switch kind {
         case .prepare, .retryJob, .verify:
             confirmationID ?? "\(kind.rawValue).\(id)"
         case .runReview:
@@ -357,6 +362,8 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
     /// The note itself travels only in an explicit read or save for this card.
     public var hasAgentContext: Bool?
     public var boardTraits: RemoteBoardCardTraits?
+    public var draftPublication: RemoteDraftPublication?
+    public var draftPreparationWarning: String?
     public init(id: String, title: String, project: String, url: URL?, head: String? = nil,
                 detail: String = "", drafts: [RemoteDraft] = [], actions: [RemoteAction] = [],
                 needsAttention: Bool? = nil, mergeRequestIID: Int? = nil, primaryCTA: RemoteCardCTA? = nil,
@@ -472,13 +479,15 @@ public struct RemoteCommand: Codable, Equatable, Sendable {
         cardID.hasPrefix("todo:") && actionID == "markDone"
     }
     public var isDraftRegeneration: Bool { cardID == RemoteDraftRegenerationControl.cardID }
+    public var isDraftPublicationSelection: Bool { actionID == RemoteDraftPublication.actionID }
     public var isCardChange: Bool { actionID == RemoteCardChange.actionID }
     public var isAgentContextChange: Bool { actionID == RemoteActionKind.editAgentContext.rawValue }
     public var isMergeSubmission: Bool {
         cardID.hasPrefix("mr:") && (actionID == RemoteActionKind.merge.rawValue || actionID == RemoteActionKind.enqueueMerge.rawValue)
     }
     public var receiptIdentity: Self {
-        guard isDraftRegeneration || isCardChange || isAgentContextChange, let argument else { return self }
+        guard isDraftRegeneration || isCardChange || isAgentContextChange || isDraftPublicationSelection,
+              let argument else { return self }
         if argument.hasPrefix("sha256:"), argument.utf8.count == 71,
            argument.dropFirst(7).allSatisfy({ "0123456789abcdef".contains($0) }) { return self }
         var receipt = self
@@ -497,7 +506,10 @@ public struct RemoteCommandResult: Codable, Equatable, Sendable {
     public enum Status: String, Codable, Sendable { case running, completed, changed, failed, uncertain, limit, partial, queued, inTrain, checked }
     public var id: UUID
     public var status: Status
-    public init(id: UUID, status: Status) { self.id = id; self.status = status }
+    public var message: String?
+    public init(id: UUID, status: Status, message: String? = nil) {
+        self.id = id; self.status = status; self.message = message
+    }
 }
 
 public struct RemoteMessage: Codable, Sendable {
@@ -515,6 +527,7 @@ public struct RemoteMessage: Codable, Sendable {
     public static let commentOriginCapability = "comment-origin-v1"
     public static let markReadyCapability = "mark-ready-v1"
     public static let draftFindingDismissalCapability = "draft-finding-dismissal-v1"
+    public static let draftSelectionCapability = "draft-selection-v1"
     public static let mrBoardActionsCapability = "mr-board-actions-v1"
     public static let draftRegenerationCapability = "draft-regeneration-v1"
     /// Host accepts `DraftRegenerationStyle` presets and rejects free-form remote instructions.
@@ -663,7 +676,8 @@ extension RemoteBoard {
                           supportsDraftRegeneration: Bool = false, supportsPersonalApproval: Bool = false,
                           supportsReviewerEditing: Bool = false, supportsCardActions: Bool = false,
                           supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false,
-                          supportsDraftFindingDismissal: Bool = false, supportsAgentContext: Bool = false) -> Self {
+                          supportsDraftFindingDismissal: Bool = false, supportsAgentContext: Bool = false,
+                          supportsDraftSelection: Bool = false) -> Self {
         var compatible = self
         if !supportsDraftRegeneration { compatible.draftRegeneration = nil }
         if !supportsCardActions { compatible.cardAssistants = nil }
@@ -671,6 +685,7 @@ extension RemoteBoard {
         for lane in compatible.lanes.indices {
             for card in compatible.lanes[lane].cards.indices {
                 var projected = compatible.lanes[lane].cards[card]
+                if !supportsDraftSelection { projected.draftPublication = nil }
                 if !supportsAgentContext || !supportsCardActions { projected.hasAgentContext = nil }
                 if !supportsCardActions {
                     if !supportsReviewBoard { projected.pinned = nil }
@@ -690,14 +705,18 @@ extension RemoteBoard {
                     projected.presentation?.statusContext = nil
                 }
                 projected.removeActions { action in
-                    switch action.kind {
+                    if action.kind == .publish || action.kind == .publishDraft {
+                        if action.requiresExplicitConfirmation == true && !supportsDraftSelection { return true }
+                    }
+                    return switch action.kind {
                     case .editCard: !supportsCardActions
                     case .editReviewers: !supportsReviewerEditing
                     case .personalApprove, .removeApproval: !supportsPersonalApproval
                     case .markReady: !supportsMarkReady
                     case .ignoreReviewFinding: !supportsDraftFindingDismissal || !supportsCommentReview
                     case .setCommentOrigin: !supportsCommentOrigins
-                    case .publishDraft, .runReview, .stopJob, .ignoreSuggestion, .restoreSuggestion: !supportsMRControls
+                    case .publishDraft: !supportsMRControls || supportsDraftSelection
+                    case .runReview, .stopJob, .ignoreSuggestion, .restoreSuggestion: !supportsMRControls
                     case .merge, .enqueueMerge, .resolveThreads, .checkThreads: !supportsMergeActions
                     case .deleteDraft, .finishCommentReview: !supportsCommentReview
                     case .claimAssignment: !supportsMRBoardActions

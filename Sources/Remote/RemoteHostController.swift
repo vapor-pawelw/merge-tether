@@ -53,6 +53,7 @@ extension RemoteConnection: RemoteHostTransport {}
     private var phoneSupportsDetailPreviews = false
     private var phoneSupportsOriginUpdates = false
     private var phoneSupportsMRControls = false
+    private var phoneSupportsDraftSelection = false
     private var phoneSupportsPersonalApproval = false
     private var phoneSupportsReviewerEditing = false
     private var phoneSupportsReviewerBatches = false
@@ -73,7 +74,7 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.boardOrderCapability, RemoteMessage.personalApprovalCapability, RemoteMessage.reviewerEditingCapability,
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
-        RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability
+        RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -222,6 +223,7 @@ extension RemoteConnection: RemoteHostTransport {}
         phoneSupportsDetailPreviews = false
         phoneSupportsOriginUpdates = false
         phoneSupportsMRControls = false
+        phoneSupportsDraftSelection = false
         phoneSupportsPersonalApproval = false
         phoneSupportsReviewerEditing = false
         phoneSupportsReviewerBatches = false
@@ -335,6 +337,7 @@ extension RemoteConnection: RemoteHostTransport {}
             phoneSupportsDetailAvatars = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.detailAvatarsCapability) == true
             phoneSupportsDetailPreviews = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.detailPreviewCapability) == true
             phoneSupportsMRControls = message.capabilities?.contains(RemoteMessage.mrControlsCapability) == true
+            phoneSupportsDraftSelection = message.capabilities?.contains(RemoteMessage.draftSelectionCapability) == true
             phoneSupportsPersonalApproval = message.capabilities?.contains(RemoteMessage.personalApprovalCapability) == true
             phoneSupportsReviewerEditing = message.capabilities?.contains(RemoteMessage.reviewerEditingCapability) == true
             phoneSupportsReviewerBatches = message.capabilities?.contains(RemoteMessage.reviewerBatchCapability) == true
@@ -445,22 +448,22 @@ extension RemoteConnection: RemoteHostTransport {}
             guard connection === active else { return }
             var acceptanceSent = false
             var refreshAfterResult: (@MainActor () async -> Void)?
-            let result = await gate.execute(command, board: board, pairingSession: pairing.sessionID, accepted: {
+            let result = await gate.executeReportingOutcome(command, board: board, pairingSession: pairing.sessionID, accepted: {
                 do {
                     try await active.send(.init(type: .accepted, result: .init(id: command.id, status: .running)))
                     acceptanceSent = true
                 } catch { /* Never begin a new write when acceptance cannot even be sent. */ }
             }) { [weak self] card, action in
-                guard let self else { return .uncertain }
+                guard let self else { return .init(.uncertain) }
                 // Main-actor state may change during an awaited acceptance send.
-                guard acceptanceSent, self.connection === active else { return .changed }
+                guard acceptanceSent, self.connection === active else { return .init(.changed) }
                 let settled = await self.waitForSource(deadline: .now + .seconds(35))
                 let current = self.snapshot()
                 guard settled, self.connection === active, !current.partial,
                       current.hostSession == board.hostSession, current.account == board.account,
-                      current.commandCards.contains(where: { $0.hasSameActionContext(as: card) && $0.commandActions.contains(action) }) else { return .changed }
+                      let latest = current.commandCards.first(where: { $0.offers(action, shownOn: card, argument: command.argument) }) else { return .init(.changed) }
                 if command.isInboxRead || command.isTodoAcknowledgement {
-                    guard action.kind == .markDone, command.argument == nil else { return .changed }
+                    guard action.kind == .markDone, command.argument == nil else { return .init(.changed) }
                     let connectionID = ObjectIdentifier(active), pairingSession = pairing.sessionID
                     let session = current.hostSession, account = current.account
                     let revisions = self.source.identities
@@ -472,17 +475,20 @@ extension RemoteConnection: RemoteHostTransport {}
                     }
                     if command.isInboxRead {
                         guard let selection = self.source.inbox,
-                              selection.action(hostSession: session, account: account) == action else { return .changed }
-                        return await selection.acknowledge(monitors: self.source.monitors, isCurrent: isCurrent)
+                              selection.action(hostSession: session, account: account) == action else { return .init(.changed) }
+                        return .init(await selection.acknowledge(monitors: self.source.monitors, isCurrent: isCurrent))
                     }
-                    guard let owner = self.source.owner(of: card.id) else { return .changed }
-                    return await RemoteInboxReadSelection.acknowledgeTodo(card: RemoteConnectedBoard.local(card), action: action,
-                        account: owner.remoteAccount, monitor: owner, isCurrent: isCurrent)
+                    guard let owner = self.source.owner(of: card.id) else { return .init(.changed) }
+                    return .init(await RemoteInboxReadSelection.acknowledgeTodo(card: RemoteConnectedBoard.local(card), action: action,
+                        account: owner.remoteAccount, monitor: owner, isCurrent: isCurrent))
                 }
                 return await MRActionSource.$isMobile.withValue(true) {
-                    await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
+                    if action.kind == .publish || action.kind == .publishDraft {
+                        return await self.executePublication(latest, action: action, argument: command.argument)
+                    }
+                    return .init(await self.execute(card, action: action, argument: command.argument, refresh: .afterResult {
                         refreshAfterResult = $0
-                    })
+                    }))
                 }
             }
             try? await active.send(.init(type: .result, result: result))
@@ -494,6 +500,7 @@ extension RemoteConnection: RemoteHostTransport {}
     private static func validatesTargetWithoutRefreshingBoard(_ command: RemoteCommand, cardChange: RemoteCardChange?) -> Bool {
         // Merge submission rechecks ownership, readiness and the selected mode against GitLab.
         if command.isMergeSubmission { return true }
+        if command.actionID == RemoteDraftPublication.actionID { return true }
         // Agent context is local to the Mac. The editor checks the saved revision and current task.
         if command.isAgentContextChange { return true }
         if command.actionID == RemoteAction.commentOriginID, let request = RemoteCommentOriginRequest(argument: command.argument) {
@@ -875,7 +882,7 @@ extension RemoteConnection: RemoteHostTransport {}
             supportsPersonalApproval: phoneSupportsPersonalApproval, supportsReviewerEditing: phoneSupportsReviewerEditing,
             supportsCardActions: phoneSupportsCardActions, supportsReviewBoard: phoneSupportsReviewBoard,
             supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal,
-            supportsAgentContext: phoneSupportsAgentContext)
+            supportsAgentContext: phoneSupportsAgentContext, supportsDraftSelection: phoneSupportsDraftSelection)
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {
@@ -968,6 +975,16 @@ extension RemoteConnection: RemoteHostTransport {}
             return coordinator.discard(batchID) ? .completed : .changed
         default: return .changed
         }
+    }
+
+    private func executePublication(_ card: RemoteCard, action: RemoteAction, argument: String?) async -> RemoteCommandGate.Outcome {
+        guard let monitor = source.owner(of: card.id),
+              let context = RemoteCardActionContext(card: RemoteConnectedBoard.local(card), board: monitor.boardSnapshot, monitor: monitor),
+              let item = context.item,
+              let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername else { return .init(.changed) }
+        let target = MRDiscussionTarget(host: host, username: username, projectID: item.id.projectID, iid: item.id.iid, url: item.url)
+        return await monitor.attention.publishFromPhone(card, action: action, argument: argument, item: item,
+            accountRevision: monitor.glab.accountRevision, target: target)
     }
 
     private func execute(_ card: RemoteCard, action: RemoteAction, argument: String?, refresh: MRActionRefresh) async -> RemoteCommandResult.Status {
@@ -1126,14 +1143,6 @@ extension RemoteConnection: RemoteHostTransport {}
             if monitor.attention.confirmationStates[item.id] == .failed { return .uncertain }
             return monitor.attention.currentOpenItems.first(where: { $0.id == item.id })?.drafts.contains(draft) == false
                 ? .completed : .changed
-        case .publish:
-            guard let head = card.head else { return .changed }
-            switch await monitor.attention.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts) {
-            case .completed: return .completed
-            case .changed: return .changed
-            case .uncertain: return .uncertain
-            case .partial: return .partial
-            }
         case .approve:
             guard let head = card.head else { return .changed }
             if await monitor.attention.approveRemotely(item.id, expectedHead: head) { return .completed }
@@ -1247,19 +1256,6 @@ extension RemoteConnection: RemoteHostTransport {}
             let reasons = reviewing?.nextStep == .runReview ? reviewing?.reviewReasons ?? [] : []
             return await monitor.runReview(for: item, confirmed: monitor.manualReviewConsent(for: item),
                 reviewReasons: reasons) ? .completed : .failed
-        case .publishDraft:
-            guard let id = suffix("publishDraft:").flatMap(Int.init),
-                  let draft = item.drafts.first(where: { $0.id == id }), DraftPublicationRisk(draft: draft) == nil,
-                  let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername else { return .changed }
-            await monitor.attention.publishDrafts([draft], for: .init(host: host, username: username,
-                projectID: item.id.projectID, iid: item.id.iid, url: item.url))
-            switch monitor.attention.confirmationStates[item.id] {
-            case .failed: return .uncertain
-            case .changed: return .changed
-            default:
-                return monitor.attention.currentOpenItems.first(where: { $0.id == item.id })?.drafts.contains(draft) == false
-                    ? .completed : .uncertain
-            }
         case .ignoreSuggestion:
             guard let findingID = suffix("ignoreSuggestion:").flatMap(Int.init),
                   let suggestion = RemoteBoardAdapter.ignorableSuggestions(item).first(where: { $0.findingID == findingID }),

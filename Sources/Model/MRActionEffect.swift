@@ -152,6 +152,10 @@ enum MRActionCTA: String, CaseIterable, Sendable {
             .joined(separator: "\n")
     }
 
+    func confirmationMessage(detail: String? = nil) -> String {
+        [help, detail].compactMap { $0 }.joined(separator: "\n\n")
+    }
+
     private static func followUpLine(_ followUp: MRActionFollowUp) -> LocalizedStringResource {
         switch followUp {
         case .mayStartAgent: .ActionEffects.thenMayStartAgent

@@ -123,7 +123,7 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                             guard let onPublishSelected else { return }
                             let publishesAll = selected.count == item.drafts.count
                             guard confirmDraftPublication(title: .CommentReview.commentReviewPublishSelected(selected.count),
-                                publishesAll: publishesAll, preparing: !draftWorkers.isEmpty) else { return }
+                                publishesAll: publishesAll, workers: draftWorkers) else { return }
                             run(.publishing) { await onPublishSelected(selected, draftWorkers) }
                         } label: {
                             MRActionProgressLabel(working: pendingAction == .publishing) {

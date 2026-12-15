@@ -13,6 +13,36 @@ start or stop review work, publish checked drafts, claim an assignment, submit a
 ready merge, or acknowledge a finished MR when the Mac offers that action.
 Credentials for both services and automation settings remain on the Mac.
 
+## MR workflow parity
+
+| Workflow | Mac decision and companion behavior |
+| --- | --- |
+| Draft publication, deletion and review completion | Manual publication uses the same Mac operation from both clients, including the live GitLab checks and readback. The phone shows the Mac’s warning and publication result. Delete, dismiss finding and finish review have their own permissions and availability. |
+| Review and feedback | The Mac decides when a review can start, when a run can stop or retry, and which feedback concerns can be ignored or restored. It supplies the confirmation text and the review’s publication mode. Starting a review on the Mac also offers a local agent-setup flow. |
+| Draft readiness, approvals, assignments and reviewers | The host offers readiness, approval, assignment and reviewer changes using the Mac checks and executes them through the same services. Approval still requires its account- and revision-bound confirmation. |
+| Merge, merge train and thread resolution | The host sends the Mac’s readiness state, checks the selected merge mode, and prepares the exact eligible threads before resolving them. The phone shows queued, in-train, uncertain and checked outcomes. |
+| Inbox, automation and card actions | The Mac owns read acknowledgements, review visibility, automation policy, ordering and per-card state. A phone can navigate its last board while a refresh or connection failure prevents writes. Local setup and other Mac-only tools stay on the Mac. |
+
+In Details, the Mac supplies which drafts can be selected and which should start
+selected. An incoming draft stays unchecked in an open selection. Clicking Publish
+captures the chosen draft versions before the prompt opens. A change to a selected
+draft or the conversation invalidates that confirmation. A change to an unrelated
+draft can proceed with the original selection. Quick actions and thread resolution
+are disclosed for selected drafts. The phone requires current conversation evidence
+from the Mac’s board. Mac Details can also supply evidence from its own discussion read.
+
+Draft-writing workers trigger the same warning on both platforms. On the phone, a
+change to the set of writers invalidates an open confirmation. The phone hides the
+remember option for mandatory prompts. The Mac checks for newly started writers again
+before each write. Older phones still receive compatible ordinary publication actions
+when no writer is active. Automatic publication follows its separate policy.
+
+The host projects these decisions from the same presentation and services used by the
+Mac UI. Use the existing action payload for confirmation text and action identity.
+Add a capability when an older client cannot present an action safely, as with the
+draft selector and its mandatory prompt. An iOS-side copy of publication policy
+would require coordinated policy changes and could authorize stale selections.
+
 On an iPhone MR card, **…** offers link actions and the commands supported by the
 paired Mac. A filled pin shows the Mac's saved pin state in both ordering modes
 and is a shortcut to unpin. Play or Pause shows the MR's automation state. Tap the

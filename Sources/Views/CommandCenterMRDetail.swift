@@ -906,7 +906,7 @@ private struct CommandCenterMRDetailContent: View {
             .buttonStyle(.borderless)
             Spacer()
             Button {
-                guard confirmDraftPublication(title: title, publishesAll: publishesAll, preparing: !workers.isEmpty) else { return }
+                guard confirmDraftPublication(title: title, publishesAll: publishesAll, workers: workers) else { return }
                 Task { await publish(selected, for: target, preview: preview, workers: workers) }
             } label: {
                 MRActionProgressLabel(working: working) {

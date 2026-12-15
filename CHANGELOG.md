@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Publish selected drafts from iPhone and iPad Details using the Mac’s publication checks. Read-only agent work leaves publication available. While an agent prepares drafts, both apps warn you and require one-time confirmation. New arrivals stay private and edits require another review.
+- The companion displays the Mac’s publication outcome and can mark a draft MR ready whenever the same action is eligible on the Mac.
 - GitHub refresh diagnostics identify failed steps in the latest PR refresh, including checks that fail after GitHub responds successfully.
 - Give agents private instructions for one GitLab MR or GitHub PR on Mac, iPhone and iPad. **Extra context** opens the saved instructions. During a review or verification, you can restart the active task with the changes or save them for later.
 - GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.

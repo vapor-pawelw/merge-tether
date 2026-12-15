@@ -2318,6 +2318,14 @@ final class MergeRequestAttentionMonitor {
         } ?? [])
     }
 
+    func remotelySelectableDrafts(in item: Item, contextMatches: Bool) -> [GitLabDraftNote] {
+        // A selected draft can be checked live even when automatic publication lacks worker proof.
+        guard contextMatches, let account, isCurrent(account), let user, !isConfirming(item.id),
+              item.commentReviewSnapshot?.covers(item.mergeRequest) == true else { return [] }
+        let selection = DraftPublicationSelection(selectingAll: item.drafts)
+        return selection.selectedDrafts(from: item.drafts).filter { $0.authorID == user.id }
+    }
+
     private func hasActiveWorker(for id: Item.ID, account: Account) -> Bool {
         let work = AssistantAutomationRunner.MergeRequestWork(host: account.host, projectID: id.projectID, iid: id.iid)
         return settings?.assistantHandoffs.contains {
@@ -2689,7 +2697,7 @@ final class MergeRequestAttentionMonitor {
         var publishedNow: [GitLabDraftNote] = []
         var attemptedWrite = false
         func result(_ outcome: DraftPublicationResult.Outcome) -> DraftPublicationResult {
-            .init(confirmed: publishedNow.count, selected: selected.count, outcome: outcome)
+            .init(confirmed: publishedNow.count, selected: selected.count, outcome: outcome, writeUnconfirmed: attemptedWrite)
         }
         func interrupted() -> DraftPublicationResult {
             result(.stopped(attemptedWrite ? .CommentReview.commentReviewPublicationUnconfirmed
@@ -2703,7 +2711,7 @@ final class MergeRequestAttentionMonitor {
               target.url.isGitLabMergeRequest(host: target.host, iid: target.iid),
               let item = items.first(where: { $0.id == id }) ?? openItems.first(where: { $0.id == id }),
               item.url == target.url else { return result(.stopped(.CommentReview.commentReviewPublicationContextChanged)) }
-        let generation = accountGeneration, revision = glab.accountRevision
+        let generation = accountGeneration, revision = glab.accountRevision, executable = glab.executableURL
         let reviewTarget = commentReviewTarget(id, account: account)
         func blocked(_ reason: LocalizedStringResource, state: ConfirmationState = .changed) -> DraftPublicationResult {
             recordManualPublicationStop(state, reason: reason, id: id, account: account)
@@ -2743,7 +2751,7 @@ final class MergeRequestAttentionMonitor {
         }
         let reviewRevision = settings?.commentReviewRevision(for: reviewTarget) ?? 0
         let currentContext: @MainActor @Sendable () -> Bool = {
-            generation == self.accountGeneration && self.isCurrent(account, revision: revision)
+            generation == self.accountGeneration && self.isCurrent(account, revision: revision) && executable == self.glab.executableURL
         }
         let ready: @MainActor @Sendable () -> Bool = {
             currentContext() && workersAllowed()
@@ -3675,102 +3683,13 @@ final class MergeRequestAttentionMonitor {
         }
     }
 
-    enum RemotePublicationResult { case completed, changed, uncertain, partial }
-
-    func publishRemoteDrafts(of id: Item.ID, head: String, expectedDrafts: [GitLabDraftNote]) async -> RemotePublicationResult {
-        guard let account, isCurrent(account), let user, let executable = glab.executableURL, !isConfirming(id),
-              !expectedDrafts.isEmpty, expectedDrafts.allSatisfy(AICommentAssessmentStore.safeForAutomaticPublication),
-              expectedDrafts.allSatisfy({ $0.id != nil && $0.authorID == user.id }),
-              Set(expectedDrafts.compactMap(\.id)).count == expectedDrafts.count,
-              let displayed = items.first(where: { $0.id == id }), displayed.drafts == expectedDrafts,
-              let snapshot = displayed.commentReviewSnapshot,
-              snapshot.evidenceContext.binds(to: .init(head: head), policy: .head) else { return .changed }
-        let publishable = displayed.publishAllDrafts
-        guard !publishable.isEmpty else { return .changed }
-        let generation = accountGeneration, revision = glab.accountRevision
-        let reviewRevision = settings?.commentReviewRevision(for: commentReviewTarget(id, account: account)) ?? 0
-        let currentContext: @MainActor @Sendable () -> Bool = {
-            generation == self.accountGeneration && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
-                && executable == self.glab.executableURL && self.isCurrent(account)
+    func publishRemoteDrafts(of id: Item.ID, head: String, expectedDrafts: [GitLabDraftNote],
+                             confirmedWorkers: Set<UUID> = []) async -> DraftPublicationResult {
+        guard let displayed = items.first(where: { $0.id == id }), displayed.drafts == expectedDrafts,
+              EvidenceContext.sameHead(displayed.mergeRequest?.sha, head) else {
+            return .init(confirmed: 0, selected: 0, outcome: .stopped(.CommentReview.commentReviewPublicationContextChanged))
         }
-        confirmationStates[id] = .publishing
-        defer {
-            if generation == accountGeneration, confirmationStates[id] == .publishing { confirmationStates[id] = nil }
-            signalAutomaticActionIdle()
-        }
-        var remaining = expectedDrafts
-        var published: [GitLabDraftNote] = []
-        var attemptedWrite = false
-        do {
-            for batch in glab.publicationBatches(publishable) {
-                try Task.checkCancellation()
-                async let live = glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: account.host)
-                async let authenticated = glab.fetchAuthenticatedUser(host: account.host, expectedUsername: account.username)
-                async let threads = try? glab.fetchMergeRequestDiscussions(projectID: id.projectID, iid: id.iid, host: account.host)
-                let (request, liveUser, initialDiscussions) = try await (live, authenticated, threads)
-                guard currentContext() else { return published.isEmpty ? .changed : .partial }
-                guard liveUser == user else { throw GlabError.notAuthenticated }
-                let discussions: [GitLabMergeRequestDiscussion]
-                let origin: PublicationEvidence?
-                if let initialDiscussions {
-                    discussions = initialDiscussions
-                    origin = await captureGeneratedPublication(batch, id: id, account: account, user: user, before: discussions)
-                } else {
-                    // Retry duplicate validation once. A failed capture leaves origin evidence unknown.
-                    try Task.checkCancellation()
-                    discussions = try await glab.fetchMergeRequestDiscussions(projectID: id.projectID, iid: id.iid, host: account.host)
-                    origin = nil
-                }
-                let replies = DuplicateReplyDrafts.publishedReplies(in: discussions, userID: user.id)
-                // Read the exact bodies last, after identity checks that can suspend.
-                let mayPublish = try await reviewAllowsPublication(of: request, host: account.host, userID: user.id)
-                guard currentContext() else { return published.isEmpty ? .changed : .partial }
-                guard mayPublish else {
-                    confirmationStates[id] = .reviewAlreadyApproved
-                    return published.isEmpty ? .changed : .partial
-                }
-                let drafts = try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
-                guard currentContext(), request.isOpen, EvidenceContext.sameHead(head, request.sha),
-                      request.projectID == id.projectID, request.iid == id.iid, request.webURL == displayed.url,
-                      snapshot.matches(request, discussions: discussions, publishedDrafts: published, userID: user.id),
-                      drafts == remaining, DuplicateReplyDrafts.ids(in: drafts, published: replies).isDisjoint(with: batch.compactMap(\.id)) else {
-                    if currentContext() { confirmationStates[id] = .changed }
-                    return published.isEmpty ? .changed : .partial
-                }
-                guard !Self.containsReplyToResolvedDiscussion(batch, in: discussions) else {
-                    confirmationStates[id] = .discussionResolved
-                    return published.isEmpty ? .changed : .partial
-                }
-                try Task.checkCancellation()
-                attemptedWrite = true
-                try await glab.api.publishSelection(batch, projectID: id.projectID, iid: id.iid, host: account.host, head: head) {
-                    !Task.isCancelled && currentContext()
-                }
-                attemptedWrite = false
-                guard currentContext() else { return .uncertain }
-                published += batch
-                remaining.removeAll { batch.contains($0) }
-                publishedDrafts[id, default: []] += batch
-                updateItem(id) { item in
-                    item.drafts = remaining
-                    for draft in batch { item.rememberPublishedReply(draft) }
-                }
-                for draft in batch where currentContext() {
-                    await recordPublication(origin, draft: draft, id: id, account: account, user: user, origin: .manual)
-                }
-            }
-            previousDrafts[id] = nil
-            if remaining.isEmpty {
-                let finished = await completeCommentReviewAfterPublication(id, snapshot: snapshot,
-                    published: published, account: account, user: user, reviewRevision: reviewRevision)
-                guard currentContext() else { return .uncertain }
-                await refreshReReviewAfterPublication(id, account: account, user: user, finishedCommentReview: finished)
-            }
-            return currentContext() ? .completed : .uncertain
-        } catch {
-            if currentContext() { confirmationStates[id] = .failed }
-            return attemptedWrite ? .uncertain : (published.isEmpty ? .changed : .partial)
-        }
+        return await publishDrafts(of: id, boardSnapshot: displayed, confirmedWorkers: confirmedWorkers)
     }
 
     func approveRemotely(_ id: Item.ID, expectedHead: String) async -> Bool {

@@ -1,6 +1,15 @@
 import Foundation
 
 @MainActor public final class RemoteCommandGate {
+    public struct Outcome: Sendable {
+        public let status: RemoteCommandResult.Status
+        public let message: String?
+
+        public init(_ status: RemoteCommandResult.Status, message: String? = nil) {
+            self.status = status; self.message = message
+        }
+    }
+
     private let store: RemoteCommandReceiptStore?
     private var snapshot: RemoteCommandReceiptStore.Snapshot?
     private var loaded = false
@@ -11,6 +20,14 @@ import Foundation
     public func execute(_ command: RemoteCommand, board: RemoteBoard, pairingSession: UUID,
                         accepted: @MainActor () async -> Void = {},
                         operation: @MainActor (RemoteCard, RemoteAction) async -> RemoteCommandResult.Status) async -> RemoteCommandResult {
+        await executeReportingOutcome(command, board: board, pairingSession: pairingSession, accepted: accepted) { card, action in
+            .init(await operation(card, action))
+        }
+    }
+
+    public func executeReportingOutcome(_ command: RemoteCommand, board: RemoteBoard, pairingSession: UUID,
+                                        accepted: @MainActor () async -> Void = {},
+                                        operation: @MainActor (RemoteCard, RemoteAction) async -> Outcome) async -> RemoteCommandResult {
         guard command.hostSession == board.hostSession, command.account == board.account else { return .init(id: command.id, status: .changed) }
         if !loaded {
             do { snapshot = try store?.load(); loaded = true }
@@ -32,7 +49,8 @@ import Foundation
         guard admission.receipts.count < RemoteCommandReceiptStore.maximumReceipts else { return .init(id: command.id, status: .limit) }
         guard !board.partial,
               let card = board.commandCards.first(where: { $0.id == command.cardID }),
-              let action = card.commandActions.first(where: { $0.id == command.actionID && $0.token == command.token })
+              let action = card.commandActions.first(where: { $0.id == command.actionID && $0.token == command.token }),
+              !command.isDraftPublicationSelection || card.draftPublication?.selectedIDs(argument: command.argument) != nil
         else { return .init(id: command.id, status: .changed) }
         admission.receipts.append(.init(command: identity, result: .init(id: command.id, status: .running)))
         do { try store?.save(admission) }
@@ -40,7 +58,8 @@ import Foundation
         snapshot = admission; busy = true
         defer { busy = false }
         await accepted()
-        let result = RemoteCommandResult(id: command.id, status: await operation(card, action))
+        let outcome = await operation(card, action)
+        let result = RemoteCommandResult(id: command.id, status: outcome.status, message: outcome.message)
         guard var completion = snapshot,
               let index = completion.receipts.firstIndex(where: { $0.command == identity }) else { return .init(id: command.id, status: .uncertain) }
         completion.receipts[index].result = result

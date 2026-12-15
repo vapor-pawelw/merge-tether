@@ -93,6 +93,40 @@ import Testing
         #expect(command.actionID == action.id && command.token == action.token)
     }
 
+    @Test func acceptsAnUnrelatedDraftArrivalButRequiresTheExactSelectedVersion() throws {
+        let state = RemotePhoneState(), now = Date()
+        var board = CommandGateTests().board()
+        let action = RemoteAction(id: RemoteDraftPublication.actionID, kind: .publish, token: "conversation-and-writers",
+            confirmationID: "publish", requiresExplicitConfirmation: true)
+        let ordinary = RemoteAction(id: "publish", kind: .publish, token: "all")
+        let selected = RemoteDraftPublication.Draft(id: 1, token: String(repeating: "a", count: 64), selectedByDefault: true)
+        let arrived = RemoteDraftPublication.Draft(id: 2, token: String(repeating: "b", count: 64), selectedByDefault: true)
+        var shown = board.cards[0]
+        shown.actions = [action, ordinary]
+        shown.drafts = [.init(id: 1, body: "Selected")]
+        shown.draftPublication = .init(drafts: [selected])
+        let argument = try #require(shown.draftPublication?.argument(selecting: [selected.token]))
+        let updated = RemoteDraftPublication(drafts: [selected, arrived])
+        var live = shown
+        live.draftPublication = updated
+        live.drafts.append(.init(id: 2, body: "Arrived while confirming"))
+        board.lanes[0].cards[0] = live
+
+        let legacy = board.forClient(supportsCommentReview: true)
+        #expect(legacy.cards[0].draftPublication == nil && legacy.cards[0].actions == [ordinary])
+        let decoded = try JSONDecoder().decode(RemoteBoard.self, from: JSONEncoder().encode(board))
+        #expect(decoded.cards[0].actions.first?.suppressibleConfirmationID == nil)
+        #expect(updated.selectedIDs(argument: argument) == [1])
+        #expect(updated.selectedIDs(argument: "[\"\(selected.token)\",\"\(selected.token)\"]") == nil)
+        #expect(live.offers(action, shownOn: shown, argument: argument))
+        live.draftPublication = .init(drafts: [arrived])
+        #expect(!live.offers(action, shownOn: shown, argument: argument))
+        state.receive(.init(type: .snapshot, challenge: state.challenge(now: now), board: decoded), now: now)
+        let command = try #require(state.command(card: shown, action: action, argument: argument, now: now))
+        #expect(command.argument == argument)
+        #expect(command.receiptIdentity.argument != argument)
+    }
+
     @Test func onlyFreshChallengeEnablesActionsAndDisconnectKeepsBoard() {
         let state = RemotePhoneState(), now = Date()
         let board = CommandGateTests().board()

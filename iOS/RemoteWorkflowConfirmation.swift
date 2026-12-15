@@ -5,10 +5,16 @@ struct RemoteWorkflowConfirmation: Identifiable {
     let id = UUID()
     let card: RemoteCard
     let action: RemoteAction
-    let preferenceID: String
+    let hostSession: UUID
+    let account: String
+    var argument: String? = nil
+    var selectionCount: Int? = nil
+    var warnings: [String] = []
+    var preferenceID: String? { action.suppressibleConfirmationID }
 
     var title: Text {
-        if let label = action.label { Text(verbatim: label) }
+        if let selectionCount { Text(.DraftPublication.draftPublicationPublishSelected(selectionCount)) }
+        else if let label = action.label { Text(verbatim: label) }
         else if let cta = card.primaryCTA, cta.actionID == action.id { Text(verbatim: cta.title) }
         else { Text(action.kind.title) }
     }
@@ -51,17 +57,26 @@ struct RemoteWorkflowConfirmationSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             confirmation.title.font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             ScrollView {
-                confirmation.message.font(.callout).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    confirmation.message.foregroundStyle(.secondary)
+                    ForEach(Array(confirmation.warnings.enumerated()), id: \.offset) { _, warning in
+                        Label { Text(verbatim: warning) } icon: { Image(systemName: "exclamationmark.triangle") }
+                            .foregroundStyle(.orange)
+                    }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button { remember.toggle() } label: {
-                Label(.RemoteDetail.remoteDetailDontAskAgain, systemImage: remember ? "checkmark.square.fill" : "square")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+            if confirmation.preferenceID != nil {
+                Button { remember.toggle() } label: {
+                    Label(.RemoteDetail.remoteDetailDontAskAgain, systemImage: remember ? "checkmark.square.fill" : "square")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(remember ? .isSelected : [])
+                .accessibilityIdentifier("remote.confirmation.remember")
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(remember ? .isSelected : [])
-            .accessibilityIdentifier("remote.confirmation.remember")
             ViewThatFits {
                 HStack { cancel; accept }
                 VStack { accept; cancel }

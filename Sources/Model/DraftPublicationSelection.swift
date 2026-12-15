@@ -9,6 +9,16 @@ struct DraftPublicationPreview: Sendable {
     let discussions: [GitLabMergeRequestDiscussion]
 }
 
+struct DraftPublicationConfirmation {
+    let workers: Set<UUID>
+
+    var required: Bool { !workers.isEmpty }
+    var warning: LocalizedStringResource? { required ? .CommentReview.commentReviewPublicationPreparing : nil }
+    var title: LocalizedStringResource { .CommentReview.commentReviewPublicationPublishNow }
+    var accept: LocalizedStringResource { .CommentReview.commentReviewPublicationPublishNowButton }
+    var message: LocalizedStringResource { .CommentReview.commentReviewPublicationPublishNowDetail }
+}
+
 /// One explicit action. Only confirmed submissions count, even if a draft later disappears.
 struct DraftPublicationResult: Equatable, Sendable {
     enum Outcome: Equatable, Sendable {
@@ -18,6 +28,7 @@ struct DraftPublicationResult: Equatable, Sendable {
     let confirmed: Int
     let selected: Int
     let outcome: Outcome
+    var writeUnconfirmed = false
 
     var needsAttention: Bool {
         switch outcome {

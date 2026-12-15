@@ -15,6 +15,7 @@ struct RemoteCardDetail: View {
     @State private var approvalID: UUID?
     @State private var confirmationAccount = ""
     @State private var workflowConfirmation: RemoteWorkflowConfirmation?
+    @State private var selectedDraftTokens: Set<String>?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @State private var agentContextEditor: RemoteAgentContextTarget?
     @Environment(\.dismiss) private var dismiss
@@ -176,6 +177,12 @@ struct RemoteCardDetail: View {
             .onChange(of: model.state.board?.account) { _, _ in
                 regenerationPresentation = nil
                 workflowConfirmation = nil
+                selectedDraftTokens = []
+            }
+            .onChange(of: boardCard?.draftPublication, initial: true) { _, publication in
+                guard let publication else { return }
+                let initial = original.draftPublication?.drafts.filter(\.selectedByDefault).map(\.token) ?? []
+                selectedDraftTokens = (selectedDraftTokens ?? Set(initial)).intersection(publication.drafts.map(\.token))
             }
             .onDisappear { model.cancelApproval(); model.cancelDetails() }
             .environment(\.gitLabPersonSourceURL, current.url)
@@ -229,7 +236,8 @@ struct RemoteCardDetail: View {
     private func actionResultNotice(_ result: RemoteCommandResult) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.resultTitle)
+                if let message = result.message { Text(verbatim: message) }
+                else { Text(model.resultTitle) }
                 if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
             }
             .font(.callout).foregroundStyle(.secondary)
@@ -334,9 +342,13 @@ struct RemoteCardDetail: View {
             Task { await model.perform(card: card, action: action) }
             return
         }
-        if let preferenceID = action.suppressibleConfirmationID {
-            let request = RemoteWorkflowConfirmation(card: card, action: action, preferenceID: preferenceID)
-            if MRActionConfirmationPreferences().requiresConfirmation(for: preferenceID) {
+        if action.requiresExplicitConfirmation == true || action.suppressibleConfirmationID != nil {
+            guard let board = model.state.board else { return }
+            let argument = action.id == RemoteActionKind.publish.rawValue && action.requiresExplicitConfirmation == true
+                ? RemoteDraftPublication.confirmationArgument : nil
+            let request = RemoteWorkflowConfirmation(card: card, action: action, hostSession: board.hostSession,
+                account: board.account, argument: argument)
+            if request.preferenceID.map({ MRActionConfirmationPreferences().requiresConfirmation(for: $0) }) != false {
                 workflowConfirmation = request
             } else {
                 acceptWorkflow(request, remember: false)
@@ -351,13 +363,16 @@ struct RemoteCardDetail: View {
     }
 
     private func acceptWorkflow(_ confirmation: RemoteWorkflowConfirmation, remember: Bool) {
-        guard model.state.canAct(now: .now), let live = boardCard,
-              live.hasSameActionContext(as: confirmation.card), live.actions.contains(confirmation.action) else {
+        guard model.state.canAct(now: .now), let board = model.state.board,
+              board.hostSession == confirmation.hostSession, board.account == confirmation.account,
+              let live = boardCard, live.offers(confirmation.action, shownOn: confirmation.card, argument: confirmation.argument) else {
             initialActionChanged = true
             return
         }
-        MRActionConfirmationPreferences().accept(confirmation.preferenceID, remember: remember)
-        Task { await model.perform(card: confirmation.card, action: confirmation.action) }
+        if let preferenceID = confirmation.preferenceID {
+            MRActionConfirmationPreferences().accept(preferenceID, remember: remember)
+        }
+        Task { await model.perform(card: confirmation.card, action: confirmation.action, argument: confirmation.argument) }
     }
 
     @ViewBuilder
@@ -378,11 +393,25 @@ struct RemoteCardDetail: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 draftRegenerationButton
+                if let card = boardCard, let publication = card.draftPublication,
+                   let action = card.actions.first(where: { $0.id == RemoteDraftPublication.actionID }) {
+                    draftPublicationControls(card: card, publication: publication, action: action)
+                }
                 ForEach(drafts) { draft in
+                    let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
                     RemoteDraftCard(draft: draft,
                         deleteAction: actionCard?.actions.first { $0.kind == .deleteDraft && $0.id == "deleteDraft:\(draft.id)" },
                         ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
-                        publishAction: actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" },
+                        publishAction: actionCard?.draftPublication == nil
+                            ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,
+                        selection: entry.map { entry in
+                            Binding(get: { selectedDraftTokens?.contains(entry.token) == true }, set: { enabled in
+                                var tokens = selectedDraftTokens ?? []
+                                if enabled { tokens.insert(entry.token) }
+                                else { tokens.remove(entry.token) }
+                                selectedDraftTokens = tokens
+                            })
+                        },
                         extraContext: details?.draftContexts?[String(draft.id)],
                         proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
                         replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
@@ -392,6 +421,44 @@ struct RemoteCardDetail: View {
                 }
             }
         }
+    }
+
+    private func draftPublicationControls(card: RemoteCard, publication: RemoteDraftPublication, action: RemoteAction) -> some View {
+        let tokens = selectedDraftTokens ?? []
+        let argument = publication.argument(selecting: tokens)
+        return ViewThatFits {
+            HStack {
+                clearDraftSelection
+                publishSelection(card, action: action, argument: argument, count: tokens.count)
+            }
+            VStack(alignment: .leading) {
+                publishSelection(card, action: action, argument: argument, count: tokens.count)
+                clearDraftSelection
+            }
+        }
+        .disabled(tokens.isEmpty || !model.state.canAct(now: .now))
+    }
+
+    private var clearDraftSelection: some View {
+        Button(.DraftPublication.draftPublicationClearSelection) { selectedDraftTokens = [] }
+            .buttonStyle(.borderless)
+    }
+
+    private func publishSelection(_ card: RemoteCard, action: RemoteAction, argument: String?, count: Int) -> some View {
+        Button {
+            guard let board = model.state.board, let argument,
+                  let ids = card.draftPublication?.selectedIDs(argument: argument) else { return }
+            let warnings = card.drafts.filter { ids.contains($0.id) }.flatMap { $0.publicationWarnings ?? [] }
+            workflowConfirmation = .init(card: card, action: action, hostSession: board.hostSession, account: board.account,
+                argument: argument, selectionCount: count, warnings: warnings)
+        } label: {
+            RemoteActionProgressLabel(running: runningActionID == action.id) {
+                Label(.DraftPublication.draftPublicationPublishSelected(count), systemImage: "paperplane")
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(argument == nil)
+        .accessibilityIdentifier("remote.publish-selection")
     }
 
     private var draftMergeRequest: (projectID: Int, iid: Int)? {
@@ -471,6 +538,7 @@ struct RemoteCardDetail: View {
         (actionCard?.actions ?? []).filter {
             $0.kind != .deleteDraft && $0.kind != .ignoreReviewFinding && $0.kind != .publishDraft && $0.kind != .setCommentOrigin
                 && !$0.kind.isPersonalApproval && $0.kind != .editReviewers && $0.kind != .editCard && !$0.isAuthorFeedbackVerification
+                && $0.id != RemoteDraftPublication.actionID
         }
     }
 

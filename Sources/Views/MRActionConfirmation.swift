@@ -6,7 +6,7 @@ func confirmMRAction(_ action: MRActionCTA, title: LocalizedStringResource, vari
                      detail: String? = nil, monitor: TodoMonitorService? = nil) -> Bool {
     if action.requiresCodingAssistant, let monitor, !requireCodingAssistant(monitor) { return false }
     return confirmMRAction(id: action.confirmationID(variant: variant), title: title,
-        message: [action.help, detail].compactMap { $0 }.joined(separator: "\n\n"))
+        message: action.confirmationMessage(detail: detail))
 }
 
 @MainActor
@@ -49,14 +49,15 @@ func confirmMRAction(id: String, title: LocalizedStringResource, button: Localiz
 }
 
 @MainActor
-func confirmDraftPublication(title: LocalizedStringResource, publishesAll: Bool, preparing: Bool, board: Bool = false) -> Bool {
-    if preparing {
+func confirmDraftPublication(title: LocalizedStringResource, publishesAll: Bool, workers: Set<UUID>, board: Bool = false) -> Bool {
+    let confirmation = DraftPublicationConfirmation(workers: workers)
+    if confirmation.required {
         // This consent applies once, even if ordinary publication prompts were suppressed.
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: .CommentReview.commentReviewPublicationPublishNow)
-        alert.informativeText = String(localized: .CommentReview.commentReviewPublicationPublishNowDetail)
-        alert.addButton(withTitle: String(localized: .CommentReview.commentReviewPublicationPublishNowButton)).keyEquivalent = ""
+        alert.messageText = String(localized: confirmation.title)
+        alert.informativeText = String(localized: confirmation.message)
+        alert.addButton(withTitle: String(localized: confirmation.accept)).keyEquivalent = ""
         alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
         return alert.runModal() == .alertFirstButtonReturn
     }

@@ -171,6 +171,7 @@ struct RemoteBoardView: View {
             )) {
                 Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
             } message: {
+                if let message = model.foregroundActionResult?.message { Text(verbatim: message) }
                 if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
             }
             .alert(Text(.Remote.remoteBoardOrderRejected), isPresented: $model.boardOrderMoveRejected) {
@@ -780,6 +781,13 @@ struct RemoteCardView: View {
                     Label(.MergeActions.mergeActionsTrainRebaseConflict, systemImage: "arrow.triangle.branch")
                 }
                 .font(.subheadline).foregroundStyle(.orange)
+            }
+            if let warning = card.draftPreparationWarning {
+                Label { Text(verbatim: warning) } icon: { Image(systemName: "pencil.and.list.clipboard") }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("remote.draft-preparation-warning")
             }
             if let drafts = card.presentation?.pendingDrafts {
                 Label {

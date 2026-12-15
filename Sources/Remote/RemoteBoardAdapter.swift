@@ -199,7 +199,13 @@ import MergeTetherRemote
                     return RemoteAction(id: raw, kind: kind, token: readinessToken, confirmationText: message,
                         label: String(localized: .Menu.menuReReviewConfirm))
                 }
-                return RemoteAction(id: raw, kind: kind, token: token)
+                let effect: MRActionCTA? = switch kind {
+                case .finishCommentReview: .finishCommentReview
+                case .prepare: .handleFeedback
+                case .handoff: .confirmPipelineHandoff
+                default: nil
+                }
+                return RemoteAction(id: raw, kind: kind, token: token, confirmationText: effect?.confirmationMessage())
             }
             for retry in MRVerificationRetry.allCases where retry.isAvailable(for: item, failedFollowUp: failedFollowUp) {
                 let recovery = retry == .authorFeedback ? failedFollowUp : nil
@@ -351,7 +357,7 @@ import MergeTetherRemote
                     card = mergePresentation(card, item: item, controls: presentation.mergeControls,
                         waitingStatus: presentation.cardWaitingRequirements)
                     let busy = presentation.actionsBlocked
-                    if busy { card.actions = [] }
+                    if busy { card.removeActions { _ in true } }
                     else {
                         if let action = personalApprovalAction(for: row, monitor: monitor, account: account,
                             showsShortcut: presentation.showsManualApprovalShortcut) {
@@ -405,6 +411,9 @@ import MergeTetherRemote
                         }
                     }
                     card.actions += mrControls(item: item, row: row, monitor: monitor, account: account, busy: busy)
+                    projectDraftPublication(&card, row: row, attention: monitor.attention, account: account,
+                        accountRevision: monitor.glab.accountRevision,
+                        offersBoardShortcut: presentation.draftPublicationShortcut == .publishAll)
                     if let control = commentOriginControl(item: item, monitor: monitor, account: account) { card.actions.append(control) }
                     card = bindingPrimaryAction(card, humanAction: humanAction?.action,
                         actionID: humanAction?.executableActionID, nextStep: presentation.reviewingContext.nextStep,
@@ -762,16 +771,16 @@ import MergeTetherRemote
                 confirmationText: String(localized: .Remote.remoteStopJobHelp),
                 label: String(localized: .AssistantJobs.assistantJobsStop)))
         }
-        guard !busy, row.latestJob?.execution?.state.isActive != true else { return actions }
         if monitor.canMarkMergeRequestReady(item), let token = token(["markReady"]) {
             actions.append(.init(id: "markReady", kind: .markReady, token: token,
-                confirmationText: String(localized: .Remote.remoteMarkReadyHelp)))
+                confirmationText: MRActionCTA.markReady.confirmationMessage()))
         }
+        guard !busy, row.latestJob?.execution?.state.isActive != true else { return actions }
         let reviewConsent = monitor.manualReviewConsent(for: item)
-        if monitor.canRunReview(for: item), let token = token(["review", request.sha ?? "", reviewConsent.publicationMode.rawValue]) {
+        if monitor.selectedAssistantReady, monitor.canRunReview(for: item),
+           let token = token(["review", request.sha ?? "", reviewConsent.publicationMode.rawValue]) {
             actions.append(.init(id: "runReview", kind: .runReview, token: token,
-                confirmationText: String(localized: .Remote.remoteRunReviewHelp) + "\n\n"
-                    + String(localized: reviewConsent.publicationMode.reviewConfirmation),
+                confirmationText: MRActionCTA.runReview.confirmationMessage(detail: String(localized: reviewConsent.publicationMode.reviewConfirmation)),
                 confirmationID: MRActionCTA.runReview.confirmationID(variant: reviewConsent.publicationMode.rawValue)))
         }
         if item.commentReviewSnapshot != nil {
@@ -782,12 +791,6 @@ import MergeTetherRemote
                    let dismissalToken = token([RemoteActionKind.ignoreReviewFinding.rawValue, draftToken]) {
                     actions.append(.init(id: "ignoreReviewFinding:\(id)", kind: .ignoreReviewFinding, token: dismissalToken))
                 }
-                // Quick actions and thread resolution stay a Mac decision, where every effect is shown.
-                guard DraftPublicationRisk(draft: draft) == nil,
-                      !(draft.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      let token = token(["draft", draftToken]) else { continue }
-                actions.append(.init(id: "publishDraft:\(id)", kind: .publishDraft, token: token,
-                    confirmationText: String(localized: .Remote.remotePublishDraftHelp)))
             }
         }
         guard request.sha?.isEmpty == false, item.observedDiscussionFingerprint != nil,
@@ -807,6 +810,53 @@ import MergeTetherRemote
                 label: decision.concernSummary))
         }
         return actions
+    }
+
+    static func projectDraftPublication(_ card: inout RemoteCard, row: MergeRequestBoardSnapshot.Row,
+                                        attention: MergeRequestAttentionMonitor, account: String, accountRevision: UInt64,
+                                        offersBoardShortcut: Bool) {
+        let item = row.item
+        let confirmation = DraftPublicationConfirmation(workers: attention.draftWorkerIDs(for: item.id))
+        if !item.drafts.isEmpty { card.draftPreparationWarning = confirmation.warning.map { String(localized: $0) } }
+        let selected = attention.remotelySelectableDrafts(in: item, contextMatches: row.evidenceMatchesCatalogContext)
+        let boardCTA = card.primaryCTA?.actionID == RemoteActionKind.publish.rawValue
+        card.removeActions { $0.kind == .publish }
+        guard !selected.isEmpty, let context = RemoteDraftPublicationContext(item: item, account: account,
+            revision: accountRevision, workers: confirmation.workers) else { return }
+        let source = item.publishAllDrafts
+        let defaults = Set(source.compactMap(\.id))
+        let drafts: [RemoteDraftPublication.Draft] = selected.compactMap { draft in
+            guard let id = draft.id, let draftToken = try? RemoteDigest.token(draft) else { return nil }
+            return .init(id: id, token: draftToken, selectedByDefault: defaults.contains(id))
+        }
+        guard !drafts.isEmpty else { return }
+        card.draftPublication = .init(drafts: drafts)
+        let message = confirmation.required ? String(localized: confirmation.message)
+            : String(localized: .CommentReview.commentReviewPublishSelectedHelp)
+        card.actions.append(.init(id: RemoteDraftPublication.actionID, kind: .publish, token: context.token,
+            confirmationText: message, requiresExplicitConfirmation: true))
+
+        // A legacy phone offers individual ordinary drafts through the same Mac operation.
+        // Phones with the selector receive every eligible draft and its exact effect warnings.
+        if !confirmation.required {
+            for draft in selected where !DraftPublicationRisk.hasSideEffects(draft) {
+                guard let id = draft.id, let single = context.actionToken(for: [draft]) else { continue }
+                card.actions.append(.init(id: "publishDraft:\(id)", kind: .publishDraft, token: single,
+                    confirmationText: String(localized: .Remote.remotePublishDraftHelp)))
+            }
+        }
+        guard offersBoardShortcut, !item.requiresDiscussionRecheck, !source.isEmpty, source.allSatisfy(selected.contains),
+              item.drafts.allSatisfy({ !DraftPublicationRisk.hasSideEffects($0) }),
+              let all = context.actionToken(for: source) else { return }
+        let label: LocalizedStringResource = confirmation.required ? .DraftPublication.draftPublicationPublishSelected(source.count)
+            : .CommentReview.commentReviewPublishAll
+        card.actions.append(.init(id: RemoteActionKind.publish.rawValue, kind: .publish, token: all,
+            confirmationText: confirmation.required ? String(localized: confirmation.message)
+                : MRActionCTA.publishComments.confirmationMessage(detail: String(localized: .Menu.menuConfirmPublishHelp)),
+            label: String(localized: label), requiresExplicitConfirmation: confirmation.required ? true : nil))
+        if boardCTA {
+            card.primaryCTA = .init(title: String(localized: label), destination: .actions, actionID: RemoteActionKind.publish.rawValue)
+        }
     }
 
     struct IgnorableSuggestion: Equatable {
@@ -1084,8 +1134,8 @@ import MergeTetherRemote
                 notices.append(.init(title: String(localized: .Board.boardAssignmentAwaitingClaim),
                     symbol: "person.crop.circle.badge.exclamationmark"))
             }
-            if let confirmation = model.confirmationState, confirmation == .failed || confirmation == .changed {
-                notices.append(.init(title: String(localized: confirmation == .failed ? .Menu.menuConfirmFailed : .Menu.menuConfirmChanged),
+            if let message = model.confirmationState?.failureMessage {
+                notices.append(.init(title: String(localized: message),
                     symbol: "exclamationmark.triangle"))
             }
             state.notices = notices.isEmpty ? nil : notices

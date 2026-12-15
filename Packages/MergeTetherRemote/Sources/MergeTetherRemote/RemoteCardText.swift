@@ -53,8 +53,20 @@ public extension RemoteCard {
     }
 
     func hasSameActionContext(as other: RemoteCard) -> Bool {
-        guard id == other.id, title == other.title, project == other.project, url == other.url else { return false }
-        return head == other.head && contextRevision == other.contextRevision && drafts == other.drafts
+        hasSameRequest(as: other) && drafts == other.drafts
+    }
+
+    func offers(_ action: RemoteAction, shownOn other: RemoteCard, argument: String?) -> Bool {
+        guard commandActions.contains(action) else { return false }
+        if action.id == RemoteDraftPublication.actionID {
+            return hasSameRequest(as: other) && draftPublication?.selectedIDs(argument: argument) != nil
+        }
+        return hasSameActionContext(as: other)
+    }
+
+    private func hasSameRequest(as other: RemoteCard) -> Bool {
+        id == other.id && title == other.title && project == other.project && url == other.url
+            && head == other.head && contextRevision == other.contextRevision
     }
 
     var detailContextDigest: String? {

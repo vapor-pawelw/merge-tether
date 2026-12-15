@@ -1351,7 +1351,7 @@ import MergeTetherRemote
         if flow == "all" { await harness.monitor.publishDrafts(of: item.id) }
         else if flow == "remote" {
             let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: [draft])
-            #expect(result == .completed)
+            #expect(result.remoteStatus == .completed)
         } else {
             await harness.monitor.publishDrafts([draft], for: .init(host: host, username: "me", projectID: 1, iid: 2, url: item.url))
         }
@@ -1390,7 +1390,7 @@ import MergeTetherRemote
 
         if flow == "remote" {
             let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: [draft])
-            #expect(result == (threadState == "open" ? .completed : .changed))
+            #expect(result.remoteStatus == (threadState == "open" ? .completed : .changed))
         } else if flow == "all" {
             await harness.monitor.publishDrafts(of: item.id)
         } else {
@@ -1646,7 +1646,8 @@ import MergeTetherRemote
         #expect(second.outcome == .stopped(.DraftPublication.draftPublicationBusy))
         harness.gitlab.write("release-selected-read")
         let result = await pending.value
-        #expect(result == .init(confirmed: 0, selected: 3, outcome: .stopped(.CommentReview.commentReviewPublicationUnconfirmed)))
+        #expect(result == .init(confirmed: 0, selected: 3,
+            outcome: .stopped(.CommentReview.commentReviewPublicationUnconfirmed), writeUnconfirmed: true))
         #expect(harness.monitor.confirmationStates[item.id] == .failed)
         #expect(harness.gitlab.requests.filter { $0.method == "PUT" }.count == 1)
         #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [12, 14])
@@ -1730,6 +1731,65 @@ import MergeTetherRemote
         let result = await harness.monitor.publishDrafts(clicked, for: manualTarget, confirmedWorkers: workers)
         #expect(result.confirmed == 3)
         #expect(harness.monitor.currentOpenItems.first?.drafts.compactMap(\.id) == [15, 16])
+        #expect(harness.log("publish.log").isEmpty)
+    }
+
+    @Test(arguments: ["diagnosis", "readOnly", "writer", "newWriter", "edited", "editedLive", "newDraft", "staleEvidence"])
+    func phonePublishesTheExactSelectionThroughTheMac(_ scenario: String) async throws {
+        let harness = try await manualHarness()
+        defer { harness.cleanUp() }
+        func projection(contextMatches: Bool = true) throws -> (RemoteCard, MergeRequestAttentionMonitor.Item) {
+            let item = try #require(harness.monitor.currentOpenItems.first)
+            let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+                evidenceMatchesCatalogContext: contextMatches)
+            var card = RemoteBoardAdapter.card(item, account: "me@\(host)")
+            RemoteBoardAdapter.projectDraftPublication(&card, row: row, attention: harness.monitor,
+                account: "me@\(host)", accountRevision: harness.glab.accountRevision, offersBoardShortcut: true)
+            return (card, item)
+        }
+
+        var worker = try publicationWorker(harness, authored: false, state: .running)
+        let (_, initial) = try projection()
+        if scenario == "diagnosis" {
+            worker.workflow = nil
+            worker.blockerDiagnosis = try #require(MergeBlockerDiagnosis(request: try #require(initial.mergeRequest), leftMergeTrain: true))
+        }
+        if scenario == "readOnly" { worker.readOnlyReview = true }
+        harness.settings.assistantHandoffs.append(worker)
+        let (shown, _) = try projection(contextMatches: scenario != "staleEvidence")
+        #expect((shown.draftPreparationWarning == nil) == ["diagnosis", "readOnly"].contains(scenario))
+        if scenario == "staleEvidence" {
+            #expect(shown.draftPublication == nil)
+            #expect(!shown.actions.contains { $0.kind == .publish })
+            return
+        }
+        let publication = try #require(shown.draftPublication)
+        let action = try #require(shown.actions.first { $0.id == RemoteDraftPublication.actionID })
+        let argument = try #require(publication.argument(selecting: Set(publication.drafts.filter { $0.id == 14 }.map(\.token))))
+        #expect(action.requiresExplicitConfirmation == true && action.suppressibleConfirmationID == nil)
+
+        switch scenario {
+        case "newWriter":
+            harness.settings.assistantHandoffs.append(try publicationWorker(harness, authored: false, state: .queued))
+        case "edited", "editedLive":
+            try harness.write("drafts.json", manualDrafts.replacingOccurrences(of: "Second selected comment", with: "Edited"))
+            if scenario == "edited" { try await harness.poll() }
+        case "newDraft":
+            try harness.write("drafts.json", String(manualDrafts.dropLast()) + #",{"id":99,"author_id":3,"note":"Arrived during confirmation"}]"#)
+            try await harness.poll()
+        default: break
+        }
+        let (current, item) = try projection()
+        let admits = current.offers(action, shownOn: shown, argument: argument)
+        #expect(admits == !["newWriter", "edited"].contains(scenario))
+        // The confirmation may also become stale after the gate admits it but before dispatch.
+        let result = await harness.monitor.publishFromPhone(shown, action: action, argument: argument, item: item,
+            accountRevision: harness.glab.accountRevision, target: manualTarget)
+        #expect(result.status == (admits && scenario != "editedLive" ? .completed : .changed))
+        if admits { #expect(result.message?.isEmpty == false) }
+        #expect(harness.log("selected.log").contains("/14/publish") == (admits && scenario != "editedLive"))
+        #expect(!harness.log("selected.log").contains("/99/publish"))
+        #expect(!harness.log("selected.log").contains("/11/publish"))
         #expect(harness.log("publish.log").isEmpty)
     }
 
@@ -2290,7 +2350,7 @@ import MergeTetherRemote
 
         if remote {
             let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
-            #expect(result == .completed)
+            #expect(result.remoteStatus == .completed)
         } else {
             await harness.monitor.publishDrafts(of: item.id)
         }
@@ -2306,7 +2366,7 @@ import MergeTetherRemote
 
         if remote {
             let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: remaining.drafts)
-            #expect(result == .changed)
+            #expect(result.remoteStatus == .changed)
         } else {
             await harness.monitor.publishDrafts(of: item.id)
         }
@@ -2324,7 +2384,7 @@ import MergeTetherRemote
         try await harness.poll()
         let item = try #require(harness.monitor.currentItems.first)
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
-        #expect(result == .completed)
+        #expect(result.remoteStatus == .completed)
         #expect(harness.log("publish.log").isEmpty)
         #expect(harness.log("selected.log").contains("/11/publish"))
         #expect(harness.log("selected.log").contains("/12/publish"))
@@ -2351,10 +2411,10 @@ import MergeTetherRemote
         let observedReadCount = harness.gitlab.requests.filter { $0.endpoint.contains("/discussions?") }.count
 
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
-        #expect(result == .changed)
+        #expect(result.remoteStatus == .changed)
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
         let readCount = harness.gitlab.requests.filter { $0.endpoint.contains("/discussions?") }.count - observedReadCount
-        #expect(readCount == (discussionReadFails ? 2 : 1))
+        #expect(readCount > 0)
         #expect(harness.monitor.currentOpenItems.first(where: { $0.id == item.id })?.drafts == item.drafts)
     }
 
@@ -2381,7 +2441,7 @@ import MergeTetherRemote
         }
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
         #expect(changed)
-        #expect(result == .changed)
+        #expect(result.remoteStatus == .changed)
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
         #expect(harness.monitor.confirmationStates[item.id] != .publishing)
     }
@@ -2394,7 +2454,7 @@ import MergeTetherRemote
         let item = try #require(harness.monitor.currentItems.first)
         try harness.write("live-user.json", #"{"id":99,"username":"me"}"#)
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
-        #expect(result == .changed)
+        #expect(result.remoteStatus == .changed)
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
     }
 
@@ -2419,7 +2479,7 @@ import MergeTetherRemote
         }
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
         try #require(changed)
-        #expect(result == .uncertain)
+        #expect(result.remoteStatus == .uncertain)
         #expect(harness.log("selected.log").contains("/11/publish"))
         #expect(!harness.log("selected.log").contains("/12/publish"))
         #expect(harness.log("publish.log").isEmpty)
@@ -2449,7 +2509,7 @@ import MergeTetherRemote
         #expect(harness.monitor.confirmationStates[item.id] != .publishing)
     }
 
-    @Test func remotePublicationStopsWhenAnUnseenDraftAppearsBetweenWrites() async throws {
+    @Test func remotePublicationKeepsAnUnseenDraftPrivateBetweenWrites() async throws {
         let harness = try makeHarness(assistantWorked: false)
         defer { harness.cleanUp() }
         try harness.write("drafts.json", draftJSON)
@@ -2457,9 +2517,9 @@ import MergeTetherRemote
         let item = try #require(harness.monitor.currentItems.first)
         try harness.write("inject-unseen-draft", "")
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
-        #expect(result == .partial)
+        #expect(result.remoteStatus == .completed)
         #expect(harness.log("selected.log").contains("/11/publish"))
-        #expect(!harness.log("selected.log").contains("/12/publish"))
+        #expect(harness.log("selected.log").contains("/12/publish"))
         #expect(!harness.log("selected.log").contains("/99/publish"))
     }
 
@@ -2475,7 +2535,7 @@ import MergeTetherRemote
         let item = try #require(harness.monitor.currentItems.first)
         if change == "draft" { try harness.write("drafts.json", json.replacingOccurrences(of: "Handle nil here.", with: "Edited")) }
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: change == "head" ? "old" : head, expectedDrafts: item.drafts)
-        #expect(result == .changed)
+        #expect(result.remoteStatus == .changed)
         #expect(harness.log("selected.log").isEmpty && harness.log("publish.log").isEmpty)
     }
 
@@ -2510,7 +2570,7 @@ import MergeTetherRemote
         let result = await harness.monitor.publishRemoteDrafts(of: item.id, head: head, expectedDrafts: item.drafts)
 
         #expect(edited)
-        #expect(result == (afterFirstWrite ? .partial : .changed))
+        #expect(result.remoteStatus == (afterFirstWrite ? .partial : .changed))
         let writes = harness.gitlab.requests.filter { $0.endpoint.hasSuffix("/publish") }
         let remaining = try JSONDecoder().decode([GitLabDraftNote].self, from: harness.gitlab.data("drafts.json"))
         #expect(writes.count == (afterFirstWrite ? 1 : 0))

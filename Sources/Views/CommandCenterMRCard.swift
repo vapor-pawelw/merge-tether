@@ -490,7 +490,7 @@ private struct CommandCenterMRCardContent: View {
                     primary(title, cta: .publishComments, enabled: scopeTarget != nil) {
                         let displayed = item
                         guard confirmDraftPublication(title: .CommentReview.commentReviewPublishAll, publishesAll: true,
-                                                      preparing: !workers.isEmpty, board: true) else { return }
+                                                      workers: workers, board: true) else { return }
                         let revision = monitor.glab.accountRevision
                         publicationResult = nil
                         start {
