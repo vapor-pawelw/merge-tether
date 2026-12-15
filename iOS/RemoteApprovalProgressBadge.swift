@@ -211,6 +211,7 @@ extension RemoteCard {
         })
     }
 
+    @MainActor
     func personalApprovalControl(model: RemotePhoneModel?) -> RemotePersonalApprovalControl? {
         guard let model, let action = actions.first(where: { $0.kind.isPersonalApproval }) else { return nil }
         return .init(card: self, action: action, model: model)
