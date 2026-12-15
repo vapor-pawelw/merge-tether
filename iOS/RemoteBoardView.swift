@@ -398,10 +398,9 @@ struct RemoteCardView: View {
         guard actionsModel != nil else { return nil }
         return card.actions.first { $0.kind == .personalApprove && $0.label != nil }
     }
-    private var actionCount: Int {
-        let individualActions = [primaryCTA != nil, secondaryCTA != nil, directAction != nil,
-            inlineApproval != nil, gitLabCheckURL != nil]
-        return individualActions.filter { $0 }.count + additionalCTAs.count
+    private var hasCardActions: Bool {
+        primaryCTA != nil || secondaryCTA != nil || directAction != nil || inlineApproval != nil
+            || gitLabCheckURL != nil || !additionalCTAs.isEmpty
     }
     private var activationTitle: LocalizedStringResource {
         actionsModel != nil && card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
@@ -424,11 +423,10 @@ struct RemoteCardView: View {
                 }
             } else {
                 compactContent
-                let count = onOpen == nil ? 0 : actionCount
-                if count > 0 {
-                    VStack(spacing: 8) { cardActions }
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, alignment: count > 1 ? .center : .leading)
+                if onOpen != nil && hasCardActions {
+                    VStack(alignment: .leading, spacing: 8) { cardActions }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }

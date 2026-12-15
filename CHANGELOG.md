@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- _No notable changes yet._
+- Align action buttons with the text on iPhone and iPad board cards, including when several actions are available.
 
 ## 2.1.0 - 2026-12-16
 
