@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import MergeTether
@@ -23,7 +24,7 @@ struct SettingsManagerTests {
     }
 
     @Test(arguments: [AutomationAssistant.claude, nil])
-    func codingAgentChangesAreAppliedWithTheSettingsDraft(_ assistant: AutomationAssistant?) throws {
+    func closingSettingsAppliesAgentPreferencesWithoutSavingAutomationDraft(_ assistant: AutomationAssistant?) throws {
         let suite = "CodingAgentDraft.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -34,7 +35,8 @@ struct SettingsManagerTests {
         defer { gitlab.close() }
         let monitor = TodoMonitorService(settings: settings, glab: gitlab.service(host: "example.test", username: "alice"),
             assistantDependencies: AssistantDependencyMonitor(probe: { _ in .missingCLI }))
-        let editor = SettingsPolicyEditor(settings: settings)
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        let policy = SettingsPolicyEditor(settings: settings)
         let navigation = SettingsNavigation()
         var resumes = 0
         navigation.showCodingAgent(onConfigured: {
@@ -42,41 +44,84 @@ struct SettingsManagerTests {
             resumes += 1
         })
 
-        editor.selectedAssistant = assistant
+        editor.draft.selectedAssistant = assistant
+        editor.draft.claudeCodingThinking = .low
+        editor.draft.workerExecutionTimeout.defaultLimit = .init(minutes: 45)
+        policy.draft.assistantWorkspace = "/tmp/settings-workspace"
+        policy.apply(monitor: monitor)
         settings.automation.scope.mode = .selected
         try #require(settings.save())
-        editor.updateScope(from: settings)
-        editor.updateAssistant(from: settings)
+        policy.updateScope(from: settings)
+        policy.draft.autoMergeEnabled = true
+
+        let observer = SettingsWindowCloseObserver.ObserverView()
+        observer.onClose = { editor.apply(monitor: monitor, navigation: navigation) }
+        let settingsWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        settingsWindow.isReleasedWhenClosed = false
+        settingsWindow.contentView = observer
+        let otherWindow = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        otherWindow.isReleasedWhenClosed = false
+        otherWindow.close()
+
         #expect(editor.draft.selectedAssistant == assistant)
         #expect(settings.automation.selectedAssistant == .codex)
         #expect(SettingsManager(defaults: defaults).automation.selectedAssistant == .codex)
-        #expect(editor.saveState.canApply(draft: editor.draft, custom: nil, savedCustom: nil))
-        #expect(editor.assistantRequiringSetup(comparedTo: settings.acceptedAutomation) == assistant)
+        #expect(settings.automation.claudeCodingThinking != .low)
+        #expect(editor.hasChanges)
         #expect(resumes == 0)
 
-        editor.revert(settings: settings)
-        #expect(editor.draft.selectedAssistant == .codex)
-
-        editor.selectedAssistant = assistant
-        editor.draft.claudeCodingThinking = .low
-        editor.apply(monitor: monitor, navigation: navigation)
+        settingsWindow.close()
+        policy.updateAgentPreferences(from: settings)
 
         #expect(settings.automation.selectedAssistant == assistant)
-        #expect(editor.saveState.accepted.selectedAssistant == assistant)
+        #expect(!editor.hasChanges)
         #expect(resumes == (assistant == nil ? 0 : 1))
         let restarted = SettingsManager(defaults: defaults).automation
         #expect(restarted.selectedAssistant == assistant)
         #expect(restarted.claudeCodingThinking == .low)
+        #expect(restarted.workerExecutionTimeout.defaultLimit.minutes == 45)
         #expect(restarted.scope.mode == .selected)
+        #expect(restarted.assistantWorkspace == "/tmp/settings-workspace")
+        #expect(!restarted.autoMergeEnabled && policy.draft.autoMergeEnabled)
+        #expect(policy.draft.codingAgentPreferences == restarted.codingAgentPreferences)
     }
 
     @Test func returningToNoCodingAgentClearsThePendingProviderChange() {
         let settings = SettingsManager(defaults: makeDefaults())
-        let editor = SettingsPolicyEditor(settings: settings)
-        editor.selectedAssistant = .claude
-        editor.selectedAssistant = nil
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        editor.draft.selectedAssistant = .claude
+        editor.draft.selectedAssistant = nil
 
-        #expect(!editor.saveState.canApply(draft: editor.draft, custom: nil, savedCustom: nil))
+        #expect(!editor.hasChanges)
+    }
+
+    @Test func failedAgentSaveKeepsThePreviousConfigurationAndAllowsRetry() throws {
+        let suite = "AgentSaveFailure.\(UUID())"
+        let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.selectedAssistant = .codex
+        try #require(settings.save())
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let monitor = TodoMonitorService(settings: settings, glab: gitlab.service(host: "example.test", username: "alice"),
+            assistantDependencies: AssistantDependencyMonitor(probe: { _ in .missingCLI }))
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        let navigation = SettingsNavigation()
+        var resumes = 0
+        navigation.showCodingAgent(onConfigured: { resumes += 1 })
+
+        editor.draft.selectedAssistant = .claude
+        defaults.rejectedKey = "automation"
+        #expect(!editor.apply(monitor: monitor, navigation: navigation))
+        #expect(editor.saveFailed && editor.hasChanges && resumes == 0)
+        #expect(settings.automation.selectedAssistant == .codex)
+        #expect(SettingsManager(defaults: defaults).automation.selectedAssistant == .codex)
+
+        defaults.rejectedKey = nil
+        #expect(editor.apply(monitor: monitor, navigation: navigation))
+        #expect(!editor.saveFailed && !editor.hasChanges && resumes == 1)
+        #expect(SettingsManager(defaults: defaults).automation.selectedAssistant == .claude)
     }
 
     @Test func decodingLegacyAutomationKeepsItsConfiguredProvider() throws {

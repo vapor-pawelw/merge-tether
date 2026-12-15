@@ -178,6 +178,18 @@ enum AutoApprovalThreshold: String, Codable, Sendable {
     }
 }
 
+struct CodingAgentPreferences: Equatable, Sendable {
+    var selectedAssistant: AutomationAssistant?
+    var codexReviewModel: CodexReviewModel
+    var codexReviewThinking: CodexReviewThinking
+    var claudeCodingModel: ClaudeModel
+    var claudeCodingThinking: CodexReviewThinking
+    var codexVerificationModel: CodexReviewModel
+    var claudeVerificationModel: ClaudeModel
+    var verificationThinking: VerificationThinking
+    var workerExecutionTimeout: WorkerExecutionTimeout
+}
+
 struct AutomationSettings: Codable, Equatable, Sendable {
     var publicationRestrictions = AutomaticPublicationRestrictions()
     var publishOtherReviewThreadReplies = false
@@ -214,6 +226,26 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     var claudeCodingModel: ClaudeModel = .opus
     var claudeCodingThinking: CodexReviewThinking = .high
     var workerExecutionTimeout = WorkerExecutionTimeout()
+    var codingAgentPreferences: CodingAgentPreferences {
+        get {
+            .init(selectedAssistant: selectedAssistant, codexReviewModel: codexReviewModel,
+                codexReviewThinking: codexReviewThinking, claudeCodingModel: claudeCodingModel,
+                claudeCodingThinking: claudeCodingThinking, codexVerificationModel: codexVerificationModel,
+                claudeVerificationModel: claudeVerificationModel, verificationThinking: verificationThinking,
+                workerExecutionTimeout: workerExecutionTimeout)
+        }
+        set {
+            selectedAssistant = newValue.selectedAssistant
+            codexReviewModel = newValue.codexReviewModel
+            codexReviewThinking = newValue.codexReviewThinking
+            claudeCodingModel = newValue.claudeCodingModel
+            claudeCodingThinking = newValue.claudeCodingThinking
+            codexVerificationModel = newValue.codexVerificationModel
+            claudeVerificationModel = newValue.claudeVerificationModel
+            verificationThinking = newValue.verificationThinking
+            workerExecutionTimeout = newValue.workerExecutionTimeout
+        }
+    }
     var assistantWorkspace = ""
     var autoMergeEnabled = false
     var autoMergePrompt = AutomaticActionPrompt()

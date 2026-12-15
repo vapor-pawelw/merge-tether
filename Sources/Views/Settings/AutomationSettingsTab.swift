@@ -13,16 +13,6 @@ final class SettingsPolicyEditor {
     var sessionCustom: AutomationProfileSnapshot?
     private(set) var saveState: AutomationSettingsSaveState
 
-    var selectedAssistant: AutomationAssistant? {
-        get { draft.selectedAssistant }
-        set {
-            var updated = draft
-            if newValue == nil { updated.assistant = saveState.accepted.assistant }
-            updated.selectedAssistant = newValue
-            draft = updated
-        }
-    }
-
     init(settings: SettingsManager) {
         let accepted = settings.acceptedAutomation
         draft = accepted
@@ -75,11 +65,15 @@ final class SettingsPolicyEditor {
         saveState.updateSavedScope(settings.acceptedAutomation.scope)
     }
 
-    func updateAssistant(from settings: SettingsManager) {
-        let assistant = settings.acceptedAutomation.selectedAssistant
-        guard assistant != saveState.accepted.selectedAssistant else { return }
-        if draft.selectedAssistant == saveState.accepted.selectedAssistant { draft.selectedAssistant = assistant }
-        saveState.updateSavedAssistant(assistant)
+    func updateAgentPreferences(from settings: SettingsManager) {
+        let accepted = settings.acceptedAutomation
+        guard accepted.codingAgentPreferences != saveState.accepted.codingAgentPreferences ||
+                accepted.assistant != saveState.accepted.assistant else { return }
+        var updated = draft
+        updated.assistant = accepted.assistant
+        updated.codingAgentPreferences = accepted.codingAgentPreferences
+        draft = updated
+        saveState.updateSavedAgentPreferences(from: accepted)
     }
 
     func revert(settings: SettingsManager) {
@@ -88,14 +82,15 @@ final class SettingsPolicyEditor {
     }
 
     func assistantRequiringSetup(comparedTo current: AutomationSettings) -> AutomationAssistant? {
-        guard let assistant = draft.selectedAssistant else { return nil }
-        if assistant != current.selectedAssistant || draft.requiresAssistantSetup(comparedTo: current) { return assistant }
-        return nil
+        var policy = draft
+        policy.assistant = current.assistant
+        policy.codingAgentPreferences = current.codingAgentPreferences
+        return policy.requiresAssistantSetup(comparedTo: current) ? current.selectedAssistant : nil
     }
 
-    func apply(monitor: TodoMonitorService, navigation: SettingsNavigation = .shared) {
+    func apply(monitor: TodoMonitorService) {
         let settings = monitor.settings
-        let previousAssistant = settings.acceptedAutomation.selectedAssistant
+        updateAgentPreferences(from: settings)
         if draft.aiCommentCriteriaOverride == nil { draft.aiCommentCriteria = AICommentOriginAssessor.criteriaInstructions }
         let custom = AutomationProfileSnapshot.custom(from: draft) ?? sessionCustom
         saveState.begin()
@@ -108,18 +103,6 @@ final class SettingsPolicyEditor {
             saveState.historySaved(succeeded: historySaved)
             if historySaved { sessionCustom = custom }
         } else { saveState.historySaved(succeeded: true) }
-        if let assistant = settings.acceptedAutomation.selectedAssistant, assistant != previousAssistant {
-            finishAssistantSetup(assistant, monitor: monitor, navigation: navigation)
-        }
-    }
-
-    func finishAssistantSetup(_ assistant: AutomationAssistant, monitor: TodoMonitorService, navigation: SettingsNavigation = .shared) {
-        guard monitor.settings.acceptedAutomation.selectedAssistant == assistant,
-              monitor.settings.automation.selectedAssistant == assistant else { return }
-        if let hold = monitor.cliHealth.hold(for: assistant), hold.issue.kind == .loginRequired {
-            _ = monitor.cliHealth.clear(assistant, expectedID: hold.id)
-        }
-        navigation.codingAgentConfigured()
     }
 }
 
@@ -133,8 +116,6 @@ struct SettingsPolicyFooter: View {
         HStack(alignment: .center, spacing: 16) {
             if editor.saveState.failed {
                 Text(.AutomationProfiles.saveFailed).foregroundStyle(.red).font(.caption)
-            } else if editor.draft.workerExecutionTimeout.hasInvalidOverrides {
-                Text(.WorkerTimeout.invalidOverrides).foregroundStyle(.red).font(.caption)
             } else if editor.hasIncompleteRule {
                 Text(.Settings.settingsAutomationIncomplete).foregroundStyle(.red).font(.caption)
             } else if hasUnappliedChanges {
@@ -155,14 +136,14 @@ struct SettingsPolicyFooter: View {
                     assistantToVerify = assistant
                 } else { editor.apply(monitor: monitor) }
             } label: { Text(.Settings.settingsAutomationApply) }
-            .disabled(!hasUnappliedChanges || editor.hasIncompleteRule || editor.draft.workerExecutionTimeout.hasInvalidOverrides)
+            .disabled(!hasUnappliedChanges || editor.hasIncompleteRule)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.bar)
         .sheet(item: $assistantToVerify) { assistant in
             AssistantSetupView(assistant: assistant) {
-                guard editor.draft.selectedAssistant == assistant else { return }
+                guard editor.assistantRequiringSetup(comparedTo: monitor.settings.acceptedAutomation) == assistant else { return }
                 editor.apply(monitor: monitor)
             }
         }

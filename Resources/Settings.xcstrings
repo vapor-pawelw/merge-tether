@@ -940,8 +940,22 @@
     "settings.assistant.applyNotice": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Click Apply Changes to save your selection. MergeTether will run the selected agent when an automation needs it."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Kliknij „Zastosuj zmiany”, aby zapisać wybór. MergeTether uruchomi wybranego agenta w automatyzacjach, które go potrzebują."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Agent settings take effect when you close Settings. Applying them stops active agent tasks."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ustawienia agenta wejdą w życie po zamknięciu okna Ustawień. Ich zastosowanie zatrzyma trwające zadania agenta."}}
+      }
+    },
+    "settings.assistant.applyNow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Apply Now"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zastosuj teraz"}}
+      }
+    },
+    "settings.assistant.saveFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Could not save your agent settings. Try applying them again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać ustawień agenta. Spróbuj zastosować je ponownie."}}
       }
     },
     "settings.codingAgent.showNonRecommendedModels": {

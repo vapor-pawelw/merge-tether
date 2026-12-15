@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.
+- Changes to the agent, its models, reasoning and task timeouts take effect when you close Mac Settings. The Agent banner offers **Apply Now**.
 - Fixed macOS Debug and Release build failures with the Swift 6.3.1 compiler.
 - Show compact, high-contrast GitHub and GitLab logos next to repository names on Mac and phone when both services have board sources.
 - Fixed an intermittent stop when publishing selected comments on Mac while the board was refreshing. Details now checks the discussion you saw against the server and shows how many publications were confirmed and why any stopped.

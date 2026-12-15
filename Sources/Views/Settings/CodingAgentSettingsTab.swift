@@ -1,10 +1,76 @@
+import Observation
 import SwiftUI
+
+@MainActor @Observable
+final class CodingAgentSettingsEditor {
+    var draft: CodingAgentPreferences
+    private var saved: CodingAgentPreferences
+    private(set) var saveFailed = false
+
+    init(settings: SettingsManager) {
+        let preferences = settings.acceptedAutomation.codingAgentPreferences
+        draft = preferences
+        saved = preferences
+    }
+
+    var hasChanges: Bool { draft != saved }
+    var canApply: Bool { hasChanges && !draft.workerExecutionTimeout.hasInvalidOverrides }
+
+    func update(from settings: SettingsManager) {
+        let preferences = settings.acceptedAutomation.codingAgentPreferences
+        guard preferences != saved else { return }
+        if !hasChanges { draft = preferences }
+        saved = preferences
+        if !hasChanges { saveFailed = false }
+    }
+
+    func revert() {
+        draft = saved
+        saveFailed = false
+    }
+
+    @discardableResult
+    func apply(monitor: TodoMonitorService, navigation: SettingsNavigation = .shared) -> Bool {
+        let settings = monitor.settings
+        update(from: settings)
+        guard hasChanges else { return true }
+        guard canApply else { return false }
+        let previous = settings.automation
+        // A failed Automation save can leave an unaccepted policy in memory.
+        guard settings.configuredAutomation == settings.acceptedAutomation else {
+            saveFailed = true
+            return false
+        }
+        settings.automation.codingAgentPreferences = draft
+        guard monitor.applySettings() else {
+            settings.automation = previous
+            settings.save()
+            saveFailed = true
+            return false
+        }
+        update(from: settings)
+        saveFailed = false
+        if let assistant = saved.selectedAssistant, assistant != previous.selectedAssistant {
+            finishAssistantSetup(assistant, monitor: monitor, navigation: navigation)
+        }
+        return true
+    }
+
+    func finishAssistantSetup(_ assistant: AutomationAssistant, monitor: TodoMonitorService, navigation: SettingsNavigation = .shared) {
+        guard monitor.settings.acceptedAutomation.selectedAssistant == assistant,
+              monitor.settings.automation.selectedAssistant == assistant else { return }
+        if let hold = monitor.cliHealth.hold(for: assistant), hold.issue.kind == .loginRequired {
+            _ = monitor.cliHealth.clear(assistant, expectedID: hold.id)
+        }
+        navigation.codingAgentConfigured()
+    }
+}
 
 struct CodingAgentSettingsTab: View {
     enum Page: Hashable { case settings, usage }
 
     let monitor: TodoMonitorService
-    @Bindable var editor: SettingsPolicyEditor
+    @Bindable var editor: CodingAgentSettingsEditor
     @Binding var page: Page
     @State private var showAllModels = false
 
@@ -18,6 +84,12 @@ struct CodingAgentSettingsTab: View {
             .labelsHidden()
             .fixedSize()
             .padding(.vertical, 10)
+
+            if editor.hasChanges {
+                pendingChanges
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 8)
+            }
 
             if page == .settings {
                 Form {
@@ -34,7 +106,6 @@ struct CodingAgentSettingsTab: View {
                     conversationDestination
                 }
                 .formStyle(.grouped)
-                SettingsPolicyFooter(monitor: monitor, editor: editor)
             } else {
                 Form {
                     Section { AssistantUsageSettingsContent() }
@@ -47,30 +118,47 @@ struct CodingAgentSettingsTab: View {
     private var provider: some View {
         Section {
             AutomationAssistantPicker(
-                assistant: $editor.selectedAssistant,
+                assistant: $editor.draft.selectedAssistant,
                 available: monitor.availableAssistants,
                 onRefresh: monitor.refreshAvailableAssistants,
                 statuses: monitor.assistantDependencies.statuses,
-                verifySelectionImmediately: false,
                 onSetupReady: { editor.finishAssistantSetup($0, monitor: monitor) }
             )
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                Text(.Settings.settingsAssistantApplyNotice)
-                    .fontWeight(.medium)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
 
             PersistenceDegradedBanner(settings: monitor.settings)
         } footer: {
             Text(.Settings.settingsAssistantUseHelp)
         }
+    }
+
+    private var pendingChanges: some View {
+        let invalid = editor.draft.workerExecutionTimeout.hasInvalidOverrides
+        let hasError = editor.saveFailed || invalid
+        let message: LocalizedStringResource
+        if invalid {
+            message = .WorkerTimeout.invalidOverrides
+        } else if editor.saveFailed {
+            message = .Settings.settingsAssistantSaveFailed
+        } else {
+            message = .Settings.settingsAssistantApplyNotice
+        }
+        return HStack(alignment: .center, spacing: 12) {
+            Label {
+                Text(message)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: hasError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .foregroundStyle(hasError ? Color.orange : Color.accentColor)
+                    .accessibilityHidden(true)
+            }
+            .font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { editor.revert() } label: { Text(.AutomationProfiles.revert) }
+            Button { editor.apply(monitor: monitor) } label: { Text(.Settings.settingsAssistantApplyNow) }
+                .disabled(!editor.canApply)
+        }
+        .padding(10)
+        .background((hasError ? Color.orange : Color.accentColor).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var conversationDestination: some View {
@@ -178,7 +266,7 @@ struct CodingAgentSettingsTab: View {
             }
         }
         if let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername {
-            let scope = editor.draft.scope
+            let scope = monitor.settings.configuredAutomation.scope
             for target in scope.repositoryOverrides(host: host, username: username) + scope.individualTargets(host: host, username: username) {
                 if let path = scope.repositoryLabel(for: target) {
                     remember(host: host, projectID: target.projectID, path: path)

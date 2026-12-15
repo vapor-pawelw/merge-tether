@@ -78,6 +78,7 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
     let updates = UpdateService()
     let updater = AppUpdater()
     lazy var remote = RemoteHostController(monitor: monitor)
+    lazy var codingAgentEditor = CodingAgentSettingsEditor(settings: connections.settings)
     private var terminating = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = remote
@@ -193,7 +194,8 @@ struct MergeTetherApp: App {
         .windowResizability(.contentMinSize)
 
         Settings {
-            SettingsView(monitor: appDelegate.monitor, updates: appDelegate.updates, updater: appDelegate.updater)
+            SettingsView(monitor: appDelegate.monitor, updates: appDelegate.updates, updater: appDelegate.updater,
+                         agentEditor: appDelegate.codingAgentEditor)
                 .environment(CrashReporting.shared)
                 .environment(\.codingProviderGlyph, appDelegate.monitor.settings.automation.selectedAssistant?.glyph)
         }

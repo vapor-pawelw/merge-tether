@@ -68,14 +68,16 @@ struct SettingsView: View {
     @Bindable var monitor: TodoMonitorService
     let updates: UpdateService
     let updater: AppUpdater
+    let agentEditor: CodingAgentSettingsEditor
     @State private var editor: SettingsPolicyEditor
     @State private var lookupService: CodeHost?
     @Bindable private var navigation = SettingsNavigation.shared
 
-    init(monitor: TodoMonitorService, updates: UpdateService, updater: AppUpdater) {
+    init(monitor: TodoMonitorService, updates: UpdateService, updater: AppUpdater, agentEditor: CodingAgentSettingsEditor) {
         self.monitor = monitor
         self.updates = updates
         self.updater = updater
+        self.agentEditor = agentEditor
         _editor = State(initialValue: SettingsPolicyEditor(settings: monitor.settings))
     }
 
@@ -88,8 +90,17 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 680)
+        .background(SettingsWindowCloseObserver {
+            if !agentEditor.apply(monitor: monitor) {
+                navigation.selection = .codingAgent
+                navigation.agentPage = .settings
+            }
+        })
         .onChange(of: monitor.settings.automation.scope) { editor.updateScope(from: monitor.settings) }
-        .onChange(of: monitor.settings.acceptedAutomation.selectedAssistant, initial: true) { editor.updateAssistant(from: monitor.settings) }
+        .onChange(of: monitor.settings.acceptedAutomation.codingAgentPreferences, initial: true) {
+            agentEditor.update(from: monitor.settings)
+            editor.updateAgentPreferences(from: monitor.settings)
+        }
     }
 
     private func tabIcon(_ tab: SettingsNavigation.Tab) -> Image {
@@ -126,8 +137,33 @@ struct SettingsView: View {
         case .integration: IntegrationSettingsTab(monitor: monitor)
         case .mergeRequests: MergeRequestSettingsTab(monitor: owner)
         case .notifications: NotificationsSettingsTab(monitor: monitor)
-        case .codingAgent: CodingAgentSettingsTab(monitor: owner, editor: editor, page: $navigation.agentPage)
+        case .codingAgent: CodingAgentSettingsTab(monitor: owner, editor: agentEditor, page: $navigation.agentPage)
         case .automation: AutomationSettingsTab(monitor: owner, editor: editor)
+        }
+    }
+}
+
+struct SettingsWindowCloseObserver: NSViewRepresentable {
+    let onClose: () -> Void
+
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+    func updateNSView(_ view: ObserverView, context: Context) { view.onClose = onClose }
+
+    final class ObserverView: NSView {
+        var onClose: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: window)
+        }
+
+        @objc private func windowWillClose(_ notification: Notification) {
+            // End editing so a timeout entered in a focused field is included in the save.
+            (notification.object as? NSWindow)?.makeFirstResponder(nil)
+            onClose?()
         }
     }
 }

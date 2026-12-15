@@ -119,7 +119,7 @@ When all feedback is verified, required replies are published and the existing a
 
 ## CLI setup and execution
 
-Choose **No coding agent**, **Codex**, or **Claude** in **Settings → Agent**. **Apply Changes** saves the choice for manual agent actions and automation. When switching to an agent, setup verifies the executable, supported headless options and sign-in before saving. For a missing or incompatible CLI, setup opens the provider’s installation guide. Follow the guide and choose **Check again** when the CLI is available. Sign-in opens Terminal. **Revert Changes** restores the saved choice in the form.
+Choose **No coding agent**, **Codex**, or **Claude** in **Settings → Agent**. Agent selection, models, reasoning and task timeouts take effect when you close the Settings window. The pending changes banner also offers **Apply Now** and **Revert Changes**. Applying these preferences cancels active app-owned agent work through the existing configuration change flow. When switching to an agent, setup verifies the executable, supported headless options and sign-in before accepting the choice. For a missing or incompatible CLI, setup links to the provider’s installation guide. Follow the guide and choose **Check again** when the CLI is available. Sign-in opens Terminal.
 
 The coding and verification pickers show recommendations for their respective roles. Select **Show non-recommended models** to see all models supported by MergeTether for that agent in both pickers. A selected model stays visible in its picker until you choose another one.
 
@@ -339,7 +339,7 @@ Merge-blocker changes remain visible in the event log. Known statuses such as pe
 
 Scope is always required. Empty additional project lists mean all repositories permitted by the active scope. Nonempty lists restrict the corresponding tool tasks, conflict pushes or default automatic merges to exact repository paths.
 
-Manage global scope and repository/MR overrides in **Settings → Automation → Scope**. Scope changes save immediately and can be configured before enabling a profile. **Agent** and the other **Automation** pages share a draft saved by **Apply Changes**, which preserves the latest scope. Immediate-save controls in **Advanced** are labeled separately. Paused and closed MR overrides remain editable.
+Manage global scope and repository/MR overrides in **Settings → Automation → Scope**. Scope changes save immediately and can be configured before enabling a profile. **Apply Changes** saves the Automation draft and preserves the latest scope and saved agent preferences. Immediate-save controls in **Advanced** are labeled separately. Paused and closed MR overrides remain editable.
 
 With **Automation → On**, choose **Default**, **On**, or **Off** for comment publication and for auto-merge on your own MRs or auto-approval on reviewed MRs. **Default** for an action follows Settings. **On** enables the action for this MR under the usual public action permissions and checks. Automatic approval uses the configured threshold. Comment publication keeps the configured filters and uses eligible replies to AI feedback when automatic publication is off in Settings. The app checks and publishes eligible draft IDs individually. **Off** pauses the automatic action. Existing action overrides stay active until you choose a new Automation mode.
 

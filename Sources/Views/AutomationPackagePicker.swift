@@ -215,7 +215,6 @@ struct AutomationAssistantPicker: View {
     let available: Set<AutomationAssistant>
     let onRefresh: () -> Void
     var statuses: [AutomationAssistant: AssistantDependencyStatus] = [:]
-    var verifySelectionImmediately = true
     var onSetupReady: ((AutomationAssistant) -> Void)?
     @State private var lastCheck: Date?
     @State private var setupCandidate: AutomationAssistant?
@@ -242,7 +241,7 @@ struct AutomationAssistantPicker: View {
             }
 
             Picker(selection: Binding(get: { assistant }, set: { candidate in
-                if verifySelectionImmediately, let candidate { setupCandidate = candidate }
+                if let candidate, candidate != assistant { setupCandidate = candidate }
                 else { assistant = candidate }
             })) {
                 Text(.Settings.settingsAssistantNone).tag(nil as AutomationAssistant?)
@@ -271,7 +270,7 @@ struct AutomationAssistantPicker: View {
         .onAppear(perform: check)
         .sheet(item: $setupCandidate) { candidate in
             AssistantSetupView(assistant: candidate) {
-                if verifySelectionImmediately { assistant = candidate }
+                assistant = candidate
                 onSetupReady?(candidate)
                 check()
             }
