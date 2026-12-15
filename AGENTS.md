@@ -68,9 +68,11 @@ macOS GitLab inbox and MR automation. Read [README.md](README.md) for behavior,
 - Test behavior and relevant failure/concurrency cases; verify build/tests before
   claiming success. Remove temporary builds after verification, retaining only a
   requested runnable installation.
-- Keep commits focused, in English, without co-author trailers. Update `CHANGELOG.md`
-  under Unreleased for user-facing changes. Keep personal notes, credentials,
-  real customer payloads, and local agent configuration out of the public repository.
+- Finish every completed change with its own atomic commit. Follow the
+  [atomic commit skill](docs/skills/atomic-commits/SKILL.md).
+  Commit in English without co-author trailers. Update `CHANGELOG.md` under Unreleased
+  for user-facing changes. Keep personal notes, credentials, real customer payloads,
+  and local agent configuration out of the public repository.
 - Keep this file short. Add only durable constraints that prevent demonstrated mistakes;
   put task-specific procedures in the relevant documentation instead of a file map.
 
