@@ -4,13 +4,14 @@ import Foundation
 @MainActor
 enum AssistantContextLauncher {
     enum Destination: String, CaseIterable, Identifiable, Sendable {
-        case codexApp, claudeDesktop, t3Code, codexCLI, claudeCLI
+        case codexApp, claudeDesktop, openCodeDesktop, t3Code, codexCLI, claudeCLI, openCodeCLI
         var id: String { rawValue }
         fileprivate var cliAssistant: AutomationAssistant? {
             switch self {
             case .codexCLI: .codex
             case .claudeCLI: .claude
-            case .codexApp, .claudeDesktop, .t3Code: nil
+            case .openCodeCLI: .opencode
+            case .codexApp, .claudeDesktop, .openCodeDesktop, .t3Code: nil
             }
         }
         var isCLI: Bool { cliAssistant != nil }
@@ -18,9 +19,11 @@ enum AssistantContextLauncher {
             switch self {
             case .codexApp: .AssistantContext.assistantContextCodexApp
             case .claudeDesktop: .AssistantContext.assistantContextClaudeDesktop
+            case .openCodeDesktop: .AssistantContext.assistantContextOpenCodeDesktop
             case .t3Code: .AssistantContext.assistantContextT3Code
             case .codexCLI: .AssistantContext.assistantContextCodexCLI
             case .claudeCLI: .AssistantContext.assistantContextClaudeCLI
+            case .openCodeCLI: .AssistantContext.assistantContextOpenCodeCLI
             }
         }
     }
@@ -36,9 +39,22 @@ enum AssistantContextLauncher {
         switch destination {
         case .codexApp: AssistantAutomationRunner.desktopApplication(.codex)
         case .claudeDesktop: AssistantAutomationRunner.desktopApplication(.claude)
+        case .openCodeDesktop: openCodeDesktopApplication()
         case .t3Code: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code")
-        case .codexCLI, .claudeCLI: nil
+        case .codexCLI, .claudeCLI, .openCodeCLI: nil
         }
+    }
+
+    private static func openCodeDesktopApplication() -> URL? {
+        guard let app = AssistantAutomationRunner.desktopApplication(.opencode),
+              let version = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              supportsOpenCodeDraftLinks(version: version) else { return nil }
+        return app
+    }
+
+    static func supportsOpenCodeDraftLinks(version: String) -> Bool {
+        // OpenCode 2.4.0 restored the new-session draft link in the v2 desktop app.
+        version.compare("2.4.0", options: .numeric) != .orderedAscending
     }
 
     static func executable(for assistant: AutomationAssistant) -> URL? {
@@ -50,7 +66,8 @@ enum AssistantContextLauncher {
         if let assistant = destination.cliAssistant {
             guard let executable = executable(for: assistant) else { throw LaunchError.unavailable }
             let directory = try contextDirectory(workspace: workspace)
-            guard let command = context.terminalCommand(executable: executable, directory: directory, message: message)
+            guard let command = context.terminalCommand(assistant: assistant, executable: executable,
+                                                        directory: directory, message: message)
             else { throw LaunchError.failed }
             let literal = AssistantLaunchContext.appleScriptLiteral(command)
             let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/osascript"), arguments: ["-e",
@@ -60,10 +77,15 @@ enum AssistantContextLauncher {
         } else {
             guard let app = desktopApplication(for: destination) else { throw LaunchError.unavailable }
             let url: URL
-            if destination == .t3Code {
+            switch destination {
+            case .t3Code:
                 guard let draftURL = context.t3CodeDraftURL else { throw LaunchError.failed }
                 url = draftURL
-            } else {
+            case .openCodeDesktop:
+                let directory = try contextDirectory(workspace: workspace)
+                guard let draftURL = context.openCodeDraftURL(directory: directory) else { throw LaunchError.failed }
+                url = draftURL
+            default:
                 // A file opens an unassigned conversation with an attachment and an empty composer.
                 // Keep the file available for the assistant to read after the user sends.
                 url = try writeAttachment(context, in: contextRoot)

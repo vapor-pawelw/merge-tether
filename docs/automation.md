@@ -278,6 +278,8 @@ ChatGPT and Claude Desktop attach a local UTF-8 text file containing only the MR
 
 CLI actions ask for your message before opening Terminal with the MR link and your message. Without a configured workspace, a CLI opens in a fresh empty folder. Desktop attachments and empty CLI folders both use the installation’s bundle-specific Application Support directory, including custom-identifier installations.
 
+**OpenCode Desktop** (2.4.0 or later) opens a new draft with the MR link in the composer. You send it from OpenCode. It uses the configured workspace or a fresh empty folder. **OpenCode CLI in Terminal** starts the interactive CLI with the MR link and the message you entered.
+
 Opening an external destination is not proof that its work completed. A manual session must coordinate ownership before fixing a pipeline already being handled elsewhere. MergeTether’s remote-evidence and publication rules still apply to drafts eligible for automatic publication.
 
 ## To-dos become MR actions

@@ -24,9 +24,28 @@ struct AssistantLaunchContextTests {
         let context = AssistantLaunchContext(url: mrURL)
         let executable = URL(fileURLWithPath: "/tools with spaces/codex")
         let directory = URL(fileURLWithPath: "/tmp/a directory")
-        #expect(context.terminalCommand(executable: executable, directory: directory, message: "  \n ") == nil)
-        let command = try #require(context.terminalCommand(executable: executable, directory: directory, message: "Explain the change"))
+        #expect(context.terminalCommand(assistant: .codex, executable: executable, directory: directory, message: "  \n ") == nil)
+        let command = try #require(context.terminalCommand(assistant: .codex, executable: executable, directory: directory,
+                                                            message: "Explain the change"))
         #expect(command == "cd -- '/tmp/a directory' && '/tools with spaces/codex' '\(mrURL.absoluteString)\n\nExplain the change'")
+    }
+
+    @Test func openCodeStartsInTerminalWithTheMessageAsItsPrompt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "\(UUID()) + workspace")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appending(path: "fixture's CLI")
+        try Data("#!/bin/sh\nprintf '%s\\000' \"$@\"\n".utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let mrURL = URL(string: "https://gitlab.example.org/team+owner/repo/-/merge_requests/7?tab=changes&view=inline")!
+        let context = AssistantLaunchContext(url: mrURL)
+        let message = "What's changing?\n$(printf unwanted) + 🐈"
+        let command = try #require(context.terminalCommand(assistant: .opencode, executable: executable, directory: directory,
+                                                            message: message))
+        let output = try await ProcessRunner.run(URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", command], environment: [:])
+        #expect(output.exitCode == 0)
+        #expect(output.stdout == Data("--prompt\u{0}\(mrURL.absoluteString)\n\n\(message)\u{0}".utf8))
     }
 
     @Test func t3CodeDraftLinkPrefillsAConversationStarterAndPreservesURLCharacters() throws {
@@ -41,6 +60,31 @@ struct AssistantLaunchContextTests {
         #expect(components.fragment == nil)
         #expect(components.queryItems == [URLQueryItem(name: "prompt", value: "Regarding \(mrURL.absoluteString), ")])
         #expect(components.percentEncodedQuery?.contains("+") == false)
+    }
+
+    @Test func openCodeDesktopDraftLinkPreservesWorkspaceAndMRLink() throws {
+        let directory = URL(fileURLWithPath: "/tmp/team+owner/A & B")
+        let mrURL = URL(string: "https://github.example.org/team+owner/repo/pull/42?tab=changes&view=inline#diff")!
+        let context = AssistantLaunchContext(url: mrURL)
+        let url = try #require(context.openCodeDraftURL(directory: directory))
+        let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+
+        #expect(components.scheme == "opencode")
+        #expect(components.host == "new-session")
+        #expect(components.fragment == nil)
+        #expect(components.queryItems == [
+            URLQueryItem(name: "directory", value: directory.path),
+            URLQueryItem(name: "prompt", value: "Regarding \(mrURL.absoluteString), ")
+        ])
+        #expect(components.percentEncodedQuery?.contains("+") == false)
+    }
+
+    @MainActor @Test func openCodeDesktopRequiresTheRestoredDraftLink() {
+        #expect(!AssistantContextLauncher.supportsOpenCodeDraftLinks(version: "2.3.2"))
+        #expect(AssistantContextLauncher.supportsOpenCodeDraftLinks(version: "2.4.0"))
+        #expect(AssistantContextLauncher.supportsOpenCodeDraftLinks(version: "2.10.0"))
+        #expect(!AssistantContextLauncher.Destination.openCodeDesktop.isCLI)
+        #expect(AssistantContextLauncher.Destination.openCodeCLI.isCLI)
     }
 
     @MainActor @Test func desktopContextIsAnAttachmentWithOnlyTheMRURL() throws {

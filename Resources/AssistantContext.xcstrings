@@ -37,6 +37,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Claude Desktop"}}
       }
     },
+    "assistant.context.openCodeDesktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OpenCode Desktop"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "OpenCode Desktop"}}
+      }
+    },
     "assistant.context.t3Code": {
       "extractionState": "manual",
       "localizations": {
@@ -71,6 +78,13 @@
           }
         },
         "pl": {"stringUnit": {"state": "translated", "value": "Claude CLI w Terminalu"}}
+      }
+    },
+    "assistant.context.openCodeCLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OpenCode CLI in Terminal"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "OpenCode CLI w Terminalu"}}
       }
     },
     "assistant.context.none": {

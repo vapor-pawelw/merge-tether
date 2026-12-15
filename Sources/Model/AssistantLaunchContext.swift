@@ -5,19 +5,36 @@ struct AssistantLaunchContext: Sendable {
     let url: URL
 
     var t3CodeDraftURL: URL? {
+        draftURL(scheme: "t3code", host: "new", queryItems: [promptItem])
+    }
+
+    func openCodeDraftURL(directory: URL) -> URL? {
+        draftURL(scheme: "opencode", host: "new-session", queryItems: [
+            URLQueryItem(name: "directory", value: directory.path),
+            promptItem
+        ])
+    }
+
+    private var promptItem: URLQueryItem {
+        URLQueryItem(name: "prompt", value: "Regarding \(url.absoluteString), ")
+    }
+
+    private func draftURL(scheme: String, host: String, queryItems: [URLQueryItem]) -> URL? {
         var components = URLComponents()
-        components.scheme = "t3code"
-        components.host = "new"
-        components.queryItems = [URLQueryItem(name: "prompt", value: "Regarding \(url.absoluteString), ")]
-        // T3 Code uses URLSearchParams, which interprets a literal plus as a space.
+        components.scheme = scheme
+        components.host = host
+        components.queryItems = queryItems
+        // URLSearchParams interprets a literal plus as a space.
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url
     }
 
-    func terminalCommand(executable: URL, directory: URL, message: String) -> String? {
+    func terminalCommand(assistant: AutomationAssistant, executable: URL, directory: URL, message: String) -> String? {
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let prompt = url.absoluteString + "\n\n" + message
-        return "cd -- \(Self.shellQuote(directory.path)) && \(Self.shellQuote(executable.path)) \(Self.shellQuote(prompt))"
+        let promptArguments = assistant == .opencode ? ["--prompt", prompt] : [prompt]
+        let invocation = ([executable.path] + promptArguments).map(Self.shellQuote).joined(separator: " ")
+        return "cd -- \(Self.shellQuote(directory.path)) && \(invocation)"
     }
 
     /// AppleScript strings have different escaping rules from JSON strings.

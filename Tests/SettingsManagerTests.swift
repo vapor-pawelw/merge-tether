@@ -365,7 +365,7 @@ struct SettingsManagerTests {
             discussionFingerprint: "checked", configuration: .init(settings), action: .enqueue, createdAt: date)
     }
 
-    @Test(arguments: [AssistantContextLauncher.Destination.claudeDesktop, .t3Code])
+    @Test(arguments: [AssistantContextLauncher.Destination.claudeDesktop, .t3Code, .openCodeDesktop, .openCodeCLI])
     func manualConversationDestinationPersistsOnlyOnSaveAndIgnoresAutomationChoice(
         _ destination: AssistantContextLauncher.Destination
     ) {
