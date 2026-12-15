@@ -52,9 +52,63 @@ struct CommandCenterView: View {
     }
 
     var body: some View {
-        let display = monitor.connectedBoard
+        windowPresentation(monitor.connectedBoard)
+            .task { await prepareWindow() }
+            .task {
+                while !Task.isCancelled {
+                    monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
+                    do { try await Task.sleep(for: .seconds(600), tolerance: .seconds(30)) } catch { return }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
+            }
+            .onAppear {
+                MainWindowPresentation.openWindow = { openWindow(id: "main") }
+                SettingsNavigation.shared.openSettingsWindow = { openSettings() }
+                monitor.boardServices.forEach { $0.authoredMergeRequests.setVisible(true) }
+                monitor.markMenuOpened()
+            }
+            .onChange(of: monitor.boardServices.map(\.provider)) { _, active in
+                monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible(active.contains($0.provider)) }
+            }
+            .onDisappear { monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(false) } }
+    }
+
+    private func windowPresentation(_ display: ConnectedBoard) -> some View {
+        boardContent(display)
+            .frame(minWidth: 640, minHeight: 680)
+            .overlay(alignment: .bottomTrailing) { automationNotices }
+            .navigationTitle(Text(.Board.boardTitle))
+            .toolbar { windowToolbar(inboxCount: display.inbox.items.count, inboxIsCurrent: display.inboxState == .current) }
+            .onChange(of: monitor.agentQuestionOwner, initial: true) { _, owner in
+                showingAgentQuestion = false
+                agentQuestion.activate(owner)
+            }
+            .onChange(of: monitor.agentQuestionRevisions) { _, _ in
+                showingAgentQuestion = false
+                pendingQuestionLink = nil
+                questionMergeRequest = nil
+                regenerationPresentation = nil
+                regenerationOwner = nil
+            }
+            .sheet(isPresented: $showingAgentQuestion, onDismiss: {
+                questionMergeRequest = pendingQuestionLink
+                pendingQuestionLink = nil
+            }) { agentQuestionSheet }
+            .sheet(item: $regenerationPresentation) { (regenerationOwner ?? monitor).draftRegenerationSheet($0) }
+            .alert(Text(.DraftMR.failed), isPresented: Binding(
+                get: { readyFailure?.markMergeRequestReadyError != nil },
+                set: { if !$0 { readyFailure?.markMergeRequestReadyError = nil } })) {
+                    Button(role: .cancel) { readyFailure?.markMergeRequestReadyError = nil } label: { Text(.DraftMR.ok) }
+                } message: {
+                    if let error = readyFailure?.markMergeRequestReadyError { Text(verbatim: error) }
+                }
+    }
+
+    private func boardContent(_ display: ConnectedBoard) -> some View {
         let initialRefresh = display.state
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             if monitor.needsServiceSetup {
                 ServiceSetupPlaceholder(needsSources: monitor.needsBoardSources) {
                     SettingsNavigation.shared.showIntegration { openSettings() }
@@ -84,136 +138,94 @@ struct CommandCenterView: View {
                 accountFooter
             }
         }
-        .frame(minWidth: 640, minHeight: 680)
-        .overlay(alignment: .bottomTrailing) {
-            VStack(alignment: .trailing, spacing: 10) {
-                ForEach(monitor.visibleServices, id: \.provider) { owner in
-                    if let notice = owner.automationToggleNotices.current {
-                        AutomationToggleNoticeView(notice: notice, provider: owner.provider) { owner.automationToggleNotices.dismiss(notice.id) }
-                    }
-                    if let event = owner.autoHandledEventBanner {
-                        AutoHandledEventBannerView(event: event, provider: owner.provider) { owner.dismissAutoHandledEventBanner(event.id) }
-                    }
+    }
+
+    private var automationNotices: some View {
+        VStack(alignment: .trailing, spacing: 10) {
+            ForEach(monitor.visibleServices, id: \.provider) { owner in
+                if let notice = owner.automationToggleNotices.current {
+                    AutomationToggleNoticeView(notice: notice, provider: owner.provider) { owner.automationToggleNotices.dismiss(notice.id) }
+                }
+                if let event = owner.autoHandledEventBanner {
+                    AutoHandledEventBannerView(event: event, provider: owner.provider) { owner.dismissAutoHandledEventBanner(event.id) }
                 }
             }
-            .padding(18)
         }
-        .navigationTitle(Text(.Board.boardTitle))
-        .toolbar {
-            if let connections = monitor.connections, connections.boardServices.count > 1 {
-                ToolbarItem(placement: .navigation) {
-                    CodeHostFilterPicker(connections: connections)
-                }
+        .padding(18)
+    }
+
+    @ToolbarContentBuilder
+    private func windowToolbar(inboxCount: Int, inboxIsCurrent: Bool) -> some ToolbarContent {
+        if let connections = monitor.connections, connections.boardServices.count > 1 {
+            ToolbarItem(placement: .navigation) {
+                CodeHostFilterPicker(connections: connections)
             }
-            if !monitor.needsServiceSetup, monitor.agentQuestionOwner != nil, monitor.selectedAssistantReady {
-                ToolbarItem(placement: .primaryAction) {
-                    agentQuestionButton
-                }
-                if #available(macOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
-                }
-            }
-            if !monitor.needsServiceSetup {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    globalAutomationToggle
-                    Button { Task { await monitor.refreshConnectedServices() } } label: {
-                        Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
-                            if monitor.showsConnectedRefreshProgress { ProgressView().controlSize(.small) }
-                            else { Image(systemName: "arrow.clockwise") }
-                        }
-                    }
-                    .keyboardShortcut("r", modifiers: .command)
-                    .disabled(monitor.showsConnectedRefreshProgress)
-                }
-            }
-            if AppUpdateControls.showsInToolbar(updater.presentation.phase) {
-                ToolbarItem(placement: .primaryAction) {
-                    AppUpdateControls(updater: updater, inToolbar: true)
-                }
+        }
+        if !monitor.needsServiceSetup, monitor.agentQuestionOwner != nil, monitor.selectedAssistantReady {
+            ToolbarItem(placement: .primaryAction) {
+                agentQuestionButton
             }
             if #available(macOS 26.0, *) {
                 ToolbarSpacer(.fixed, placement: .primaryAction)
             }
+        }
+        if !monitor.needsServiceSetup {
             ToolbarItemGroup(placement: .primaryAction) {
-                appActionsMenu
-                if !monitor.needsServiceSetup {
-                    Button { showingInbox.toggle() } label: {
-                        Label {
-                            Text(.Board.boardInboxButton)
-                        } icon: {
-                            Image(systemName: "tray")
-                                .overlay(alignment: .topTrailing) {
-                                    let count = display.inbox.items.count
-                                    if count > 0 {
-                                        Text(count > 99 ? "99+" : String(count))
-                                            .font(.system(size: 9, weight: .bold, design: .rounded))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 3)
-                                            .frame(minWidth: 14, minHeight: 14)
-                                            .background(.red, in: Capsule())
-                                            .offset(x: 7, y: -7)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
+                globalAutomationToggle
+                Button { Task { await monitor.refreshConnectedServices() } } label: {
+                    Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
+                        if monitor.showsConnectedRefreshProgress { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "arrow.clockwise") }
+                    }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(monitor.showsConnectedRefreshProgress)
+            }
+        }
+        if AppUpdateControls.showsInToolbar(updater.presentation.phase) {
+            ToolbarItem(placement: .primaryAction) {
+                AppUpdateControls(updater: updater, inToolbar: true)
+            }
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            appActionsMenu
+            if !monitor.needsServiceSetup {
+                inboxButton(count: inboxCount, showsCount: inboxCount > 0 || inboxIsCurrent)
+            }
+            Button { openSettings() } label: {
+                Label { Text(.CommandCenter.commandCenterSettings) } icon: { Image(systemName: "gearshape") }
+            }
+        }
+    }
+
+    private func inboxButton(count: Int, showsCount: Bool) -> some View {
+        Button { showingInbox.toggle() } label: {
+            Label {
+                Text(.Board.boardInboxButton)
+            } icon: {
+                Image(systemName: "tray")
+                    .overlay(alignment: .topTrailing) {
+                        if count > 0 {
+                            Text(count > 99 ? "99+" : String(count))
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3)
+                                .frame(minWidth: 14, minHeight: 14)
+                                .background(.red, in: Capsule())
+                                .offset(x: 7, y: -7)
+                                .accessibilityHidden(true)
                         }
                     }
-                    .help(Text(.Board.boardInboxButton))
-                    .accessibilityLabel(
-                        !display.inbox.items.isEmpty || display.inboxState == .current
-                            ? Text(.Board.boardInboxAccessibilityCount(display.inbox.items.count))
-                            : Text(.Board.boardInboxButton))
-                    .popover(isPresented: $showingInbox, arrowEdge: .top) {
-                        CommandCenterInboxView(monitor: monitor)
-                    }
-                }
-                Button { openSettings() } label: {
-                    Label { Text(.CommandCenter.commandCenterSettings) } icon: { Image(systemName: "gearshape") }
-                }
             }
         }
-        .onChange(of: monitor.agentQuestionOwner, initial: true) { _, owner in
-            showingAgentQuestion = false
-            agentQuestion.activate(owner)
+        .help(Text(.Board.boardInboxButton))
+        .accessibilityLabel(showsCount ? Text(.Board.boardInboxAccessibilityCount(count)) : Text(.Board.boardInboxButton))
+        .popover(isPresented: $showingInbox, arrowEdge: .top) {
+            CommandCenterInboxView(monitor: monitor)
         }
-        .onChange(of: monitor.agentQuestionRevisions) { _, _ in
-            showingAgentQuestion = false
-            pendingQuestionLink = nil
-            questionMergeRequest = nil
-            regenerationPresentation = nil
-            regenerationOwner = nil
-        }
-        .sheet(isPresented: $showingAgentQuestion, onDismiss: {
-            questionMergeRequest = pendingQuestionLink
-            pendingQuestionLink = nil
-        }) { agentQuestionSheet }
-        .sheet(item: $regenerationPresentation) { (regenerationOwner ?? monitor).draftRegenerationSheet($0) }
-        .alert(Text(.DraftMR.failed), isPresented: Binding(
-            get: { readyFailure?.markMergeRequestReadyError != nil },
-            set: { if !$0 { readyFailure?.markMergeRequestReadyError = nil } })) {
-                Button(role: .cancel) { readyFailure?.markMergeRequestReadyError = nil } label: { Text(.DraftMR.ok) }
-            } message: {
-                if let error = readyFailure?.markMergeRequestReadyError { Text(verbatim: error) }
-            }
-        .task { await prepareWindow() }
-        .task {
-            while !Task.isCancelled {
-                monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
-                do { try await Task.sleep(for: .seconds(600), tolerance: .seconds(30)) } catch { return }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            monitor.enabledServices.forEach { $0.refreshRuntimeAssistantAvailability() }
-        }
-        .onAppear {
-            MainWindowPresentation.openWindow = { openWindow(id: "main") }
-            SettingsNavigation.shared.openSettingsWindow = { openSettings() }
-            monitor.boardServices.forEach { $0.authoredMergeRequests.setVisible(true) }
-            monitor.markMenuOpened()
-        }
-        .onChange(of: monitor.boardServices.map(\.provider)) { _, active in
-            monitor.connections?.all.forEach { $0.authoredMergeRequests.setVisible(active.contains($0.provider)) }
-        }
-        .onDisappear { monitor.enabledServices.forEach { $0.authoredMergeRequests.setVisible(false) } }
     }
 
     private var readyFailure: TodoMonitorService? {
