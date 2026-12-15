@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Connect GitHub.com or GitHub Enterprise with `gh` alongside GitLab. Filter one Mac or phone board by service, handle unread notifications, review pull requests and use the same automation profile for both accounts.
 - Choose either service, both or **Skip** during setup. The empty board links directly to **Settings → Connections**. Upgrading keeps the existing GitLab connection.
+- See whether `gh` and `glab` are installed before connecting. Sign in through Terminal and return to check the account automatically. GitHub defaults to `github.com` and shows a domain field when you select Enterprise with a custom domain.
 - Publish selected GitHub review comments while keeping the others private. A local recovery record preserves drafts through an interruption and keeps their IDs stable in MergeTether when GitHub recreates them.
 
 - Start a first review from a new GitLab reviewer assignment even when the review to-do is missing. Your review settings still apply. The first sync leaves existing assignments alone, and a delayed original request joins the same review.

@@ -59,7 +59,7 @@ struct CodeHostConnectionsTests {
             .project(session: UUID(), order: true, actions: true, reviews: true)
         let snapshot = try JSONDecoder().decode(RemoteBoard.self, from: JSONEncoder().encode(phone))
         #expect(snapshot.connectedServices == [.gitHub] && snapshot.serviceFilter == nil)
-        #expect(connections.primary.signInCommand == "gh auth login --hostname \(github.host)")
+        #expect(connections.primary.loginCommand?.command == "gh auth login --hostname \(github.host)")
         let restored = SettingsManager(defaults: defaults)
         #expect(!restored.gitLabEnabled && restored.gitHubEnabled)
         #expect(restored.gitHubHost == github.host)
@@ -193,5 +193,225 @@ extension CodeHostConnectionsTests {
         lab.currentUsername = "other"
         let stale = BoardCardDrag(entry: drag, accountRevision: revision)
         #expect(stale.destination(beside: left, insertion: .after, in: sessions.primary.connectedBoard.manualOrderEntries) == nil)
+    }
+}
+
+extension CodeHostConnectionsTests {
+    @Test func enterpriseIsOptInAndHiddenInputNeverOverridesGitHubDotCom() {
+        var selection = GitHubHostSelection(savedHost: "GitHub.COM")
+        #expect(!selection.usesEnterprise && selection.domain.isEmpty)
+        #expect(selection.hostname == "github.com")
+        selection.usesEnterprise = true
+        for input in ["", " ", "https://git.example.test", "company/path", "GitHub.com", "-invalid"] {
+            selection.domain = input
+            #expect(selection.hostname == nil)
+        }
+        selection.domain = " TEAM.ghe.com "
+        #expect(selection.hostname == "team.ghe.com")
+        selection.usesEnterprise = false
+        #expect(selection.hostname == "github.com")
+        selection.usesEnterprise = true
+        #expect(selection.hostname == "team.ghe.com")
+        selection.domain = "https://wrong.example"
+        selection.usesEnterprise = false
+        #expect(selection.hostname == "github.com")
+    }
+
+    @Test func savedEnterpriseReopensSelectedAndSwitchesOnlyOnApply() async throws {
+        let suite = "CodeHostDomain.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let hub = try await github.connect()
+        let settings = SettingsManager(defaults: defaults)
+        settings.ghPath = hub.executableURL
+        let connections = CodeHostConnections(settings: settings, gitHub: hub, start: false)
+        var selection = GitHubHostSelection(savedHost: settings.gitHubHost)
+        #expect(!selection.usesEnterprise)
+        selection.usesEnterprise = true
+        selection.domain = github.host.uppercased()
+        await connections.setEnabled(true, for: .gitHub, hostname: selection.hostname)
+        let saved = SettingsManager(defaults: defaults)
+        selection = GitHubHostSelection(savedHost: saved.gitHubHost)
+        #expect(selection.usesEnterprise && selection.domain == github.host)
+        #expect(connections.gitHub.signedIn)
+        #expect(connections.gitHub.loginCommand?.command == "gh auth login --hostname \(github.host)")
+        selection.domain = ""
+        #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: selection.hostname))
+        selection.usesEnterprise = false
+        #expect(!OnboardingView.canContinueSetup(monitor: connections.primary, hostname: selection.hostname))
+        #expect(settings.gitHubHost == github.host && hub.resolvedHost == github.host)
+        github.host = "github.com"
+        await connections.setEnabled(true, for: .gitHub, hostname: selection.hostname)
+        #expect(connections.gitHub.signedIn && hub.resolvedHost == "github.com")
+        #expect(connections.gitHub.loginCommand?.command == "gh auth login --hostname github.com")
+        #expect(OnboardingView.canContinueSetup(monitor: connections.primary, hostname: selection.hostname))
+        let restored = SettingsManager(defaults: defaults)
+        #expect(!GitHubHostSelection(savedHost: restored.gitHubHost).usesEnterprise)
+        settings.gitLabEnabled = true
+        settings.resolvedHost = "lab.example.test"
+        #expect(settings.validGitHubHost(" LAB.example.test ") == nil)
+        await connections.setEnabled(true, for: .gitHub, hostname: "lab.example.test")
+        #expect(settings.gitHubHost == "github.com" && connections.gitHub.signedIn)
+    }
+
+    @Test func enablingChecksBothAccountsAndReturningFromTerminalOnlyProbesPendingLogins() async throws {
+        let suite = "CodeHostLoginReturn.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let hub = try await github.connect()
+        settings.ghPath = hub.executableURL
+        github.signedIn = false
+        github.requested = []
+        let gitlab = InMemoryGitLab()
+        let lab = gitlab.service(host: "lab.example.test", username: "old")
+        settings.glabPath = lab.executableURL
+        gitlab.handler = { request in
+            switch request.command {
+            case "config get host": return InMemoryGitLab.output("lab.example.test")
+            case "auth status":
+                return gitlab.has("authenticated") ? InMemoryGitLab.output(error: "Logged in to lab.example.test as reader")
+                    : InMemoryGitLab.output(error: "no GitLab instances have been authenticated with glab. Run glab auth login.", code: 1)
+            default: return try gitlab.unexpected(request)
+            }
+        }
+        defer { gitlab.handler = nil }
+        let connections = CodeHostConnections(settings: settings, gitLab: lab, gitHub: hub, start: false)
+        await connections.recheckPendingSignIns()
+        #expect(github.requested.isEmpty && gitlab.requests.isEmpty)
+        #expect(connections.gitHub.loginCommand == nil && connections.gitLab.loginCommand == nil)
+        await connections.setEnabled(true, for: .gitHub, hostname: github.host)
+        await connections.setEnabled(true, for: .gitLab)
+        #expect(github.requested == ["user"])
+        #expect(gitlab.requests.map(\.command) == ["config get host", "auth status"])
+        #expect(connections.gitHub.awaitingSignIn && connections.gitLab.awaitingSignIn)
+        #expect(hub.authStatus == .notAuthenticated && lab.authStatus == .notAuthenticated)
+        #expect(connections.gitHub.pendingLoginCommand?.command == "gh auth login --hostname \(github.host)")
+        #expect(connections.gitLab.pendingLoginCommand?.command == "glab auth login")
+        github.signedIn = true
+        await connections.recheckPendingSignIns()
+        #expect(connections.gitHub.signedIn && !connections.gitLab.signedIn)
+        #expect(connections.gitHub.pendingLoginCommand == nil && connections.gitLab.pendingLoginCommand != nil)
+        #expect(github.requested == ["user", "user"])
+        gitlab.write("authenticated")
+        await connections.recheckPendingSignIns()
+        #expect(connections.gitLab.signedIn && lab.currentUsername == "reader")
+        #expect(github.requested == ["user", "user"])
+        let count = gitlab.requests.count
+        await connections.recheckPendingSignIns()
+        #expect(github.requested.count == 2 && gitlab.requests.count == count)
+        github.signedIn = false
+        await connections.gitHub.checkConnection()
+        #expect(!connections.gitHub.signedIn && connections.gitHub.awaitingSignIn)
+        await connections.setEnabled(false, for: .gitHub)
+        await connections.recheckPendingSignIns()
+        #expect(github.requested.count == 3 && gitlab.requests.count == count)
+    }
+
+    @Test func aRecheckClearsRemovedExecutablesAndCannotResurrectDisconnectedSessions() async throws {
+        let suite = "CodeHostCLI.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let hub = try await github.connect()
+        let settings = SettingsManager(defaults: defaults)
+        let tool = try #require(hub.executableURL)
+        settings.ghPath = tool
+        settings.gitHubEnabled = true
+        settings.gitHubHost = github.host
+        let connections = CodeHostConnections(settings: settings, gitHub: hub, start: false)
+        let owner = connections.gitHub
+        #expect(owner.signedIn)
+        await owner.checkConnection { _, _ in nil }
+        #expect(!owner.signedIn && hub.currentUsername == nil && owner.lastError == .cliNotInstalled)
+        #expect(owner.loginCommand == nil && SettingsManager(defaults: defaults).ghPath == nil)
+        await owner.checkConnection { _, _ in tool }
+        #expect(owner.signedIn && owner.lastError == nil)
+        #expect(SettingsManager(defaults: defaults).ghPath == tool)
+        let before = github.requested.count
+        await owner.checkConnection { _, _ in
+            await owner.checkConnection { _, _ in
+                Issue.record("Concurrent check should be ignored")
+                return tool
+            }
+            await connections.setEnabled(false, for: .gitHub)
+            return tool
+        }
+        #expect(!owner.isCheckingConnection && !owner.signedIn && hub.executableURL == nil)
+        #expect(github.requested.count == before)
+    }
+}
+
+extension CodeHostConnectionsTests {
+    @Test func transportProblemsDoNotSuggestSigningInAgain() async throws {
+        let suite = "CodeHostOffline.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let hub = try await github.connect()
+        let settings = SettingsManager(defaults: defaults)
+        settings.ghPath = hub.executableURL
+        settings.gitHubHost = github.host
+        hub.disconnect()
+        github.offline = true
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let lab = gitlab.service(host: "lab.example.test", username: "reader")
+        settings.glabPath = lab.executableURL
+        lab.disconnect()
+        gitlab.handler = { request in
+            if request.arguments.first == "config" { return InMemoryGitLab.output("lab.example.test") }
+            return InMemoryGitLab.output(error: "network is unreachable", code: 1)
+        }
+        let connections = CodeHostConnections(settings: settings, gitLab: lab, gitHub: hub, start: false)
+        for provider in CodeHost.allCases {
+            await connections.setEnabled(true, for: provider)
+            let session = connections.monitor(provider)
+            #expect(session.glab.executableURL != nil)
+            #expect(session.glab.authStatus == .unknown)
+            #expect(session.pendingLoginCommand == nil)
+        }
+    }
+}
+
+extension CodeHostConnectionsTests {
+    @Test func settingsChecksOnceWhenSignedOutAndLoadsTheBoardAfterLogin() async throws {
+        let suite = "CodeHostSettingsLogin.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let hub = try await github.connect()
+        let settings = SettingsManager(defaults: defaults)
+        settings.ghPath = hub.executableURL
+        settings.onboardingCompleted = true
+        settings.automation.applyPreset(.manual, for: .codex)
+        github.signedIn = false
+        github.requested = []
+        github.additionalEndpoint = { endpoint, arguments, _ in
+            guard endpoint == "notifications?all=false&per_page=100", arguments.contains("--slurp") else {
+                throw InMemoryGitHub.Failure.unexpected
+            }
+            return [[]]
+        }
+        let connections = CodeHostConnections(settings: settings, gitHub: hub, start: false)
+        let session = connections.gitHub
+        defer { session.stopTimer() }
+        await connections.setEnabled(true, for: .gitHub, hostname: github.host)
+        #expect(session.lastError == .notAuthenticated && session.awaitingSignIn)
+        #expect(github.requested == ["user"])
+        #expect(session.lastRefresh == nil)
+        github.signedIn = true
+        await connections.recheckPendingSignIns()
+        #expect(session.signedIn && session.pendingLoginCommand == nil)
+        #expect(session.lastError == nil)
+        #expect(session.lastRefresh != nil)
+        #expect(github.requested.contains { $0.hasPrefix("notifications?") })
     }
 }

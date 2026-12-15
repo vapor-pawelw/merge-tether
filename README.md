@@ -28,10 +28,12 @@ MergeTether runs on **macOS 14+**. Connect GitHub, GitLab or both during setup. 
 | Service | Install | Sign in |
 | --- | --- | --- |
 | GitHub.com | `brew install gh` | `gh auth login --hostname github.com` |
-| GitHub Enterprise | `brew install gh` | `gh auth login --hostname github.example.org` |
+| GitHub Enterprise with a custom domain | `brew install gh` | `gh auth login --hostname github.example.org` |
 | GitLab.com or self-managed GitLab | `brew install glab` | `glab auth login` |
 
-Use your actual GitHub host in both the command and **Connections**. Enter the hostname without a scheme or path. GitLab uses the default host in `glab`. MergeTether supports one active host per service, with a different hostname for each. Existing installations retain their GitLab configuration. [Connection and recovery details](docs/code-hosts.md)
+Setup and **Connections** show whether MergeTether found each CLI. GitHub defaults to `github.com`. If you open GitHub on another domain, select **GitHub Enterprise with a custom domain** and enter that domain without a scheme or path. GitLab uses the default host in `glab`.
+
+Enable the service to check its account. If necessary, choose **Sign in with Terminal** to run the appropriate command above. MergeTether checks again when you return. Each service supports one active host, with a different hostname for each. Existing installations retain their GitLab configuration. [Connection and recovery details](docs/code-hosts.md)
 
 This README describes the current source tree. To run it, install **Xcode 26+** and `mise`, then run these commands from the checkout.
 

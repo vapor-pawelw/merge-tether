@@ -1,6 +1,125 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "settings.services.detected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ detected"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wykryto %@"
+          }
+        }
+      }
+    },
+    "settings.services.searching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for %@…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szukam %@…"
+          }
+        }
+      }
+    },
+    "settings.services.enterprise": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Enterprise with a custom domain"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub Enterprise z własną domeną"
+          }
+        }
+      }
+    },
+    "settings.services.defaultHostHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub uses github.com by default."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Domyślnie MergeTether łączy się z github.com."
+          }
+        }
+      }
+    },
+    "settings.services.switchDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to github.com"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przełącz na github.com"
+          }
+        }
+      }
+    },
+    "settings.services.loginTerminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in with Terminal"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się w Terminalu"
+          }
+        }
+      }
+    },
+    "settings.services.loginFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open Terminal. Copy the command below and run it in Terminal."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się otworzyć Terminala. Skopiuj poniższe polecenie i uruchom je w Terminalu."
+          }
+        }
+      }
+    },
     "settings.services.doneLater": {
       "extractionState": "manual",
       "localizations": {
@@ -24,13 +143,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to %@ using %@ in Terminal, then check again."
+            "value": "Sign in to %@ using %@. MergeTether will check your login when you return."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zaloguj się do serwisu %@ za pomocą %@ w Terminalu i sprawdź połączenie ponownie."
+            "value": "Zaloguj się do serwisu %@ za pomocą %@. Po powrocie MergeTether sprawdzi logowanie."
           }
         }
       }
@@ -86,36 +205,19 @@
         }
       }
     },
-    "settings.services.cli": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable GitLab, GitHub or both. Install any missing command line tools, then check again."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Włącz GitLaba, GitHuba lub oba serwisy. Zainstaluj brakujące narzędzia wiersza poleceń, a następnie sprawdź ponownie."
-          }
-        }
-      }
-    },
     "settings.services.choice": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose your services"
+            "value": "Choose one or both services"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wybierz serwisy"
+            "value": "Wybierz jeden lub oba serwisy"
           }
         }
       }
@@ -205,36 +307,19 @@
         }
       }
     },
-    "settings.services.path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Path to %@"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ścieżka do %@"
-          }
-        }
-      }
-    },
     "settings.services.invalid": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a hostname without a protocol or path. GitHub and GitLab must use different hosts."
+            "value": "Use a domain other than github.com or your GitLab host. Omit the protocol and path."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Podaj host bez protokołu i ścieżki. GitHub i GitLab muszą używać różnych hostów."
+            "value": "Podaj domenę inną niż github.com i host GitLaba. Pomiń protokół i ścieżkę."
           }
         }
       }
@@ -245,13 +330,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Apply host"
+            "value": "Apply domain"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zastosuj host"
+            "value": "Zastosuj domenę"
           }
         }
       }
@@ -262,13 +347,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use github.com or your GitHub Enterprise hostname. MergeTether uses the account signed in with gh on this host."
+            "value": "Enter the domain you use to open GitHub, for example github.example.org."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wpisz github.com lub host GitHub Enterprise. MergeTether używa konta zalogowanego w gh na tym hoście."
+            "value": "Wpisz domenę, pod którą otwierasz GitHuba, np. github.example.org."
           }
         }
       }
@@ -279,13 +364,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "GitHub hostname"
+            "value": "GitHub Enterprise domain"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Host GitHuba"
+            "value": "Domena GitHub Enterprise"
           }
         }
       }
@@ -1815,10 +1900,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not authenticated"
+            "value": "Not signed in"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brak logowania"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie zalogowano"}}
       }
     },
     "settings.integration.auth.wrongHost.%@": {

@@ -1,114 +1,122 @@
-import AppKit
 import SwiftUI
 
 struct ServiceSignInStep: View {
     let monitor: TodoMonitorService
 
-    @State private var isRechecking = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(.Settings.settingsServicesAuth(monitor.provider.executable))
+                .font(.title3.weight(.semibold))
+            if monitor.glab.executableURL == nil && !monitor.isCheckingConnection {
+                Text(.Settings.settingsServicesMissing(monitor.provider.executable)).foregroundStyle(.orange)
+                CommandBox(command: "brew install \(monitor.provider.executable)")
+            }
+            ServiceAuthentication(monitor: monitor, layout: .signIn)
+        }
+    }
+}
+
+/// Both setup steps and Settings share the same login and re-check actions.
+struct ServiceAuthentication: View {
+    enum Layout { case selection, signIn, settings }
+
+    let monitor: TodoMonitorService
+    let layout: Layout
+
+    @State private var opening = false
+    @State private var failedLogin: CodeHostLogin?
+
+    private var login: CodeHostLogin? { monitor.pendingLoginCommand }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-
-            bodyContent
-
+        if layout == .selection {
             HStack {
-                Button {
-                    let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
-                    NSWorkspace.shared.open(terminal)
-                } label: {
-                    Text(.Onboarding.onboardingAuthOpenTerminal)
-                }
-
-                Button {
-                    isRechecking = true
-                    Task {
-                        await monitor.recheckIntegration()
-                        isRechecking = false
-                    }
-                } label: {
-                    Text(.Onboarding.onboardingRecheck)
-                }
-                .disabled(isRechecking)
-                if isRechecking { ProgressView().controlSize(.small) }
+                status
+                Spacer()
+                actions
+            }
+        } else {
+            if monitor.glab.executableURL != nil, let host = monitor.glab.resolvedHost,
+               layout == .signIn || monitor.provider == .gitLab {
+                LabeledContent { Text(verbatim: host).textSelection(.enabled) }
+                    label: { Text(.Settings.settingsIntegrationHostRow) }
+            }
+            status
+            actions
+        }
+        if let login, !monitor.isCheckingConnection {
+            if failedLogin == login {
+                Text(.Settings.settingsServicesLoginFailed).font(.callout).foregroundStyle(.orange)
+            } else if layout != .selection {
+                Text(.Settings.settingsServicesLoginHelp(monitor.provider.name, monitor.provider.executable))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if layout != .selection || failedLogin == login {
+                CommandBox(command: login.command)
             }
         }
     }
 
-    private var title: LocalizedStringResource {
-        switch monitor.glab.authStatus {
-        case .wrongDefaultHost:
-            .Onboarding.onboardingAuthWrongHostTitle
-        default:
-            .Settings.settingsServicesAuth(monitor.provider.executable)
+    @ViewBuilder private var status: some View {
+        if monitor.glab.executableURL != nil && (!monitor.isCheckingConnection || monitor.signedIn) {
+            authentication
         }
     }
 
-    @ViewBuilder
-    private var bodyContent: some View {
+    private var actions: some View {
+        HStack {
+            if let login {
+                Button {
+                    open(login)
+                } label: {
+                    Label(.Settings.settingsServicesLoginTerminal, systemImage: "terminal")
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("service.login.\(monitor.provider.rawValue)")
+            }
+            Button(.Settings.settingsIntegrationRecheck) {
+                Task { await monitor.checkConnection() }
+            }
+            .accessibilityIdentifier("service.recheck.\(monitor.provider.rawValue)")
+            if monitor.isCheckingConnection || opening {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .disabled(monitor.isCheckingConnection || opening)
+    }
+
+    private func open(_ command: CodeHostLogin) {
+        opening = true
+        failedLogin = nil
+        Task {
+            defer { opening = false }
+            guard login == command, !monitor.isCheckingConnection else { return }
+            do { try await command.openInTerminal() }
+            catch { failedLogin = command }
+        }
+    }
+
+    @ViewBuilder private var authentication: some View {
         switch monitor.glab.authStatus {
         case .authenticated:
-            authenticatedBody
-        case .wrongDefaultHost(let hosts):
-            wrongHostBody(hosts: hosts)
-        case .notAuthenticated:
-            notAuthenticatedBody
-        case .unknown:
-            Text(.Onboarding.onboardingAuthUnverified).foregroundStyle(.secondary)
-        }
-    }
-
-    private var authenticatedBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
             Label {
-                Text(.Onboarding.onboardingAuthSignedIn(monitor.glab.currentUsername ?? ""))
-                if let host = monitor.glab.resolvedHost { Text(verbatim: host).foregroundStyle(.secondary) }
+                Text(.Settings.settingsIntegrationAuthAuthenticated(monitor.glab.currentUsername ?? ""))
             } icon: {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
-        }
-    }
-
-    private var notAuthenticatedBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(.Settings.settingsServicesLoginHelp(monitor.provider.name, monitor.provider.executable))
-                .foregroundStyle(.secondary)
-
-            CommandBox(command: monitor.signInCommand)
-
+        case .notAuthenticated:
             Label {
                 Text(.Settings.settingsIntegrationAuthNotAuthenticated)
             } icon: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.red)
+                Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.orange)
             }
-        }
-    }
-
-    private func wrongHostBody(hosts: [GlabService.AuthedHost]) -> some View {
-        let primary = hosts.first
-        let defaultHost = monitor.glab.resolvedHost ?? ""
-        let authedSummary = hosts.map(\.host).joined(separator: ", ")
-
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(.Onboarding.onboardingAuthWrongHostBody(authedSummary))
-                .foregroundStyle(.secondary)
-
-            if !defaultHost.isEmpty {
-                Label {
-                    Text(.Onboarding.onboardingAuthWrongHostCurrentDefault(defaultHost))
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                }
-            }
-
-            Text(.Onboarding.onboardingAuthWrongHostInstruction)
-                .foregroundStyle(.secondary)
-
-            if let primary {
+        case .unknown:
+            Text(.Settings.settingsIntegrationAuthUnverified).foregroundStyle(.secondary)
+        case .wrongDefaultHost(let hosts):
+            Text(.Settings.settingsIntegrationAuthWrongHost(hosts.map(\.host).joined(separator: ", ")))
+                .foregroundStyle(.orange)
+            if layout != .selection, let primary = hosts.first {
+                Text(.Onboarding.onboardingAuthWrongHostInstruction).foregroundStyle(.secondary)
                 CommandBox(command: "glab config set host \(primary.host) --global")
             }
         }

@@ -7,7 +7,7 @@ import Testing
 @Suite("ProcessRunner")
 struct ProcessRunnerTests {
     #if DEBUG
-    @Test(arguments: ["glab", "codex", "claude", "GLAB"])
+    @Test(arguments: ["glab", "gh", "codex", "claude", "GLAB"])
     func testHostsRejectInstalledServiceCLIsButAllowTemporaryFixtures(_ name: String) throws {
         let testEnvironment = ["XCTestSessionIdentifier": "fixture-session"]
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -49,12 +49,28 @@ struct ProcessRunnerTests {
                                                      environment: environment, temporaryDirectory: otherTemporary))
     }
 
-    @Test func testHostsDoNotDiscoverAnInstalledGlabOrProbeTheLoginShell() async {
+    @Test func testHostsDoNotDiscoverInstalledCLIsOrProbeTheLoginShell() async {
         for provider in CodeHost.allCases {
             #expect(await OnboardingDetector.findExecutable(for: provider) == nil)
         }
     }
     #endif
+
+    @Test func installationStatusRequiresAnExecutableFileAndTracksRemoval() throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("gh")
+        #expect(!OnboardingDetector.isExecutable(directory))
+        #expect(!OnboardingDetector.isExecutable(file))
+        try Data().write(to: file)
+        #expect(!OnboardingDetector.isExecutable(file))
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        #expect(OnboardingDetector.isExecutable(file))
+        try files.removeItem(at: file)
+        #expect(!OnboardingDetector.isExecutable(file))
+    }
 
     @Test("durable output is readable while running and survives cancellation")
     func durableOutputSurvivesCancellation() async throws {
@@ -336,4 +352,40 @@ struct ProcessRunnerTests {
         return "import subprocess,sys,time; subprocess.Popen([sys.executable,'-c',\(middleLiteral)]); time.sleep(\(parentLifetime))"
     }
 
+}
+
+extension ProcessRunnerTests {
+    @Test(arguments: CodeHost.allCases)
+    func terminalSignInUsesTheDetectedCLIAndRemovesItsOwnScript(_ provider: CodeHost) async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent("MergeTether's CLI \(UUID())")
+        let tool = folder.appendingPathComponent(provider.executable)
+        let record = folder.appendingPathComponent("arguments.txt")
+        try files.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: folder) }
+        try Data("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGUMENTS\"\n".utf8).write(to: tool)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let login = try #require(CodeHostLogin(provider: provider, executable: tool, host: "Hub.Example.Test"))
+        let script = try login.writeScript(in: folder)
+        let other = try login.writeScript(in: folder)
+        #expect(script != other)
+        let mode = try #require(files.attributesOfItem(atPath: script.path)[.posixPermissions] as? NSNumber)
+        #expect(mode.intValue == 0o700)
+        let result = try await ProcessRunner.run(script, environment: [
+            "ARGUMENTS": record.path, "HOME": folder.path, "PATH": "/usr/bin:/bin"
+        ], timeout: 5)
+        #expect(result.exitCode == 0)
+        let arguments = try String(contentsOf: record, encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(arguments == (provider == .gitHub ? ["auth", "login", "--hostname", "hub.example.test"] : ["auth", "login"]))
+        #expect(login.command == ([provider.executable] + arguments).joined(separator: " "))
+        #expect(!files.fileExists(atPath: script.path) && files.fileExists(atPath: other.path))
+    }
+
+    @Test func terminalSignInRejectsInvalidOrMismatchedGitHubTargets() {
+        let tool = URL(fileURLWithPath: "/fixture/gh")
+        for host in [nil, "", "https://github.com", "hub.example.test/path", "example.test --web", "-w"] {
+            #expect(CodeHostLogin(provider: .gitHub, executable: tool, host: host) == nil)
+        }
+        #expect(CodeHostLogin(provider: .gitLab, executable: tool, host: nil) == nil)
+    }
 }

@@ -2,11 +2,11 @@ import SwiftUI
 
 struct IntegrationSettingsTab: View {
     let monitor: TodoMonitorService
-    @State private var hostname: String
+    @State private var gitHub: GitHubHostSelection
 
     init(monitor: TodoMonitorService) {
         self.monitor = monitor
-        _hostname = State(initialValue: monitor.settings.gitHubHost)
+        _gitHub = State(initialValue: GitHubHostSelection(savedHost: monitor.settings.gitHubHost))
     }
 
     var body: some View {
@@ -17,11 +17,11 @@ struct IntegrationSettingsTab: View {
             }
             ForEach(monitor.connections?.all ?? [monitor], id: \.provider) { owner in
                 Section {
-                    CodeHostConfiguration(monitor: owner, hostname: $hostname)
+                    CodeHostConfiguration(monitor: owner, gitHub: $gitHub)
                 } header: {
                     Text(verbatim: owner.provider.name)
                 } footer: {
-                    Text(owner.provider == .gitHub ? .Settings.settingsServicesHostHint : .Settings.settingsIntegrationFooter)
+                    Text(owner.provider == .gitHub ? gitHub.hint : .Settings.settingsIntegrationFooter)
                 }
             }
 
@@ -41,122 +41,203 @@ struct IntegrationSettingsTab: View {
             } header: { Text(.Settings.settingsGeneralRefreshSection) }
         }
         .formStyle(.grouped)
-        .onChange(of: monitor.settings.gitHubHost) { _, host in hostname = host }
+        .onChange(of: monitor.settings.gitHubHost) { _, host in gitHub = GitHubHostSelection(savedHost: host) }
+    }
+}
+
+/// Only the applied host is persisted. An unchecked box always uses github.com,
+/// even if an unfinished Enterprise domain is still in the field.
+struct GitHubHostSelection {
+    var usesEnterprise: Bool
+    var domain: String
+
+    init(savedHost: String) {
+        let host = CodeHost.gitHubHostname(savedHost) ?? CodeHost.defaultGitHubHost
+        usesEnterprise = host != CodeHost.defaultGitHubHost
+        domain = usesEnterprise ? host : ""
+    }
+
+    var hostname: String? {
+        guard usesEnterprise else { return CodeHost.defaultGitHubHost }
+        guard let host = CodeHost.gitHubHostname(domain), host != CodeHost.defaultGitHubHost else { return nil }
+        return host
+    }
+
+    var hint: LocalizedStringResource {
+        usesEnterprise ? .Settings.settingsServicesHostHint : .Settings.settingsServicesDefaultHostHint
     }
 }
 
 /// A host change is explicit. Never authenticate a hostname while the user is still editing it.
 struct CodeHostConfiguration: View {
     let monitor: TodoMonitorService
-    @Binding var hostname: String
-    var installOnly = false
-    @State private var checking = false
+    @Binding var gitHub: GitHubHostSelection
+    var compact = false
+    @State private var changing = false
 
     private var service: CodeHost { monitor.provider }
     private var enabled: Bool { monitor.settings.isEnabled(service) }
-    private var normalized: String? { CodeHost.gitHubHostname(hostname) }
-    private var invalid: Bool {
-        guard service == .gitHub else { return false }
-        return normalized == nil || (monitor.settings.gitLabEnabled && normalized == monitor.settings.resolvedHost?.lowercased())
-    }
+    private var selectedHost: String? { gitHub.hostname.flatMap(monitor.settings.validGitHubHost) }
+    private var invalid: Bool { service == .gitHub && selectedHost == nil }
+    private var pendingHost: Bool { service == .gitHub && enabled && selectedHost != monitor.settings.gitHubHost }
 
     var body: some View {
         if let connections = monitor.connections {
-            Toggle(isOn: Binding(get: { enabled }, set: { connect in
-                change {
-                    await connections.setEnabled(connect, for: service,
-                        hostname: service == .gitHub && connect ? normalized : nil)
-                }
-            })) {
-                Text(.Settings.settingsServicesConnect(service.name))
-            }
-            .disabled(checking || (!enabled && invalid))
-            .accessibilityIdentifier("service.connect.\(service.rawValue)")
-            if service == .gitHub {
+            if compact {
                 HStack {
-                    TextField(text: $hostname) { Text(.Settings.settingsServicesHost) }
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .disabled(checking)
-                    if enabled && normalized != monitor.settings.gitHubHost {
-                        Button(.Settings.settingsServicesSwitch) {
-                            change { await connections.setEnabled(true, for: .gitHub, hostname: normalized) }
-                        }.disabled(invalid || checking)
-                    }
+                    connectionSwitch(connections)
+                    Spacer()
+                    installation
                 }
-                if invalid { Text(.Settings.settingsServicesInvalid).font(.caption).foregroundStyle(.orange) }
+            } else {
+                connectionSwitch(connections)
+            }
+            if service == .gitHub {
+                hostPicker(connections)
             }
         }
 
+        if !compact || monitor.connections == nil { installation }
         if enabled {
-            LabeledContent {
-                if let path = monitor.glab.executableURL?.path {
-                    Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                } else {
-                    Text(.Settings.settingsServicesMissing(service.executable)).foregroundStyle(.orange)
-                }
-            } label: { Text(.Settings.settingsServicesPath(service.executable)) }
-            if monitor.glab.executableURL == nil {
+            if monitor.glab.executableURL == nil && !monitor.isCheckingConnection {
                 CommandBox(command: "brew install \(service.executable)")
                 if let url = URL(string: service == .gitHub ? "https://cli.github.com/" : "https://gitlab.com/gitlab-org/cli/-/releases") {
                     Link(destination: url) { Text(.Settings.settingsServicesDownload(service.executable)) }
                 }
-            } else if !installOnly {
-                if let host = monitor.glab.resolvedHost {
-                    LabeledContent { Text(verbatim: host).textSelection(.enabled) }
-                        label: { Text(.Settings.settingsIntegrationHostRow) }
-                }
-                LabeledContent { authentication } label: { Text(.Settings.settingsIntegrationAuthRow) }
-                if monitor.glab.authStatus != .authenticated {
-                    CommandBox(command: monitor.signInCommand)
-                }
             }
-            HStack {
-                Button(.Settings.settingsIntegrationRecheck) {
-                    change {
-                        if let url = await OnboardingDetector.findExecutable(for: service), monitor.sessionEnabled {
-                            monitor.glab.executableURL = url
+            if !pendingHost && (monitor.glab.executableURL != nil || !monitor.isCheckingConnection) {
+                ServiceAuthentication(monitor: monitor, layout: compact ? .selection : .settings)
+            }
+        }
+    }
+
+    private func connectionSwitch(_ connections: CodeHostConnections) -> some View {
+        Toggle(isOn: Binding(get: { enabled }, set: { connect in
+            change(connections, enabled: connect)
+        })) {
+            Text(.Settings.settingsServicesConnect(service.name))
+        }
+        .disabled(changing || (!enabled && invalid))
+        .accessibilityIdentifier("service.connect.\(service.rawValue)")
+    }
+
+    @ViewBuilder private var installation: some View {
+        if enabled {
+            CLIStatus(service: service, path: monitor.glab.executableURL, compact: compact,
+                      searching: monitor.isCheckingConnection && monitor.glab.executableURL == nil)
+        } else {
+            AvailableCLI(monitor: monitor, compact: compact)
+        }
+    }
+
+    private func hostPicker(_ connections: CodeHostConnections) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $gitHub.usesEnterprise) { Text(.Settings.settingsServicesEnterprise) }
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier("service.gitHub.enterprise")
+            if gitHub.usesEnterprise || pendingHost {
+                HStack {
+                    if gitHub.usesEnterprise {
+                        TextField(text: $gitHub.domain) { Text(.Settings.settingsServicesHost) }
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("service.gitHub.domain")
+                    }
+                    if pendingHost {
+                        Button {
+                            change(connections, enabled: true)
+                        } label: {
+                            Text(gitHub.usesEnterprise ? .Settings.settingsServicesSwitch : .Settings.settingsServicesSwitchDefault)
                         }
-                        if await monitor.recheckIntegration() == nil, monitor.settings.onboardingCompleted {
-                            await monitor.refreshManually()
-                        }
+                        .disabled(invalid)
                     }
                 }
-                .disabled(checking)
-                if checking { ProgressView().controlSize(.small) }
+            }
+            if invalid && (!gitHub.usesEnterprise || !gitHub.domain.isEmpty) {
+                Text(.Settings.settingsServicesInvalid).font(.caption).foregroundStyle(.orange)
             }
         }
+        .disabled(changing)
     }
 
-    private func change(_ update: @escaping @MainActor () async -> Void) {
-        let revision = monitor.connections?.setupRevision
-        checking = true
+    private func change(_ connections: CodeHostConnections, enabled: Bool) {
+        guard !changing, !enabled || !invalid else { return }
+        let host = service == .gitHub && enabled ? selectedHost : nil
+        let revision = connections.setupRevision
+        changing = true
         Task {
-            defer { checking = false }
-            guard monitor.connections?.setupRevision == revision else { return }
-            await update()
-        }
-    }
-
-    @ViewBuilder private var authentication: some View {
-        switch monitor.glab.authStatus {
-        case .authenticated:
-            Text(.Settings.settingsIntegrationAuthAuthenticated(monitor.glab.currentUsername ?? ""))
-        case .wrongDefaultHost(let hosts):
-            Text(.Settings.settingsIntegrationAuthWrongHost(hosts.map(\.host).joined(separator: ", "))).foregroundStyle(.orange)
-        case .notAuthenticated:
-            Text(.Settings.settingsIntegrationAuthNotAuthenticated).foregroundStyle(.red)
-        case .unknown:
-            Text(.Settings.settingsIntegrationAuthUnverified).foregroundStyle(.secondary)
+            defer { changing = false }
+            guard connections.setupRevision == revision else { return }
+            await connections.setEnabled(enabled, for: service, hostname: host)
         }
     }
 }
 
-extension TodoMonitorService {
-    var signInCommand: String {
-        switch provider {
-        case .gitLab: "glab auth login"
-        case .gitHub: "gh auth login --hostname \(CodeHost.gitHubHostname(settings.gitHubHost) ?? "github.com")"
+/// File discovery is independent of the account session. Looking at a disabled
+/// connection must never run its CLI, change settings or start background work.
+private struct AvailableCLI: View {
+    let monitor: TodoMonitorService
+    let compact: Bool
+    @State private var path: URL?
+    @State private var searching = true
+    @State private var request = 0
+
+    var body: some View {
+        HStack {
+            CLIStatus(service: monitor.provider, path: path, compact: compact, searching: searching)
+            if !compact { Spacer() }
+            Button {
+                request += 1
+            } label: {
+                Label(.Settings.settingsIntegrationRecheck, systemImage: "arrow.clockwise")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .help(Text(.Settings.settingsIntegrationRecheck))
+            .disabled(searching)
         }
+        .task(id: request) {
+            searching = true
+            let file = await OnboardingDetector.findExecutable(for: monitor.provider,
+                preferred: monitor.settings.executable(for: monitor.provider))
+            guard !Task.isCancelled else { return }
+            path = file
+            searching = false
+        }
+    }
+}
+
+private struct CLIStatus: View {
+    let service: CodeHost
+    let path: URL?
+    let compact: Bool
+    let searching: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if searching {
+                ProgressView().controlSize(.small)
+                Text(.Settings.settingsServicesSearching(service.executable)).foregroundStyle(.secondary)
+            } else if let path {
+                Label {
+                    Text(.Settings.settingsServicesDetected(service.executable))
+                } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                .help(path.path)
+                if !compact {
+                    Text(verbatim: path.path)
+                        .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        .lineLimit(1).truncationMode(.middle).help(path.path)
+                }
+            } else {
+                Label {
+                    Text(.Settings.settingsServicesMissing(service.executable))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        }
+        .accessibilityIdentifier("service.installation.\(service.rawValue)")
     }
 }

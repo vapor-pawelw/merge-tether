@@ -283,7 +283,7 @@ final class SettingsManager {
     var resolvedHost: String?
     var gitLabEnabled = false
     var gitHubEnabled = false
-    var gitHubHost = "github.com"
+    var gitHubHost = CodeHost.defaultGitHubHost
     var ghPath: URL?
     var codeHostFilter: CodeHost?
 
@@ -297,6 +297,12 @@ final class SettingsManager {
 
     func host(for provider: CodeHost) -> String? {
         provider == .gitHub ? CodeHost.gitHubHostname(gitHubHost) : resolvedHost
+    }
+
+    func validGitHubHost(_ input: String) -> String? {
+        guard let host = CodeHost.gitHubHostname(input),
+              !gitLabEnabled || host != resolvedHost?.lowercased() else { return nil }
+        return host
     }
 
     func rememberConnection(_ service: CodeHostService) {
@@ -670,12 +676,12 @@ final class SettingsManager {
         self.launchAtLoginPreference = defaults.bool(forKey: Key.launchAtLoginPreference)
         self.resolvedHost = defaults.string(forKey: Key.resolvedHost)
         // Existing installations predate service switches. A fresh setup starts
-        // with no account and must not probe a CLI before the user chooses it.
+        // with no account. Finding a CLI during setup does not authorize signing in.
         let legacyGitLab = defaults.bool(forKey: Key.onboardingCompleted)
             || defaults.string(forKey: Key.resolvedHost) != nil || defaults.string(forKey: Key.glabPath) != nil
         self.gitLabEnabled = defaults.object(forKey: Key.gitLabEnabled) as? Bool ?? legacyGitLab
         self.gitHubEnabled = defaults.bool(forKey: Key.gitHubEnabled)
-        self.gitHubHost = defaults.string(forKey: Key.gitHubHost).flatMap(CodeHost.gitHubHostname) ?? "github.com"
+        self.gitHubHost = defaults.string(forKey: Key.gitHubHost).flatMap(CodeHost.gitHubHostname) ?? CodeHost.defaultGitHubHost
         if let path = defaults.string(forKey: Key.ghPath), !path.isEmpty { self.ghPath = URL(fileURLWithPath: path) }
         self.codeHostFilter = defaults.string(forKey: Key.codeHostFilter).flatMap(CodeHost.init(rawValue:))
         let storedMenuOpenedAt = defaults.double(forKey: Key.lastMenuOpenedAt)

@@ -70,8 +70,8 @@ final class CodeHostConnections {
         let session = monitor(provider)
         let wasEnabled = settings.isEnabled(provider)
         if provider == .gitHub {
-            guard let host = CodeHost.gitHubHostname(hostname ?? settings.gitHubHost),
-                  !enabled || !settings.gitLabEnabled || host != settings.resolvedHost?.lowercased() else { return }
+            let input = hostname ?? settings.gitHubHost
+            guard let host = enabled ? settings.validGitHubHost(input) : CodeHost.gitHubHostname(input) else { return }
             if wasEnabled && (!enabled || host != settings.gitHubHost) { session.disconnect() }
             settings.gitHubHost = host
             settings.gitHubEnabled = enabled
@@ -109,6 +109,14 @@ final class CodeHostConnections {
             }
         }
     }
+
+    func recheckPendingSignIns() async {
+        await withTaskGroup(of: Void.self) { group in
+            for session in enabled where session.awaitingSignIn {
+                group.addTask { await session.checkConnection(onlyIfPending: true) }
+            }
+        }
+    }
 }
 
 extension TodoMonitorService {
@@ -117,6 +125,9 @@ extension TodoMonitorService {
     var visibleServices: [TodoMonitorService] { connections?.visible ?? [self] }
     var sessionEnabled: Bool { connections == nil || settings.isEnabled(provider) }
     var signedIn: Bool { glab.executableURL != nil && glab.currentUsername != nil && glab.authStatus == .authenticated }
+    var awaitingSignIn: Bool {
+        sessionEnabled && !signedIn && !isCheckingConnection && (glab.authStatus != .unknown || lastError != nil)
+    }
     var needsServiceSetup: Bool {
         let sessions = enabledServices
         return sessions.isEmpty || sessions.allSatisfy {

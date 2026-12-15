@@ -37,6 +37,7 @@ final class InMemoryGitHub {
     var operations: [String] = []
     var submitted: [[String]] = []
     var offline = false
+    var signedIn = true
     var stopAfter: String?
     var afterWrite: ((String) throws -> Void)?
     var onRead: ((String) throws -> Void)?
@@ -61,6 +62,9 @@ final class InMemoryGitHub {
             if offline { throw Failure.offline }
             let target = arguments[3]
             requested.append(target)
+            if !signedIn {
+                return .init(stdout: Data(), stderr: "To get started with GitHub CLI, please run: gh auth login", exitCode: 4)
+            }
             var payload: JSON?
             if let i = arguments.firstIndex(of: "--input") {
                 let file = URL(fileURLWithPath: arguments[i+1])

@@ -2,22 +2,24 @@ import SwiftUI
 
 struct ServiceSelectionStep: View {
     let monitor: TodoMonitorService
-    @Binding var hostname: String
+    @Binding var gitHub: GitHubHostSelection
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 Text(.Settings.settingsServicesChoice).font(.title3.weight(.semibold))
-                Text(.Settings.settingsServicesCli).foregroundStyle(.secondary)
                 Text(.Settings.settingsServicesSkipChoice).font(.callout).foregroundStyle(.secondary)
                 ForEach(monitor.connections?.all ?? [monitor], id: \.provider) { service in
                     Divider()
-                    CodeHostConfiguration(monitor: service, hostname: $hostname, installOnly: true)
-                        .toggleStyle(.switch)
-                    if service.provider == .gitHub {
-                        Text(.Settings.settingsServicesHostHint).font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        CodeHostConfiguration(monitor: service, gitHub: $gitHub, compact: true)
+                            .toggleStyle(.switch)
+                        if service.provider == .gitHub {
+                            Text(gitHub.hint).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
+                Divider()
                 Text(.Settings.settingsServicesAutomation).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

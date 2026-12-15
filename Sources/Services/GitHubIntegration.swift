@@ -6,7 +6,7 @@ extension GitHubProvider {
     var submitsReviewAsUnit: Bool { true }
 
     func authenticate(executable: URL) async -> CodeHostError? {
-        let host = service.resolvedHost ?? "github.com"
+        let host = service.resolvedHost ?? CodeHost.defaultGitHubHost
         if service.resolvedHost == nil { service.resolvedHost = host }
         let epoch = service.accountRevision
         do {

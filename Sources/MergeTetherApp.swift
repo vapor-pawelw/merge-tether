@@ -86,6 +86,11 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
         updater.start { [weak self] in self?.connections.hasActiveWorkForUpdate ?? false }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard !terminating else { return }
+        Task { await connections.recheckPendingSignIns() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true

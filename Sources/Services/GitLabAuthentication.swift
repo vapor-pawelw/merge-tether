@@ -80,11 +80,16 @@ extension GitLabProvider {
         let report = (output.stderr + "\n" + stdoutString).trimmingCharacters(in: .whitespacesAndNewlines)
         let hosts = CodeHostService.parseAuthedHosts(from: report)
         guard output.exitCode != 0, !hosts.contains(where: { $0.host == defaultHost }) else { return .success(hosts) }
+        // A first installation has no host section yet. glab reports this
+        // separately from an expired login or a connection failure.
+        if hosts.isEmpty, report.lowercased().contains("no gitlab instances have been authenticated") {
+            return .success([])
+        }
         let diagnostic = Self.authenticationDiagnostic(report, host: defaultHost)
         let error = CodeHostError.classify(exitCode: output.exitCode, stderr: diagnostic)
         if case .network = error { return .failure(error) }
         let lower = diagnostic.lowercased()
-        if error == .notAuthenticated || lower.contains("not logged in") || lower.contains("no token found") {
+        if error == .notAuthenticated || lower.contains("has not been authenticated with glab") {
             return .success(hosts)
         }
         return .failure(diagnostic.isEmpty ? .nonZeroExit(code: output.exitCode, stderr: report) : error)

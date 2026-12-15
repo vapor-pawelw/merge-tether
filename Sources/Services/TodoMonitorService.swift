@@ -9,6 +9,7 @@ final class TodoMonitorService {
     @ObservationIgnored weak var connections: CodeHostConnections?
     private(set) var draftRecoveryFailed = false
     private var connectionGeneration = 0
+    private(set) var isCheckingConnection = false
     let settings: SettingsManager
     let cliHealth = AssistantCLIHealthStore.shared
     let glab: GlabService
@@ -564,24 +565,22 @@ final class TodoMonitorService {
     }
 
     func bootstrap() async {
-        guard sessionEnabled else { return }
+        guard sessionEnabled, !isCheckingConnection else { return }
         let generation = connectionGeneration
+        isCheckingConnection = true
+        defer { if generation == connectionGeneration { isCheckingConnection = false } }
         refreshRuntimeAssistantAvailability()
-        if glab.executableURL == nil {
-            let path = await OnboardingDetector.findExecutable(for: provider)
-            guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
-            glab.executableURL = path
-        }
-        let failure = await glab.recheck()
+        guard await updateExecutable() else { return }
+        let failure = await recheckIntegration(starting: true)
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
-        if provider == .gitHub { lastError = failure }
-        settings.rememberConnection(glab)
-        settings.save()
         if failure == nil { await restorePrivateComments() }
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
-        // Reconnecting may leave a previous account's last refresh in the inbox.
-        // Always start a fresh read immediately for the newly enabled session.
-        if settings.onboardingCompleted, timer == nil { start() }
+        if settings.onboardingCompleted, timer == nil {
+            // Read the new account immediately. When signed out, keep the timer
+            // for recovery without repeating the failed check in refreshInbox.
+            if failure == nil { start() }
+            else { restartTimer() }
+        }
     }
 
     private func restorePrivateComments() async {
@@ -597,6 +596,7 @@ final class TodoMonitorService {
 
     func disconnect() {
         connectionGeneration &+= 1
+        isCheckingConnection = false
         stopTimer()
         incomingReviewFilter.stop()
         todoStore.undoMarkDone()
@@ -2121,18 +2121,49 @@ final class TodoMonitorService {
 
     func undoMarkDone() { todoStore.undoMarkDone() }
 
-    /// Refreshes glab authentication and shares the current host with settings.
+    /// Also used when returning from Terminal. Repeated activations share the
+    /// same check, and only a successful login can trigger a board refresh.
+    func checkConnection(
+        onlyIfPending: Bool = false,
+        using locate: @MainActor (CodeHost, URL?) async -> URL? = OnboardingDetector.findExecutable
+    ) async {
+        guard sessionEnabled, !isCheckingConnection, !onlyIfPending || awaitingSignIn else { return }
+        let generation = connectionGeneration
+        isCheckingConnection = true
+        defer { if generation == connectionGeneration { isCheckingConnection = false } }
+        guard await updateExecutable(using: locate), await recheckIntegration() == nil,
+              generation == connectionGeneration, sessionEnabled, signedIn, !Task.isCancelled,
+              settings.onboardingCompleted else { return }
+        await refreshManually()
+    }
+
+    /// A slow PATH lookup must not change a session that was disconnected or switched.
+    private func updateExecutable(
+        using locate: @MainActor (CodeHost, URL?) async -> URL? = OnboardingDetector.findExecutable
+    ) async -> Bool {
+        guard sessionEnabled else { return false }
+        let generation = connectionGeneration
+        let previous = glab.executableURL
+        let path = await locate(provider, previous)
+        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled,
+              previous == glab.executableURL else { return false }
+        if previous != nil && previous != path { glab.disconnect() }
+        glab.executableURL = path
+        return true
+    }
+
+    /// Refreshes CLI authentication and shares the current host with settings.
     @discardableResult
-    func recheckIntegration() async -> GlabError? {
+    func recheckIntegration(starting: Bool = false) async -> GlabError? {
         guard sessionEnabled else { return .notAuthenticated }
         let generation = connectionGeneration
         let probeError = await glab.recheck()
-        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return probeError }
+        guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return .notAuthenticated }
         let error = probeError ?? (glab.currentUsername == nil ? .notAuthenticated : nil)
-        lastError = error
+        if !starting || settings.onboardingCompleted { lastError = error }
         settings.rememberConnection(glab)
         settings.save()
-        if error == nil { authoredMergeRequests.refreshIfNeeded() }
+        if error == nil && !starting { authoredMergeRequests.refreshIfNeeded() }
         return error
     }
 }

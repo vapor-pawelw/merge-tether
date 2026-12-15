@@ -268,7 +268,7 @@ struct GitHubProvider: CodeHostProvider {
         guard !Task.isCancelled, service.accountRevision == revision, service.executableURL == executable,
               service.resolvedHost == host else { throw CancellationError() }
         guard output.exitCode == 0 else {
-            if output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
+            if output.exitCode == 4 || output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
                 throw CodeHostError.notAuthenticated
             }
             throw CodeHostError.classify(exitCode: output.exitCode, stderr: output.stderr)

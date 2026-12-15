@@ -29,6 +29,8 @@ typealias GitLabMRDependencySnapshot = ChangeDependencySnapshot
 typealias MRGitLabActivity = ChangeActivity
 
 extension CodeHost {
+    static let defaultGitHubHost = "github.com"
+
     func evidenceBlock(_ text: String) -> String {
         let tag = name.lowercased() + "-evidence"
         return "\n\n<\(tag)>\n" + text + "\n</\(tag)>"

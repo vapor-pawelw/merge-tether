@@ -7,7 +7,7 @@ struct OnboardingView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var steps: [Step]
     @State private var step: Step = .services
-    @State private var hostname: String
+    @State private var gitHub: GitHubHostSelection
     @State private var automationEnabled = false
     @State private var automationChoice = AutomationPreset.safe
     @State private var assistant: AutomationAssistant?
@@ -15,7 +15,7 @@ struct OnboardingView: View {
 
     init(monitor: TodoMonitorService, crashReporting: CrashReporting) {
         self.monitor = monitor
-        _hostname = State(initialValue: monitor.settings.gitHubHost)
+        _gitHub = State(initialValue: GitHubHostSelection(savedHost: monitor.settings.gitHubHost))
         self.crashReporting = crashReporting
         _steps = State(initialValue: Step.allCases.filter { $0 != .crashReporting || crashReporting.needsConsent })
         let automation = monitor.settings.automation
@@ -58,7 +58,7 @@ struct OnboardingView: View {
         ) {
             switch step {
             case .services:
-                ServiceSelectionStep(monitor: monitor, hostname: $hostname)
+                ServiceSelectionStep(monitor: monitor, gitHub: $gitHub)
             case .signIn:
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -87,7 +87,7 @@ struct OnboardingView: View {
         }
         .frame(width: 590, height: 515)
         .onAppear { monitor.refreshRuntimeAssistantAvailability() }
-        .onChange(of: monitor.settings.gitHubHost) { _, host in hostname = host }
+        .onChange(of: monitor.settings.gitHubHost) { _, host in gitHub = GitHubHostSelection(savedHost: host) }
         .onChange(of: monitor.enabledServices.isEmpty) { _, empty in
             if empty, step == .signIn { step = .services }
         }
@@ -98,7 +98,7 @@ struct OnboardingView: View {
 
     private var canContinue: Bool {
         switch step {
-        case .services: Self.canContinueSetup(monitor: monitor, hostname: hostname)
+        case .services: Self.canContinueSetup(monitor: monitor, hostname: gitHub.hostname)
         case .signIn: !monitor.enabledServices.isEmpty && monitor.enabledServices.allSatisfy(\.signedIn)
         case .automation:
             monitor.settings.automation.packageDecision != .undecided || !automationEnabled
@@ -107,13 +107,12 @@ struct OnboardingView: View {
         }
     }
 
-    static func canContinueSetup(monitor: TodoMonitorService, hostname: String) -> Bool {
+    static func canContinueSetup(monitor: TodoMonitorService, hostname: String?) -> Bool {
         let sessions = monitor.enabledServices
         guard !sessions.isEmpty, sessions.allSatisfy({ $0.glab.executableURL != nil }) else { return false }
         let settings = monitor.settings
         guard settings.gitHubEnabled else { return true }
-        return CodeHost.gitHubHostname(hostname) == settings.gitHubHost
-            && (!settings.gitLabEnabled || settings.resolvedHost?.lowercased() != settings.gitHubHost)
+        return hostname.flatMap(settings.validGitHubHost) == settings.gitHubHost
     }
 
     private func goBack() {

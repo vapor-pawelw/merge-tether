@@ -34,6 +34,16 @@ struct GitHubProviderTests {
         }
     }
 
+    @Test func authenticationExitCodeWorksWithoutEnglishDiagnostics() async {
+        let service = CodeHostService(provider: .gitHub) { _, _, _, _, _ in
+            .init(stdout: Data(), stderr: "", exitCode: 4)
+        }
+        service.executableURL = URL(fileURLWithPath: "/fixture/gh")
+        service.currentUsername = "old"
+        #expect(await service.recheck() == nil)
+        #expect(service.authStatus == .notAuthenticated && service.currentUsername == nil)
+    }
+
     @Test func commentReferencesAreReversibleAndDoNotCollide() throws {
         var ids: Set<Int> = []
         for kind in GitHubCommentKind.allCases {
