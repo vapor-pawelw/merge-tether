@@ -127,12 +127,30 @@ struct CodingAgentSettingsTab: View {
                 available: monitor.availableAssistants,
                 onRefresh: monitor.refreshAvailableAssistants,
                 statuses: monitor.assistantDependencies.statuses,
+                showsSelectionFirst: true,
                 onSetupReady: { editor.finishAssistantSetup($0, monitor: monitor) }
             )
+
+            if let warning = selectedAgentWarning {
+                AssistantSetupWarning(message: warning)
+            }
 
             PersistenceDegradedBanner(settings: monitor.settings)
         } footer: {
             Text(.Settings.settingsAssistantUseHelp)
+        }
+    }
+
+    private var selectedAgentWarning: LocalizedStringResource? {
+        guard let assistant = editor.draft.selectedAssistant else { return nil }
+        if let status = monitor.assistantDependencies.statuses[assistant], !status.isReady {
+            return status.message(for: assistant)
+        }
+        guard let hold = monitor.cliHealth.hold(for: assistant) else { return nil }
+        let name = String(localized: assistant.displayName)
+        switch hold.issue.kind {
+        case .loginRequired: return .Settings.settingsAssistantStatusLogin(name)
+        case .rateLimited: return .CLIHealth.cliHealthLimitTitle(name)
         }
     }
 

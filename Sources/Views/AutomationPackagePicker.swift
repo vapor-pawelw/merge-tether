@@ -215,44 +215,32 @@ struct AutomationAssistantPicker: View {
     let available: Set<AutomationAssistant>
     let onRefresh: () -> Void
     var statuses: [AutomationAssistant: AssistantDependencyStatus] = [:]
+    var showsSelectionFirst = false
     var onSetupReady: ((AutomationAssistant) -> Void)?
     @State private var lastCheck: Date?
     @State private var setupCandidate: AutomationAssistant?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if showsSelectionFirst { agentSelection }
+
             ForEach(AutomationAssistant.allCases, id: \.self) { candidate in
                 HStack {
                     CodingProviderIcon(provider: candidate.glyph)
                     Text(candidate.displayName)
                     Spacer()
-                    if let status = statuses[candidate], !status.isReady {
-                        Text(status.message(for: candidate)).foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if available.contains(candidate) {
-                        Label(candidate == .opencode ? .Settings.settingsOpenCodeStatusReady : .Settings.settingsAutomationAssistantDetected,
-                              systemImage: "checkmark.circle")
-                            .foregroundStyle(.green)
+                    if let status = statuses[candidate], !status.isReady || available.contains(candidate) {
+                        Text(status.compactLabel)
+                            .foregroundStyle(status.isReady ? Color.green : Color.orange)
                     } else {
-                        Label(.Settings.settingsAutomationAssistantMissing, systemImage: "minus.circle")
+                        Text(.Settings.settingsAutomationAssistantUnavailable)
                             .foregroundStyle(.secondary)
                     }
                 }
                 .font(.caption)
             }
 
-            Picker(selection: Binding(get: { assistant }, set: { candidate in
-                if let candidate, candidate != assistant { setupCandidate = candidate }
-                else { assistant = candidate }
-            })) {
-                Text(.Settings.settingsAssistantNone).tag(nil as AutomationAssistant?)
-                ForEach(AutomationAssistant.allCases, id: \.self) { candidate in
-                    Text(candidate.displayName)
-                        .tag(candidate as AutomationAssistant?)
-                }
-            } label: {
-                Text(.Settings.settingsAutomationAssistantPicker)
-            }
+            if !showsSelectionFirst { agentSelection }
 
             HStack {
                 Button(action: check) {
@@ -275,6 +263,20 @@ struct AutomationAssistantPicker: View {
                 onSetupReady?(candidate)
                 check()
             }
+        }
+    }
+
+    private var agentSelection: some View {
+        Picker(selection: Binding(get: { assistant }, set: { candidate in
+            if let candidate, candidate != assistant { setupCandidate = candidate }
+            else { assistant = candidate }
+        })) {
+            Text(.Settings.settingsAssistantNone).tag(nil as AutomationAssistant?)
+            ForEach(AutomationAssistant.allCases, id: \.self) { candidate in
+                Text(candidate.displayName).tag(candidate as AutomationAssistant?)
+            }
+        } label: {
+            Text(.Settings.settingsAutomationAssistantPicker)
         }
     }
 

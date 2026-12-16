@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Put the coding agent picker above the CLI statuses in Agent settings. Show short statuses and explain problems when setting up or using the selected agent.
 - Use agent-neutral wording in Agent settings, task time limits, and onboarding.
 - Show GitHub and GitLab CLI status in onboarding and Connections only when the corresponding integration is enabled.
 - Mac and iOS cards highlight the next MR action. Related choices such as viewing a failed run before retrying stay together. Find other actions, including thread resolution, in Details.

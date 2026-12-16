@@ -1290,10 +1290,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "CLI ready"
+            "value": "Ready"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "CLI jest gotowe"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Gotowy"}}
       }
     },
     "settings.automation.assistant.missing": {
@@ -1302,10 +1302,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "CLI not ready"
+            "value": "Missing"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "CLI wymaga konfiguracji"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak"}}
+      }
+    },
+    "settings.automation.assistant.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cannot run"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie uruchamia się"}}
+      }
+    },
+    "settings.automation.assistant.sign.in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Needs sign-in"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wymaga logowania"}}
+      }
+    },
+    "settings.automation.assistant.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unavailable"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Niedostępny"}}
       }
     },
     "settings.automation.package.recommended": {
@@ -2946,10 +2967,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is missing. Coding agent automation is unavailable until the CLI is installed."
+            "value": "The %@ CLI is missing. Install it to run tasks with this agent."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brakuje %@. Zainstaluj CLI, aby korzystać z automatyzacji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Brakuje CLI agenta %@. Zainstaluj je, aby uruchamiać jego zadania."}}
       }
     },
     "settings.assistant.status.invalid": {
@@ -2958,10 +2979,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ cannot run or needs an update. Coding agent automation is unavailable."
+            "value": "%@ cannot run. Check whether its CLI needs an update."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie można uruchomić %@. Sprawdź, czy CLI wymaga uaktualnienia."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie można uruchomić agenta %@. Sprawdź, czy jego CLI wymaga aktualizacji."}}
       }
     },
     "settings.assistant.status.login": {
@@ -2970,10 +2991,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ needs sign-in. Coding agent automation is unavailable."
+            "value": "Sign in to %@ before running tasks with this agent."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się w %@, aby korzystać z automatyzacji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do %@, aby uruchamiać zadania tego agenta."}}
       }
     },
     "settings.verification.title": {
