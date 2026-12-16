@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - Skip a queued re-review when a verified review already covers the current revision, target and conversation. Finishing comment review can then proceed to approval under the configured policy.
+- Use **Delete draft (dismiss finding)** on Mac, iPhone and iPad to remove a draft and dismiss its finding in one step. The standalone draft deletion option was removed.
 - Open a conversation about a blocked run from **View recovery steps**. The prompt describes the pending decision and asks the agent to compare possible next steps.
 - On Mac, **View recovery steps** explains what you need to do before retrying a blocked agent run. It preserves required decisions even when the plan also proposes an MR description edit. Ask the agent can explain the button, the recorded blocker and the available run result for your own MR.
 - Give conflict workers the saved Agent context. Workers stay within the assigned change and report unrelated inherited issues privately while continuing independent work.

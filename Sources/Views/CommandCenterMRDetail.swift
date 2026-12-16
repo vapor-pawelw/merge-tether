@@ -856,7 +856,6 @@ private struct CommandCenterMRDetailContent: View {
             showDraftPreview: false, showHeader: false, selection: $publicationSession.selection,
             draftWorkers: monitor.attention.draftWorkerIDs(for: item.id),
             onPublishSelected: publishSelected, requiresSelection: true, publicationResult: publicationSession.result,
-            onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
             onFinishCommentReview: { _ = await monitor.attention.finishCommentReview(item) },
             additionalActions: EmptyView())
     }
@@ -1256,7 +1255,6 @@ private struct CommandCenterMRDetailContent: View {
             selectionDisabled: discussionTarget == nil || isDecidingAIReply
                 || monitor.attention.confirmationStates[item.id]?.isBusy == true,
             draftActions: .init(settings: monitor.settings,
-                onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
                 onIgnore: ignoreReviewFinding,
                 onRegenerate: regenerateDraft),
             aiReplyControls: aiReplyControls,

@@ -17,7 +17,6 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
     var onPublishSelected: (([GitLabDraftNote], Set<UUID>) async -> Void)? = nil
     var requiresSelection = false
     var publicationResult: DraftPublicationResult? = nil
-    var onDelete: ((GitLabDraftNote) -> Void)? = nil
     var onFinishCommentReview: (() async -> Void)? = nil
     let additionalActions: AdditionalActions
 
@@ -211,7 +210,6 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                 DraftPublicationCheckbox(draft: draft, selection: draftSelection, disabled: isBusy)
             }
             draftContent(draft)
-            if let onDelete { DraftDeleteButton(draft: draft, disabled: isBusy, onDelete: onDelete) }
         }
     }
 
