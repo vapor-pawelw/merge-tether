@@ -132,6 +132,240 @@ struct AssistantRunReclamationTests {
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
+    @Test(arguments: ["unassigned", "hidden", "filteredSource", "assigned", "incomplete", "failedList",
+                      "failedRead", "wrongAccount", "accountChanged", "queued", "process", "unknownOwner", "audit", "stale",
+                      "pending-intent", "pending-workflow", "retry", "duplicate-owner", "ambiguous-source", "renamed", "wrong-host"])
+    func historyUsesCurrentBoardMembershipAndRetriesProtectedRuns(_ scenario: String) async throws {
+        // given
+        let fixture = try Fixture(useLegacyStorage: true)
+        defer { fixture.remove() }
+        let clone = try fixture.directory("verification")
+        let head = try await initialize(clone)
+        let suite = "AssistantHistory.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        var finished = fixture.job
+        let target = finished.key.automationTarget
+        finished.execution?.state = .failed
+        finished.execution?.finishedAt = Date().addingTimeInterval(-30)
+        finished.accountUserID = scenario == "wrongAccount" ? 9 : 21
+        finished.mergeRequestURL = URL(string: "https://gitlab.example.test/team/repo/-/merge_requests/11")
+        if scenario == "ambiguous-source" { finished.mergeRequestURL = nil }
+        if scenario == "wrong-host" { finished.mergeRequestURL = URL(string: "https://other.example.test/team/repo/-/merge_requests/11") }
+        if scenario == "unknownOwner" { finished.execution?.workingDirectory = fixture.home.path }
+        settings.assistantHandoffs = [finished]
+        if scenario == "queued" || scenario == "audit" {
+            var other = AssistantAutomationRunner.Handoff(id: UUID(), key: finished.key, title: "Later", prompt: "Later",
+                createdAt: Date(), allowsPush: false, execution: .init(state: .queued))
+            if scenario == "audit" {
+                other.execution?.state = .failed
+                other.execution?.pendingWorkerAudit = .init(baseline: .init(head: head, approved: false, discussions: [], userID: 22),
+                    userID: 22, sourceProjectID: 7, sourceBranch: "feature")
+            }
+            settings.assistantHandoffs.append(other)
+        }
+        let reviewing = scenario == "assigned" || scenario == "hidden"
+        let reviewers = reviewing ? #"[{"id":21,"username":"me","name":"Viewer"}]"# : "[]"
+        let reviewField = scenario == "incomplete" ? "" : #","reviewers":\#(reviewers)"#
+        let request = fixture.requestJSON(state: "opened", head: head)
+            .replacingOccurrences(of: #""id":21,"username":"me""#, with: #""id":8,"username":"author""#)
+            .replacingOccurrences(of: #""labels":[]"#, with: #""labels":[],"assignees":[]\#(reviewField)"#)
+        let live = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(request.utf8))
+        if scenario == "hidden" { settings.ignoredMergeRequests = [target] }
+        if scenario == "duplicate-owner" {
+            let other = AssistantAutomationRunner.Handoff(id: UUID(), key: finished.key, title: "Other", prompt: "Other",
+                createdAt: Date(), allowsPush: false, execution: finished.execution)
+            settings.assistantHandoffs.append(other)
+        }
+        if scenario == "pending-intent" {
+            settings.mrActionIntents = [.init(id: UUID(), target: target, kind: .followUp, state: .verifying,
+                todoIDs: [], noteIDs: [], sourceEvents: [], request: live, headSHA: head, updatedAt: Date())]
+        }
+        if scenario == "pending-workflow" {
+            settings.workflowActivity = [.init(id: "review-pending",
+                event: .init(kind: .reviewUpdate, mergeRequest: live, identity: "pending", context: "Updated review"),
+                createdAt: Date(), host: target.host, user: .init(id: 21, username: target.username), state: .queued)]
+        }
+        if scenario == "retry" {
+            settings.assistantAutomaticRetryAttempts = [.init(id: UUID(), rootID: finished.id, parentJobID: finished.id,
+                target: .init(host: target.host, username: target.username, projectID: 7, iid: 11),
+                family: "review", attempt: 1, reservedAt: Date())]
+        }
+        let process = Process()
+        if scenario == "process" {
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["90"]
+            process.currentDirectoryURL = clone
+            try process.run()
+        }
+        defer { if process.isRunning { process.terminate() } }
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let username = scenario == "renamed" ? "renamed" : target.username
+        let glab = gitlab.service(host: target.host, username: username)
+        glab.ownershipSettings = settings
+        if scenario == "filteredSource" || scenario == "ambiguous-source" {
+            settings.gitLabEnabled = true
+            glab.authStatus = .authenticated
+            glab.usesBoardSources = true
+            #expect(glab.confirmAuthenticatedAccount(.init(host: target.host, username: target.username, userID: 21),
+                revision: glab.accountRevision))
+            let account = try #require(glab.boardAccount)
+            settings.boardSourcesByAccount[account.id] = .selected(personal: true, groups: [])
+            try #require(!glab.boardFilter.isEmpty)
+        }
+        var userReads = 0
+        gitlab.handler = { command in
+            switch command.endpoint {
+            case "/user":
+                userReads += 1
+                let id = scenario == "accountChanged" && userReads > 1 ? 22 : 21
+                return InMemoryGitLab.output(#"{"id":\#(id),"username":"\#(username)","name":"Viewer"}"#)
+            case let path where path.hasPrefix("/merge_requests?"):
+                if scenario == "failedList" && path.contains("reviewer_id") { throw GlabError.notAuthenticated }
+                return InMemoryGitLab.output(scenario == "hidden" && path.contains("reviewer_id") ? "[\(request)]" : "[]")
+            case "/projects/7/merge_requests/11":
+                if scenario == "failedRead" { throw GlabError.notAuthenticated }
+                if scenario == "stale" { settings.mrLifecycleLedger.record(live, for: target, now: Date().addingTimeInterval(60)) }
+                return InMemoryGitLab.output(request)
+            default: return InMemoryGitLab.output("[]")
+            }
+        }
+        let monitor = MergeRequestAttentionMonitor(glab: glab, settings: settings, provenanceDirectory: fixture.home,
+            runStorage: fixture.storage, canAutomate: { _ in false })
+        func refresh() async {
+            await withCheckedContinuation { continuation in
+                monitor.onRefreshed = { monitor.onRefreshed = nil; continuation.resume() }
+                monitor.refresh(host: target.host, username: username, todos: [])
+            }
+        }
+
+        // when
+        await refresh()
+
+        // then
+        let shouldClean = ["unassigned", "hidden", "filteredSource", "renamed"].contains(scenario)
+        #expect(exists(clone) == !shouldClean)
+        #expect(settings.assistantHandoffs.first?.id == finished.id)
+        #expect(settings.assistantHandoffs.first?.execution?.state == .failed)
+        #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+        if scenario == "filteredSource" || scenario == "ambiguous-source" {
+            #expect(!gitlab.requests.contains { $0.endpoint.contains("/projects/7/") })
+        }
+        if ["queued", "process", "audit", "retry", "duplicate-owner", "pending-intent", "pending-workflow"].contains(scenario) {
+            if process.isRunning { process.terminate(); process.waitUntilExit() }
+            settings.assistantHandoffs = [finished]
+            settings.assistantAutomaticRetryAttempts = []
+            settings.workflowActivity = []
+            settings.mrActionIntents = []
+            await refresh()
+            #expect(!exists(clone))
+        }
+    }
+
+    @Test(arguments: ["inbox", "failed-inbox", "failed-login", "delayed-owner", "visible-build", "closed-during-failure"])
+    func cleanupWaitsForTheFinalAuthenticatedBoard(_ scenario: String) async throws {
+        // given
+        let fixture = try Fixture(useLegacyStorage: true)
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let cache = try fixture.directory("tmp/flutter-pub/hosted")
+        let suite = "AssistantBoard.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let target = fixture.job.key.automationTarget
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: target.host, username: target.username)
+        glab.authStatus = .authenticated
+        settings.onboardingCompleted = true
+        settings.notificationsEnabled = false
+        settings.gitLabEnabled = true
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = target.host
+        let service = TodoMonitorService(settings: settings, glab: glab,
+            assistantDependencies: AssistantDependencyMonitor(probe: { _ in .missingCLI }),
+            runStorage: fixture.storage, managed: true)
+        try #require(glab.confirmAuthenticatedAccount(.init(host: target.host, username: target.username, userID: 21),
+            revision: glab.accountRevision))
+        let account = try #require(glab.boardAccount)
+        settings.boardSourcesByAccount[account.id] = .all
+        var job = fixture.job
+        job.accountUserID = 21
+        job.mergeRequestURL = URL(string: "https://gitlab.example.test/team/repo/-/merge_requests/11")
+        settings.assistantHandoffs = [job]
+        let inbox = #"[{"id":501,"action_name":"mentioned","target_type":"MergeRequest","target_url":"https://gitlab.example.test/team/repo/-/merge_requests/11","body":"Please check","state":"pending","created_at":"2026-11-06T10:00:00Z","project":{"id":7,"name_with_namespace":"Team / Repo","path_with_namespace":"team/repo"},"author":{"id":8,"username":"author","name":"Author"},"target":{"id":11,"iid":11,"title":"Fixture","state":"opened","author":{"id":8,"username":"author","name":"Author"}}}]"#
+        let offBoard = fixture.requestJSON(state: scenario == "closed-during-failure" ? "closed" : "opened", head: head)
+            .replacingOccurrences(of: #""id":21,"username":"me""#, with: #""id":8,"username":"author""#)
+            .replacingOccurrences(of: #""labels":[]"#, with: #""labels":[],"reviewers":[],"assignees":[]"#)
+        let own = fixture.requestJSON(state: "opened", head: head)
+        var first = true
+        var accountReads = 0
+        gitlab.handler = { command in
+            switch command.endpoint {
+            case "/user":
+                accountReads += 1
+                if scenario == "failed-login" && accountReads == 1 { throw GlabError.notAuthenticated }
+                return InMemoryGitLab.output(#"{"id":21,"username":"me","name":"Viewer"}"#)
+            case _ where command.arguments.contains("/todos?per_page=100&state=pending"):
+                if first && ["failed-inbox", "closed-during-failure"].contains(scenario) { throw GlabError.unknown("Offline") }
+                return InMemoryGitLab.output(first && scenario == "inbox" ? inbox : "[]")
+            case let path where path.hasPrefix("/merge_requests?"):
+                if first && scenario == "delayed-owner" && !gitlab.has("paused") {
+                    gitlab.write("paused")
+                    try await gitlab.waitFor("released")
+                }
+                let listOwn = scenario == "visible-build" && path.contains("created_by_me")
+                return InMemoryGitLab.output(listOwn ? "[\(own)]" : "[]")
+            case "/projects/7/merge_requests/11":
+                return InMemoryGitLab.output(scenario == "visible-build" ? own : offBoard)
+            default: return InMemoryGitLab.output("[]")
+            }
+        }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+            while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(condition())
+        }
+
+        // when
+        if scenario == "delayed-owner" {
+            service.authoredMergeRequests.setVisible(true)
+            try await waitUntil { gitlab.has("paused") }
+        }
+        await service.refreshNow()
+        try await waitUntil { !service.attention.isLoading }
+        await service.attention.runCleanupTask?.value
+
+        // then
+        if scenario == "visible-build" {
+            try await waitUntil { !exists(cache) }
+            #expect(exists(clone))
+            #expect(service.boardSnapshot.own.contains { $0.id == target.mergeRequestID })
+        } else {
+            if scenario == "failed-inbox" || scenario == "closed-during-failure" {
+                #expect(service.lastError != nil)
+                #expect(exists(cache))
+            }
+            if scenario == "inbox" {
+                let id = try #require(target.mergeRequestID)
+                #expect(service.boardSnapshot.visibleRequestIDs.contains(id))
+                #expect(!exists(cache))
+            }
+            #expect(exists(clone))
+            first = false
+            if scenario == "delayed-owner" { gitlab.write("released") }
+            else { await service.refreshNow() }
+            try await waitUntil { !exists(clone) }
+            #expect(!exists(cache))
+        }
+        #expect(settings.assistantHandoffs.map(\.id) == [job.id])
+        #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test(arguments: ["promisor", "metadata-only", "obsolete-head", "stale-registration", "bare", "alternate", "deep"])
     func removesHistoricalGitLayoutsWithoutFetchingOrDeletingBorrowedObjects(_ layout: String) async throws {
         // given
@@ -589,7 +823,7 @@ struct AssistantRunReclamationTests {
             let observedAt = Date()
             let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON(state: state, head: head).utf8))
             let candidate = try #require(AssistantRunReclamation.candidate(job ?? self.job, storage: storage, finishedBy: observedAt))
-            await AssistantRunReclamation.reclaimObservedRuns([candidate], request: request, readStartedAt: observedAt) { _ in authorize }
+            await AssistantRunReclamation.reclaimObservedRuns([candidate], observation: .terminal(request), readStartedAt: observedAt) { _ in authorize }
         }
 
         func requestJSON(state: String, head: String) -> String {

@@ -143,6 +143,14 @@ struct MergeRequestBoardSnapshot {
     let otherTodos: [Todo]
     let completions: [MergeRequestLifecycleLedger.CompletionReceipt]
     let hiddenReviewNotifications: [HiddenReview]
+
+    /// Only current request rows and Inbox cards need a checkout. Completion receipts
+    /// and notices about hidden reviews can outlive their board membership.
+    var visibleRequestIDs: Set<MergeRequestAttentionMonitor.Item.ID> {
+        Set((own + reviewed + otherMergeRequests).map(\.id))
+            .union(proposals.compactMap(\.target.mergeRequestID))
+            .union(otherTodos.compactMap(\.mergeRequestID))
+    }
     private struct ReviewedMembership: Hashable {
         let id: MergeRequestAttentionMonitor.Item.ID
         let url: URL

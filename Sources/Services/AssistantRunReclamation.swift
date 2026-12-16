@@ -12,6 +12,13 @@ enum AssistantRunReclamation {
         let expectedHead: String?
     }
 
+    enum Observation: Sendable {
+        case terminal(GitLabMergeRequest)
+        case offBoard(GitLabMergeRequest)
+        case excludedSource
+        case visible
+    }
+
     private static let rawLogLifetime: TimeInterval = 7 * 24 * 60 * 60
     private static let rawLogTailBytes = 128 * 1024
     private static let claims = Claims()
@@ -45,7 +52,9 @@ enum AssistantRunReclamation {
 
     /// Avoid GitLab reads for runs whose repository was already reclaimed.
     static func hasFilesToInspect(_ candidate: Candidate, isListedOpen: Bool, at now: Date) -> Bool {
-        guard !isListedOpen, let run = AssistantRunDirectory.open(candidate.path) else { return false }
+        guard let run = AssistantRunDirectory.open(candidate.path) else { return false }
+        if !temporaryBuilds(in: run).isEmpty { return true }
+        guard !isListedOpen else { return false }
         if candidate.state == .succeeded,
            expiredRawLogs(in: run, finishedAt: candidate.finishedAt, now: now) != nil { return true }
         return !discoverRepositories(in: run, limit: 1).isEmpty
@@ -63,19 +72,41 @@ enum AssistantRunReclamation {
     }
 
     @MainActor
-    static func reclaimObservedRuns(_ candidates: [Candidate], request: GitLabMergeRequest, readStartedAt: Date,
+    static func reclaimObservedRuns(_ candidates: [Candidate], observation: Observation, readStartedAt: Date,
                                     authorize: @escaping @MainActor @Sendable (Candidate) -> Bool) async {
-        guard let work = candidates.first?.work, !isClearing(work), !AssistantAutomationRunner.isWorking(on: work),
-              [.closed, .merged].contains(request.state),
-              let head = request.sha, GlabService.isFullGitSHA(head) else { return }
+        guard let work = candidates.first?.work, !isClearing(work), !AssistantAutomationRunner.isWorking(on: work) else { return }
+        let anchors: [String]?
+        let confirmedTerminal: Bool
+        switch observation {
+        case .terminal(let request), .offBoard(let request):
+            guard request.projectID == work.projectID, request.iid == work.iid,
+                  request.webURL.isChangeRequest(host: work.host, iid: work.iid),
+                  let head = request.sha, GlabService.isFullGitSHA(head) else { return }
+            if case .terminal = observation {
+                guard [.closed, .merged].contains(request.state) else { return }
+                confirmedTerminal = true
+            } else {
+                guard request.isOpen else { return }
+                confirmedTerminal = false
+            }
+            let diff = request.diffRefs.flatMap { $0.headSHA == head ? $0 : nil }
+            anchors = [head, diff?.baseSHA, diff?.startSHA].compactMap { $0 }.filter(GlabService.isFullGitSHA)
+        case .excludedSource:
+            anchors = []
+            confirmedTerminal = false
+        case .visible:
+            anchors = nil
+            confirmedTerminal = false
+        }
         clearingWork.insert(work)
         defer { clearingWork.remove(work) }
-        let diff = request.diffRefs.flatMap { $0.headSHA == head ? $0 : nil }
-        let anchors = [head, diff?.baseSHA, diff?.startSHA].compactMap { $0 }.filter(GlabService.isFullGitSHA)
         let task = Task.detached(priority: .utility) {
             for candidate in candidates where candidate.work == work {
                 guard !Task.isCancelled else { return }
-                let trimLogsAt = candidate.state == .succeeded ? readStartedAt : nil
+                if case .visible = observation {
+                    guard let run = AssistantRunDirectory.open(candidate.path), !temporaryBuilds(in: run).isEmpty else { continue }
+                }
+                let trimLogsAt = confirmedTerminal && candidate.state == .succeeded ? readStartedAt : nil
                 await reclaim(candidate, trimLogsAt: trimLogsAt, anchors: anchors) {
                     !Task.isCancelled && !AssistantAutomationRunner.isWorking(on: work) && authorize(candidate)
                 }

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Align action buttons with the text on iPhone and iPad board cards, including when several actions are available.
 - Workers clean up private build output and Flutter package caches after verification, including failed checks. They also check whether they can safely remove Docker images created just for that run.
-- MergeTether reclaims historical checkouts after a confirmed close or merge, including partial clones, bare repositories and unsuccessful runs. It saves local edits and unpublished commits separately in the run folder.
+- MergeTether removes idle checkouts when a request closes, merges or leaves your board. This also covers historical runs, partial clones, bare repositories and failed checks. Local edits and unpublished commits are saved separately in the run folder.
 
 ## 2.1.0 - 2026-12-16
 

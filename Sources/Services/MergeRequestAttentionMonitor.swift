@@ -313,8 +313,9 @@ final class MergeRequestAttentionMonitor {
     /// Historical chats remain recorded after their MR closes. Recheck them only
     /// after an open listing makes them current again, or after an account change.
     private var terminalCatalogRequests: Set<Item.ID> = []
-    @ObservationIgnored private var runCleanupAttempts: [MRAutomationScope.Target: (date: Date, open: Bool)] = [:]
-    @ObservationIgnored private var runCleanupInProgress: Set<MRAutomationScope.Target> = []
+    @ObservationIgnored private var pendingRunCleanup: RunCleanupPass?
+    @ObservationIgnored private(set) var runCleanupTask: Task<Void, Never>?
+    @ObservationIgnored var boardForRunCleanup: (() -> Set<Item.ID>?)?
     @ObservationIgnored private var latestOpenForRunCleanup: [MRAutomationScope.Target: Date] = [:]
     private(set) var isLoading = false
     private struct AutomaticResumeKey: Hashable {
@@ -726,6 +727,7 @@ final class MergeRequestAttentionMonitor {
         guard isCurrent(account) else { return }
         let revision = glab.accountRevision
         latestTodoSnapshot = (account, revision, todos)
+        invalidateRunCleanup()
         if isLoading {
             pendingRefresh = (account, todos, revision)
             return
@@ -766,7 +768,7 @@ final class MergeRequestAttentionMonitor {
         attentionCandidateIDs = []
         catalogIDs = []
         terminalCatalogRequests = []
-        runCleanupAttempts = [:]
+        invalidateRunCleanup()
         latestOpenForRunCleanup = [:]
         recentTodos = []
         hasError = false
@@ -884,7 +886,6 @@ final class MergeRequestAttentionMonitor {
 
         let terminalSince = settings.mrLifecycleLedger.terminalObservedAt(for: target, state: request.state) ?? readStartedAt
         settings.retireMRProgress(for: target, state: request.state, terminalSince: terminalSince, now: readStartedAt, user: user)
-        await reclaimConfirmedRuns(request, target: target, user: user, revision: revision, readStartedAt: readStartedAt)
         guard isCurrent(account, revision: revision), !Task.isCancelled,
               settings.mrLifecycleLedger.accepts(request, for: target, observedAt: readStartedAt) else { return false }
         if request.state == .merged && !isConfirming(request.mergeRequestID)
@@ -909,104 +910,186 @@ final class MergeRequestAttentionMonitor {
         return true
     }
 
-    private func reclaimConfirmedRuns(_ request: GitLabMergeRequest, target: MRAutomationScope.Target,
-                                      user: GitLabAuthenticatedUser, revision: UInt64, readStartedAt: Date) async {
-        let account = user.account(on: target.host)
-        guard let settings, settings.automaticActionsAllowed, !request.isOpen,
-              request.sha.map(GlabService.isFullGitSHA) == true,
-              isCurrent(account, revision: revision), !Task.isCancelled,
-              settings.mrLifecycleLedger.accepts(request, for: target, observedAt: readStartedAt),
-              latestOpenForRunCleanup[target].map({ $0 <= readStartedAt }) != false,
-              runCleanupIsDue(for: target, at: readStartedAt, open: request.isOpen), !isConfirming(request.mergeRequestID) else { return }
-        let scoped = settings.assistantHandoffs.filter { $0.key.automationTarget == target }
-        guard !hasPendingRunWork(for: target, jobs: scoped, settings: settings) else { return }
-        let candidates = scoped.compactMap { job -> AssistantRunReclamation.Candidate? in
-            guard ownsRun(job, user: user, host: target.host),
-                  let candidate = AssistantRunReclamation.candidate(job, storage: runStorage, finishedBy: readStartedAt) else { return nil }
-            return candidate
-        }
-        guard !candidates.isEmpty, runCleanupInProgress.insert(target).inserted else { return }
-        defer { runCleanupInProgress.remove(target) }
-        let inspection = Task.detached(priority: .utility) {
-            candidates.filter { !Task.isCancelled && AssistantRunReclamation.hasFilesToInspect($0,
-                isListedOpen: request.isOpen, at: readStartedAt) }
-        }
-        let inspected = await withTaskCancellationHandler { await inspection.value } onCancel: { inspection.cancel() }
-        guard !inspected.isEmpty, isCurrent(account, revision: revision), !Task.isCancelled else { return }
-        runCleanupAttempts[target] = (readStartedAt, request.isOpen)
-        await AssistantRunReclamation.reclaimObservedRuns(inspected, request: request, readStartedAt: readStartedAt) { [weak self] candidate in
-            guard let self, !Task.isCancelled, isCurrent(account, revision: revision), settings.automaticActionsAllowed,
-                  !isConfirming(request.mergeRequestID), Date().timeIntervalSince(readStartedAt) <= 300,
-                  latestOpenForRunCleanup[target].map({ $0 <= readStartedAt }) != false,
-                  settings.mrLifecycleLedger.accepts(request, for: target, observedAt: readStartedAt) else { return false }
-            let jobs = settings.assistantHandoffs.filter { $0.key.automationTarget == target }
-            guard !hasPendingRunWork(for: target, jobs: jobs, settings: settings) else { return false }
-            let owners = settings.assistantHandoffs.filter { $0.id == candidate.id || $0.execution?.workingDirectory == candidate.path }
-            guard let owner = owners.first, owners.count == 1, owner.key.automationTarget == target,
-                  ownsRun(owner, user: user, host: target.host) else { return false }
-            return AssistantRunReclamation.candidate(owner, storage: runStorage, finishedBy: readStartedAt) == candidate
-        }
+    private struct RunCleanupPass {
+        typealias Target = MRAutomationScope.Target
+        let host: String
+        let user: GitLabAuthenticatedUser
+        let revision: UInt64
+        let generation: Int
+        let startedAt: Date
+        let filter: BoardRepositoryFilter
+        var runs: [Target: [AssistantRunReclamation.Candidate]] = [:]
+        var needsRead: Set<Target> = []
+        var excluded: Set<Target> = []
+        var reads: [Target: (request: GitLabMergeRequest, startedAt: Date)] = [:]
     }
 
     private func ownsRun(_ job: AssistantAutomationRunner.Handoff, user: GitLabAuthenticatedUser, host: String) -> Bool {
-        job.accountUserID.map { $0 == user.id }
-            ?? (settings?.handoffMatchesAccount(job, host: host, username: user.username) == true)
+        guard job.key.work.host == host, job.key.work.projectID > 0, job.key.work.iid > 0 else { return false }
+        if let url = job.mergeRequestURL {
+            guard url.isChangeRequest(host: host, iid: job.key.work.iid),
+                  (url.gitHubPullRequest != nil) == (glab.provider == .gitHub) else { return false }
+        }
+        if let id = job.accountUserID { return id == user.id }
+        return settings?.unambiguousLegacyUsernames(for: user.account(on: host)).contains(job.key.username) == true
     }
 
-    private func workspaceCleanupTargets(host: String, user: GitLabAuthenticatedUser, listed: [GitLabMergeRequest],
-                                         observedAt: Date) async -> Set<MRAutomationScope.Target> {
-        guard let settings, settings.automaticActionsAllowed else { return [] }
-        let observations = Dictionary(listed.filter { [.opened, .closed, .merged].contains($0.state) }
-            .map { ($0.mergeRequestID, $0.isOpen) }, uniquingKeysWith: { first, _ in first })
-        let pending = settings.assistantHandoffs.compactMap { job -> (MRAutomationScope.Target, AssistantRunReclamation.Candidate)? in
-            let target = job.key.automationTarget
-            guard target.host == host, target.username == user.username, glab.boardFilter.includes(job.mergeRequestURL),
-                  ownsRun(job, user: user, host: host),
-                  runCleanupIsDue(for: target, at: observedAt, open: target.mergeRequestID.flatMap { observations[$0] }),
+    /// The source selection is authoritative only for a known, well-formed project URL.
+    /// Missing metadata and a disconnected account are never evidence of exclusion.
+    private func explicitlyExcluded(_ job: AssistantAutomationRunner.Handoff, target: MRAutomationScope.Target,
+                                    filter: BoardRepositoryFilter) -> Bool {
+        let lastRequest = settings?.mrLifecycleLedger.request(for: target) ?? settings?.reviewAssignments.request(for: target)
+        guard filter != .all, !filter.isEmpty, !glab.includesBoardTarget(target),
+              let url = lastRequest?.webURL ?? job.mergeRequestURL, url.isChangeRequest(host: target.host, iid: job.key.work.iid),
+              (url.gitHubPullRequest != nil) == (glab.provider == .gitHub) else { return false }
+        let parts = url.codeHostProjectPath.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 2, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              let first = parts.first, let owner = BoardRepositoryFilter.normalizedOwner(String(first)) else { return false }
+        return filter.owners?.contains(owner) == false
+    }
+
+    private func prepareRunCleanup(host: String, user: GitLabAuthenticatedUser, revision: UInt64,
+                                   listed: [GitLabMergeRequest], observedAt: Date) async -> RunCleanupPass? {
+        guard let settings, settings.automaticActionsAllowed else { return nil }
+        let filter = glab.boardFilter
+        let listedOpen = Set(listed.compactMap { request -> Item.ID? in
+            guard request.isOpen, request.webURL.isChangeRequest(host: host, iid: request.iid),
+                  glab.owns(request, userID: user.id) || (settings.addNewReviewsToReviewed
+                    && request.reviewers?.contains(where: { $0.id == user.id }) == true) else { return nil }
+            return request.mergeRequestID
+        })
+        typealias Entry = (target: MRAutomationScope.Target, run: AssistantRunReclamation.Candidate, listed: Bool, excluded: Bool)
+        let pending = settings.assistantHandoffs.compactMap { job -> Entry? in
+            guard ownsRun(job, user: user, host: host),
                   let candidate = AssistantRunReclamation.candidate(job, storage: runStorage, finishedBy: observedAt) else { return nil }
-            return (target, candidate)
+            let target = job.key.automationTarget.forAccount(.init(host: host, username: user.username))
+            let excluded = explicitlyExcluded(job, target: target, filter: filter)
+            guard excluded || glab.includesBoardTarget(target) else { return nil }
+            let listed = target.mergeRequestID.map(listedOpen.contains) == true && !settings.ignoredMergeRequests.contains(target)
+            return (target, candidate, listed, excluded)
         }
-        guard !pending.isEmpty else { return [] }
+        guard !pending.isEmpty else { return nil }
         let inspection = Task.detached(priority: .utility) {
-            var targets: Set<MRAutomationScope.Target> = []
-            for (target, candidate) in pending {
-                guard !Task.isCancelled else { break }
-                if !targets.contains(target), AssistantRunReclamation.hasFilesToInspect(candidate,
-                    isListedOpen: target.mergeRequestID.flatMap { observations[$0] } == true, at: observedAt) {
-                    targets.insert(target)
+            pending.filter { !Task.isCancelled && AssistantRunReclamation.hasFilesToInspect($0.run,
+                isListedOpen: $0.listed, at: observedAt) }
+        }
+        let ready = await withTaskCancellationHandler { await inspection.value } onCancel: { inspection.cancel() }
+        guard !ready.isEmpty else { return nil }
+        var pass = RunCleanupPass(host: host, user: user, revision: revision, generation: refreshGeneration,
+                                  startedAt: observedAt, filter: filter)
+        for entry in ready {
+            pass.runs[entry.target, default: []].append(entry.run)
+            if entry.excluded { pass.excluded.insert(entry.target) }
+            else if !entry.listed { pass.needsRead.insert(entry.target) }
+        }
+        return pass
+    }
+
+    /// Production supplies the final projection once both the Inbox and owned-request
+    /// reads have settled. A standalone monitor can project its own complete catalog.
+    private func visibleRunTargets(_ pass: RunCleanupPass) -> Set<Item.ID>? {
+        guard let settings, !Task.isCancelled, settings.automaticActionsAllowed, pendingRefresh == nil,
+              pass.generation == refreshGeneration, !hasError, self.user == pass.user,
+              isCurrent(pass.user.account(on: pass.host), revision: pass.revision),
+              glab.boardFilter == pass.filter, !pass.filter.isEmpty,
+              Date().timeIntervalSince(pass.startedAt) <= 300 else { return nil }
+        if let boardForRunCleanup { return boardForRunCleanup() }
+        guard let snapshot = presentationSnapshot else { return nil }
+        var input = MRBoardProjector.Input(account: .init(host: pass.host, username: pass.user.username, revision: pass.revision))
+        input.attention = snapshot
+        input.ownCatalogIsAuthoritative = hasCurrentOwnListing
+        input.treatAssignedMergeRequestsAsOwn = settings.treatAssignedMergeRequestsAsOwn
+        input.reviewAssignments = settings.reviewAssignments.entries(host: pass.host, username: pass.user.username)
+        input.ignoredTargets = settings.ignoredMergeRequests
+        input.hiddenTargets = settings.ignoredMergeRequests
+        input.todos = latestTodoSnapshot?.todos ?? []
+        return MRBoardProjector(input: input).board().visibleRequestIDs
+    }
+
+    private func invalidateRunCleanup() {
+        pendingRunCleanup = nil
+        runCleanupTask?.cancel()
+        runCleanupTask = nil
+    }
+
+    func reclaimRunsWhenBoardIsReady() {
+        guard let pass = pendingRunCleanup, visibleRunTargets(pass) != nil else { return }
+        pendingRunCleanup = nil
+        runCleanupTask = Task { [weak self] in await self?.reclaimRuns(pass) }
+    }
+
+    private func reclaimRuns(_ pass: RunCleanupPass) async {
+        guard let settings, visibleRunTargets(pass) != nil,
+              (try? await glab.fetchAuthenticatedUser(host: pass.host, expectedUsername: pass.user.username,
+                                                      expectedUserID: pass.user.id)) == pass.user else { return }
+        for (target, candidates) in pass.runs {
+            guard let visible = visibleRunTargets(pass) else { return }
+            guard let id = target.mergeRequestID, let work = candidates.first?.work, !isConfirming(id) else { continue }
+            let observation: AssistantRunReclamation.Observation
+            let observedAt: Date
+            if visible.contains(id), pass.reads[target]?.request.isOpen != false {
+                observation = .visible
+                observedAt = pass.startedAt
+            } else if pass.excluded.contains(target), !visible.contains(id) {
+                observation = .excludedSource
+                observedAt = pass.startedAt
+            } else if let read = pass.reads[target] {
+                observedAt = read.startedAt
+                observation = read.request.isOpen ? .offBoard(read.request) : .terminal(read.request)
+            } else { continue }
+            await AssistantRunReclamation.reclaimObservedRuns(candidates, observation: observation, readStartedAt: observedAt) {
+                [weak self] candidate in
+                guard let self, let current = visibleRunTargets(pass), !isConfirming(id) else { return false }
+                let jobs = settings.assistantHandoffs.filter { $0.key.work == work }
+                guard !hasPendingRunWork(for: target, jobs: jobs, settings: settings) else { return false }
+                let owners = settings.assistantHandoffs.filter { $0.id == candidate.id || $0.execution?.workingDirectory == candidate.path }
+                guard let owner = owners.first, owners.count == 1, ownsRun(owner, user: pass.user, host: pass.host),
+                      AssistantRunReclamation.candidate(owner, storage: runStorage, finishedBy: pass.startedAt) == candidate else { return false }
+                switch observation {
+                case .visible:
+                    return current.contains(id)
+                case .excludedSource:
+                    return !current.contains(id) && explicitlyExcluded(owner, target: target, filter: pass.filter)
+                case .terminal(let request), .offBoard(let request):
+                    guard latestOpenForRunCleanup[target].map({ $0 <= observedAt }) != false,
+                          settings.mrLifecycleLedger.accepts(request, for: target, observedAt: observedAt) else { return false }
+                    guard request.isOpen else { return true }
+                    guard !current.contains(id), !settings.reviewAssignments.incomingReviewFilter.suppresses(target),
+                          let reviewers = request.reviewers,
+                          !settings.treatAssignedMergeRequestsAsOwn || request.assignees != nil else { return false }
+                    if settings.ignoredMergeRequests.contains(target) { return true }
+                    return !glab.owns(request, userID: pass.user.id) && !reviewers.contains { $0.id == pass.user.id }
                 }
             }
-            return targets
         }
-        return await withTaskCancellationHandler { await inspection.value } onCancel: { inspection.cancel() }
     }
 
     private func hasPendingRunWork(for target: MRAutomationScope.Target, jobs: [AssistantAutomationRunner.Handoff],
                                    settings: SettingsManager) -> Bool {
-        if jobs.contains(where: { $0.execution?.state.isActive == true || $0.execution?.pendingWorkerAudit != nil }) { return true }
+        if jobs.contains(where: {
+            $0.execution?.state.isActive == true || $0.execution?.pendingWorkerAudit != nil
+                || settings.assistantProcessStarts[$0.id] != nil
+        }) { return true }
         let ids = Set(jobs.map(\.id))
+        if settings.assistantAutomaticRetryAttempts.contains(where: {
+            $0.state == .reserved && (ids.contains($0.rootID) || ids.contains($0.parentJobID))
+        }) { return true }
         if settings.mrActionIntents.contains(where: {
             $0.target == target && [.pending, .verifying, .running].contains($0.state)
-                && ($0.jobID.map(ids.contains) == true || $0.reviewRecoveryJobID.map(ids.contains) == true)
         }) { return true }
         let executions = WorkflowExecutionProjection.JobIndex(jobs)
         return settings.workflowActivity.contains { entry in
             guard [.awaitingPipelineHandoff, .queued, .running, .waitingForAssistant].contains(entry.state) else { return false }
             if entry.preparedReviewJobID.map(ids.contains) == true { return true }
+            if entry.host == target.host, entry.event.mergeRequest.mergeRequestID == target.mergeRequestID,
+               entry.assistantJobID == nil { return true }
             // Persisted admissions keep their original state even after their linked run finishes.
             return entry.assistantJobID.map(ids.contains) == true && !executions.hasTerminalExecution(entry)
         }
     }
 
-    private func runCleanupIsDue(for target: MRAutomationScope.Target, at now: Date, open: Bool? = nil) -> Bool {
-        guard !runCleanupInProgress.contains(target) else { return false }
-        guard let attempt = runCleanupAttempts[target], open == nil || open == attempt.open else { return true }
-        return now.timeIntervalSince(attempt.date) >= 3_600
-    }
-
     private func recordOpenRunCleanupObservation(_ target: MRAutomationScope.Target, at observedAt: Date) {
         if latestOpenForRunCleanup[target].map({ $0 < observedAt }) ?? true { latestOpenForRunCleanup[target] = observedAt }
-        if let attempt = runCleanupAttempts[target], !attempt.open, attempt.date < observedAt { runCleanupAttempts[target] = nil }
     }
 
     private func poll(_ account: Account, todos: [Todo], revision: UInt64,
@@ -1192,8 +1275,11 @@ final class MergeRequestAttentionMonitor {
         let trackedLookupTargets = feedbackDecision == nil
             ? scopeTargets.union(recordedTargets).union(intentTargets).union(trackedTargets).union(hiddenTargets).union(transientTargets) : []
         let approvalTargets = feedbackDecision == nil ? (settings?.approvalBaselineTargets(host: host, user: user) ?? []) : []
-        let workspaceCleanupTargets = feedbackDecision == nil
-            ? await self.workspaceCleanupTargets(host: host, user: user, listed: listed, observedAt: observedAt) : []
+        var cleanup: RunCleanupPass?
+        if feedbackDecision == nil, automaticResume == nil, owned != nil, assigned != nil, catalogFailures.isEmpty {
+            cleanup = await prepareRunCleanup(host: host, user: user, revision: revision, listed: listed, observedAt: observedAt)
+        }
+        let workspaceCleanupTargets = cleanup?.needsRead ?? []
         guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
         let lookupTargets = feedbackDecision == nil
             ? trackedLookupTargets.union(approvalTargets).union(workspaceCleanupTargets) : []
@@ -1250,8 +1336,7 @@ final class MergeRequestAttentionMonitor {
             }
             if needsWorkspaceRead, request.isOpen {
                 recordOpenRunCleanupObservation(target, at: requestReadStartedAt)
-                await reclaimConfirmedRuns(request, target: target, user: user, revision: revision, readStartedAt: requestReadStartedAt)
-                guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
+                cleanup?.reads[target] = (request, requestReadStartedAt)
             }
             if hidden {
                 guard !Task.isCancelled else { return }
@@ -1260,9 +1345,9 @@ final class MergeRequestAttentionMonitor {
                     removedHiddenAssignments.insert(target)
                 }
                 if needsWorkspaceRead || request.state != .merged || !terminalCatalogRequests.contains(id),
-                   await retireConfirmedLifecycle(request, host: host, user: user, revision: revision, readStartedAt: requestReadStartedAt),
-                   request.state == .merged {
-                    terminalCatalogRequests.insert(id)
+                   await retireConfirmedLifecycle(request, host: host, user: user, revision: revision, readStartedAt: requestReadStartedAt) {
+                    if needsWorkspaceRead { cleanup?.reads[target] = (request, requestReadStartedAt) }
+                    if request.state == .merged { terminalCatalogRequests.insert(id) }
                 }
                 guard isCurrent(account, revision: revision) else { return }
                 continue
@@ -1278,6 +1363,7 @@ final class MergeRequestAttentionMonitor {
                         if !supplementaryRead { trackedFailures.append("Check tracked PR state — Could not confirm closure or merge") }
                         continue
                     }
+                    if needsWorkspaceRead { cleanup?.reads[target] = (request, requestReadStartedAt) }
                 }
                 if alreadyTracked { remember(request, readStartedAt: requestReadStartedAt) }
                 else if !cleanupOnly { onDisplayMetadataObserved?(request, target, revision, requestReadStartedAt) }
@@ -1868,6 +1954,10 @@ final class MergeRequestAttentionMonitor {
             && (automaticResume == nil || (automaticResume?.action == .approval && automaticResume?.id == item.id)) {
             guard let request = item.mergeRequest, let head = request.sha else { continue }
             _ = await performApproval(of: item.id, head: head, automatic: true)
+        }
+        if let cleanup, catalogFailures.isEmpty, pendingRefresh == nil, isCurrent(account, revision: revision) {
+            if boardForRunCleanup == nil { await reclaimRuns(cleanup) }
+            else { pendingRunCleanup = cleanup }
         }
         scheduleDependencyRefresh(account: account, revision: revision)
     }

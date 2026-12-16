@@ -133,6 +133,7 @@ final class TodoMonitorService {
 
     private(set) var failedAutomationTodoID: Int?
     var lastRefresh: Date? { todoStore.lastRefresh }
+    @ObservationIgnored private var authenticatedInboxRefresh: Date?
     var isLoading: Bool { todoStore.isLoading }
     private let refreshProgress = RefreshProgressState()
     var showsGlobalRefreshProgress: Bool {
@@ -304,6 +305,7 @@ final class TodoMonitorService {
         schedulePresentationNotification: @escaping PresentationNotificationScheduler = PresentationNotificationDelivery.schedule,
         assistantDependencies: AssistantDependencyMonitor = AssistantDependencyMonitor(),
         reviewJobCoordinator: AssistantJobCoordinator? = nil,
+        runStorage: InstallationStorage = .current,
         managed: Bool = false
     ) {
         boardProjectorCache = .init(scheduleNotification: schedulePresentationNotification)
@@ -337,7 +339,7 @@ final class TodoMonitorService {
         settings.requiresAuthenticatedAccount = managed || isApplication
         let feedbackAssessments = isApplication ? AuthorFeedbackAssessmentStore.directory : nil
         self.attention = MergeRequestAttentionMonitor(glab: glab, settings: settings,
-                                                       authorFeedbackAssessmentDirectory: feedbackAssessments)
+                                                       authorFeedbackAssessmentDirectory: feedbackAssessments, runStorage: runStorage)
         self.authoredMergeRequests = AuthoredMergeRequestMonitor(settings: settings, glab: glab)
         AssistantPowerActivity.configure(enabled: settings.keepMacAwakeDuringAgentTasks)
         if isApplication { self.mergeRequestIssues = makeIssueCoordinator() }
@@ -373,6 +375,12 @@ final class TodoMonitorService {
                 await self.refreshAfterChange()
             }
         }
+        attention.boardForRunCleanup = { [weak self] in
+            guard let self, sessionEnabled, freshUserAttention, todoStore.isBoundToCurrentAccount,
+                  let authenticatedInboxRefresh, authenticatedInboxRefresh == lastRefresh,
+                  Date().timeIntervalSince(authenticatedInboxRefresh) <= 300, boardProjector != nil else { return nil }
+            return boardSnapshot.visibleRequestIDs
+        }
         attention.onRefreshed = { [weak self] in
             guard let self else { return }
             self.deliverLifecycleTransitions()
@@ -380,6 +388,7 @@ final class TodoMonitorService {
             // Publish the confirmed projection before consumers observe a completed fetch.
             // Observation's asynchronous invalidation remains responsible for other changes.
             self.boardAttentionPresenter.updateAttention(self.pendingUserAttention)
+            self.attention.reclaimRunsWhenBoardIsReady()
         }
         attention.onCommentReviewFinished = { [weak self] id in
             Task { await self?.refreshFromGitLab(for: id) }
@@ -487,6 +496,7 @@ final class TodoMonitorService {
         }
         synchronizeLocalAutomationAuthors()
         boardAttentionPresenter.updateAttention(input)
+        if fresh { attention.reclaimRunsWhenBoardIsReady() }
         if settings.boardOrderingMethod == .automatic {
             boardPolicyOrder.observe(boardOrderingEntries(boardSnapshot))
             boardSnapshotCache.invalidate()
@@ -1620,9 +1630,11 @@ final class TodoMonitorService {
     }
 
     private func refreshInbox() async {
+        authenticatedInboxRefresh = nil
         refreshAssistantRelay()
         defer {
             todoStore.finishRefresh()
+            attention.reclaimRunsWhenBoardIsReady()
             wakeAutomaticRetries()
             boardAttentionPresenter.updateAttention(pendingUserAttention)
             scheduleUserAttentionNotifications()
@@ -1669,6 +1681,7 @@ final class TodoMonitorService {
                     excluding: existingReviewTargets(host: host, username: username))
             }
             todoStore.accept(fetchedFiltered)
+            if authenticated { authenticatedInboxRefresh = lastRefresh }
             if let host, let username {
                 if settings.onboardingCompleted {
                     attention.refresh(host: host, username: username, todos: currentAccountTodos)

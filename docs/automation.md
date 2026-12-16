@@ -235,7 +235,7 @@ When the GitLab list reports a discussion blocker on your MR and the discussion 
 
 MergeTether groups MR settings and journals by GitLab host, project ID and MR number. Each entry keeps its original account binding. Explicit settings saves also write the older keys so older installations still have the preferences and safety receipts they use. On upgrade, the app reconciles changes made by an older installation and preserves unreadable journals for diagnosis. Successful transcripts are stored once in the compatible run history payload, which is rewritten when the run history changes.
 
-Retirement requires a successful single-MR read that confirms the terminal state and a matching authenticated account. An omitted row, partial response, failed read or older observation cannot trigger retirement.
+Retiring MR settings and history requires a successful single-MR read that confirms the terminal state and a matching authenticated account. An omitted row, partial response, failed read or older observation cannot trigger retirement. Releasing a checkout for an open request leaves the MR's settings and history intact.
 
 | Data | Retention |
 | --- | --- |
@@ -246,10 +246,14 @@ Retirement requires a successful single-MR read that confirms the terminal state
 | New-review marker | Removed on confirmed close or merge. The separate hold that pauses automation stays in place. |
 | Worker history | On merge, or on a fresh read after 30 days closed, keep the newest 12 ordinary successful transcripts and the newest 12 eligible read-only reviews per MR and account. Active or queued runs, runs linked to receipts or other records, and runs with pending audits or recorded effects are exempt. Keep records that own a workspace, along with failed and interrupted diagnostics and worker checkpoints. |
 | File evidence | A confirmed merge can retire display provenance and the cached author-feedback assessment. A close keeps them for reopening. Sealed verdicts, publication and draft proof, follow-up receipts and pipeline reservations keep their existing storage rules. |
-| Worker checkouts | After a confirmed close or merge, MergeTether removes idle app-owned repositories in current and legacy run folders, including failed and interrupted runs. Active jobs, queued work, pending audits and actions, open processes and unsafe Git links block removal. |
+| Worker checkouts | MergeTether keeps idle checkouts for current requests on the board. It removes them on a confirmed close or merge and when an open request leaves the board. This applies to current and legacy run folders, including failed and interrupted runs. |
 | Raw worker logs | After a confirmed close or merge, MergeTether keeps the last 128 KiB of each successful run's raw log older than seven days. Unsuccessful runs keep their diagnostic logs. |
 
 Use an MR’s **More actions → Open with** to open the newest retained checkout that matches the current source revision. A run in History opens its own checkout. **Clear run files** applies to one MR. The toolbar’s **Clear idle run files** applies across local runs, including idle open MRs. Both ask before deleting checkouts and raw logs, which can include unpushed work. MergeTether keeps saved results and evidence, and skips workspaces that are active or in use.
+
+A complete authenticated refresh must finish before the app can remove a checkout. It checks the signed-in account, the Inbox, owned requests and review assignments. Current request rows and Inbox cards keep an open request on the board. History, completion receipts and notices about hidden reviews do not. Temporary display filters have no effect. Removing a review assignment or hiding a request can release its checkout after a fresh read of that request. A configured source exclusion also applies to known repository URLs without fetching a repository outside your selection. An empty selection, an incomplete refresh or an account change cannot establish absence.
+
+Queued or running work, pending actions, retry reservations, worker audits and processes using the run directory defer cleanup. The app checks again on the next successful refresh. It also removes recognized private Flutter caches and disposable build directories from finished runs that have no checkout or still have a visible request.
 
 Automatic cleanup inspects partial clones, bare repositories and linked worktrees offline. It leaves shared object pools alone and skips repositories linked to worktrees outside the run. Ignored build output is disposable. Local edits, patches and unpublished Git objects go into private subfolders under `Recovered Changes` in the run folder. If the save fails, the checkout stays available for another attempt. The app keeps results, receipts and checkpoints outside the disposable checkout.
 
