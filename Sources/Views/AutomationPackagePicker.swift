@@ -209,6 +209,8 @@ struct AutomationSettingsProfilePicker: View {
                 choice(.custom, title: .AutomationProfiles.customizedTitle, detail: .AutomationProfiles.customSummary, selection: selection)
             }
         }
+        .disabled(isPreview)
+        .opacity(isPreview ? 0.5 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(.Settings.settingsAutomationPackageTitle))
     }

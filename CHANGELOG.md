@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Agent and Automation settings warn you when saving is unavailable and hide Apply. Choose **Check Again** directly in the warning to retry without applying changes or resuming automation.
 - Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.
-- Compare automation profiles and change common rules on one Mac settings screen. Preview the setup before enabling it, see agent tasks alongside public actions, and open each action for filters and other options. The preview also shows when applying changes will leave automation paused.
+- Compare automation profiles and change common rules on one Mac settings screen. While automation is off, dimmed profile cards show which profile will apply when you turn it on. See agent tasks alongside public actions and open each action for filters and other options. The preview also shows when applying changes will leave automation paused.
 - Refresh the Mac, iPhone and iPad app icon with two interwoven branches and a red merge node. The Mac menu bar uses a matching monochrome mark.
 - Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.
 - Put the coding agent picker above the CLI statuses in Agent settings. Show short statuses and explain problems when setting up or using the selected agent.
