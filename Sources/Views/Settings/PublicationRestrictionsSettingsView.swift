@@ -1,5 +1,31 @@
 import SwiftUI
 
+enum AutomationPublicationChoice: Hashable { case drafts, matching, all }
+
+extension AutomationSettings {
+    /// AI-only replies and other filters share one editor. Keep the saved conditions
+    /// when choosing drafts or all, including the implicit AI condition of older profiles.
+    var publicationChoice: AutomationPublicationChoice {
+        get {
+            switch publicationMode {
+            case .manual: .drafts
+            case .aiReplies, .filtered: .matching
+            case .all: .all
+            }
+        }
+        set {
+            guard newValue != publicationChoice else { return }
+            if publicationMode == .aiReplies { publicationRestrictions.requireAI = true }
+            if newValue != .drafts { configurePublicationRulesIndependently() }
+            switch newValue {
+            case .drafts: publicationMode = .manual
+            case .matching: publicationMode = publicationRestrictions.requireAI ? .aiReplies : .filtered
+            case .all: publicationMode = .all
+            }
+        }
+    }
+}
+
 /// Draft settings only. Applying the enclosing Settings form persists the change.
 struct PublicationRestrictionsSettingsView: View {
     @Binding var automation: AutomationSettings
@@ -7,99 +33,90 @@ struct PublicationRestrictionsSettingsView: View {
     let glab: GlabService
     let settings: SettingsManager
 
-    private var filtersActive: Bool { !globallyPaused && !automation.publishesAllComments }
     private var requiresAI: Bool { automation.automaticAIReplies }
     private var restrictions: AutomaticPublicationRestrictions { automation.publicationRestrictions }
+    private var defaults: AutomaticPublicationRestrictions { .defaults(for: automation.baselinePreset) }
 
     private var filters: Binding<AutomaticPublicationRestrictions> {
-        Binding(get: { restrictions }, set: {
-            automation.publicationRestrictions = $0
-            automation.publicationFiltersChanged()
+        Binding(get: { restrictions }, set: { updated in
+            editConditions {
+                $0.publicationRestrictions = updated
+                $0.publicationFiltersChanged()
+            }
         })
+    }
+
+    /// Keep the editor open after removing the last condition. An empty filter publishes nothing.
+    private func editConditions(_ edit: (inout AutomationSettings) -> Void) {
+        guard !globallyPaused, automation.publicationChoice == .matching else { return }
+        var updated = automation
+        edit(&updated)
+        if updated.publicationMode == .manual { updated.publicationMode = .filtered }
+        automation = updated
     }
 
     var body: some View {
         Section {
-            if automation.publishesAllComments && !globallyPaused {
-                Text(.PublicationPolicy.publicationFiltersIgnored).font(.caption).foregroundStyle(.secondary)
-            } else if automation.publicationMode == .manual && !globallyPaused {
-                Text(.PublicationPolicy.publicationFiltersManual).font(.caption).foregroundStyle(.secondary)
+            Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
+                editConditions { $0.setAutomaticAIReplies(enabled) }
+            })) {
+                Text(.AutomationProfiles.replyToAIComments)
             }
-            Group {
-                Toggle(isOn: Binding(get: { !globallyPaused && requiresAI },
-                    set: { automation.setAutomaticAIReplies($0) })) {
-                    Text(.PublicationPolicy.publicationRequireAI)
-                }
-                .toggleStyle(.checkbox)
-                Toggle(isOn: Binding(get: { !globallyPaused && restrictions.allowBotReplies },
-                    set: { filters.wrappedValue.allowBotReplies = $0 })) {
-                    Text(.PublicationPolicy.publicationAllowBotReplies)
-                }
-                .toggleStyle(.checkbox)
+            .toggleStyle(.checkbox)
+            Toggle(isOn: filters.allowBotReplies) {
+                Text(.AutomationProfiles.replyToBots)
             }
-            .disabled(!filtersActive)
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 16) {
-                    PublicationIdentityFilterEditor(identities: filters.repositories,
-                        title: .PublicationPolicy.publicationRepositories, kind: .repository, glab: glab)
-                    PublicationIdentityFilterEditor(identities: filters.mergeRequestAuthors,
-                        title: .PublicationPolicy.publicationMrAuthors, kind: .user, glab: glab)
-                    PublicationIdentityFilterEditor(identities: filters.sourceCommentAuthors,
-                        title: .PublicationPolicy.publicationCommentAuthors, kind: .user, glab: glab)
-                    Text(.PublicationPolicy.publicationSourceHelp).font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Button {
-                            automation.resetPublicationRestrictions()
-                        } label: { Text(.PublicationPolicy.publicationResetFilters) }
-                            .disabled(restrictions == defaults && requiresAI == defaults.requireAI)
-                        Spacer(minLength: 0)
-                    }
-                    Text(.PublicationPolicy.publicationAdvancedHelp).font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.top, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .disabled(!filtersActive)
-            } label: {
-                HStack {
-                    Text(.PublicationPolicy.publicationAdvanced)
-                    Spacer()
-                    Text(verbatim: summary).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            if filtersActive && requiresAI {
+            .toggleStyle(.checkbox)
+            identityFilters
+            if requiresAI {
                 AIReplyTrustSettings(glab: glab, settings: settings)
             }
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(.PublicationPolicy.publicationAiRepliesHelp)
                     Text(.PublicationPolicy.publicationBotRepliesHelp)
-                    if filtersActive && requiresAI {
-                        Text(.PublicationPolicy.publicationAiReplyTrustHelp)
-                    }
+                    if requiresAI { Text(.PublicationPolicy.publicationAiReplyTrustHelp) }
                     Text(.PublicationPolicy.publicationAutomationOnlyHelp)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.secondary)
                 .padding(.top, 8)
             } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
-        } header: { Text(.PublicationPolicy.publicationReplyRules) }
+        } header: { Text(.AutomationProfiles.publicationConditions) }
+        footer: {
+            if !automation.automaticPublicationPolicy.hasAutomaticPublication {
+                Text(.AutomationProfiles.chooseACondition)
+            }
+        }
+        .disabled(globallyPaused || automation.publicationChoice != .matching)
     }
 
-    private var defaults: AutomaticPublicationRestrictions { .defaults(for: automation.baselinePreset) }
-
-    private var summary: String {
-        if !filtersActive { return String(localized: .PublicationPolicy.publicationFiltersInactive) }
-        var parts: [String] = []
-        if !restrictions.repositories.isEmpty { parts.append(String(localized: .PublicationPolicy.publicationRepositories)) }
-        if !restrictions.mergeRequestAuthors.isEmpty { parts.append(String(localized: .PublicationPolicy.publicationMrAuthors)) }
-        if !restrictions.sourceCommentAuthors.isEmpty { parts.append(String(localized: .PublicationPolicy.publicationCommentAuthors)) }
-        if requiresAI {
-            parts.append(String(localized: restrictions.allowBotReplies
-                ? .Settings.settingsAutomationPublicationAiReplies : .PublicationPolicy.publicationAiOnly))
-        } else if restrictions.allowBotReplies {
-            parts.append(String(localized: .PublicationPolicy.publicationBotRepliesShort))
+    private var identityFilters: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 16) {
+                PublicationIdentityFilterEditor(identities: filters.repositories,
+                    title: .PublicationPolicy.publicationRepositories, kind: .repository, glab: glab)
+                PublicationIdentityFilterEditor(identities: filters.mergeRequestAuthors,
+                    title: .PublicationPolicy.publicationMrAuthors, kind: .user, glab: glab)
+                PublicationIdentityFilterEditor(identities: filters.sourceCommentAuthors,
+                    title: .PublicationPolicy.publicationCommentAuthors, kind: .user, glab: glab)
+                Text(.PublicationPolicy.publicationSourceHelp).font(.caption).foregroundStyle(.secondary)
+                Button {
+                    editConditions { $0.resetPublicationRestrictions() }
+                } label: { Text(.PublicationPolicy.publicationResetFilters) }
+                    .disabled(restrictions == defaults && requiresAI == defaults.requireAI)
+                Text(.PublicationPolicy.publicationAdvancedHelp).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            HStack {
+                Text(.AutomationProfiles.repositoriesAndAuthors)
+                Spacer()
+                Text(restrictions.hasIdentityConditions ? .AutomationProfiles.eventFiltersSet
+                    : .PublicationPolicy.publicationUnrestrictedShort)
+                    .font(.callout).foregroundStyle(.secondary)
+            }
         }
-        return parts.isEmpty ? String(localized: .PublicationPolicy.publicationNoConditionsShort) : parts.joined(separator: " · ")
     }
 }
 
@@ -123,6 +140,9 @@ private struct AIReplyTrustSettings: View {
         DisclosureGroup(isExpanded: $expanded) {
             if loadedRevision == glab.accountRevision, records.isEmpty {
                 Text(.PublicationPolicy.publicationAiReplyTrustEmpty).font(.caption).foregroundStyle(.secondary)
+            }
+            if !records.isEmpty {
+                Text(.AutomationProfiles.savesImmediately).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(records) { record in
                 Picker(selection: choice(for: record)) {

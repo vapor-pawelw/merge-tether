@@ -3,6 +3,87 @@ import Testing
 @testable import MergeTether
 
 struct AutomationSettingsScopeTests {
+    @MainActor @Test(arguments: [AutomationPackageDecision.undecided, .disabled, .enabled])
+    func previewIsReadOnlyAndMatchesTheNextActivation(_ decision: AutomationPackageDecision) throws {
+        let domain = "AutomationSettingsScopeTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = SettingsManager(defaults: defaults)
+        let editor = SettingsPolicyEditor(settings: settings)
+        let saved = settings.automation
+        if decision != .undecided {
+            editor.draft.applyPreset(.trusted, for: .codex)
+            editor.draft.autoMergeMode = .prompt
+            editor.draft.authorFeedback.projects = "team/repository"
+            editor.draft.packageDecision = decision
+        }
+        editor.draft.scope.mode = .selected
+        let draft = editor.draft
+        let custom = editor.sessionCustom
+        let preview = editor.enabledConfiguration
+        #expect(editor.draft == draft)
+        #expect(editor.sessionCustom == custom)
+        #expect(preview.packageDecision == .enabled && preview.scope.mode == .selected)
+        if decision == .undecided {
+            #expect(preview.matchingPreset == .safe)
+        } else {
+            #expect(preview.autoMergeMode == .prompt && preview.authorFeedback.projects == "team/repository")
+        }
+        editor.automationEnabled = true
+        #expect(editor.draft == preview)
+        editor.automationEnabled = false
+        #expect(editor.enabledConfiguration == preview)
+        #expect(settings.automation == saved)
+    }
+
+    @Test func switchingCommentModesPreservesFilterChoicesAndLegacyAIReplies() {
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        draft.publicationRestrictions = .init(repositories: [
+            .init(host: "gitlab.example.org", entityID: 1, label: "team/repository")
+        ], requireAI: false, allowBotReplies: true)
+        let original = draft
+        #expect(draft.publicationChoice == .matching)
+        #expect(draft == original)
+        draft.publicationChoice = .drafts
+        #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
+        draft.publicationChoice = .all
+        #expect(AutomationDefaultActions(configuration: draft).publication == .all)
+        draft.publicationChoice = .matching
+        #expect(draft.publicationMode == .aiReplies)
+        #expect(draft.automaticAIReplies && draft.publicationRestrictions.allowBotReplies)
+        #expect(draft.publicationRestrictions.repositories == original.publicationRestrictions.repositories)
+        #expect(!draft.hasIndependentPublicationRules)
+    }
+
+    @Test func emptyCommentRulesKeepDraftsPrivateAndNeverEnableOtherActions() throws {
+        var draft = AutomationSettings()
+        draft.applyPreset(.safe, for: .codex)
+        draft.publicationChoice = .matching
+        let saved = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(draft))
+        #expect(saved.publicationChoice == .matching)
+        #expect(saved.publicationMode == .filtered && !saved.automaticPublicationPolicy.hasAutomaticPublication)
+        #expect(AutomationDefaultActions(configuration: saved).publication == .manual)
+        draft.publicationChoice = .all
+        let actions = AutomationDefaultActions(configuration: draft)
+        #expect(actions.publication == .all && !draft.allowAutomaticPublicActions)
+        #expect(actions.merge == .off && actions.approval == .off)
+        #expect(!actions.followUpPush && !actions.conflictPush)
+        draft.publicationChoice = .drafts
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+    }
+
+    @Test func readingSavedRulesAndReselectingTheSameModeDoesNotGrantConsent() {
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        draft.allowAutomaticPublicActions = false
+        let original = draft
+        #expect(draft.publicationChoice == .matching)
+        draft.publicationChoice = .matching
+        #expect(draft == original && !draft.hasGlobalPublicationConsent)
+        #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
+    }
+
     @Test func overviewShowsDefaultsForEachPreset() {
         var configuration = AutomationSettings()
         configuration.applyPreset(.safe, for: .codex)

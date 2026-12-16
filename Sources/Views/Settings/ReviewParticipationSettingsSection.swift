@@ -13,7 +13,16 @@ struct ReviewParticipationSettingsSection: View {
     @State private var ownAccount = false
 
     var body: some View {
-        Section {
+        let preferences = monitor.settings.reviewParticipationPreferences
+        let excluded = preferences.entries.filter {
+            $0.host == monitor.glab.resolvedHost && $0.username == monitor.glab.currentUsername
+        }
+        let bots = preferences.localAutomationAuthors.filter {
+            $0.host == monitor.glab.resolvedHost && $0.username == monitor.glab.currentUsername
+        }
+        DisclosureGroup {
+            Text(.AutomationProfiles.excludedPeopleHelp).font(.caption).foregroundStyle(.secondary)
+                .help(Text(.ReviewParticipation.reviewParticipationHelp))
             HStack {
                 TextField(text: $username) { Text(.ReviewParticipation.reviewParticipationUsername) }
                     .autocorrectionDisabled()
@@ -33,9 +42,7 @@ struct ReviewParticipationSettingsSection: View {
                     .disabled(isAdding || username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || monitor.glab.currentUsername == nil || monitor.glab.resolvedHost == nil)
             }
-            ForEach(monitor.settings.reviewParticipationPreferences.entries.filter {
-                $0.host == monitor.glab.resolvedHost && $0.username == monitor.glab.currentUsername
-            }) { entry in
+            ForEach(excluded) { entry in
                 HStack {
                     Text(verbatim: entry.label)
                     Spacer()
@@ -50,13 +57,13 @@ struct ReviewParticipationSettingsSection: View {
             }
             if failed { Text(.ReviewParticipation.reviewParticipationFailed).foregroundStyle(.red) }
             if persistenceFailed { Text(.ReviewParticipation.reviewParticipationSaveFailed).foregroundStyle(.red) }
-        } header: { Text(.ReviewParticipation.reviewParticipationTitle) }
-        footer: {
-            Text(.ReviewParticipation.reviewParticipationHelp)
-            Text(.AutomationProfiles.savesImmediately)
+        } label: {
+            participationLabel(.ReviewParticipation.reviewParticipationTitle, count: excluded.count)
         }
 
-        Section {
+        DisclosureGroup {
+            Text(.AutomationProfiles.botsHelp).font(.caption).foregroundStyle(.secondary)
+                .help(Text(.ReviewParticipation.reviewParticipationAutomationHelp))
             HStack {
                 TextField(text: $automationUsername) { Text(.ReviewParticipation.reviewParticipationUsername) }
                     .autocorrectionDisabled()
@@ -78,9 +85,7 @@ struct ReviewParticipationSettingsSection: View {
                     .disabled(isAddingAutomation || automationUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || monitor.glab.currentUsername == nil || monitor.glab.resolvedHost == nil)
             }
-            ForEach(monitor.settings.reviewParticipationPreferences.localAutomationAuthors.filter {
-                $0.host == monitor.glab.resolvedHost && $0.username == monitor.glab.currentUsername
-            }) { entry in
+            ForEach(bots) { entry in
                 HStack {
                     Text(verbatim: entry.label)
                     Spacer()
@@ -94,10 +99,16 @@ struct ReviewParticipationSettingsSection: View {
             if ownAccount { Text(.ReviewParticipation.reviewParticipationAutomationOwnAccount).foregroundStyle(.red) }
             if automationLookupFailed { Text(.ReviewParticipation.reviewParticipationFailed).foregroundStyle(.red) }
             if automationPersistenceFailed { Text(.ReviewParticipation.reviewParticipationAutomationSaveFailed).foregroundStyle(.red) }
-        } header: { Text(.ReviewParticipation.reviewParticipationAutomationTitle) }
-        footer: {
-            Text(.ReviewParticipation.reviewParticipationAutomationHelp)
-            Text(.AutomationProfiles.savesImmediately)
+        } label: {
+            participationLabel(.ReviewParticipation.reviewParticipationAutomationTitle, count: bots.count)
+        }
+    }
+
+    private func participationLabel(_ title: LocalizedStringResource, count: Int) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            if count > 0 { Text(count, format: .number).foregroundStyle(.secondary) }
         }
     }
 }

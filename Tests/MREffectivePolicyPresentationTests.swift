@@ -410,7 +410,7 @@ struct MREffectivePolicyPresentationTests {
             defer { monitor.stopTimer() }
 
             // When the reorganized settings form displays inactive saved controls.
-            let view = NSHostingView(rootView: AutomationSettingsTab(monitor: monitor, initialPage: .workflow).frame(width: 850))
+            let view = NSHostingView(rootView: AutomationSettingsTab(monitor: monitor, initialPage: .pushes).frame(width: 850))
             #expect(view.fittingSize.height > 0)
 
             // Then rendering grants nothing; each existing permission still controls its own action.
@@ -450,7 +450,7 @@ struct MREffectivePolicyPresentationTests {
         settings.automation.authorFeedback.isEnabled = false
         settings.automation.authorFeedback.command = "saved-feedback-handler {url}"
         try #require(settings.save())
-        let reviews = NSHostingView(rootView: AutomationSettingsTab(monitor: monitor, initialPage: .todos)
+        let reviews = NSHostingView(rootView: AutomationSettingsTab(monitor: monitor, initialPage: .reviews)
             .frame(width: 1040, height: 980))
         reviews.appearance = NSAppearance(named: .aqua)
         reviews.frame = .init(x: 0, y: 0, width: 1040, height: 980)
