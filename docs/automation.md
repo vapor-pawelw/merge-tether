@@ -82,7 +82,9 @@ For larger reviews, the verifier assesses up to three notes per request and keep
 
 **Retry follow-up** starts a fresh worker with access to the stopped run's files. The worker checks live GitLab state and inspects any retained worktree for commits and uncommitted changes. It carries forward applicable changes in a fresh worktree. Use **View run result → Files** on the Mac to see the saved diagnostics and any retained checkout.
 
-On the Mac, a blocked run can offer an agent-suggested recovery when it has a concrete next step. Open the action to read the proposed steps and risks, then accept, retry normally, or cancel. Complete any manual steps before selecting **Steps completed. Retry**.
+On the Mac, a blocked run can offer an agent-suggested recovery when it has a concrete next step. **View recovery steps** opens the instructions for a step you need to do yourself. For example, if the worker needs a change to the MR description, review the proposal in **Show run files** when one is available, then open the MR, edit the description in GitLab and save it. After checking that the saved description contains the change, choose **Steps completed. Retry**. This starts one run that checks the prerequisite with the task’s existing permissions. **Retry normally** starts a fresh attempt without the suggested recovery. **Cancel** closes the instructions.
+
+**Review suggested fix** shows a plan for the agent to check and try with its existing permissions.
 
 The worker can offer a one-commit hook exception when a local Checkstyle hook is the sole blocker, the repository permits the exception, and each violation was inherited unchanged from either parent of the staged merge. It checks both current branch heads and verifies the exact staged tree. After confirmation, it repeats those checks before committing and uses the existing conflict-push permission.
 
@@ -285,6 +287,8 @@ You can send follow-ups while Codex or Claude is answering. MergeTether sends a 
 Codex App Server uses a private configuration and session directory for Ask the agent. It references the existing file-based Codex sign-in. Installations with Keychain-only Codex credentials use the compatible CLI path, which restarts the pending request with the unanswered messages.
 
 The app sends a bounded board snapshot with each question. When you include an MR number such as `!142`, or the agent requests details about a specific MR, the app checks its current GitLab status and discussions and reads its state, label and milestone events. It combines these with saved decisions and agent runs. The evidence includes currently open threads even when they are older than the event excerpt, along with available comment text, authors, note links and timestamps. The agent can identify when a read was partial or an excerpt reached its size limit. Hover over a linked person's name for their GitLab handle. Drag to select any part of a message and copy it with **⌘C**.
+
+For a stopped run on your own MR, the snapshot includes the recorded blocker, the visible retry action and what confirming it does, and whether the result or run files are available. The agent can explain those controls alongside the latest merge requirements and the age of the board data.
 
 For an MR you review, the agent also receives the card's review action and reasons, the current review-request and review-update rules, the selected CLI status, and the latest saved review records. The card observation is checked against the GitLab revision, diff base and discussion text when those are available. Current settings can explain a hold today. A historical explanation requires a saved record of what happened at the time.
 

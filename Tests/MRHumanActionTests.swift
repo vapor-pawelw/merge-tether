@@ -1,9 +1,63 @@
+import AppKit
 import Foundation
 import Testing
 @testable import MergeTether
 
 @MainActor
 struct MRHumanActionTests {
+    @Test func onlyTheManualCompletionChoiceCarriesTheRecoveryPlan() {
+        let recovery = AssistantJobRecovery(kind: "manualSteps", title: "Merge now",
+            plan: "Save the release note in GitLab and check that it appears in the MR description.", risk: nil)
+
+        #expect(AssistantRetryChoice(response: .alertSecondButtonReturn, recovery: recovery) == nil)
+        #expect(AssistantRetryChoice(response: .abort, recovery: recovery) == nil)
+        let normal = AssistantRetryChoice(response: .alertThirdButtonReturn, recovery: recovery)
+        #expect(normal != nil && normal?.recovery == nil)
+        #expect(AssistantRetryChoice(response: .alertFirstButtonReturn, recovery: recovery)?.recovery == recovery)
+    }
+
+    @Test(arguments: ["proposal", "missing", "symlink", "unrecognised", "localRuntime"])
+    func manualRecoveryShowsOnlyAvailableFilesAndAnActionablePrerequisite(_ scenario: String) throws {
+        let files = FileManager.default
+        let home = try makeAssistantRunFixtureHome()
+        defer { try? files.removeItem(at: home) }
+        let storage = InstallationStorage(bundleIdentifier: "test.recovery", home: home)
+        let url = try #require(URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2"))
+        var job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: "gitlab.example.test", projectID: 1, iid: 2), username: "author",
+            workspace: home.path, access: .gitLabRead), title: "Worker", prompt: "Check a change",
+            createdAt: .distantPast, allowsPush: false)
+        job.mergeRequestURL = url
+        let folder = storage.runs.appending(path: job.id.uuidString, directoryHint: .isDirectory)
+        if scenario != "missing" {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        if scenario == "proposal" {
+            try Data("Synthetic release note".utf8).write(to: folder.appending(path: "proposed-mr-description.md"))
+        }
+        if scenario == "symlink" {
+            let target = home.appending(path: "outside.md")
+            try Data("Outside the run".utf8).write(to: target)
+            try files.createSymbolicLink(at: folder.appending(path: "description-proposal.md"), withDestinationURL: target)
+        }
+        let descriptionUpdate = ["proposal", "missing", "symlink"].contains(scenario)
+        let plan = scenario == "localRuntime" ? "Start Docker locally and check that docker info succeeds."
+            : "Authorise the update, apply the prepared description and verify it."
+        let recovery = AssistantJobRecovery(kind: "manualSteps", title: "Publish comments", plan: plan, risk: nil)
+        job.execution = .init(state: .blocked, workingDirectory: folder.path,
+                              blocker: descriptionUpdate ? "A release note is missing from the MR description." : nil)
+
+        let instructions = AssistantRecoveryInstructions(recovery: recovery, job: job, storage: storage)
+
+        #expect(instructions.requestURL == url)
+        #expect((instructions.runFilesURL != nil) == (scenario != "missing"))
+        #expect(instructions.prerequisite.contains("Show run files") == (scenario == "proposal"))
+        #expect(instructions.prerequisite.contains("save the description in GitLab") == descriptionUpdate)
+        #expect(!instructions.prerequisite.contains("Authorise the update"))
+        if scenario == "localRuntime" { #expect(instructions.prerequisite == plan) }
+        if scenario == "unrecognised" { #expect(instructions.prerequisite.contains("run result")) }
+    }
+
     @Test(arguments: [false, true])
     func reReviewConfirmationDistinguishesGenericReadinessFromAnOutstandingConcern(_ concrete: Bool) throws {
         var item = item()

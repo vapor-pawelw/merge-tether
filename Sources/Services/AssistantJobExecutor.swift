@@ -292,6 +292,11 @@ enum AssistantJobExecutor {
         let approvalLookup = provider == .gitHub
             ? "`/bin/sh \"$MERGETETHER_PROVIDER_CLI\" provider approvers`"
             : "the live GitLab /projects/\(request.projectID)/merge_requests/\(request.iid)/approvals endpoint"
+        let previousManualBlocker = handoff.retryOf.flatMap { previousID in
+            settings.assistantHandoffs.first {
+                $0.id == previousID && $0.key.work == handoff.key.work && $0.key.username == handoff.key.username
+            }?.execution?.attentionExplanation
+        }
         let instructions = handoff.prompt + """
 
             This is a headless MergeTether run. Do not open coding-agent desktop apps, create GUI chats, or request interactive input.
@@ -317,7 +322,7 @@ enum AssistantJobExecutor {
             Do not stop other work, bypass checks or security controls, or request interactive passwords or OS consent.
             Runtime recovery does not authorize replaying \(provider.name) writes or expanding task permissions.
             If safe recovery or readiness cannot be established within the bound, report the exact command and remaining cause.
-            \(handoff.retryRecovery?.workerInstructions ?? "")
+            \(handoff.retryRecovery?.workerInstructions(previousBlocker: previousManualBlocker) ?? "")
             Informational acknowledgements are performed by MergeTether after its current verifier and policy checks.
             Do not add reactions or resolve purely informational threads in this worker, even if an installed
             general instruction grants that permission outside this headless run. Do not create courtesy reply drafts.
@@ -379,9 +384,18 @@ enum AssistantJobExecutor {
             Do not use a generic status such as "blocked" as the explanation. For succeeded, set blocker to null.
             Set recovery to null unless a blocked run has a concrete solution that the ordinary retry would miss.
             When useful, provide {kind,title,plan,risk}. Use a short title of at most three words and 36 characters.
+            MergeTether chooses the button label from kind.
             In plan, describe the exact proposed steps and relevant commands in up to 600 characters.
             Use risk to explain meaningful side effects or uncertainty in up to 300 characters; otherwise set it to null.
             Use manualSteps if the user must act before retrying, or retryWithPlan if a targeted retry can help within existing permissions.
+            A manualSteps plan must name the exact action the user can take, where to take it, and how to tell
+            when the prerequisite is satisfied. Selecting "Steps completed. Retry" only asks the next worker
+            to verify that prerequisite. Never suggest approving or granting permission through this button.
+            If the user must edit the merge request description, tell them what to change and where to save it
+            on the hosting service. If you have prepared the proposed text, save it as description-proposal.md
+            at the top of the run directory and direct the user to Show run files. Only mention a proposal if
+            it was successfully saved. If the prerequisite is still missing after retry, report it as blocked
+            with the remaining concrete manual step.
             Use skipCheckstyleOnce only for a conflict repair with a retained staged merge and current source and
             target heads matching its two parents. Before offering this recovery:
             \(AssistantJobRecovery.checkstyleEligibilityInstructions)

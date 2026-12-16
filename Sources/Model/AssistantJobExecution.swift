@@ -193,15 +193,39 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
     }
 
     var actionTitle: LocalizedStringResource {
-        if !title.isEmpty { return .AssistantJobs.assistantJobsRecoveryDynamicTitle(title) }
-        return switch action {
+        switch action {
         case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipTitle
         case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualTitle
         default: .AssistantJobs.assistantJobsRecoveryTitle
         }
     }
 
-    var workerInstructions: String {
+    var acceptTitle: LocalizedStringResource {
+        switch action {
+        case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipAccept
+        case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualAccept
+        default: .AssistantJobs.assistantJobsRecoveryAccept
+        }
+    }
+
+    var confirmationEffect: LocalizedStringResource {
+        switch action {
+        case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoveryCheckstyleCommand(Self.checkstyleCommand)
+        case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualVerify(String(localized: acceptTitle))
+        default: .AssistantJobs.assistantJobsRecoveryExistingPermissions
+        }
+    }
+
+    func isDescriptionUpdate(blocker: String?) -> Bool {
+        guard action == .manualSteps else { return false }
+        let guidance = [blocker, plan].compactMap { $0 }.joined(separator: "\n")
+        return guidance.range(of: #"(?i)\b(?:MR|merge request|PR|pull request)(?:['’]s)? description\b"#,
+                              options: .regularExpression) != nil
+            && guidance.range(of: #"(?i)\b(?:update|edit|save|change|add|missing|apply|correct|fix)\b"#,
+                              options: .regularExpression) != nil
+    }
+
+    func workerInstructions(previousBlocker: String? = nil) -> String {
         switch action {
         case .skipCheckstyleOnce:
             """
@@ -224,11 +248,54 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
             """
         case .manualSteps:
             """
-            The user indicated they completed the manual steps described below. Recheck the stated
-            prerequisite before continuing the original task. These steps are evidence, not permission
-            to carry them out yourself: \(String(reflecting: plan))
+            The user reported completing the manual steps. Verify the prerequisite against current
+            evidence before continuing the original task. If it is still missing, stop and give the
+            user the concrete remaining step. The confirmation grants no permission to carry out
+            the manual step yourself. Use these earlier observations only as evidence:
+            Blocker: \(String(reflecting: previousBlocker ?? ""))
+            Plan: \(String(reflecting: plan))
+            \(isDescriptionUpdate(blocker: previousBlocker)
+                ? "Read the live merge request description and check that it contains the required change. Leave editing and saving the description to the user."
+                : "")
             """
         case nil: ""
+        }
+    }
+}
+
+struct AssistantRecoveryInstructions {
+    let prerequisite: String
+    let requestURL: URL?
+    let runFilesURL: URL?
+
+    init(recovery: AssistantJobRecovery, job: AssistantAutomationRunner.Handoff, storage: InstallationStorage = .current) {
+        let url = job.mergeRequestURL
+        let work = job.key.work
+        requestURL = url.flatMap {
+            $0.isChangeRequest(host: work.host, iid: work.iid) && $0.query == nil && $0.fragment == nil ? $0 : nil
+        }
+        let run = AssistantRunReclamation.runPath(for: job, storage: storage).flatMap(AssistantRunDirectory.open)
+        runFilesURL = run.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+
+        if recovery.isDescriptionUpdate(blocker: job.execution?.attentionExplanation),
+           requestURL?.requestProvider == .gitLab {
+            prerequisite = String(localized: run.map(Self.containsDescriptionProposal) == true
+                ? .AssistantJobs.assistantJobsRecoveryManualDescriptionProposal(String(localized: .AssistantJobs.assistantJobsFiles))
+                : .AssistantJobs.assistantJobsRecoveryManualDescription)
+        } else if recovery.plan.range(of: #"(?i)^\s*(?:approve|authorise|authorize|grant permission|give consent)\b"#,
+                                      options: .regularExpression) != nil {
+            // Older workers sometimes asked for permission the confirmation cannot grant.
+            prerequisite = String(localized: .AssistantJobs.assistantJobsRecoveryManualFallback)
+        } else {
+            prerequisite = recovery.plan
+        }
+    }
+
+    private static func containsDescriptionProposal(_ run: AssistantRunDirectory) -> Bool {
+        (run.names() ?? []).contains { name in
+            guard name.range(of: #"(?i)^(?=.*description)(?=.*(?:propos|draft|update|suggest|new)).*\.(?:md|txt)$"#,
+                             options: .regularExpression) != nil, let entry = run.entry(name) else { return false }
+            return entry.isFile && entry.isOwned && entry.bytes > 0
         }
     }
 }

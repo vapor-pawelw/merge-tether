@@ -525,9 +525,9 @@ import Testing
 
         let recovery = try #require(original.recoverySuggestion)
         #expect(recovery.action == .skipCheckstyleOnce)
-        #expect(recovery.workerInstructions.contains("git commit --no-verify --no-edit"))
-        #expect(recovery.workerInstructions.contains("either parent"))
-        #expect(recovery.workerInstructions.contains("introduced or worsened"))
+        #expect(recovery.workerInstructions().contains("git commit --no-verify --no-edit"))
+        #expect(recovery.workerInstructions().contains("either parent"))
+        #expect(recovery.workerInstructions().contains("introduced or worsened"))
 
         var noStagedMerge = original
         noStagedMerge.execution?.summary = "The Checkstyle hook rejected the commit."
@@ -566,19 +566,24 @@ import Testing
         #expect(AssistantJobJournal.recover(original)?.recovery == suggestion)
     }
 
-    @Test(arguments: [false, true])
-    func theSuggestedPlanIsGrantedOnlyToAnExplicitRecoveryRetry(_ accepted: Bool) async throws {
+    @Test(arguments: ["retryWithPlan", "manualSteps"], [false, true])
+    func theSuggestedPlanIsGrantedOnlyToAnExplicitRecoveryRetry(_ kind: String, _ accepted: Bool) async throws {
         let (settings, name, defaults) = try fixture()
         defer { defaults.removePersistentDomain(forName: name) }
         var original = job(state: .blocked)
         original.taskPrompt = "Check the change"
         original.mergeRequestURL = URL(string: "https://gitlab.example.org/g/p/-/merge_requests/2")
-        original.execution?.recovery = .init(kind: "retryWithPlan", title: "Retry affected tests",
-            plan: "Rerun the affected tests with their existing configuration.", risk: nil)
+        let blocker = "A release note is missing from the MR description."
+        original.execution?.blocker = blocker
+        original.execution?.recovery = .init(kind: kind, title: "Approve description update",
+            plan: "Authorise the update, apply the prepared description and verify it.", risk: nil)
         settings.assistantHandoffs = [original]
         let suggestion = try #require(original.recoverySuggestion)
+        var executions = 0
         let coordinator = AssistantJobCoordinator(execute: { _, _ in
-            .init(result: .init(status: .succeeded, summary: "Done"), output: "")
+            executions += 1
+            return .init(result: .init(status: .blocked, summary: "The prerequisite is still missing.",
+                blocker: blocker, recovery: suggestion), output: "")
         })
         defer { coordinator.prepareForTermination(settings: settings) }
 
@@ -588,9 +593,20 @@ import Testing
         }
         let retry = try await AssistantAutomationRunner.retry(original.id, settings: settings, jobCoordinator: coordinator,
             recovery: accepted ? suggestion : nil)
+        await coordinator.waitForTermination()
 
         #expect(retry.retryRecovery == (accepted ? suggestion : nil))
+        #expect(retry.allowsPush == original.allowsPush && retry.key.access == original.key.access)
+        #expect(executions == 1)
         #expect(AssistantAutomationRunner.selectableRecovery(for: original, in: settings.assistantHandoffs) == nil)
+        let stopped = try #require(settings.assistantHandoffs.first { $0.id == retry.id })
+        #expect(stopped.execution?.state == .blocked)
+        #expect(AssistantAutomationRunner.selectableRecovery(for: stopped, in: settings.assistantHandoffs) == suggestion)
+        if kind == "manualSteps", accepted {
+            let instructions = try #require(retry.retryRecovery).workerInstructions(previousBlocker: blocker)
+            #expect(instructions.contains("Read the live merge request description"))
+            #expect(instructions.contains("Leave editing and saving the description to the user"))
+        }
     }
 
     @Test func aFollowUpRetryReusesCommittedAndUncommittedChangesFromThePriorRun() {

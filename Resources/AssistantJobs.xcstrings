@@ -92,13 +92,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Niektóre pliki uruchomień są nadal używane lub nie można było ich usunąć"}}
       }
     },
-    "assistant.jobs.recovery.dynamic.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "%@"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "%@"}}
-      }
-    },
     "assistant.jobs.recovery.title": {
       "extractionState": "manual",
       "localizations": {
@@ -113,11 +106,53 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zobacz kroki naprawy"}}
       }
     },
+    "assistant.jobs.recovery.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Opens recovery instructions. A retry requires your confirmation."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwiera instrukcję naprawy. Ponowienie wymaga potwierdzenia."}}
+      }
+    },
+    "assistant.jobs.recovery.manual.description.proposal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Choose “%@” and review the description proposal. Open the merge request, edit and save the description in GitLab. Check that the saved description includes the required change."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wybierz „%@” i przejrzyj propozycję opisu. Otwórz merge request, edytuj i zapisz opis w GitLabie. Sprawdź, czy zapisany opis zawiera wymaganą zmianę."}}
+      }
+    },
+    "assistant.jobs.recovery.manual.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Use the run result to identify the required change. Open the merge request, edit and save the description in GitLab. Check that the saved description includes the required change."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź w wyniku uruchomienia, jakiej zmiany brakuje. Otwórz merge request, edytuj i zapisz opis w GitLabie. Sprawdź, czy zapisany opis zawiera wymaganą zmianę."}}
+      }
+    },
+    "assistant.jobs.recovery.manual.fallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check the run result for the missing prerequisite. Complete the step in the relevant service or tool and check the result. If the run gives no concrete step, cancel and use the run result to investigate the blocker."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź w wyniku uruchomienia, jakiego warunku brakuje. Wykonaj krok w odpowiedniej usłudze lub narzędziu i sprawdź wynik. Jeśli w wyniku nie ma konkretnego kroku, anuluj i sprawdź przyczynę blokady."}}
+      }
+    },
+    "assistant.jobs.recovery.manual.verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "When the step is complete, choose “%@”. The agent will start one retry and check the prerequisite using the task’s existing permissions."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Po wykonaniu kroku wybierz „%@”. Agent ponowi zadanie raz i sprawdzi warunek przy dotychczasowych uprawnieniach."}}
+      }
+    },
+    "assistant.jobs.recovery.normal.effect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "“%@” starts a fresh attempt without the suggested recovery."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "„%@” uruchamia nową próbę bez proponowanej naprawy."}}
+      }
+    },
     "assistant.jobs.recovery.skip.title": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Bypass local hooks"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Pomiń lokalne hooki"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Review hook exception"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź wyjątek dla hooka"}}
       }
     },
     "assistant.jobs.recovery.legacy.plan": {
@@ -165,8 +200,8 @@
     "assistant.jobs.recovery.existing.permissions": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The retry uses the task’s existing permissions."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Ponowienie korzysta z uprawnień tego zadania."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The agent checks the suggested plan and retries using the task’s existing permissions."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdzi proponowany plan i ponowi zadanie przy dotychczasowych uprawnieniach."}}
       }
     },
     "assistant.jobs.recovery.risk": {

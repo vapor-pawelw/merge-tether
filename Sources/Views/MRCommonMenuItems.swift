@@ -309,20 +309,22 @@ func confirmManualReview(for request: GitLabMergeRequest?, monitor: TodoMonitorS
 @MainActor
 func confirmAssistantRetry(_ job: AssistantAutomationRunner.Handoff, for item: MergeRequestAttentionMonitor.Item? = nil,
                            monitor: TodoMonitorService, title: LocalizedStringResource) -> AssistantRetryChoice? {
-    guard requireCodingAssistant(monitor, for: job.key.assistant) else { return nil }
+    let request = item?.mergeRequest ?? monitor.currentRequest(for: job)
+    let choice: AssistantRetryChoice
     if let recovery = monitor.recoverySuggestion(for: job) {
-        switch confirmAssistantRecovery(recovery, job: job, request: item?.mergeRequest ?? monitor.currentRequest(for: job)) {
-        case .alertFirstButtonReturn:
-            if job.workflow == .review,
-               confirmManualReview(for: item?.mergeRequest ?? monitor.currentRequest(for: job), monitor: monitor,
-                    action: .retryRun, title: title, variant: job.retryConfirmationVariant) == nil { return nil }
-            return .suggested(recovery)
-        case .alertThirdButtonReturn: break
-        default: return nil
-        }
+        guard let confirmed = confirmAssistantRecovery(recovery, job: job, request: request) else { return nil }
+        choice = confirmed
+    } else {
+        choice = .standard
+    }
+    guard requireCodingAssistant(monitor, for: job.key.assistant) else { return nil }
+    let variant = job.retryConfirmationVariant
+    if case .suggested = choice {
+        if job.workflow == .review, confirmManualReview(for: request, monitor: monitor, action: .retryRun,
+                                                       title: title, variant: variant) == nil { return nil }
+        return choice
     }
     guard let item else { return .standard }
-    let variant = job.retryConfirmationVariant
     if job.workflow == .review {
         return confirmManualReview(for: item.mergeRequest, monitor: monitor, action: .retryRun,
             title: title, variant: variant) != nil ? .standard : nil
@@ -334,6 +336,14 @@ enum AssistantRetryChoice {
     case standard
     case suggested(AssistantJobRecovery)
 
+    init?(response: NSApplication.ModalResponse, recovery: AssistantJobRecovery) {
+        switch response {
+        case .alertFirstButtonReturn: self = .suggested(recovery)
+        case .alertThirdButtonReturn: self = .standard
+        default: return nil
+        }
+    }
+
     var recovery: AssistantJobRecovery? {
         if case .suggested(let recovery) = self { return recovery }
         return nil
@@ -342,14 +352,14 @@ enum AssistantRetryChoice {
 
 @MainActor
 private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: AssistantAutomationRunner.Handoff,
-                                      request: GitLabMergeRequest?) -> NSApplication.ModalResponse {
+                                      request: GitLabMergeRequest?) -> AssistantRetryChoice? {
     let skipsCheckstyle = recovery.action == .skipCheckstyleOnce
     let alert = NSAlert()
     alert.alertStyle = skipsCheckstyle || recovery.risk != nil ? .warning : .informational
     alert.messageText = String(localized: recovery.actionTitle)
-    var paragraphs = [recovery.plan]
+    let manual = recovery.action == .manualSteps ? AssistantRecoveryInstructions(recovery: recovery, job: job) : nil
+    var paragraphs = [manual?.prerequisite ?? recovery.plan, String(localized: recovery.confirmationEffect)]
     if skipsCheckstyle {
-        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleCommand(AssistantJobRecovery.checkstyleCommand)))
         paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleRisk))
         if job.allowsPush, let branch = request?.sourceBranch {
             paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPushToBranch(branch)))
@@ -358,22 +368,33 @@ private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: Ass
         } else {
             paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryLocal))
         }
-    } else {
-        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryExistingPermissions))
+    }
+    if let manual {
+        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryNormalEffect(
+            String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))))
+        if manual.requestURL != nil || manual.runFilesURL != nil {
+            let links = NSHostingView(rootView: HStack(spacing: 8) {
+                if let url = manual.runFilesURL {
+                    Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                        Text(.AssistantJobs.assistantJobsFiles)
+                    }
+                }
+                if let url = manual.requestURL {
+                    Button { NSWorkspace.shared.open(url) } label: { Text(.Menu.menuActionOpenInBrowser) }
+                }
+            }.fixedSize())
+            links.frame.size = links.fittingSize
+            alert.accessoryView = links
+        }
     }
     if let risk = recovery.risk {
         paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryRisk) + "\n" + risk)
     }
     alert.informativeText = paragraphs.joined(separator: "\n\n")
-    let accept: LocalizedStringResource = switch recovery.action {
-    case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipAccept
-    case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualAccept
-    default: .AssistantJobs.assistantJobsRecoveryAccept
-    }
-    alert.addButton(withTitle: String(localized: accept)).keyEquivalent = ""
+    alert.addButton(withTitle: String(localized: recovery.acceptTitle)).keyEquivalent = ""
     alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
     alert.addButton(withTitle: String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))
-    return alert.runModal()
+    return AssistantRetryChoice(response: alert.runModal(), recovery: recovery)
 }
 
 @MainActor
