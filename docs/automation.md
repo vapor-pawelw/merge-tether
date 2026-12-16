@@ -348,6 +348,8 @@ Open **Settings → Automation**. With automation off you can preview the config
 
 Compare **Safe**, **Trusted** and **Max** on the same screen. Selecting a profile updates the draft, including the two groups of settings below it. **Revert Changes** restores the last accepted configuration.
 
+Under **Review requests** or **Feedback on my MRs**, expand **Repositories and task instructions**. **Restore Default Prompt** restores only that task’s built-in instructions. Your task title, repositories and other edits stay in place. Select **Apply Changes** to save.
+
 - **Agent tasks** controls review requests, feedback on your MRs and conflict preparation. Open a row to edit its rules. **Events & CI** lists all event modes together. Expand an event for its filters, delay or CI retry settings.
 - **Automatic public actions** shows the default publishing, push, approval and merge behavior. Change approval and merge modes here or open a row for conditions. Choose **Push changes** for separate follow-up and conflict push permissions. Repository filters, request and discussion overrides, and readiness checks still apply.
 - **Scope** shows which MRs are eligible and how drafts are handled. **Advanced** separates settings saved with **Apply Changes** from preferences that take effect immediately.
@@ -647,7 +649,7 @@ Workers can set `proposedSolution` when the draft recommends a concrete solution
 
 ## Automatic approval and merge prompts
 
-Choose **Off**, **On** or **By prompt** for automatic approval in **Settings → Automation → Approval** and for automatic merge in **Merge**. You can describe cases to allow or cases to exclude. The configured verifier evaluates the criteria once the MR passes the ordinary readiness checks. An action requires a clear allow decision and fresh matching evidence. A denial, uncertain decision, blank prompt or unavailable verifier leaves the action to you.
+Choose **Off**, **On** or **By prompt** for automatic approval in **Settings → Automation → Approval** and for automatic merge in **Merge**. You can describe cases to allow or cases to exclude. **Clear Criteria** empties the selected field and keeps **By prompt** selected. The configured verifier evaluates the criteria once the MR passes the ordinary readiness checks. An action requires a clear allow decision and fresh matching evidence. A denial, uncertain decision, blank prompt or unavailable verifier leaves the action to you.
 
 ### Qualification and readiness
 

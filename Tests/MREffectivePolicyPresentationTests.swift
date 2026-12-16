@@ -374,19 +374,21 @@ struct MREffectivePolicyPresentationTests {
 
     @Test(arguments: [AutomationRunner.shell, .assistant])
     func renderingAdvancedTemplatesNeverMigratesOrRewritesStoredHandlers(_ runner: AutomationRunner) throws {
-        var rule = AutomationRule(promptTemplate: "Custom prompt {url}")
+        var draft = AutomationSettings()
+        var rule = draft.reviewRequested
         rule.runner = runner
         rule.isEnabled = true
         rule.command = "saved-handler {url}"
         rule.titleTemplate = "Custom title {repo}"
         rule.promptTemplate = "Custom prompt {url}"
         rule.projects = "group/repository"
-        let before = rule
+        draft.reviewRequested = rule
+        let before = draft
         let view = NSHostingView(rootView: Form {
-            AutomationRuleTemplateSettings(rule: Binding(get: { rule }, set: { rule = $0 }))
+            AutomationRuleTemplateSettings(automation: Binding(get: { draft }, set: { draft = $0 }), rule: \.reviewRequested)
         }.frame(width: 650))
         #expect(view.fittingSize.height > 0)
-        #expect(rule == before)
+        #expect(draft == before)
     }
 
     @Test(arguments: [(false, false, false), (false, false, true), (false, true, false), (false, true, true),

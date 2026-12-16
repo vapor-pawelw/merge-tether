@@ -1,8 +1,75 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import MergeTether
 
 struct AutomationSettingsScopeTests {
+    @MainActor @Test(arguments: [TodoAutomationEvent.reviewRequested, .authorFeedback])
+    func restoringTaskInstructionsOnlyChangesThatPromptInTheDraft(_ event: TodoAutomationEvent) throws {
+        let domain = "AutomationSettingsScopeTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.trusted, for: .codex)
+        settings.automation.reviewRequested.promptTemplate = "Review {url}."
+        settings.automation.authorFeedback.promptTemplate = "Follow up with {actor}."
+        try #require(settings.save())
+        let saved = settings.automation
+        let editor = SettingsPolicyEditor(settings: settings)
+        let key: WritableKeyPath<AutomationSettings, AutomationRule> =
+            event == .reviewRequested ? \.reviewRequested : \.authorFeedback
+        editor.draft[keyPath: key].titleTemplate = "Custom {repo}"
+        editor.draft[keyPath: key].projects = "team/repository"
+        editor.draft[keyPath: key].promptTemplate = ""
+        #expect(editor.hasIncompleteRule)
+        var expected = editor.draft
+        expected[keyPath: key].promptTemplate = AutomationSettings()[event].promptTemplate
+        let binding = Binding(get: { editor.draft }, set: { editor.draft = $0 })
+        let view = AutomationRuleTemplateSettings(automation: binding, rule: key)
+        #expect(!view.promptHeader.isDefault)
+        view.promptHeader.restoreDefault()
+        #expect(view.promptHeader.isDefault)
+        #expect(editor.draft == expected)
+        #expect(!editor.hasIncompleteRule)
+        #expect(settings.automation == saved)
+        editor.revert(settings: settings)
+        #expect(editor.draft == saved)
+    }
+
+    @MainActor @Test func restoringCommentInstructionsRemovesOnlyTheCustomCriteria() {
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        let expected = draft
+        draft.aiCommentCriteria = "My criteria"
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        SettingsPromptHeader.commentAssessment(binding).restoreDefault()
+        #expect(draft.aiCommentCriteriaOverride == nil)
+        #expect(draft == expected)
+    }
+
+    @MainActor @Test func clearingFilterInstructionsLeavesTheFilterAndInboxChoiceAlone() {
+        var draft = IncomingReviewFilterSettings(enabled: true, criteria: "Skip drafts", showHiddenReviewsInInbox: false)
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        SettingsPromptHeader.reviewFilter(binding).restoreDefault()
+        #expect(draft == IncomingReviewFilterSettings(enabled: true, showHiddenReviewsInInbox: false))
+        #expect(draft.activeCriteria == nil)
+    }
+
+    @MainActor @Test func clearingActionCriteriaKeepsPromptChecksAndOtherDecisionsIntact() {
+        var draft = AutomationSettings()
+        draft.applyPreset(.full, for: .codex)
+        draft.autoApproveMode = .prompt
+        draft.autoMergeMode = .prompt
+        draft.autoApprovePrompt.criteria = "Only small reviews"
+        draft.autoMergePrompt.criteria = "Only release branches"
+        let binding = Binding(get: { draft }, set: { draft = $0 })
+        SettingsPromptHeader.action(binding.autoApprovePrompt, title: .Settings.settingsAutomationApprovalPrompt).restoreDefault()
+        #expect(draft.autoApproveMode == .prompt && draft.autoApprovePrompt.criteria.isEmpty)
+        #expect(draft.autoMergeMode == .prompt && draft.autoMergePrompt.criteria == "Only release branches")
+        SettingsPromptHeader.action(binding.autoMergePrompt, title: .Settings.settingsAutomationMergePrompt).restoreDefault()
+        #expect(draft.autoMergeMode == .prompt && draft.autoMergePrompt.criteria.isEmpty)
+    }
+
     @MainActor @Test func enablingDoesNotPromiseToResumePausedAutomation() throws {
         let domain = "AutomationSettingsScopeTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))

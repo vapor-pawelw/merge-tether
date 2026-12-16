@@ -307,7 +307,7 @@ struct AutomationSettingsTab: View {
                              help: .Settings.settingsAutomationStartNewReviewsHelp, reset: .startNewReviews, effect: .agent)
                 .disabled(!editor.draft.hasAutomaticActionConsent || !editor.draft.reviewRequested.isEnabled
                     || editor.draft.reviewRequested.runner != .assistant)
-            AutomationRuleTemplateSettings(rule: $editor.draft.reviewRequested)
+            AutomationRuleTemplateSettings(automation: $editor.draft, rule: \.reviewRequested)
         }
 
         Section {
@@ -333,7 +333,7 @@ struct AutomationSettingsTab: View {
                     }
                 }
                 if editor.draft.autoApproveMode == .prompt {
-                    actionPromptEditor($editor.draft.autoApprovePrompt.criteria, .Settings.settingsAutomationApprovalPrompt)
+                    actionPromptEditor($editor.draft.autoApprovePrompt, .Settings.settingsAutomationApprovalPrompt)
                 }
             }
             .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
@@ -361,7 +361,7 @@ struct AutomationSettingsTab: View {
             effectToggle($editor.draft.authorFeedback.isEnabled, .AutomationProfiles.handleAuthorFeedback,
                          effect: editor.draft.authorFeedback.runner == .assistant ? .agent : nil)
                 .disabled(!editor.draft.hasAutomaticActionConsent || editor.draft.authorFeedback.runner == .shell)
-            AutomationRuleTemplateSettings(rule: $editor.draft.authorFeedback)
+            AutomationRuleTemplateSettings(automation: $editor.draft, rule: \.authorFeedback)
         }
 
         Section {
@@ -525,7 +525,7 @@ struct AutomationSettingsTab: View {
             automaticActionPicker($editor.draft.autoMergeMode, .Settings.settingsAutomationAutoMergeToggle)
 
             if editor.draft.autoMergeMode == .prompt {
-                actionPromptEditor($editor.draft.autoMergePrompt.criteria, .Settings.settingsAutomationMergePrompt)
+                actionPromptEditor($editor.draft.autoMergePrompt, .Settings.settingsAutomationMergePrompt)
             }
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 8) {
@@ -575,9 +575,11 @@ struct AutomationSettingsTab: View {
         .pickerStyle(.segmented)
     }
 
-    private func actionPromptEditor(_ criteria: Binding<String>, _ title: LocalizedStringResource) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField(text: criteria, axis: .vertical) { Text(title) }
+    private func actionPromptEditor(_ prompt: Binding<AutomaticActionPrompt>, _ title: LocalizedStringResource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsPromptHeader.action(prompt, title: title)
+            TextField(text: prompt.criteria, axis: .vertical) { Text(title) }
+                .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(3...8)
             Text(.AutomationProfiles.actionCriteriaHelp).font(.caption).foregroundStyle(.secondary)
@@ -626,18 +628,11 @@ struct AutomationSettingsTab: View {
             .help(Text(.Settings.settingsAutomationRequireAssignmentClaimHelp))
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(.PublicationPolicy.publicationAiCommentCriteriaHelp)
-                        .font(.caption).foregroundStyle(.secondary)
+                    SettingsPromptHeader.commentAssessment($editor.draft)
                     TextEditor(text: $editor.draft.aiCommentCriteria)
                         .font(.system(.body, design: .monospaced))
                         .frame(minHeight: 210)
                         .accessibilityLabel(Text(.PublicationPolicy.publicationAiCommentCriteria))
-                    Button {
-                        editor.draft.aiCommentCriteria = AICommentOriginAssessor.criteriaInstructions
-                    } label: {
-                        Text(.PublicationPolicy.publicationRestoreAICommentCriteria)
-                    }
-                    .disabled(editor.draft.aiCommentCriteria == AICommentOriginAssessor.criteriaInstructions)
                 }
                 .padding(.vertical, 8)
             } label: {
@@ -796,9 +791,20 @@ func confirmGlobalAutomationChange(enabling: Bool) -> TodoMonitorService.GlobalA
 
 struct AutomationRuleTemplateSettings: View {
     @Binding var rule: AutomationRule
+    private let defaultPrompt: String
     @State private var showsTemplate = false
 
+    init(automation: Binding<AutomationSettings>, rule: WritableKeyPath<AutomationSettings, AutomationRule>) {
+        _rule = automation[dynamicMember: rule]
+        defaultPrompt = AutomationSettings()[keyPath: rule].promptTemplate
+    }
+
     private var needsTemplate: Bool { rule.isEnabled && !rule.isConfigured }
+
+    var promptHeader: SettingsPromptHeader {
+        SettingsPromptHeader(title: Text(.Settings.settingsAutomationPrompt),
+                             text: $rule.promptTemplate, defaultText: defaultPrompt)
+    }
 
     var body: some View {
         if rule.runner == .shell {
@@ -811,11 +817,15 @@ struct AutomationRuleTemplateSettings: View {
         DisclosureGroup(isExpanded: $showsTemplate) {
             if needsTemplate && rule.runner == .assistant {
                 Text(.AutomationProfiles.taskTemplateNeeded).foregroundStyle(.orange).font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
             }
             TextField(text: $rule.projects) { Text(.Settings.settingsAutomationTodoProjects) }
                 .autocorrectionDisabled()
+                .padding(.top, 8)
             Text(.Settings.settingsAutomationTodoProjectsHelp).font(.caption).foregroundStyle(.secondary)
-            Divider()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Divider().padding(.vertical, 5)
             TextField(text: $rule.titleTemplate) { Text(.Settings.settingsAutomationTitle) }
                 .autocorrectionDisabled()
             if rule.runner == .shell {
@@ -826,10 +836,17 @@ struct AutomationRuleTemplateSettings: View {
                     .font(.body.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TextField(text: $rule.promptTemplate, axis: .vertical) { Text(.Settings.settingsAutomationPrompt) }
-                    .lineLimit(5...8)
+                VStack(alignment: .leading, spacing: 8) {
+                    promptHeader
+                    TextField(text: $rule.promptTemplate, axis: .vertical) { Text(.Settings.settingsAutomationPrompt) }
+                        .labelsHidden()
+                        .lineLimit(5...8)
+                }
+                .padding(.top, 8)
             }
             Text(.Settings.settingsAutomationTemplateHelp).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
         } label: {
             HStack {
                 Text(.AutomationProfiles.ruleDetails)
