@@ -172,6 +172,8 @@ struct AutomationSettingsProfilePicker: View {
     enum Selection: Hashable { case preset(AutomationPreset), custom }
     @Binding var draft: AutomationSettings
     @Binding var lastCustom: AutomationProfileSnapshot?
+    var isPreview = false
+
     var hasCustomOption: Bool {
         draft.packageDecision == .enabled && (lastCustom != nil || AutomationProfileSnapshot.custom(from: draft) != nil)
     }
@@ -198,15 +200,56 @@ struct AutomationSettingsProfilePicker: View {
     }
 
     var body: some View {
-        Picker(selection: Self.selection(for: $draft, lastCustom: $lastCustom)) {
-            Text(.Settings.settingsAutomationPackageChoose).tag(nil as Selection?).disabled(true)
-            ForEach(AutomationPreset.allCases, id: \.self) { preset in
-                Text(preset.title).tag(Selection.preset(preset) as Selection?)
-            }
+        let selection = Self.selection(for: $draft, lastCustom: $lastCustom)
+        HStack(alignment: .top, spacing: 10) {
+            choice(.preset(.safe), title: AutomationPreset.safe.title, detail: .AutomationProfiles.safeSummary, selection: selection)
+            choice(.preset(.trusted), title: AutomationPreset.trusted.title, detail: .AutomationProfiles.trustedSummary, selection: selection)
+            choice(.preset(.full), title: AutomationPreset.full.title, detail: .AutomationProfiles.maxSummary, selection: selection)
             if hasCustomOption {
-                Text(.AutomationProfiles.customizedTitle).tag(Selection.custom as Selection?)
+                choice(.custom, title: .AutomationProfiles.customizedTitle, detail: .AutomationProfiles.customSummary, selection: selection)
             }
-        } label: { Text(.Settings.settingsAutomationPackageTitle) }
+        }
+        .disabled(isPreview)
+        .opacity(isPreview ? 0.5 : 1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(.Settings.settingsAutomationPackageTitle))
+    }
+
+    @ViewBuilder
+    private func choice(_ option: Selection, title: LocalizedStringResource, detail: LocalizedStringResource,
+                        selection: Binding<Selection?>) -> some View {
+        let selected = selection.wrappedValue == option
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let label = VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(title).font(.headline)
+                Spacer(minLength: 0)
+                if selected || !isPreview {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Color.accentColor : Color.secondary.opacity(0.55))
+                        .accessibilityHidden(true)
+                }
+            }
+            Text(detail)
+                .font(.callout).foregroundStyle(.secondary)
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? Color.accentColor.opacity(0.09) : Color.clear, in: shape)
+        .background(Color(nsColor: .controlBackgroundColor), in: shape)
+        .overlay(shape.strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: selected ? 1.5 : 0.5))
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+
+        if isPreview {
+            label
+        } else {
+            Button { if !selected { selection.wrappedValue = option } } label: { label }
+                .buttonStyle(.plain)
+        }
     }
 }
 

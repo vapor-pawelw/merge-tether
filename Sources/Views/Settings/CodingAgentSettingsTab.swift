@@ -17,7 +17,34 @@ final class CodingAgentSettingsEditor {
     var invalidOpenCodeModel: Bool {
         draft.selectedAssistant == .opencode && !OpenCodeCLI.validModel(draft.openCodeModel)
     }
-    var canApply: Bool { hasChanges && !draft.workerExecutionTimeout.hasInvalidOverrides && !invalidOpenCodeModel }
+
+    enum ApplyState: Equatable {
+        case unchanged, ready, retry
+        case storageBlocked, pendingAutomation, invalidTimeout, invalidModel
+
+        var canApply: Bool { self == .ready || self == .retry }
+
+        var pendingMessage: LocalizedStringResource? {
+            switch self {
+            case .invalidTimeout: .WorkerTimeout.invalidOverrides
+            case .invalidModel: .Settings.settingsOpenCodeModelRequired
+            case .pendingAutomation: .Settings.settingsAssistantPendingAutomation
+            case .retry: .Settings.settingsAssistantSaveFailed
+            case .ready: .Settings.settingsAssistantApplyNotice
+            case .unchanged, .storageBlocked: nil
+            }
+        }
+    }
+
+    func applyState(in settings: SettingsManager) -> ApplyState {
+        if settings.configurationSaveBlock != nil { return .storageBlocked }
+        guard hasChanges else { return .unchanged }
+        if draft.workerExecutionTimeout.hasInvalidOverrides { return .invalidTimeout }
+        if invalidOpenCodeModel { return .invalidModel }
+        // A failed Automation save can leave an unaccepted policy in memory.
+        if settings.configuredAutomation != settings.acceptedAutomation { return .pendingAutomation }
+        return saveFailed ? .retry : .ready
+    }
 
     func update(from settings: SettingsManager) {
         let preferences = settings.acceptedAutomation.codingAgentPreferences
@@ -37,18 +64,13 @@ final class CodingAgentSettingsEditor {
         let settings = monitor.settings
         update(from: settings)
         guard hasChanges else { return true }
-        guard canApply else { return false }
+        guard applyState(in: settings).canApply else { return false }
         let previous = settings.automation
-        // A failed Automation save can leave an unaccepted policy in memory.
-        guard settings.configuredAutomation == settings.acceptedAutomation else {
-            saveFailed = true
-            return false
-        }
         settings.automation.codingAgentPreferences = draft
         guard monitor.applySettings() else {
             settings.automation = previous
             settings.save()
-            saveFailed = true
+            saveFailed = settings.configurationSaveBlock == nil
             return false
         }
         update(from: settings)
@@ -88,11 +110,7 @@ struct CodingAgentSettingsTab: View {
             .fixedSize()
             .padding(.vertical, 10)
 
-            if editor.hasChanges {
-                pendingChanges
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 8)
-            }
+            saveStatus
 
             if page == .settings {
                 Form {
@@ -109,9 +127,9 @@ struct CodingAgentSettingsTab: View {
                                 .toggleStyle(.checkbox)
                         }
                     }
-                    powerSettings
+                    powerSettings.disabled(monitor.settings.persistenceStore.synchronizationFailed)
                     WorkerExecutionTimeoutSettingsView(policy: $editor.draft.workerExecutionTimeout, repositories: timeoutRepositories)
-                    conversationDestination
+                    conversationDestination.disabled(monitor.settings.persistenceStore.synchronizationFailed)
                 }
                 .formStyle(.grouped)
             } else {
@@ -120,6 +138,19 @@ struct CodingAgentSettingsTab: View {
                 }
                 .formStyle(.grouped)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var saveStatus: some View {
+        let state = editor.applyState(in: monitor.settings)
+        SettingsPersistenceNotice(settings: monitor.settings,
+            revert: state == .storageBlocked && editor.hasChanges ? { editor.revert() } : nil)
+        if let message = state.pendingMessage {
+            pendingChanges(state, message: message)
+                .padding(.horizontal, 22)
+                .padding(.top, monitor.settings.automaticActionsAllowed ? 0 : 10)
+                .padding(.bottom, 8)
         }
     }
 
@@ -137,8 +168,6 @@ struct CodingAgentSettingsTab: View {
             if let warning = selectedAgentWarning {
                 AssistantSetupWarning(message: warning)
             }
-
-            PersistenceDegradedBanner(settings: monitor.settings)
         } footer: {
             Text(.Settings.settingsAssistantUseHelp)
         }
@@ -157,19 +186,8 @@ struct CodingAgentSettingsTab: View {
         }
     }
 
-    private var pendingChanges: some View {
-        let invalid = editor.draft.workerExecutionTimeout.hasInvalidOverrides
-        let hasError = editor.saveFailed || invalid || editor.invalidOpenCodeModel
-        let message: LocalizedStringResource
-        if invalid {
-            message = .WorkerTimeout.invalidOverrides
-        } else if editor.invalidOpenCodeModel {
-            message = .Settings.settingsOpenCodeModelRequired
-        } else if editor.saveFailed {
-            message = .Settings.settingsAssistantSaveFailed
-        } else {
-            message = .Settings.settingsAssistantApplyNotice
-        }
+    private func pendingChanges(_ state: CodingAgentSettingsEditor.ApplyState, message: LocalizedStringResource) -> some View {
+        let hasError = state != .ready
         return HStack(alignment: .center, spacing: 12) {
             Label {
                 Text(message)
@@ -182,8 +200,9 @@ struct CodingAgentSettingsTab: View {
             .font(.callout)
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { editor.revert() } label: { Text(.AutomationProfiles.revert) }
-            Button { editor.apply(monitor: monitor) } label: { Text(.Settings.settingsAssistantApplyNow) }
-                .disabled(!editor.canApply)
+            if state.canApply {
+                Button { editor.apply(monitor: monitor) } label: { Text(.Settings.settingsAssistantApplyNow) }
+            }
         }
         .padding(10)
         .background((hasError ? Color.orange : Color.accentColor).opacity(0.08), in: RoundedRectangle(cornerRadius: 8))

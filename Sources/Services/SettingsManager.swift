@@ -22,6 +22,23 @@ final class SettingsManager {
         Set(persistenceStore.failures.keys).subtracting(Self.conveniencePersistenceKeys)
     }
     var automaticActionsAllowed: Bool { persistenceDegraded.isEmpty }
+    enum ConfigurationSaveBlock: Equatable {
+        case synchronization, unreadableSettings
+    }
+
+    /// Only records required by save() can prevent acceptance of a configuration.
+    /// An unrelated journal failure still pauses automatic actions independently.
+    var configurationSaveBlock: ConfigurationSaveBlock? {
+        let required = [Key.automation, Key.boardSources, Key.independentApprovalPreferences, Key.mergeRequestRecords]
+        if required.contains(where: persistenceStore.hasUnreadableValue(forKey:))
+            || (persistenceStore.hasUnreadableValue(forKey: Key.mergeRequestAccountRecords)
+                && (!activeAccounts.isEmpty || !mrSettingsArchive.accountNames.isEmpty)) {
+            return .unreadableSettings
+        }
+        guard persistenceStore.synchronizationFailed else { return nil }
+        return persistenceStore.canRecheckSynchronization ? .synchronization : .unreadableSettings
+    }
+
     var automaticWritesAllowed: Bool { automaticActionsAllowed && accountReadyForWrites && automation.hasAutomaticActionConsent }
     var automaticPublicWritesAllowed: Bool { automaticActionsAllowed && accountReadyForWrites && automation.hasAutomaticPublicActionConsent }
     private static let conveniencePersistenceKeys: Set<String> = [

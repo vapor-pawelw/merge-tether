@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Reset an individual task or AI assessment prompt in Settings. For approval, merge and review filters, **Clear Criteria** returns the field to its empty default.
+- Agent and Automation settings warn you when saving is unavailable and hide Apply. Choose **Check Again** directly in the warning to retry without applying changes or resuming automation.
+- Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.
+- Compare automation profiles and change common rules on one Mac settings screen. While automation is off, dimmed profile cards show which profile will apply when you turn it on. See agent tasks alongside public actions and open each action for filters and other options. The preview also shows when applying changes will leave automation paused.
 - Skip a queued re-review when a verified review already covers the current revision, target and conversation. Finishing comment review can then proceed to approval under the configured policy.
 - Use **Delete draft (dismiss finding)** on Mac, iPhone and iPad to remove a draft and dismiss its finding in one step. The standalone draft deletion option was removed.
 - Open a conversation about a blocked run from **View recovery steps**. The prompt describes the pending decision and asks the agent to compare possible next steps.

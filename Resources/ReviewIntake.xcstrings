@@ -52,6 +52,13 @@
         }
       }
     },
+    "reviewIntakeCriteriaRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Enter criteria or turn off the filter to save." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz kryteria lub wyłącz filtr, aby zapisać zmiany." } }
+      }
+    },
     "reviewIntakeExampleDraft": {
       "extractionState": "manual",
       "localizations": {

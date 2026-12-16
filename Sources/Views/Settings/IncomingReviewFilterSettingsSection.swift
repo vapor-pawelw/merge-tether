@@ -17,7 +17,7 @@ struct IncomingReviewFilterSettingsSection: View {
             Toggle(isOn: $draft.enabled) { Text(.ReviewIntake.reviewIntakeToggle) }
             if draft.enabled {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(.ReviewIntake.reviewIntakeCriteria)
+                    SettingsPromptHeader.reviewFilter($draft)
                     TextEditor(text: $draft.criteria)
                         .font(.body)
                         .frame(minHeight: 85)
@@ -49,14 +49,18 @@ struct IncomingReviewFilterSettingsSection: View {
                 agentStatus
             }
             if draft != monitor.settings.incomingReviewFilterSettings {
+                let needsCriteria = draft.enabled && draft.activeCriteria == nil
                 HStack {
+                    if needsCriteria {
+                        Text(.ReviewIntake.reviewIntakeCriteriaRequired).font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button(.ReviewIntake.reviewIntakeSave) {
                         let criteriaChanged = draft.activeCriteria != monitor.settings.incomingReviewFilterSettings.activeCriteria
                         saveFailed = !monitor.settings.saveIncomingReviewFilterSettings(draft)
                         if !saveFailed && criteriaChanged { monitor.incomingReviewFilter.configurationChanged() }
                     }
-                    .disabled(draft.enabled && draft.activeCriteria == nil)
+                    .disabled(needsCriteria)
                 }
             }
             if saveFailed { Text(.ReviewIntake.reviewIntakeSaveFailed).foregroundStyle(.red) }

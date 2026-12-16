@@ -5,10 +5,8 @@ struct AutomationScopeSettingsView: View {
     @State private var confirmingDraftAutomation = false
 
     var body: some View {
-        VStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(.Settings.settingsAutomationScopeImmediate)
-                    .font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
                 Picker(selection: Binding(
                     get: { monitor.settings.automation.scope.mode },
                     set: { mode in
@@ -19,7 +17,9 @@ struct AutomationScopeSettingsView: View {
                     Text(.Settings.settingsAutomationScopeAll).tag(MRAutomationScope.Mode.all)
                     Text(.Settings.settingsAutomationScopeSelected).tag(MRAutomationScope.Mode.selected)
                 } label: { Text(.Settings.settingsAutomationScopeTitle) }
-                Text(.Settings.settingsAutomationScopeHelp).font(.caption).foregroundStyle(.secondary)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .help(Text(.Settings.settingsAutomationScopeHelp))
                 Toggle(isOn: Binding(
                     get: { monitor.settings.automation.scope.pauseDraftsByDefault },
                     set: { paused in
@@ -36,13 +36,12 @@ struct AutomationScopeSettingsView: View {
                             }
                         }
                     }
-                )) { Text(.Menu.menuScopePauseDrafts) }
+                )) { Text(.AutomationProfiles.pauseDrafts) }
                 .toggleStyle(.checkbox)
                 .disabled(confirmingDraftAutomation)
-                Text(.Menu.menuScopePauseDraftsHelp).font(.caption).foregroundStyle(.secondary)
+                .help(Text(.Menu.menuScopePauseDraftsHelp))
                 if monitor.settings.configuredAutomation.hasEnabledAutomation,
                    monitor.settings.boardOrderingMethod == .automatic {
-                    Divider()
                     Picker(selection: Binding(
                         get: { monitor.settings.boardGrouping },
                         set: { grouping in
@@ -53,12 +52,15 @@ struct AutomationScopeSettingsView: View {
                         Text(.BoardActivity.withoutAutomationChoice).tag(MRBoardGrouping.withoutAutomation)
                         Text(.BoardActivity.draftsChoice).tag(MRBoardGrouping.drafts)
                     } label: { Text(.BoardActivity.groupingTitle) }
-                    Text(.BoardActivity.groupingHelp).font(.caption).foregroundStyle(.secondary)
+                    .help(Text(.BoardActivity.groupingHelp))
                 }
+                Text(.AutomationProfiles.scopePrecedence).font(.callout).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 20).padding(.top, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             ManagedMergeRequestsView(monitor: monitor)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onAppear {
             monitor.authoredMergeRequests.setVisible(true)

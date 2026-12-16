@@ -415,6 +415,15 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     mutating func configurePublicationRulesIndependently() {
         if !allowAutomaticPublicActions { hasIndependentPublicationRules = true }
     }
+
+    mutating func restoreProfilePublication(from snapshot: AutomationProfileSnapshot) {
+        publicationMode = snapshot.publication
+        hasIndependentPublicationRules = snapshot.independentPublicationRules ?? false
+        publicationRestrictions.requireAI = snapshot.requireAI
+        publicationRestrictions.allowBotReplies = snapshot.botReplies ?? false
+        publishOtherReviewThreadReplies = snapshot.otherReviewThreadReplies ?? false
+    }
+
     var workflowRules = MergeWorkflowRules()
     var scope = MRAutomationScope()
     private var assistantDefaultsVersion = 1
