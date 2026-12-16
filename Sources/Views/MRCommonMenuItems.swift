@@ -312,7 +312,7 @@ func confirmAssistantRetry(_ job: AssistantAutomationRunner.Handoff, for item: M
     let request = item?.mergeRequest ?? monitor.currentRequest(for: job)
     let choice: AssistantRetryChoice
     if let recovery = monitor.recoverySuggestion(for: job) {
-        guard let confirmed = confirmAssistantRecovery(recovery, job: job, request: request) else { return nil }
+        guard let confirmed = confirmAssistantRecovery(recovery, job: job, request: request, settings: monitor.settings) else { return nil }
         choice = confirmed
     } else {
         choice = .standard
@@ -352,7 +352,7 @@ enum AssistantRetryChoice {
 
 @MainActor
 private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: AssistantAutomationRunner.Handoff,
-                                      request: GitLabMergeRequest?) -> AssistantRetryChoice? {
+                                      request: GitLabMergeRequest?, settings: SettingsManager) -> AssistantRetryChoice? {
     let skipsCheckstyle = recovery.action == .skipCheckstyleOnce
     let alert = NSAlert()
     alert.alertStyle = skipsCheckstyle || recovery.risk != nil ? .warning : .informational
@@ -372,6 +372,7 @@ private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: Ass
     if let manual {
         paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryNormalEffect(
             String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))))
+        let discussion = manual.discussionContext(for: job, recovery: recovery)
         if manual.requestURL != nil || manual.runFilesURL != nil {
             let links = NSHostingView(rootView: HStack(spacing: 8) {
                 if let url = manual.runFilesURL {
@@ -381,6 +382,18 @@ private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: Ass
                 }
                 if let url = manual.requestURL {
                     Button { NSWorkspace.shared.open(url) } label: { Text(.Menu.menuActionOpenInBrowser) }
+                }
+                if let discussion {
+                    Button {
+                        let choosingDestination = NSEvent.modifierFlags.contains(.option)
+                        NSApp.stopModal(withCode: .abort)
+                        Task {
+                            await AssistantConversationPresenter.start(discussion, settings: settings,
+                                choosingDestination: choosingDestination)
+                        }
+                    } label: {
+                        Text(.AssistantJobs.assistantJobsRecoveryDiscuss)
+                    }
                 }
             }.fixedSize())
             links.frame.size = links.fittingSize

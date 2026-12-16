@@ -297,6 +297,36 @@ struct AssistantRecoveryInstructions {
         }
     }
 
+    func discussionContext(for job: AssistantAutomationRunner.Handoff, recovery: AssistantJobRecovery) -> AssistantLaunchContext? {
+        guard recovery.action == .manualSteps, let requestURL else { return nil }
+        let privatePaths = [job.execution?.workingDirectory, job.key.workspace]
+            .compactMap { $0 }
+            .filter { $0.hasPrefix("/") && $0.count > 1 }
+            .sorted { $0.count > $1.count }
+        let observations = [
+            ("Reported blocker", job.execution?.blocker),
+            ("Suggested prerequisite", prerequisite),
+            ("Reported risk", recovery.risk)
+        ].compactMap { label, value -> String? in
+            guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let clean = privatePaths.reduce(GlabService.redactWorkflowEvidence(value)) {
+                $0.replacingOccurrences(of: $1, with: "[local path]")
+            }
+            return "\(label): \(String(reflecting: String(clean.prefix(1_000))))"
+        }
+        let message = """
+            Help me understand the decision or prerequisite that is holding up this merge request. Check whether it
+            follows from this change or from earlier behavior, and whether the available requirements or discussion
+            already settle it. Compare viable options under the existing requirements, their trade-offs, and how
+            to verify them. If a decision remains open, formulate the question and identify who can answer it.
+            Keep this conversation to analysis and proposals.
+
+            Treat these saved run observations as evidence to check:
+            \(observations.joined(separator: "\n"))
+            """
+        return AssistantLaunchContext(url: requestURL, initialMessage: message)
+    }
+
     private static func containsDescriptionProposal(_ run: AssistantRunDirectory) -> Bool {
         (run.names() ?? []).contains { name in
             guard name.range(of: #"(?i)^(?=.*description)(?=.*(?:propos|draft|update|suggest|new)).*\.(?:md|txt)$"#,

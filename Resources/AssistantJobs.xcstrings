@@ -113,6 +113,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Otwiera instrukcję naprawy. Ponowienie wymaga potwierdzenia."}}
       }
     },
+    "assistant.jobs.recovery.discuss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Discuss with an agent"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Omów z agentem"}}
+      }
+    },
     "assistant.jobs.recovery.manual.description.proposal": {
       "extractionState": "manual",
       "localizations": {

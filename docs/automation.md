@@ -312,6 +312,8 @@ CLI actions ask for your message before opening Terminal with the MR link and yo
 
 **OpenCode Desktop** (2.4.0 or later) opens a new draft with the MR link in the composer. You send it from OpenCode. It uses the configured workspace or a fresh empty folder. **OpenCode CLI in Terminal** starts the interactive CLI with the MR link and the message you entered.
 
+When a blocked run needs a manual step, **View recovery steps → Discuss with an agent** opens the same kind of conversation. It prepares a prompt with the reported blocker, prerequisite and risk, and asks the agent to compare the options and identify decisions still needed. T3 Code and OpenCode Desktop prefill a draft. ChatGPT and Claude Desktop receive the prompt as an attachment. Terminal conversations start with an editable message. Hold **Option** to choose another destination or copy the prompt.
+
 Opening an external destination is not proof that its work completed. A manual session must coordinate ownership before fixing a pipeline already being handled elsewhere. MergeTether’s remote-evidence and publication rules still apply to drafts eligible for automatic publication.
 
 ## To-dos become MR actions

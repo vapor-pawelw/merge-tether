@@ -85,6 +85,31 @@ struct MRHumanActionTests {
         #expect(!recovery.workerInstructions(previousBlocker: blocker).contains("Read the live merge request description"))
     }
 
+    @Test func discussingManualRecoveryCarriesTheDecisionWithoutPrivateRunMaterial() throws {
+        let runPath = "/private/fixture-run"
+        let url = try #require(URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2"))
+        var job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: "gitlab.example.test", projectID: 1, iid: 2), username: "author",
+            workspace: "/private/fixture-workspace", access: .gitLabRead), title: "Worker", prompt: "Check a change",
+            createdAt: .distantPast, allowsPush: false)
+        job.mergeRequestURL = url
+        job.execution = .init(state: .blocked, summary: "Private summary", output: "Private transcript",
+            workingDirectory: runPath, blocker: "The service owner must select the supported sign-in method.")
+        let recovery = AssistantJobRecovery(kind: "manualSteps", title: "Confirm sign-in method",
+            plan: "Confirm the supported method with the service owner before updating \(runPath)/proposal.md.",
+            risk: "token=synthetic-secret")
+        let instructions = AssistantRecoveryInstructions(recovery: recovery, job: job)
+        let context = try #require(instructions.discussionContext(for: job, recovery: recovery))
+        let message = try #require(context.initialMessage)
+
+        #expect(context.url == url)
+        #expect(message.contains("The service owner must select the supported sign-in method."))
+        #expect(message.contains("Confirm the supported method with the service owner"))
+        #expect(message.contains("Compare viable options"))
+        #expect(!message.contains(runPath) && !message.contains("synthetic-secret"))
+        #expect(!message.contains("Private summary") && !message.contains("Private transcript"))
+    }
+
     @Test(arguments: [false, true])
     func reReviewConfirmationDistinguishesGenericReadinessFromAnOutstandingConcern(_ concrete: Bool) throws {
         var item = item()
