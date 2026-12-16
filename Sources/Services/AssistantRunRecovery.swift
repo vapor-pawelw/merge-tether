@@ -85,46 +85,62 @@ extension AssistantRunRepository {
 
     private func preserveEdits(in recovery: AssistantRunRecovery) async -> Bool {
         for (index, checkout) in checkouts.enumerated() {
-            // A --no-checkout clone has neither a worktree nor an index. Comparing the
-            // absent index to HEAD would manufacture a deletion of every tracked file.
-            if checkout === directory, metadata.entry("index") == nil, checkout.names() == [".git"] { continue }
             let prefix = "checkout-\(index)"
-            let options = Self.patchOptions + ["--ignore-submodules=all"]
-            guard let staged = await Self.git(options + ["--cached"], in: checkout), staged.exitCode == 0,
-                  let unstaged = await Self.git(options, in: checkout), unstaged.exitCode == 0,
-                  recovery.save(staged.stdout, as: "\(prefix)-staged.patch"),
-                  recovery.save(unstaged.stdout, as: "\(prefix)-unstaged.patch"),
-                  let others = await Self.git(["ls-files", "-z", "--others", "--exclude-standard"], in: checkout),
+            var changed = false
+            // A --no-checkout clone may contain a patch or other local files. Diffing
+            // a missing index would produce fake deletions and require missing blobs.
+            if checkout !== directory || metadata.entry("index") != nil {
+                let options = Self.patchOptions + ["--ignore-submodules=all"]
+                guard let staged = await Self.git(options + ["--cached"], in: checkout), staged.exitCode == 0,
+                      let unstaged = await Self.git(options, in: checkout), unstaged.exitCode == 0,
+                      recovery.save(staged.stdout, as: "\(prefix)-staged.patch"),
+                      recovery.save(unstaged.stdout, as: "\(prefix)-unstaged.patch") else { return false }
+                changed = !staged.stdout.isEmpty || !unstaged.stdout.isEmpty
+            }
+            guard let others = await Self.git(["ls-files", "-z", "--others", "--exclude-standard"], in: checkout),
                   others.exitCode == 0,
                   let ignored = await Self.git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], in: checkout),
                   ignored.exitCode == 0,
                   let indexFlags = await Self.git(["ls-files", "-z", "-v", "--cached"], in: checkout),
                   indexFlags.exitCode == 0 else { return false }
-            let hidden = Self.records(indexFlags.stdout).compactMap { record -> String? in
+            let hidden = Set(Self.records(indexFlags.stdout).compactMap { record -> String? in
                 guard let flag = record.first, flag == "S" || flag.isLowercase else { return nil }
                 return String(record.dropFirst(2))
-            }
-            let files = Self.records(others.stdout) + Self.records(ignored.stdout).filter { !Self.isBuildProduct($0) } + hidden
+            })
+            let local = Self.records(ignored.stdout).filter { !Self.isBuildProduct($0) }
+            let files = Self.records(others.stdout) + local + hidden.sorted()
             for (file, path) in files.enumerated() {
-                let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-                guard let name = parts.last, !name.isEmpty,
-                      let folder = parts.dropLast().reduce(checkout as AssistantRunDirectory?, { $0?.child($1) }) else { return false }
-                guard let entry = folder.entry(name) else {
-                    // A sparse checkout can omit a skip-worktree path entirely.
-                    if hidden.contains(path), folder.names()?.contains(name) == false { continue }
-                    return false
-                }
-                guard entry.isOwned, entry.isFile || entry.isLink,
-                      let patch = await Self.git(Self.patchOptions + ["--no-index", "--", "/dev/null", path], in: checkout),
+                guard !Task.isCancelled, let present = Self.fileIsPresent(path, in: checkout) else { return false }
+                if !present && hidden.contains(path) { continue }
+                guard present, let patch = await Self.git(Self.patchOptions + ["--no-index", "--", "/dev/null", path], in: checkout),
                       patch.exitCode == 1, !patch.stdout.isEmpty,
                       recovery.save(patch.stdout, as: "\(prefix)-file-\(file).patch") else { return false }
+                changed = true
             }
-            if !staged.stdout.isEmpty || !unstaged.stdout.isEmpty || !files.isEmpty {
-                guard let head = await Self.git(["rev-parse", "--verify", "HEAD"], in: checkout), head.exitCode == 0,
-                      recovery.save(head.stdout, as: "\(prefix)-head.txt") else { return false }
+            if changed {
+                guard let head = await Self.git(["rev-parse", "--verify", "--quiet", "HEAD"], in: checkout),
+                      head.exitCode == 0 || head.exitCode == 1 else { return false }
+                let base = head.exitCode == 0 ? head.stdout : Data("unborn\n".utf8)
+                guard recovery.save(base, as: "\(prefix)-head.txt") else { return false }
             }
         }
         return true
+    }
+
+    /// Missing parent folders are normal for a sparse checkout. Existing inaccessible
+    /// paths and symlink ancestors must still block removal.
+    private static func fileIsPresent(_ path: String, in checkout: AssistantRunDirectory) -> Bool? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        var folder = checkout
+        for (index, name) in parts.enumerated() {
+            guard !name.isEmpty, name != ".", name != ".." else { return nil }
+            guard let entry = folder.entry(name) else { return folder.names()?.contains(name) == false ? false : nil }
+            guard entry.isOwned else { return nil }
+            if index == parts.count - 1 { return entry.isFile || entry.isLink ? true : nil }
+            guard let child = folder.child(name) else { return nil }
+            folder = child
+        }
+        return nil
     }
 
     private static func isBuildProduct(_ path: String) -> Bool {

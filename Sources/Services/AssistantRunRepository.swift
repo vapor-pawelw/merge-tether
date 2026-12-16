@@ -19,12 +19,13 @@ struct AssistantRunRepository {
         let bare = directory.entry(".git") == nil && isBareRepository(directory)
         guard let metadata = bare ? directory : directory.child(".git"), metadata.isCurrent,
               metadataTreeIsLocal(metadata, depth: 0),
-              metadata.entry("commondir") == nil, metadata.entry("config.worktree") == nil,
+              metadata.entry("commondir") == nil, metadata.entry("modules") == nil,
               metadata.child("info")?.entry("grafts") == nil,
               metadata.child("objects")?.child("info")?.entry("http-alternates") == nil,
               let config = metadata.read("config"),
               let configuration = await git(["config", "--file", "-", "--no-includes", "--null", "--list"], in: directory, input: config),
               configuration.exitCode == 0, supportedConfig(configuration.stdout, bare: bare),
+              await supportedWorktreeConfigs(metadata, in: directory),
               let worktrees = registeredWorktrees(metadata: metadata, in: run),
               let gitDir = await git(["rev-parse", "--absolute-git-dir"], in: directory), gitDir.exitCode == 0,
               gitDir.stdout == Data((metadata.path + "\n").utf8) else { return nil }
@@ -134,9 +135,33 @@ struct AssistantRunRepository {
         if bare, entries.filter({ $0 == "core.bare" || $0.hasPrefix("core.bare\n") }) != ["core.bare\ntrue"] { return false }
         return entries.allSatisfy { record in
             let key = record.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-            return coreKeys.contains(key) || key.hasPrefix("user.") || key.hasPrefix("branch.") || key == "extensions.partialclone"
+            return coreKeys.contains(key) || key.hasPrefix("user.") || key.hasPrefix("branch.")
+                || ["extensions.partialclone", "extensions.worktreeconfig"].contains(key)
                 || (key.hasPrefix("remote.") && [".url", ".fetch", ".tagopt", ".promisor", ".partialclonefilter"].contains(where: key.hasSuffix))
         }
+    }
+
+    /// Sparse checkouts enable per-worktree config. Accept only the sparse index
+    /// settings, never includes, filters or a redirect to another working tree.
+    private static func supportedWorktreeConfigs(_ metadata: AssistantRunDirectory,
+                                                  in repository: AssistantRunDirectory) async -> Bool {
+        var directories = [metadata]
+        if let registrations = metadata.child("worktrees") {
+            guard let names = registrations.names() else { return false }
+            for name in names {
+                guard let registration = registrations.child(name) else { return false }
+                directories.append(registration)
+            }
+        }
+        for directory in directories where directory.entry("config.worktree") != nil {
+            guard let config = directory.read("config.worktree"),
+                  let parsed = await git(["config", "--file", "-", "--no-includes", "--null", "--list"], in: repository, input: config),
+                  parsed.exitCode == 0, records(parsed.stdout).allSatisfy({ record in
+                      let key = record.prefix { $0 != "\n" }
+                      return ["core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"].contains(String(key))
+                  }) else { return false }
+        }
+        return true
     }
 
     private static func reclaimClassFiles(_ directory: AssistantRunDirectory, depth: Int) {

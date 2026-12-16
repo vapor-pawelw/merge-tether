@@ -406,7 +406,45 @@ struct AssistantRunReclamationTests {
         #expect(try Data(contentsOf: upstream.appending(path: "pom.xml")) == Data("<project/>\n".utf8))
     }
 
-    @Test(arguments: ["outside-worktree", "outside-gitdir", "metadata-link", "locked", "running-git", "outside-config"])
+    @Test(arguments: ["missing-index", "sparse", "no-commit"])
+    func recoversAPatchFromAnIncompleteOrSparseCheckout(_ layout: String) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let source = fixture.home.appending(path: "source")
+        try FileManager.default.createDirectory(at: source.appending(path: "sub/module"), withIntermediateDirectories: true)
+        _ = try await initialize(source)
+        try Data("upstream file".utf8).write(to: source.appending(path: "sub/module/source.txt"))
+        try await git(["add", "--", "sub"], in: source)
+        try await git(["commit", "-m", "Nested directory"], in: source)
+        let head = try await git(["rev-parse", "HEAD"], in: source)
+        let repo = fixture.run.appending(path: "working")
+        if layout == "no-commit" {
+            try await git(["init", "--quiet", repo.path], in: fixture.home)
+        } else {
+            try await git(["config", "uploadpack.allowFilter", "true"], in: source)
+            let mode = layout == "sparse" ? "--sparse" : "--no-checkout"
+            try await git(["clone", "--no-local", "--filter=blob:none", mode, "--", source.path, repo.path], in: fixture.home)
+            try await git(["remote", "set-url", "origin", "https://invalid.example.test/source.git"], in: repo)
+            try #require(!exists(repo.appending(path: "sub")))
+        }
+        let changes = Data("private edits\n".utf8)
+        try changes.write(to: repo.appending(path: "local work.patch"))
+
+        // when
+        try await fixture.clean(state: "closed", head: head)
+
+        // then
+        #expect(!exists(repo))
+        let files = try recoveryFiles(in: fixture)
+        let patches = files.filter { $0.pathExtension == "patch" }
+        try #require(patches.count == 1)
+        try await git(["apply", "--", patches[0].path], in: source)
+        #expect(try Data(contentsOf: source.appending(path: "local work.patch")) == changes)
+        #expect(try Data(contentsOf: source.appending(path: "sub/module/source.txt")) == Data("upstream file".utf8))
+    }
+
+    @Test(arguments: ["outside-worktree", "outside-gitdir", "metadata-link", "locked", "running-git", "outside-config", "redirected-sparse"])
     func preservesUnverifiedOrBusyGitRelationships(_ scenario: String) async throws {
         // given
         let fixture = try Fixture()
@@ -430,6 +468,9 @@ struct AssistantRunReclamationTests {
             try Data().write(to: clone.appending(path: ".git/index.lock"))
         case "outside-config":
             try await git(["config", "core.worktree", external.path], in: clone)
+        case "redirected-sparse":
+            try await git(["config", "extensions.worktreeConfig", "true"], in: clone)
+            try await git(["config", "--worktree", "core.worktree", external.path], in: clone)
         default: Issue.record("Unknown Git fixture")
         }
         // when
