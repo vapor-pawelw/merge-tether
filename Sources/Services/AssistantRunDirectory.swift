@@ -95,8 +95,33 @@ final class AssistantRunDirectory {
 
     func read(_ name: String, limit: Int = 16_384) -> Data? {
         guard let entry = entry(name), entry.bytes <= limit, let handle = openFile(name, matching: entry) else { return nil }
-        let content = (try? handle.read(upToCount: limit + 1)) ?? Data()
-        return content.count <= limit ? content : nil
+        do {
+            let content = try handle.read(upToCount: limit + 1) ?? Data()
+            return content.count == entry.bytes ? content : nil
+        } catch { return nil }
+    }
+
+    func privateDirectory(_ name: String, allowExisting: Bool = false) -> AssistantRunDirectory? {
+        guard Self.isComponent(name), isCurrent,
+              mkdirat(descriptor, name, 0o700) == 0 || (allowExisting && errno == EEXIST),
+              let directory = child(name), directory.identity.stat.st_mode & 0o077 == 0 else { return nil }
+        return directory
+    }
+
+    /// A failed or redirected rescue must never authorize removal of the source.
+    func save(_ bytes: Data, as name: String) -> Bool {
+        guard Self.isComponent(name), isCurrent else { return false }
+        let file = openat(descriptor, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return false }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: bytes)
+            try handle.synchronize()
+            var info = stat()
+            guard fstat(file, &info) == 0, info.st_size == bytes.count, info.st_nlink == 1 else { return false }
+            try handle.close()
+            return isCurrent && entry(name).map(Entry(stat: info).matches) == true
+        } catch { return false }
     }
 
     @discardableResult
@@ -113,7 +138,8 @@ final class AssistantRunDirectory {
     /// A failed unlink leaves the remaining tree available for a later inspection.
     func removeContents() -> Bool {
         guard isCurrent, let names = names() else { return false }
-        for name in names {
+        // Keep the repository discoverable when a locked worktree file needs a later retry.
+        for name in names.filter({ $0 != ".git" }) + names.filter({ $0 == ".git" }) {
             guard let entry = entry(name) else { return false }
             if entry.isDirectory {
                 guard let child = child(name), child.removeContents() else { return false }

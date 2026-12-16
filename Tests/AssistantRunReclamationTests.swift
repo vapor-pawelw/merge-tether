@@ -36,7 +36,7 @@ struct AssistantRunReclamationTests {
     }
 
     @Test(arguments: ["clean", "ignored", "outside"])
-    func reclaimsOnlyReproducibleBareRepositoriesAndTheirLinkedWorktrees(_ scenario: String) async throws {
+    func reclaimsOwnedBareRepositoriesAndTheirLinkedWorktrees(_ scenario: String) async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         let upstream = fixture.home.appending(path: "upstream", directoryHint: .isDirectory)
@@ -54,8 +54,8 @@ struct AssistantRunReclamationTests {
         }
 
         try await fixture.clean(state: "closed", head: head)
-        #expect(exists(bare) == (scenario != "clean"))
-        #expect(exists(checkout) == (scenario != "clean"))
+        #expect(exists(bare) == (scenario == "outside"))
+        #expect(exists(checkout) == (scenario == "outside"))
         #expect(exists(upstream))
     }
 
@@ -132,38 +132,221 @@ struct AssistantRunReclamationTests {
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
-    @Test(arguments: ["modified", "untracked", "ignored", "unpublished", "dangling", "outside-worktree", "linked-dirty", "skip-worktree", "outside-gitdir"])
-    func retainsUniqueWorkAndUnverifiableGitRelationships(_ scenario: String) async throws {
+    @Test(arguments: ["promisor", "metadata-only", "obsolete-head", "stale-registration", "bare", "alternate", "deep"])
+    func removesHistoricalGitLayoutsWithoutFetchingOrDeletingBorrowedObjects(_ layout: String) async throws {
+        // given
+        let fixture = try Fixture(useLegacyStorage: true)
+        defer { fixture.remove() }
+        let upstream = fixture.home.appending(path: "source")
+        try FileManager.default.createDirectory(at: upstream, withIntermediateDirectories: false)
+        let head = try await initialize(upstream)
+        let repo = fixture.run.appending(path: layout == "deep" ? "verification/a/b/c/d/e/nested" : "verification")
+        var flags = layout == "bare" ? ["--bare"] : layout == "alternate" ? ["--shared"] : ["--no-hardlinks"]
+        if layout == "promisor" || layout == "metadata-only" {
+            try await git(["config", "uploadpack.allowFilter", "true"], in: upstream)
+            flags = ["--no-local", "--filter=blob:none"]
+            if layout == "metadata-only" { flags.append("--no-checkout") }
+        }
+        try await git(["clone"] + flags + ["--", upstream.path, repo.path], in: fixture.home)
+        try await git(["remote", "set-url", "origin", "https://invalid.example.test/source.git"], in: repo)
+        if layout == "metadata-only" {
+            let objects = try await git(["rev-list", "--objects", "--all", "--missing=print"], in: repo)
+            try #require(objects.contains("\n?"))
+        }
+        if layout == "stale-registration" {
+            let removed = fixture.run.appending(path: "tmp/removed")
+            try await git(["worktree", "add", "--detach", removed.path, head], in: repo)
+            try FileManager.default.removeItem(at: removed)
+        }
+        if layout == "deep" {
+            for index in 0..<320 { _ = try fixture.directory("tmp/component-cache/part-\(index)") }
+        }
+        let requestHead = layout == "obsolete-head" ? String(repeating: "e", count: 40) : head
+
+        // when
+        try await fixture.clean(state: "merged", head: requestHead)
+
+        // then
+        #expect(!exists(repo))
+        #expect(try await git(["rev-parse", "HEAD"], in: upstream) == head)
+        #expect(try Data(contentsOf: upstream.appending(path: "pom.xml")) == Data("<project/>\n".utf8))
+    }
+
+    @Test(arguments: ["outside-worktree", "outside-gitdir", "metadata-link", "locked", "running-git", "outside-config"])
+    func preservesUnverifiedOrBusyGitRelationships(_ scenario: String) async throws {
+        // given
         let fixture = try Fixture()
         defer { fixture.remove() }
         let clone = try fixture.directory("repo")
         let head = try await initialize(clone)
+        let external = fixture.home.appending(path: "other")
         switch scenario {
-        case "modified": try Data("local changes".utf8).write(to: clone.appending(path: "pom.xml"))
-        case "untracked": try Data("local patch".utf8).write(to: clone.appending(path: "work.patch"))
-        case "ignored":
-            let target = try fixture.directory("repo/target")
-            try Data("local patch".utf8).write(to: target.appending(path: "work.patch"))
-        case "unpublished", "dangling":
-            try await git(["commit", "--allow-empty", "-m", "Local commit"], in: clone)
-            if scenario == "dangling" { try await git(["reset", "--hard", head], in: clone) }
-        case "outside-worktree", "linked-dirty":
-            let parent = scenario == "outside-worktree" ? fixture.home : fixture.run
-            let linked = parent.appending(path: "linked", directoryHint: .isDirectory)
-            try await git(["worktree", "add", "--detach", linked.path, head], in: clone)
-            if scenario == "linked-dirty" { try Data("local edits".utf8).write(to: linked.appending(path: "pom.xml")) }
-        case "skip-worktree":
-            try await git(["update-index", "--skip-worktree", "pom.xml"], in: clone)
-            try Data("hidden edit".utf8).write(to: clone.appending(path: "pom.xml"))
+        case "outside-worktree":
+            try await git(["worktree", "add", "--detach", external.path, head], in: clone)
         case "outside-gitdir":
             let metadata = clone.appending(path: ".git")
-            let external = fixture.home.appending(path: "moved-gitdir")
             try FileManager.default.moveItem(at: metadata, to: external)
             try Data("gitdir: \(external.path)\n".utf8).write(to: metadata)
+        case "metadata-link":
+            try FileManager.default.createSymbolicLink(at: clone.appending(path: ".git/link"), withDestinationURL: fixture.home)
+        case "locked":
+            let linked = fixture.run.appending(path: "locked")
+            try await git(["worktree", "add", "--lock", "--detach", linked.path, head], in: clone)
+        case "running-git":
+            try Data().write(to: clone.appending(path: ".git/index.lock"))
+        case "outside-config":
+            try await git(["config", "core.worktree", external.path], in: clone)
         default: Issue.record("Unknown Git fixture")
         }
+        // when
         try await fixture.clean(state: "merged", head: head)
+        // then
         #expect(exists(clone))
+        #expect(exists(fixture.home))
+        if scenario.hasPrefix("outside-") && scenario != "outside-config" { #expect(exists(external)) }
+    }
+
+    @Test(arguments: ["modified", "untracked", "local-build-script", "ignored", "staged", "skip-worktree", "linked-dirty", "binary"])
+    func keepsLocalChangesOutsideTheReclaimedCheckout(_ scenario: String) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let edits = Data("undelivered edit\n".utf8)
+        switch scenario {
+        case "modified", "binary":
+            try (scenario == "binary" ? Data([0, 1, 2, 255]) : edits).write(to: clone.appending(path: "pom.xml"))
+        case "untracked":
+            try edits.write(to: clone.appending(path: "work.patch"))
+        case "local-build-script":
+            try edits.write(to: fixture.directory("repo/build").appending(path: "local.sh"))
+        case "ignored":
+            try edits.write(to: fixture.directory("repo/target").appending(path: "work.patch"))
+        case "staged":
+            try edits.write(to: clone.appending(path: "pom.xml"))
+            try await git(["add", "--", "pom.xml"], in: clone)
+            try Data("<project/>\n".utf8).write(to: clone.appending(path: "pom.xml"))
+        case "linked-dirty":
+            let linked = fixture.run.appending(path: "linked")
+            try await git(["worktree", "add", "--detach", linked.path, head], in: clone)
+            try edits.write(to: linked.appending(path: "pom.xml"))
+        case "skip-worktree":
+            try await git(["update-index", "--skip-worktree", "pom.xml"], in: clone)
+            try edits.write(to: clone.appending(path: "pom.xml"))
+        default: Issue.record("Unknown Git fixture")
+        }
+        // when
+        try await fixture.clean(state: "merged", head: head)
+        // then
+        #expect(!exists(clone))
+        #expect(!exists(fixture.run.appending(path: "linked")))
+        let recovered = try recoveryFiles(in: fixture)
+        let marker = scenario == "binary" ? Data("GIT binary patch".utf8) : Data("undelivered edit".utf8)
+        #expect(try recovered.contains { try Data(contentsOf: $0).range(of: marker) != nil })
+    }
+
+    @Test(arguments: ["unpublished", "dangling", "no-reflog"])
+    func keepsLocalCommitsRecoverableAfterRemovingTheCheckout(_ scenario: String) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let restored = fixture.home.appending(path: "restored")
+        try await git(["clone", "--no-hardlinks", "--", clone.path, restored.path], in: fixture.home)
+        try Data("unpublished commit\n".utf8).write(to: clone.appending(path: "pom.xml"))
+        try await git(["commit", "-am", "Local commit"], in: clone)
+        let commit = try await git(["rev-parse", "HEAD"], in: clone)
+        if scenario != "unpublished" { try await git(["reset", "--hard", head], in: clone) }
+        if scenario == "no-reflog" { try await git(["reflog", "expire", "--expire=now", "--all"], in: clone) }
+
+        // when
+        try await fixture.clean(state: "closed", head: head)
+
+        // then
+        #expect(!exists(clone))
+        let files = try recoveryFiles(in: fixture)
+        let pack = try #require(files.first { $0.pathExtension == "pack" })
+        let bytes = try Data(contentsOf: pack)
+        try await git(["index-pack", "--stdin"], in: restored, input: bytes)
+        #expect(try await git(["show", "\(commit):pom.xml"], in: restored) == "unpublished commit")
+        #expect(try files.contains { try Data(contentsOf: $0).range(of: Data(commit.utf8)) != nil })
+    }
+
+    private func recoveryFiles(in fixture: Fixture) throws -> [URL] {
+        let recovery = fixture.run.appending(path: "Recovered Changes")
+        let items = try #require(FileManager.default.enumerator(at: recovery, includingPropertiesForKeys: [.isRegularFileKey]))
+        return try items.compactMap { item in
+            guard let file = item as? URL, try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
+            return file
+        }
+    }
+
+    @Test func aRecoverySymlinkCannotRedirectLocalEditsAndCleanupRetriesAfterRepair() async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let edits = clone.appending(path: "work.patch")
+        try Data("unique changes".utf8).write(to: edits)
+        let external = fixture.home.appending(path: "external")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        let link = fixture.run.appending(path: "Recovered Changes")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: external)
+
+        // when
+        try await fixture.clean(state: "closed", head: head)
+        // then
+        #expect(exists(edits))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: external.path).isEmpty)
+
+        // when
+        try FileManager.default.removeItem(at: link)
+        try await fixture.clean(state: "closed", head: head)
+        // then
+        #expect(!exists(clone))
+        #expect(try !recoveryFiles(in: fixture).isEmpty)
+    }
+
+    @Test func aPartialCheckoutWithOnlyGeneratedFilesLeavesNoRecoveryCopy() async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        try await git(["config", "remote.origin.promisor", "true"], in: clone)
+        try await git(["config", "remote.origin.partialclonefilter", "blob:none"], in: clone)
+        let output = try fixture.directory("repo/target").appending(path: "release.jar")
+        try Data(repeating: 7, count: 32_000).write(to: output)
+
+        // when
+        try await fixture.clean(state: "merged", head: head)
+
+        // then
+        #expect(!exists(clone))
+        #expect(!exists(fixture.run.appending(path: "Recovered Changes")))
+    }
+
+    @Test func manualCleanupAcceptsPartialClonesAndStaleRegistrations() async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("verification")
+        let head = try await initialize(clone)
+        let old = fixture.run.appending(path: "tmp/missing")
+        try await git(["worktree", "add", "--detach", old.path, head], in: clone)
+        try FileManager.default.removeItem(at: old)
+        try await git(["config", "remote.origin.promisor", "true"], in: clone)
+        let jobs = [fixture.job]
+        let selection = AssistantRunReclamation.clearableRuns(in: jobs, storage: fixture.storage)
+
+        // when
+        let cleared = await AssistantRunReclamation.clearSelectedRuns(selection, storage: fixture.storage) { jobs }
+        // then
+        #expect(cleared == 1)
+        #expect(!exists(clone))
     }
 
     @Test func successHookReclaimsOnlyRecognizableIgnoredArtifacts() async throws {
@@ -303,7 +486,7 @@ struct AssistantRunReclamationTests {
     }
 
     @Test(arguments: [AssistantJobExecution.State.queued, .running, .blocked, .failed, .cancelled, .interrupted, .feedbackResolved])
-    func retainsActiveRunsAndGivesUnsuccessfulRunsTimeForDiagnosis(_ state: AssistantJobExecution.State) throws {
+    func admitsEveryFinishedStateAndRetainsActiveRuns(_ state: AssistantJobExecution.State) throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
         var job = fixture.job
@@ -311,7 +494,7 @@ struct AssistantRunReclamationTests {
         job.execution?.state = state
         #expect((AssistantRunReclamation.candidate(job, storage: fixture.storage, finishedBy: now) == nil) == state.isActive)
         job.execution?.finishedAt = now.addingTimeInterval(-86_400)
-        #expect(AssistantRunReclamation.candidate(job, storage: fixture.storage, finishedBy: now) == nil)
+        #expect((AssistantRunReclamation.candidate(job, storage: fixture.storage, finishedBy: now) == nil) == state.isActive)
     }
 
     @Test func openCleanupProtectsRecentRunsAndDoesNotTrustTheOldExpectedHead() async throws {
@@ -426,11 +609,11 @@ struct AssistantRunReclamationTests {
     }
 
     @discardableResult
-    private func git(_ arguments: [String], in directory: URL) async throws -> String {
+    private func git(_ arguments: [String], in directory: URL, input: Data? = nil) async throws -> String {
         let result = try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/git"),
             arguments: ["-c", "core.hooksPath=/dev/null", "-c", "user.email=fixture@example.test", "-c", "user.name=Fixture"] + arguments,
             environment: ["PATH": "/usr/bin:/bin", "HOME": "/var/empty", "GIT_CONFIG_NOSYSTEM": "1",
-                          "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": "file"], currentDirectory: directory)
+                          "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": "file"], currentDirectory: directory, input: input)
         try #require(result.exitCode == 0, "\(result.stderr)")
         return String(decoding: result.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }

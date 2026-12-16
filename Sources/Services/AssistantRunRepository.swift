@@ -6,39 +6,34 @@ struct AssistantRunRepository {
     let metadata: AssistantRunDirectory
     let worktrees: [AssistantRunDirectory]
 
-    private var checkouts: [AssistantRunDirectory] {
+    var checkouts: [AssistantRunDirectory] {
         directory === metadata ? worktrees : [directory] + worktrees
     }
 
-    static func isBareWithWorktrees(_ directory: AssistantRunDirectory) -> Bool {
+    static func isBareRepository(_ directory: AssistantRunDirectory) -> Bool {
         directory.entry("HEAD")?.isFile == true && directory.entry("config")?.isFile == true
-            && directory.entry("objects")?.isDirectory == true && directory.entry("worktrees")?.isDirectory == true
+            && directory.entry("objects")?.isDirectory == true && directory.entry("refs")?.isDirectory == true
     }
 
     static func inspect(_ directory: AssistantRunDirectory, in run: AssistantRunDirectory) async -> Self? {
-        let bare = directory.entry(".git") == nil && isBareWithWorktrees(directory)
+        let bare = directory.entry(".git") == nil && isBareRepository(directory)
         guard let metadata = bare ? directory : directory.child(".git"), metadata.isCurrent,
               metadataTreeIsLocal(metadata, depth: 0),
+              metadata.entry("commondir") == nil, metadata.entry("config.worktree") == nil,
               metadata.child("info")?.entry("grafts") == nil,
-              metadata.child("objects")?.child("info")?.entry("alternates") == nil,
               metadata.child("objects")?.child("info")?.entry("http-alternates") == nil,
               let config = metadata.read("config"),
               let configuration = await git(["config", "--file", "-", "--no-includes", "--null", "--list"], in: directory, input: config),
               configuration.exitCode == 0, supportedConfig(configuration.stdout, bare: bare),
               let worktrees = registeredWorktrees(metadata: metadata, in: run),
-              !bare || !worktrees.isEmpty,
-              let known = await git(["worktree", "list", "--porcelain", "-z"], in: directory), known.exitCode == 0 else { return nil }
-        let paths = records(known.stdout).compactMap { record in
-            record.hasPrefix("worktree ") ? String(record.dropFirst("worktree ".count)) : nil
-        }
-        let expected = [directory.path] + worktrees.map(\.path)
-        guard paths.count == expected.count, Set(paths) == Set(expected) else { return nil }
+              let gitDir = await git(["rev-parse", "--absolute-git-dir"], in: directory), gitDir.exitCode == 0,
+              gitDir.stdout == Data((metadata.path + "\n").utf8) else { return nil }
         return Self(directory: directory, metadata: metadata, worktrees: worktrees)
     }
 
     static func checkout(in directory: AssistantRunDirectory, run: AssistantRunDirectory, at head: String?,
                          includeLocalCommits: Bool) async -> URL? {
-        let bare = directory.entry(".git") == nil && isBareWithWorktrees(directory)
+        let bare = directory.entry(".git") == nil && isBareRepository(directory)
         guard let metadata = bare ? directory : directory.child(".git") else { return nil }
         let linked = registeredWorktrees(metadata: metadata, in: run, includeLocked: true) ?? []
         for checkout in linked + (bare ? [] : [directory]) {
@@ -89,38 +84,6 @@ struct AssistantRunRepository {
         }
     }
 
-    func reclaimIfReproducible(anchors: [String], authorize: @MainActor @Sendable () -> Bool) async {
-        guard metadata.isCurrent, Self.hasOnlyRepositoryMetadata(metadata) else { return }
-        var known: [String] = []
-        for sha in Set(anchors) {
-            guard let type = await Self.git(["cat-file", "-t", sha], in: directory), type.exitCode == 0,
-                  type.stdout == Data("commit\n".utf8) else { continue }
-            known.append(sha)
-        }
-        guard !known.isEmpty else { return }
-        for checkout in checkouts {
-            guard await Self.isClean(checkout) else { return }
-        }
-        // Explicit roots exclude remote-tracking refs and reflogs as proof of delivery.
-        // Even dangling objects can be the only remaining copy of a reset edit or commit.
-        guard let objects = await Self.git(["fsck", "--full", "--unreachable", "--no-reflogs", "--no-progress"] + known, in: directory),
-              objects.exitCode == 0, objects.stdout.isEmpty, objects.stderr.isEmpty, await authorize() else { return }
-        for worktree in worktrees {
-            guard worktree.isCurrent, await authorize(),
-                  let result = await Self.git(["worktree", "remove", "--", worktree.path], in: directory), result.exitCode == 0 else { return }
-        }
-        guard await authorize(), metadata.isCurrent, directory.removeContents() else { return }
-        directory.removeIfEmpty()
-    }
-
-    private static func isClean(_ checkout: AssistantRunDirectory) async -> Bool {
-        guard let index = await git(["ls-files", "--stage", "-v", "-z"], in: checkout), index.exitCode == 0,
-              records(index.stdout).allSatisfy({ $0.hasPrefix("H ") && !$0.hasPrefix("H 160000 ") }),
-              let result = await git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--no-renames"], in: checkout)
-        else { return false }
-        return result.exitCode == 0 && result.stdout.isEmpty && result.stderr.isEmpty
-    }
-
     private static func registeredWorktrees(metadata: AssistantRunDirectory, in run: AssistantRunDirectory,
                                             includeLocked: Bool = false) -> [AssistantRunDirectory]? {
         guard metadata.entry("worktrees") != nil else { return [] }
@@ -133,34 +96,30 @@ struct AssistantRunRepository {
                   gitPath.hasPrefix(run.path + "/"), gitPath.hasSuffix("/.git\n") else { return nil }
             let path = gitPath.dropFirst(run.path.count + 1).dropLast("/.git\n".count)
             let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard parts.allSatisfy({ AssistantRunReclamation.isWorkspaceDirectoryName(String($0)) }),
-                  let worktree = parts.reduce(run as AssistantRunDirectory?, { $0?.child(String($1)) }),
-                  worktree.read(".git") == Data("gitdir: \(registration.path)\n".utf8) else { return nil }
+            guard !parts.isEmpty, parts.allSatisfy({ AssistantRunReclamation.isWorkspaceDirectoryName(String($0)) }) else { return nil }
+            // A removed worktree can leave a registration. Distinguish an absent component
+            // from an existing link, an unreadable directory, or a mismatched back-pointer.
+            var worktree = run
+            for part in parts {
+                let name = String(part)
+                guard let next = worktree.child(name) else {
+                    guard worktree.names()?.contains(name) == false, worktree.entry(name) == nil else { return nil }
+                    break
+                }
+                worktree = next
+            }
+            guard worktree.path + "/.git\n" == gitPath else { continue }
+            guard worktree.read(".git") == Data("gitdir: \(registration.path)\n".utf8) else { return nil }
             worktrees.append(worktree)
         }
         return worktrees
-    }
-
-    private static func hasOnlyRepositoryMetadata(_ metadata: AssistantRunDirectory) -> Bool {
-        let checkoutMetadata: Set<String> = ["HEAD", "index", "logs", "ORIG_HEAD", "FETCH_HEAD", "COMMIT_EDITMSG"]
-        let cloneMetadata = checkoutMetadata.union(["branches", "config", "description", "hooks", "info", "objects", "packed-refs", "refs", "shallow", "worktrees"])
-        guard let names = metadata.names(), Set(names).isSubset(of: cloneMetadata) else { return false }
-        if let hooks = metadata.child("hooks"), hooks.names()?.allSatisfy({ $0.hasSuffix(".sample") }) != true { return false }
-        guard let registrations = metadata.child("worktrees") else { return true }
-        let worktreeMetadata = checkoutMetadata.union(["commondir", "gitdir", "refs"])
-        guard let linked = registrations.names() else { return false }
-        return linked.allSatisfy {
-            guard let registration = registrations.child($0), let entries = registration.names() else { return false }
-            if let refs = registration.child("refs"), refs.names()?.isEmpty != true { return false }
-            return Set(entries).isSubset(of: worktreeMetadata)
-        }
     }
 
     private static func metadataTreeIsLocal(_ directory: AssistantRunDirectory, depth: Int) -> Bool {
         guard depth < 16, let names = directory.names() else { return false }
         for name in names {
             guard let entry = directory.entry(name), entry.isOwned,
-                  !name.hasSuffix(".lock"), !name.hasSuffix(".promisor") else { return false }
+                  !name.hasSuffix(".lock") else { return false }
             if entry.isDirectory {
                 guard let child = directory.child(name), metadataTreeIsLocal(child, depth: depth + 1) else { return false }
             } else if !entry.isFile { return false }
@@ -175,8 +134,8 @@ struct AssistantRunRepository {
         if bare, entries.filter({ $0 == "core.bare" || $0.hasPrefix("core.bare\n") }) != ["core.bare\ntrue"] { return false }
         return entries.allSatisfy { record in
             let key = record.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
-            return coreKeys.contains(key) || key.hasPrefix("user.") || key.hasPrefix("branch.")
-                || (key.hasPrefix("remote.") && (key.hasSuffix(".url") || key.hasSuffix(".fetch") || key.hasSuffix(".tagopt")))
+            return coreKeys.contains(key) || key.hasPrefix("user.") || key.hasPrefix("branch.") || key == "extensions.partialclone"
+                || (key.hasPrefix("remote.") && [".url", ".fetch", ".tagopt", ".promisor", ".partialclonefilter"].contains(where: key.hasSuffix))
         }
     }
 
@@ -200,11 +159,11 @@ struct AssistantRunRepository {
         return (45...100).contains(version)
     }
 
-    private static func records(_ bytes: Data) -> [String] {
+    static func records(_ bytes: Data) -> [String] {
         String(decoding: bytes, as: UTF8.self).split(separator: "\0").map(String.init)
     }
 
-    private static func git(_ arguments: [String], in directory: AssistantRunDirectory,
+    static func git(_ arguments: [String], in directory: AssistantRunDirectory,
                             input: Data? = nil) async -> ProcessRunner.Output? {
         guard directory.isCurrent, !Task.isCancelled else { return nil }
         let pathspec = arguments.first == "ls-files" ? ["--literal-pathspecs"] : []

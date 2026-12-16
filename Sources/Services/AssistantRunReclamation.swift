@@ -5,12 +5,13 @@ enum AssistantRunReclamation {
     typealias Handoff = AssistantAutomationRunner.Handoff
     struct Candidate: Equatable, Sendable {
         let id: UUID
+        let work: AssistantAutomationRunner.MergeRequestWork
         let path: String
         let finishedAt: Date
         let state: AssistantJobExecution.State
+        let expectedHead: String?
     }
 
-    private static let diagnosticWorkspaceLifetime: TimeInterval = 7 * 24 * 60 * 60
     private static let rawLogLifetime: TimeInterval = 7 * 24 * 60 * 60
     private static let rawLogTailBytes = 128 * 1024
     private static let claims = Claims()
@@ -34,14 +35,12 @@ enum AssistantRunReclamation {
         return !discoverRepositories(in: run, limit: 1).isEmpty
     }
 
-    static func candidate(_ job: Handoff, storage: InstallationStorage, finishedBy: Date,
-                          explicitlySelected: Bool = false) -> Candidate? {
+    static func candidate(_ job: Handoff, storage: InstallationStorage, finishedBy: Date) -> Candidate? {
         guard let execution = job.execution, !execution.state.isActive,
               execution.pendingWorkerAudit == nil, let finishedAt = execution.finishedAt, finishedAt <= finishedBy,
               let path = runPath(for: job, storage: storage) else { return nil }
-        let candidate = Candidate(id: job.id, path: path, finishedAt: finishedAt, state: execution.state)
-        let diagnosisExpired = finishedAt <= finishedBy.addingTimeInterval(-diagnosticWorkspaceLifetime)
-        return explicitlySelected || candidate.state == .succeeded || diagnosisExpired ? candidate : nil
+        return Candidate(id: job.id, work: job.key.work, path: path, finishedAt: finishedAt,
+                         state: execution.state, expectedHead: job.expectedHeadSHA)
     }
 
     /// Avoid GitLab reads for runs whose repository was already reclaimed.
@@ -56,24 +55,30 @@ enum AssistantRunReclamation {
     @MainActor
     static func reclaimGeneratedFiles(after handoff: Handoff, storage: InstallationStorage = .current,
                                       authorize: @escaping @MainActor @Sendable () -> Bool = { true }) async {
-        guard let candidate = candidate(handoff, storage: storage, finishedBy: Date(), explicitlySelected: true) else { return }
+        guard let candidate = candidate(handoff, storage: storage, finishedBy: Date()) else { return }
         let task = Task.detached(priority: .utility) {
-            await reclaim(candidate, trimLogsAt: nil, anchors: []) { !Task.isCancelled && authorize() }
+            await reclaim(candidate, trimLogsAt: nil, anchors: nil) { !Task.isCancelled && authorize() }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
+    @MainActor
     static func reclaimObservedRuns(_ candidates: [Candidate], request: GitLabMergeRequest, readStartedAt: Date,
                                     authorize: @escaping @MainActor @Sendable (Candidate) -> Bool) async {
-        guard [.closed, .merged].contains(request.state),
+        guard let work = candidates.first?.work, !isClearing(work), !AssistantAutomationRunner.isWorking(on: work),
+              [.closed, .merged].contains(request.state),
               let head = request.sha, GlabService.isFullGitSHA(head) else { return }
+        clearingWork.insert(work)
+        defer { clearingWork.remove(work) }
         let diff = request.diffRefs.flatMap { $0.headSHA == head ? $0 : nil }
         let anchors = [head, diff?.baseSHA, diff?.startSHA].compactMap { $0 }.filter(GlabService.isFullGitSHA)
         let task = Task.detached(priority: .utility) {
-            for candidate in candidates {
+            for candidate in candidates where candidate.work == work {
                 guard !Task.isCancelled else { return }
                 let trimLogsAt = candidate.state == .succeeded ? readStartedAt : nil
-                await reclaim(candidate, trimLogsAt: trimLogsAt, anchors: anchors, authorize: { authorize(candidate) })
+                await reclaim(candidate, trimLogsAt: trimLogsAt, anchors: anchors) {
+                    !Task.isCancelled && !AssistantAutomationRunner.isWorking(on: work) && authorize(candidate)
+                }
             }
         }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
@@ -92,7 +97,7 @@ enum AssistantRunReclamation {
         return jobs.compactMap { job in
             guard work == nil || job.key.work == work, !busy.contains(job.key.work),
                   !isClearing(job.key.work), !AssistantAutomationRunner.isWorking(on: job.key.work),
-                  let candidate = candidate(job, storage: storage, finishedBy: now, explicitlySelected: true),
+                  let candidate = candidate(job, storage: storage, finishedBy: now),
                   let run = AssistantRunDirectory.open(candidate.path),
                   run.child("cli-output") != nil || !temporaryBuilds(in: run).isEmpty
                     || !discoverRepositories(in: run, limit: 1).isEmpty else { return nil }
@@ -125,7 +130,7 @@ enum AssistantRunReclamation {
                           }) else { return false }
                     let owners = current.filter { $0.id == candidate.id || $0.execution?.workingDirectory == candidate.path }
                     guard owners.count == 1, let owner = owners.first, owner.key.work == work else { return false }
-                    return Self.candidate(owner, storage: storage, finishedBy: Date(), explicitlySelected: true) == candidate
+                    return Self.candidate(owner, storage: storage, finishedBy: Date()) == candidate
                 }) { cleared += 1 }
             }
             return cleared
@@ -182,14 +187,14 @@ enum AssistantRunReclamation {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
-    private static func reclaim(_ candidate: Candidate, trimLogsAt: Date?, anchors: [String],
+    private static func reclaim(_ candidate: Candidate, trimLogsAt: Date?, anchors: [String]?,
                                 authorize: @escaping @MainActor @Sendable () -> Bool) async {
         guard await claims.acquire(candidate.path) else { return }
         await reclaimClaimedRun(candidate, trimLogsAt: trimLogsAt, anchors: anchors, authorize: authorize)
         await claims.release(candidate.path)
     }
 
-    private static func reclaimClaimedRun(_ candidate: Candidate, trimLogsAt: Date?, anchors: [String],
+    private static func reclaimClaimedRun(_ candidate: Candidate, trimLogsAt: Date?, anchors: [String]?,
                                           authorize: @escaping @MainActor @Sendable () -> Bool) async {
         guard await authorize(), let run = AssistantRunDirectory.open(candidate.path), !hasProcess(in: run.path) else { return }
         if let trimLogsAt, await authorize() {
@@ -197,11 +202,13 @@ enum AssistantRunReclamation {
         }
         _ = await reclaimTemporaryFiles(in: run, authorize: authorize)
         for directory in discoverRepositories(in: run) {
-            guard await authorize() else { return }
+            guard await authorize(), !hasProcess(in: run.path) else { return }
             guard let repository = await AssistantRunRepository.inspect(directory, in: run) else { continue }
-            await repository.reclaimGeneratedFiles(authorize: authorize)
-            if !anchors.isEmpty {
-                await repository.reclaimIfReproducible(anchors: anchors, authorize: authorize)
+            if let anchors {
+                let known = anchors + [candidate.expectedHead].compactMap { $0 }
+                await repository.reclaim(in: run, anchors: known) { await authorize() && !hasProcess(in: run.path) }
+            } else {
+                await repository.reclaimGeneratedFiles(authorize: authorize)
             }
         }
         if await authorize() { run.child("tmp")?.removeIfEmpty() }
@@ -303,30 +310,34 @@ enum AssistantRunReclamation {
     }
 
     private static func discoverRepositories(in run: AssistantRunDirectory, limit: Int = .max) -> [AssistantRunDirectory] {
-        var pending: [(AssistantRunDirectory, Int)] = [(run, 0)]
         var repositories: [AssistantRunDirectory] = []
-        var inspected = 0
-        while let (folder, depth) = pending.popLast(), inspected < 256, repositories.count < limit {
-            inspected += 1
+        let caches = Set(temporaryBuilds(in: run).map(\.path))
+        func visit(_ folder: AssistantRunDirectory) {
+            guard !Task.isCancelled, repositories.count < limit, !caches.contains(folder.path) else { return }
             if let git = folder.entry(".git") {
                 if folder !== run, git.isDirectory { repositories.append(folder) }
-                continue
+                return
             }
-            if folder !== run, AssistantRunRepository.isBareWithWorktrees(folder) {
+            if folder !== run, AssistantRunRepository.isBareRepository(folder) {
                 repositories.append(folder)
-                continue
+                return
             }
-            guard depth < 5 else { continue }
-            for name in (folder.names() ?? []).sorted().reversed() where isWorkspaceDirectoryName(name) {
+            // Open one child at a time. A wide dependency cache must not exhaust the
+            // descriptor budget or crowd later siblings out of the search.
+            let names = (folder.names() ?? []).filter(isWorkspaceDirectoryName)
+            for name in names.filter({ $0 != "tmp" }) + names.filter({ $0 == "tmp" }) {
+                guard repositories.count < limit, !Task.isCancelled else { return }
                 guard let child = folder.child(name) else { continue }
-                pending.append((child, depth + 1))
+                visit(child)
             }
         }
+        visit(run)
         return repositories
     }
 
     static func isWorkspaceDirectoryName(_ name: String) -> Bool {
         let preservedNames = ["approval", "checkpoint", "draft", "evidence", "proof", "receipt"]
-        return !name.hasPrefix(".") && name != "cli-output" && !preservedNames.contains(where: name.lowercased().contains)
+        return !name.isEmpty && !name.hasPrefix(".") && name != "cli-output" && name != AssistantRunRecovery.directoryName
+            && !preservedNames.contains(where: name.lowercased().contains)
     }
 }
