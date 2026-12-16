@@ -809,6 +809,18 @@ final class MergeWorkflowAutomation {
               configuredRule(for: event)?.includes(current) == true,
               shouldProceed(entry), settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation
         else { throw CancellationError() }
+        if event.kind == .reviewUpdate {
+            let alreadyReviewed = try await preflightRead(using: settingsBeforeLaunch) {
+                try await self.reviewCoversUpdate(entry, request: current)
+            }
+            if alreadyReviewed {
+                mutate(entry.id, ifCurrent: entry) {
+                    $0.state = .skipped
+                    $0.preparedReviewJobID = nil
+                }
+                return
+            }
+        }
         let currentBlocker = blocker.flatMap { MergeBlockerDiagnosis(request: current, leftMergeTrain: $0.leftMergeTrain) }
         if let blocker {
             do { try blocker.validate(current) }
@@ -976,6 +988,25 @@ final class MergeWorkflowAutomation {
               detector.hasEmptyPipelineReceipt(for: key) else { return false }
         if let reservation { return detector.ownsReservation(for: reservation) }
         return !detector.hasActiveReservation(for: key)
+    }
+
+    private func reviewCoversUpdate(_ entry: MergeWorkflowActivityEntry, request: GitLabMergeRequest) async throws -> Bool {
+        let work = workKey(entry)
+        func authenticatedVerdict() -> ReviewVerdict? {
+            ReviewVerdictStore.authenticatedVerdict(host: work.host, projectID: work.projectID, iid: work.iid,
+                user: entry.user, settings: settings)
+        }
+        guard request.mergeRequestID == entry.event.mergeRequest.mergeRequestID,
+              request.webURL == entry.event.mergeRequest.webURL, !settings.owns(request, userID: entry.user.id),
+              let head = request.sha,
+              let verdict = ReviewVerdictStore.verdict(host: work.host, projectID: work.projectID, iid: work.iid, user: entry.user),
+              verdict.verdict != .objections, verdict.evidenceContext.binds(to: request.evidenceContext(), policy: .requestText),
+              await AssistantJobJournal.loadKey(), authenticatedVerdict() == verdict,
+              AutomaticApprovalGate.permits(request, head: head,
+                reviewed: ReviewVerdictStore.authenticatedTarget(for: verdict, settings: settings)) else { return false }
+        let discussions = try await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
+        return authenticatedVerdict() == verdict
+            && ReviewVerdictStore.contentMatches(verdict, head: head, discussions: discussions, user: entry.user)
     }
 
     private func uncoveredDiscussionIDs(_ entry: MergeWorkflowActivityEntry) async throws -> [Int] {

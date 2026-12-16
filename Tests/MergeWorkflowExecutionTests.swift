@@ -870,6 +870,87 @@ import Testing
         #expect(gitlab.requests.filter { $0.endpoint == "/user" }.count == 2)
     }
 
+    @Test(arguments: ["current", "discussion", "metadata", "target", "unsealed"])
+    func queuedReReviewChecksWhetherTheLatestReviewAlreadyCoversTheRequest(_ scenario: String) async throws {
+        let suite = "WorkflowCoveredReview.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
+        let user = GitLabAuthenticatedUser(id: 1, username: "me")
+        let url = try #require(URL(string: "https://\(host)/team/repo/-/merge_requests/11"))
+        let head = String(repeating: "a", count: 40)
+        let base = String(repeating: "b", count: 40)
+        let gitlab = reviewRetryGitLab(host: host, url: url, currentHead: head)
+        defer { gitlab.close() }
+        let handler = try #require(gitlab.handler)
+        let endpoint = "/projects/7/merge_requests/11"
+        var targetBranch = "main"
+        gitlab.handler = { call in
+            if call.endpoint == endpoint {
+                return InMemoryGitLab.output("""
+                    {"project_id":7,"iid":11,"author":{"id":2,"username":"author","name":"Author"},
+                    "title":"Review fixture","web_url":"\(url.absoluteString)","state":"opened","draft":false,
+                    "sha":"\(head)","source_branch":"feature","target_branch":"\(targetBranch)","target_project_id":7,
+                    "diff_refs":{"head_sha":"\(head)","base_sha":"\(base)"},"labels":[],
+                    "description":"\(gitlab.has("edited") ? "Updated" : "Original")"}
+                    """)
+            }
+            if call.endpoint.contains("/discussions?"), gitlab.has("new-note") {
+                return InMemoryGitLab.output(#"[{"id":"thread","notes":[{"id":42,"author":{"id":2},"body":"New concern"}]}]"#)
+            }
+            return try await handler(call)
+        }
+        let glab = gitlab.service(host: host, username: user.username)
+        settings.glabPath = glab.glabPath
+        let reviewedRequest = try await glab.fetchMergeRequest(projectID: 7, iid: 11, host: host)
+        let reviewedTarget = try #require(ReviewTargetBinding(reviewedRequest))
+        let coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: defaults), execute: { _, _ in
+            .init(result: .init(status: .succeeded, summary: "Review fixture"), output: "")
+        })
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
+        automation.receive(.init(kind: .reviewUpdate, mergeRequest: reviewedRequest, identity: "pending-update",
+            context: "An earlier review did not cover the current discussions.", reviewUpdateReasons: [.discussionsChanged]),
+            host: host, user: user)
+        let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 7, iid: 11)
+        let run = AssistantAutomationRunner.Handoff(id: UUID(),
+            key: .init(assistant: .codex, work: work, username: user.username, workspace: "", access: .gitLabRead),
+            title: "Completed review", prompt: "Review", createdAt: .now, allowsPush: false,
+            execution: .init(state: .succeeded), mergeRequestURL: url, workflow: .review, expectedHeadSHA: head)
+        let draft = GitLabDraftNote(id: 51, authorID: user.id, note: "Draft finding", discussionID: nil, position: nil)
+        let verdict = ReviewVerdict(version: 1, host: host, projectID: 7, iid: 11, headSHA: head,
+            verdict: .classifiedFindings, discussionFingerprint: ReviewVerdict.fingerprint([]),
+            username: user.username, userID: user.id, runID: run.id,
+            findings: .init(general: .none, discussions: [:], drafts: ["51": .major]),
+            semanticContextFingerprint: reviewedRequest.semanticContextFingerprint,
+            draftBodyDigests: ["51": AICommentAssessmentStore.digest("Draft finding")])
+        defer {
+            try? FileManager.default.removeItem(at: ReviewVerdictStore.directory.appending(path: host))
+            try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: run.id))
+        }
+        try ReviewVerdictStore.saveAuthenticatedVerdict(verdict, in: ReviewVerdictStore.directory)
+        if scenario != "unsealed" {
+            try await AssistantJobJournal.save(.init(result: .init(status: .succeeded, summary: "Reviewed"), output: ""),
+                for: run, reviewVerdict: verdict, reviewDrafts: [draft], reviewTarget: reviewedTarget)
+        }
+        settings.assistantHandoffs.append(run)
+        try IgnoredReviewFindings.remember(draft, for: work, userID: user.id)
+        if scenario == "discussion" { gitlab.write("new-note") }
+        if scenario == "metadata" { gitlab.write("edited") }
+        if scenario == "target" { targetBranch = "release" }
+
+        automation.startNext()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while automation.entries.first.map({ [.queued, .running, .waitingForAssistant].contains($0.state) }) == true {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await coordinator.waitForTermination()
+        #expect(automation.entries.first?.state == (scenario == "current" ? .skipped : .completed))
+        #expect(settings.assistantHandoffs.count == (scenario == "current" ? 1 : 2))
+    }
+
     @Test(arguments: [false, true])
     func reReviewPrelaunchReadResumesWithoutAnotherEvent(exhaustsRetries: Bool) async throws {
         let suite = "WorkflowFinalReadRetry.\(UUID())"
