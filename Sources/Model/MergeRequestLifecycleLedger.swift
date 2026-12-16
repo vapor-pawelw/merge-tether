@@ -342,6 +342,7 @@ struct HiddenReview: Codable, Identifiable, Sendable {
     var manuallyHidden: Bool? = nil
     var restoreUntil: Date? = nil
     var request: GitLabMergeRequest? = nil
+    var isOwnMergeRequest: Bool? = nil
     var id: MRAutomationScope.Target { target }
 
     // Older builds wrote this sentinel after a live read confirmed closure or merge.

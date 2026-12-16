@@ -74,6 +74,8 @@ import MergeTetherRemote
             mergeRequestIID: review.target.iid)
         if let request {
             card.presentation = .init(author: request.author.name, repository: card.project.split(separator: "/").last.map(String.init) ?? card.project,
+                draftBadge: review.isOwnMergeRequest == true && request.isOpen && request.isDraft
+                    ? String(localized: .Menu.menuMrDraftBadge) : nil,
                 authorUsername: request.author.username, authorAvatarURL: request.author.avatarURL,
                 assignedReviewerCount: MergeRequestApprovalProgress.assignedReviewerCount(request.reviewers),
                 assignees: displayAssignees(for: request))
@@ -93,14 +95,17 @@ import MergeTetherRemote
     }
 
     static func hiddenAssignmentCardID(_ review: HiddenReview) -> String {
-        "hidden-review:\(review.target.projectID):\(review.target.iid ?? 0)"
+        let prefix = review.isOwnMergeRequest == true ? "hidden-own" : "hidden-review"
+        return "\(prefix):\(review.target.projectID):\(review.target.iid ?? 0)"
     }
 
     static func restoreHiddenReview(_ card: RemoteCard, action: RemoteAction, monitor: TodoMonitorService,
-                                    account: String) -> RemoteCommandResult.Status {
+                                    account: String, includesOwnHide: Bool = false) -> RemoteCommandResult.Status {
+        let candidates = card.id.hasPrefix("hidden-own:")
+            ? (includesOwnHide ? monitor.hiddenOwnMergeRequests : []) : monitor.hiddenReviewAssignments
         guard let host = monitor.glab.resolvedHost, let username = monitor.glab.currentUsername,
               account == "\(username)@\(host)",
-              let review = monitor.hiddenReviewAssignments.first(where: { hiddenAssignmentCardID($0) == card.id })
+              let review = candidates.first(where: { hiddenAssignmentCardID($0) == card.id })
         else { return .changed }
         let current = hiddenAssignmentCard(review, account: account, monitor: monitor)
         guard current.hasSameActionContext(as: card), current.actions.contains(action) else { return .changed }
@@ -263,7 +268,7 @@ import MergeTetherRemote
 
     static func board(monitor: TodoMonitorService, session: UUID, account: String,
                       includesBoardOrder: Bool = false, includesCardActions: Bool = false,
-                      includesReviewBoard: Bool = false) -> RemoteBoard {
+                      includesReviewBoard: Bool = false, includesOwnHide: Bool = false) -> RemoteBoard {
         let board = monitor.boardSnapshot
         let other = board.otherCards(jobs: monitor.assistantHandoffs, host: monitor.glab.resolvedHost,
             username: monitor.glab.currentUsername, pinnedCards: monitor.settings.boardPins)
@@ -277,6 +282,10 @@ import MergeTetherRemote
         result.codingProvider = monitor.settings.automation.selectedAssistant?.rawValue
         if includesReviewBoard {
             result.hiddenReviews = monitor.hiddenReviewAssignments.filter { account == "\($0.target.username)@\($0.target.host)" }
+                .map { hiddenAssignmentCard($0, account: account, monitor: monitor, includesCardActions: includesCardActions) }
+        }
+        if includesOwnHide {
+            result.hiddenOwn = monitor.hiddenOwnMergeRequests.filter { account == "\($0.target.username)@\($0.target.host)" }
                 .map { hiddenAssignmentCard($0, account: account, monitor: monitor, includesCardActions: includesCardActions) }
         }
         var orderGroups: [String: RemoteBoardOrderGroup] = [:]
@@ -445,7 +454,7 @@ import MergeTetherRemote
                 }
                 card.orderGroup = orderGroups[card.id]
                 if includesCardActions {
-                    RemoteCardActionContext(card: card, board: board, monitor: monitor)?.project(&card)
+                    RemoteCardActionContext(card: card, board: board, monitor: monitor)?.project(&card, includesOwnHide: includesOwnHide)
                 }
                 result.lanes[lane].cards[index] = card
             }
@@ -461,10 +470,12 @@ import MergeTetherRemote
             for lane in result.lanes.indices {
                 for card in result.lanes[lane].cards.indices { result.lanes[lane].cards[card].removeActions { _ in true } }
             }
-            result.hiddenReviews = result.hiddenReviews?.map { card in
-                var readOnly = card
-                readOnly.actions = []
-                return readOnly
+            for path in [\RemoteBoard.hiddenReviews, \RemoteBoard.hiddenOwn] {
+                result[keyPath: path] = result[keyPath: path]?.map { card in
+                    var readOnly = card
+                    readOnly.actions = []
+                    return readOnly
+                }
             }
         } else {
             result.inboxReadAction = RemoteInboxReadSelection(other)?.action(hostSession: session, account: account)

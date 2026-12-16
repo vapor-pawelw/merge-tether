@@ -357,6 +357,7 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
     public var pinned: Bool?
     public var automation: RemoteCardAutomation?
     public var canRemoveFromBoard: Bool?
+    public var hideInterruptsWork: Bool?
     public var canLeaveReview: Bool?
     public var canAcknowledgeFinished: Bool?
     /// The note itself travels only in an explicit read or save for this card.
@@ -407,6 +408,7 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
     public var issueTagsOmitted: Bool?
     /// Hidden review assignments are separate from Inbox notices and board lanes.
     public var hiddenReviews: [RemoteCard]?
+    public var hiddenOwn: [RemoteCard]?
     public init(hostSession: UUID, account: String, updatedAt: Date? = nil, partial: Bool = false, lanes: [RemoteLane],
                 automationPaused: Bool? = nil, draftRegeneration: RemoteDraftRegenerationControl? = nil) {
         self.hostSession = hostSession; self.account = account; self.updatedAt = updatedAt
@@ -418,8 +420,9 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
               action.kind == .markDone else { return nil }
         return .init(id: Self.inboxReadCardID, title: "", project: "", url: nil, actions: [action])
     }
-    public var commandCards: [RemoteCard] { cards + (hiddenReviews ?? []) + [draftRegeneration?.card, inboxReadCard].compactMap { $0 } }
+    public var commandCards: [RemoteCard] { cards + hiddenCards + [draftRegeneration?.card, inboxReadCard].compactMap { $0 } }
     public var cards: [RemoteCard] { lanes.flatMap(\.cards) }
+    fileprivate var hiddenCards: [RemoteCard] { (hiddenReviews ?? []) + (hiddenOwn ?? []) }
 
     public var avatarThumbnailURLs: [URL] {
         let presentations = cards.compactMap(\.presentation)
@@ -431,7 +434,7 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
             return messages.flatMap(\.people) + (presentation.threadResolutionPeople ?? [])
         }
         let recipients = cards.flatMap(\.drafts).flatMap { $0.replyRecipients ?? [] }
-        let assignees = (presentations + (hiddenReviews ?? []).compactMap(\.presentation)).flatMap { $0.assignees ?? [] }
+        let assignees = (presentations + hiddenCards.compactMap(\.presentation)).flatMap { $0.assignees ?? [] }
         return RemoteAvatarThumbnail.eligibleURLs(authors + approvers + (people + recipients + assignees).compactMap(\.avatarURL))
     }
 }
@@ -538,6 +541,7 @@ public struct RemoteMessage: Codable, Sendable {
     public static let cardActionsCapability = "card-actions-v1"
     public static let agentContextCapability = "agent-context-v1"
     public static let reviewBoardCapability = "review-board-v1"
+    public static let ownHideCapability = "own-hide-v1"
     public enum Kind: String, Codable, Sendable { case hello, snapshot, command, accepted, result, receipt, receiptResult = "receipt-result", unavailable, hostReady = "host-ready", detailRequest = "detail-request", details, cancelDetails = "cancel-details"
         case draftRegenerationRequest = "draft-regeneration-request", draftRegenerationPage = "draft-regeneration-page"
         case avatarThumbnails = "avatar-thumbnails"
@@ -603,11 +607,11 @@ extension RemoteMessage {
     public func fittingSnapshotMetadata() -> Self {
         guard type == .snapshot, let board else { return self }
         let hasAssignees = board.lanes.contains { $0.cards.contains { $0.presentation?.assignees != nil } }
-            || board.hiddenReviews?.contains { $0.presentation?.assignees != nil } == true
+            || board.hiddenCards.contains { $0.presentation?.assignees != nil }
         let hasIssueTags = board.lanes.contains { $0.cards.contains { $0.issues != nil } }
         let hasReviewTraits = board.lanes.contains { $0.cards.contains { $0.boardTraits != nil } }
         let hasAgentContextMarkers = board.lanes.contains { $0.cards.contains { $0.hasAgentContext != nil } }
-        guard hasAssignees || hasIssueTags || hasReviewTraits || hasAgentContextMarkers || board.hiddenReviews != nil,
+        guard hasAssignees || hasIssueTags || hasReviewTraits || hasAgentContextMarkers || board.hiddenReviews != nil || board.hiddenOwn != nil,
               let size = try? JSONEncoder().encode(self).count, size > RemoteCipher.maximumPayloadBytes else { return self }
         var result = self
         var shortened = board
@@ -618,11 +622,15 @@ extension RemoteMessage {
             for card in shortened.hiddenReviews?.indices ?? 0..<0 {
                 shortened.hiddenReviews?[card].presentation?.assignees = nil
             }
+            for card in shortened.hiddenOwn?.indices ?? 0..<0 {
+                shortened.hiddenOwn?[card].presentation?.assignees = nil
+            }
             result.board = shortened
             if let size = try? JSONEncoder().encode(result).count, size <= RemoteCipher.maximumPayloadBytes { return result }
         }
-        if shortened.hiddenReviews != nil {
+        if shortened.hiddenReviews != nil || shortened.hiddenOwn != nil {
             shortened.hiddenReviews = nil
+            shortened.hiddenOwn = nil
             result.board = shortened
             if let size = try? JSONEncoder().encode(result).count, size <= RemoteCipher.maximumPayloadBytes { return result }
         }
@@ -691,6 +699,7 @@ extension RemoteBoard {
                     if !supportsReviewBoard { projected.pinned = nil }
                     projected.automation = nil
                     projected.canRemoveFromBoard = nil
+                    projected.hideInterruptsWork = nil
                     projected.canLeaveReview = nil
                     projected.canAcknowledgeFinished = nil
                 }

@@ -67,7 +67,7 @@ struct CommandCenterBoardView: View {
     @State private var showingAdd = false
     @State private var compactLane: Lane = .own
     @State private var laneFilters: [Lane: MRBoardLaneFilter] = [:]
-    @State private var hiddenExpanded = false
+    @State private var expandedHiddenLanes: Set<Lane> = []
     @State private var detailPopoverPresented = false
     @State private var dragSession = BoardDragSession<BoardCardDrag>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -120,7 +120,7 @@ struct CommandCenterBoardView: View {
         .onChange(of: accounts) { _, _ in
             selected = nil
             laneFilters.removeAll()
-            hiddenExpanded = false
+            expandedHiddenLanes.removeAll()
             dragSession.finish()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
@@ -231,9 +231,9 @@ struct CommandCenterBoardView: View {
 
     private func laneCards(_ rows: [MergeRequestBoardSnapshot.Row], removable: Bool,
                            automationOffExpanded: Binding<Bool>?, hiddenReviews: [HiddenReview],
-                           viewportHeight: CGFloat) -> some View {
+                           hiddenExpanded: Binding<Bool>, viewportHeight: CGFloat) -> some View {
         let entries = Self.laneEntries(rows, automationOffExpanded: automationOffExpanded?.wrappedValue ?? true,
-            showsAutomationOn: usesManualOrder, hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded,
+            showsAutomationOn: usesManualOrder, hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded.wrappedValue,
             activity: activity) { row in
             MRCardPresentation(row: row, monitor: owner(row), allowsRemoval: removable).humanAction != nil
         }
@@ -246,7 +246,8 @@ struct CommandCenterBoardView: View {
         return VStack(spacing: 0) {
             // A lazy stack can repeatedly place variable-height cards during a layout transaction.
             VStack(alignment: .leading, spacing: 0) {
-                laneEntries(entries, removable: removable, automationOffExpanded: automationOffExpanded)
+                laneEntries(entries, removable: removable, automationOffExpanded: automationOffExpanded,
+                    hiddenExpanded: hiddenExpanded)
             }
             if case let .card(row, _)? = lastBoardEntry, let target = row.manualOrderEntry?.target {
                 Spacer(minLength: 16)
@@ -257,7 +258,8 @@ struct CommandCenterBoardView: View {
         .frame(minHeight: viewportHeight, alignment: .topLeading)
     }
 
-    private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?) -> some View {
+    private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?,
+                             hiddenExpanded: Binding<Bool>) -> some View {
         // Keep SwiftUI's identity lookups from copying the full row payload during layout.
         let positions = entries.indices.map { index in
             let scope: URL?
@@ -307,7 +309,7 @@ struct CommandCenterBoardView: View {
                 .padding(.bottom, 5)
                 dropBeforeNextCard(heading, entries: entries, index: index)
             case let .hidden(count):
-                MRDetailDisclosureButton(isExpanded: $hiddenExpanded) {
+                MRDetailDisclosureButton(isExpanded: hiddenExpanded) {
                     sectionHeading(.BoardActivity.hiddenSection(count))
                 }
                 .foregroundStyle(.secondary)
@@ -315,7 +317,8 @@ struct CommandCenterBoardView: View {
                 .padding(.horizontal, 4)
                 .padding(.bottom, 5)
             case let .hiddenCard(review):
-                BoardHiddenAssignmentCard(review: review, monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor)
+                BoardHiddenAssignmentCard(review: review,
+                    monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor, isOwn: !removable)
                     .padding(.vertical, 5)
                     .transition(cardTransition)
             }
@@ -375,7 +378,16 @@ struct CommandCenterBoardView: View {
         let selection = filter.wrappedValue
         let rows = visibleRows(in: lane, matching: selection)
         let cardIDs = rows.map(\.displayURL)
-        let hiddenReviews = reviewing ? monitor.visibleServices.flatMap(\.hiddenReviewAssignments) : []
+        let hiddenReviews = monitor.visibleServices.flatMap {
+            reviewing ? $0.hiddenReviewAssignments : $0.hiddenOwnMergeRequests
+        }
+        let hiddenExpanded = Binding(
+            get: { expandedHiddenLanes.contains(lane) },
+            set: { expanded in
+                if expanded { expandedHiddenLanes.insert(lane) }
+                else { expandedHiddenLanes.remove(lane) }
+            }
+        )
         let settings = monitor.settings
         let expansionKey = reviewing ? \SettingsManager.reviewingAutomationOffExpanded : \SettingsManager.ownAutomationOffExpanded
         let automationOffExpanded = Binding(
@@ -440,7 +452,7 @@ struct CommandCenterBoardView: View {
                         if !rows.isEmpty || !hiddenReviews.isEmpty {
                             laneCards(rows, removable: reviewing,
                                 automationOffExpanded: selection.isActive ? nil : automationOffExpanded,
-                                hiddenReviews: hiddenReviews,
+                                hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded,
                                 viewportHeight: rows.isEmpty ? 0 : max(0, viewport.size.height - 10))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 5).padding(.horizontal, 1)
@@ -448,7 +460,7 @@ struct CommandCenterBoardView: View {
                                 .animation(animation, value: cardIDs)
                                 .animation(animation, value: rows.map { $0.item.dependencies })
                                 .animation(animation, value: automationOffExpanded.wrappedValue)
-                                .animation(animation, value: hiddenExpanded)
+                                .animation(animation, value: hiddenExpanded.wrappedValue)
                         }
                     }
                     .frame(width: contentWidth)

@@ -67,6 +67,7 @@ extension RemoteConnection: RemoteHostTransport {}
     private var phoneSupportsCardActions = false
     private var phoneSupportsAgentContext = false
     private var phoneSupportsReviewBoard = false
+    private var phoneSupportsOwnHide = false
     private static let boardCapabilities = [
         RemoteMessage.detailsCapability, RemoteMessage.detailContextCapability, RemoteMessage.detailOriginsCapability,
         RemoteMessage.mrControlsCapability, RemoteMessage.commentOriginCapability, RemoteMessage.markReadyCapability,
@@ -74,7 +75,8 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.boardOrderCapability, RemoteMessage.personalApprovalCapability, RemoteMessage.reviewerEditingCapability,
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
-        RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability
+        RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability,
+        RemoteMessage.ownHideCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -236,6 +238,7 @@ extension RemoteConnection: RemoteHostTransport {}
         phoneSupportsBoardOrder = false
         phoneSupportsAgentContext = false
         phoneSupportsReviewBoard = false
+        phoneSupportsOwnHide = false
         regenerationPreview = nil
         clearOriginSubscription()
         detailTask?.cancel(); detailTask = nil; activeDetailRequest = nil
@@ -349,6 +352,8 @@ extension RemoteConnection: RemoteHostTransport {}
             phoneSupportsCardActions = message.capabilities?.contains(RemoteMessage.cardActionsCapability) == true
             phoneSupportsAgentContext = phoneSupportsCardActions && message.capabilities?.contains(RemoteMessage.agentContextCapability) == true
             phoneSupportsReviewBoard = message.capabilities?.contains(RemoteMessage.reviewBoardCapability) == true
+            phoneSupportsOwnHide = phoneSupportsReviewBoard && phoneSupportsCardActions
+                && message.capabilities?.contains(RemoteMessage.ownHideCapability) == true
             phoneSupportsCommentOrigins = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.commentOriginCapability) == true
             phoneSupportsOriginUpdates = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.detailOriginsCapability) == true
             if !phoneSupportsOriginUpdates { clearOriginSubscription() }
@@ -855,7 +860,7 @@ extension RemoteConnection: RemoteHostTransport {}
             regenerationPreview = nil
         }
         var board = context.project(session: hostSession, order: phoneSupportsBoardOrder,
-                                    actions: phoneSupportsCardActions, reviews: phoneSupportsReviewBoard)
+            actions: phoneSupportsCardActions, reviews: phoneSupportsReviewBoard, ownHide: phoneSupportsOwnHide)
         if phoneSupportsCardActions {
             let preferred = monitor.settings.conversationDestination
             let available = AssistantContextLauncher.availableDestinations()
@@ -1000,7 +1005,8 @@ extension RemoteConnection: RemoteHostTransport {}
             if action.id == RemoteAction.reviewSeenID {
                 return RemoteBoardAdapter.acknowledgeReviewAssignment(card, action: action, monitor: monitor, account: account)
             }
-            return RemoteBoardAdapter.restoreHiddenReview(card, action: action, monitor: monitor, account: account)
+            return RemoteBoardAdapter.restoreHiddenReview(card, action: action, monitor: monitor, account: account,
+                includesOwnHide: phoneSupportsOwnHide)
         }
         if action.kind == .editAgentContext {
             guard phoneSupportsAgentContext, let change = RemoteAgentContextChange(argument: argument),
@@ -1018,7 +1024,8 @@ extension RemoteConnection: RemoteHostTransport {}
             guard phoneSupportsCardActions, let change = RemoteCardChange(argument: argument),
                   let context = RemoteCardActionContext(card: card, board: monitor.boardSnapshot, monitor: monitor)
             else { return .changed }
-            return await context.execute(change)
+            return await context.execute(change, includesOwnHide: phoneSupportsOwnHide,
+                confirmedInterruption: card.hideInterruptsWork == true)
         }
         if card.id.hasPrefix("completion:") {
             let handled = RemoteBoardAdapter.acknowledgeCompletion(card, action: action, monitor: monitor, account: account)

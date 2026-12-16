@@ -347,7 +347,10 @@ final class TodoMonitorService {
             if self?.failedAutomationTodoID == id { self?.failedAutomationTodoID = nil }
         }
         incomingReviewFilter.onReleased = { [weak self] in self?.resumeIncomingReviews() }
-        incomingReviewFilter.onHidden = { [weak self] reviews in self?.announceHiddenReviews(reviews, automatic: true) }
+        incomingReviewFilter.onHidden = { [weak self] reviews in
+            self?.stopAutomationForHiddenRequests(reviews.map(\.target))
+            self?.announceHiddenReviews(reviews, automatic: true)
+        }
         attention.onReviewAssignmentsObserved = { [weak self] ledger, host, username in
             guard let self else { return }
             let previous = settings.reviewAssignments
@@ -1195,6 +1198,22 @@ final class TodoMonitorService {
             && settings.hiddenReviewDetails[review.target]?.hideID == review.hideID
     }
 
+    func hideBoardTarget(for item: MergeRequestAttentionMonitor.Item) -> MRAutomationScope.Target? {
+        guard let request = item.mergeRequest, request.isOpen, request.mergeRequestID == item.id, request.webURL == item.url,
+              let target = scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url),
+              glab.boardFilter.includes(item.url) else { return nil }
+        return target
+    }
+
+    var hiddenOwnMergeRequests: [HiddenReview] {
+        guard let account = boardDisplayAccount else { return [] }
+        let filter = glab.boardFilter
+        return settings.hiddenReviewDetails.values.filter {
+            $0.isOwnMergeRequest == true && $0.target.account == .init(host: account.host, username: account.username)
+                && filter.includes($0.url)
+        }.sorted { ($0.url.gitLabProjectPath, $0.target.iid ?? 0) < ($1.url.gitLabProjectPath, $1.target.iid ?? 0) }
+    }
+
     func canRestoreHiddenReview(_ review: HiddenReview) -> Bool {
         isCurrentHiddenReview(review) && settings.canRestoreHiddenReview(review.target)
     }
@@ -1263,7 +1282,7 @@ final class TodoMonitorService {
                   hidden[target] == nil, settings.ignoredMergeRequests.contains(target) else { continue }
             hidden[target] = .init(target: target, title: request.title, url: request.webURL, request: request)
         }
-        return hidden.values.filter { filter.includes($0.url) }.sorted {
+        return hidden.values.filter { $0.isOwnMergeRequest != true && filter.includes($0.url) }.sorted {
             ($0.url.gitLabProjectPath, $0.target.iid ?? 0) < ($1.url.gitLabProjectPath, $1.target.iid ?? 0)
         }
     }
@@ -1275,18 +1294,34 @@ final class TodoMonitorService {
         for target in targets { clearNewReviewAssignment(target) }
         settings.save()
         resumeIncomingReviews()
+        authoredMergeRequests.refreshIfNeeded()
         return true
     }
 
-    /// Both board removal and the inline Hide action use the same account-specific exclusion.
+    func hasWorkInterruptedByHide(_ item: MergeRequestAttentionMonitor.Item) -> Bool {
+        guard let target = hideBoardTarget(for: item), let request = item.mergeRequest else { return false }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: target.projectID, iid: request.iid)
+        return assistantHandoffs.contains { $0.key.automationTarget == target && $0.execution?.state == .running }
+            || automation.hasActiveAction(for: target)
+            || authoredMergeRequests.isMerging(request) || authoredMergeRequests.conflictAutomationState(for: request) == .processing
+            || authoredMergeRequests.workflow.isRunning(for: target)
+            || attention.isCheckingAutomaticAction(for: target)
+            || attention.confirmationStates[item.id]?.isBusy == true
+            || attention.authorFeedbackCoordinator?.status(projectID: request.projectID, iid: request.iid)?.phase == .checking
+            || attention.draftProofRecoveryCoordinator?.isChecking(work: work) == true
+            || attention.aiOriginCoordinator.isChecking(work: work)
+            || attention.currentOpenItems.first { $0.id == item.id }?.reReviewReadiness == .checking
+    }
+
     @discardableResult
-    func removeReviewedMergeRequest(_ item: MergeRequestAttentionMonitor.Item) -> Bool {
-        guard let target = scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url),
-              let request = item.mergeRequest, !settings.owns(request, username: target.username),
-              request.projectID == target.projectID, request.iid == target.iid, request.webURL == item.url else { return false }
+    func hideBoardMergeRequest(_ item: MergeRequestAttentionMonitor.Item, confirmedInterruption: Bool = false) -> Bool {
+        guard let target = hideBoardTarget(for: item), let request = item.mergeRequest else { return false }
         guard !settings.ignoredMergeRequests.contains(target) else { return true }
-        let review = HiddenReview(target: target, title: request.title, url: request.webURL, request: request)
+        guard confirmedInterruption || !hasWorkInterruptedByHide(item) else { return false }
+        let review = HiddenReview(target: target, title: request.title, url: request.webURL, request: request,
+            isOwnMergeRequest: settings.owns(request, username: target.username) ? true : nil)
         guard settings.hideReviewedMergeRequest(review) else { return false }
+        stopAutomationForHiddenRequests([target])
         if let saved = settings.hiddenReviewDetails[target], let approvals = item.approvalProgress {
             recordHiddenReviewDisplay(saved, request: request, approvals: approvals,
                 accountRevision: glab.accountRevision, readStartedAt: .now)
@@ -1294,6 +1329,27 @@ final class TodoMonitorService {
         if clearNewReviewAssignment(target) { settings.save() }
         announceHiddenReviews([review], automatic: false)
         return true
+    }
+
+    private func stopAutomationForHiddenRequests(_ targets: [MRAutomationScope.Target]) {
+        let hidden = Set(targets)
+        FollowUpVerificationStore.synchronizeRuns(settings: settings)
+        let scope = currentAutomationCancellationScope
+        authoredMergeRequests.cancelRuntimePreparation(outsideScope: scope)
+        attention.cancelRuntimePreparation(outsideScope: scope)
+        var hiddenScope = MRAutomationScope()
+        hiddenScope.pauseDraftsByDefault = false
+        hiddenScope.requiresAssignmentClaim = false
+        for target in hidden { hiddenScope[target] = .paused }
+        attention.automationConfigurationChanged(outsideScope: hiddenScope)
+        attention.cancelAutomaticActionChecks(for: hidden)
+        authoredMergeRequests.cancelAutomaticActionChecks(for: hidden)
+        automation.cancelActions(for: hidden)
+        authoredMergeRequests.workflow.cancelWork(for: hidden)
+        for job in assistantHandoffs where hidden.contains(job.key.automationTarget) && job.execution?.state.isActive == true {
+            cancelPolicyJob(job.id, settings)
+        }
+        authoredMergeRequests.workflow.synchronizeAssistantJobs()
     }
 
     func ignoreMergeRequestProposal(projectID: Int, iid: Int, url: URL) async {

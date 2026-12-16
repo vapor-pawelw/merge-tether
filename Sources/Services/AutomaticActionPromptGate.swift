@@ -70,8 +70,19 @@ final class AutomaticActionPromptGate {
 
     private let verify: Verifier.Verify
     private var recent: [MRAutomationScope.Target: Recent] = [:]
+    private var running: [MRAutomationScope.Target: [UUID: Task<Verifier.Result, Error>]] = [:]
 
     init(verify: @escaping Verifier.Verify) { self.verify = verify }
+
+    func isChecking(_ target: MRAutomationScope.Target) -> Bool { running[target]?.isEmpty == false }
+
+    func cancel(for targets: Set<MRAutomationScope.Target>) {
+        for target in targets {
+            if let checks = running.removeValue(forKey: target) {
+                for task in checks.values { task.cancel() }
+            }
+        }
+    }
 
     func allows(_ candidate: Candidate, request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion],
                 settings: SettingsManager, accountIsCurrent: () -> Bool, isEligible: () -> Bool) async -> Bool {
@@ -90,8 +101,16 @@ final class AutomaticActionPromptGate {
                 criteria: candidate.policy.criteria, evaluationScope: candidate.policy.evaluationScope,
                 target: candidate.target, userID: candidate.userID,
                 request: request, discussions: discussions)
+            let id = UUID()
+            let task = Task { try await verify(input, candidate.policy.configuration) }
+            running[candidate.target, default: [:]][id] = task
+            defer {
+                running[candidate.target]?[id] = nil
+                if running[candidate.target]?.isEmpty == true { running[candidate.target] = nil }
+            }
             do {
-                let result = try await verify(input, candidate.policy.configuration)
+                let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                guard !task.isCancelled else { return false }
                 guard let reason = result.validatedReason else { throw Verifier.Failure.invalidOutput }
                 switch result.decision {
                 case .allow:
@@ -101,6 +120,8 @@ final class AutomaticActionPromptGate {
                 case .deny: message = .AutomationHistory.automationHistoryPromptDenied(reason)
                 case .uncertain: message = .AutomationHistory.automationHistoryPromptUncertain(reason)
                 }
+            } catch where task.isCancelled {
+                return false
             } catch Verifier.Failure.unavailable {
                 state = .failed
                 message = .AutomationHistory.automationHistoryPromptUnavailable

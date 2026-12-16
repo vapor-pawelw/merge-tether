@@ -131,10 +131,16 @@ final class AuthoredMergeRequestMonitor {
         if let work = conflictTaskWork, !runtimePermits(work, account: account) { conflictTask?.cancel() }
     }
 
+    func cancelAutomaticActionChecks(for targets: Set<MRAutomationScope.Target>) {
+        actionPromptGate.cancel(for: targets)
+    }
+
     private func runtimePermits(_ work: AssistantAutomationRunner.MergeRequestWork, account: Account) -> Bool {
+        let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: account.username,
+            projectID: work.projectID, iid: work.iid)
+        guard !settings.ignoredMergeRequests.contains(target) else { return false }
         guard let runtimeScope, runtimeScope.account == account, EvidenceContext.sameAccountRevision(runtimeScope.revision, glab.accountRevision) else { return true }
-        return runtimeScope.scope.resolve(.mergeRequest(host: work.host, username: account.username,
-            projectID: work.projectID, iid: work.iid)).active
+        return runtimeScope.scope.resolve(target).active
     }
 
     func automationConfigurationChanged(outsideScope scope: MRAutomationScope? = nil) {
@@ -565,6 +571,7 @@ final class AuthoredMergeRequestMonitor {
             self.isCurrent(account, revision: revision) && self.settings.automation == configuration
                 && self.configurationFingerprint() == configurationID
                 && self.settings.reviewParticipationPreferences.revision(host: account.host, username: account.username) == participationRevision
+                && !self.settings.ignoredMergeRequests.contains(target)
                 && (!automatic || self.permitsAutomaticMerge(request, account: account, userID: user.id))
                 && currentPromptPolicy() == promptPolicy
                 && !AssistantAutomationRunner.isWorking(on: work)

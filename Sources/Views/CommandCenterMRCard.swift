@@ -107,7 +107,7 @@ private struct CommandCenterMRCardContent: View {
                     }
                     if showsInlineHide {
                         Button {
-                            monitor.removeReviewedMergeRequest(row.displayItem)
+                            hideBoardMergeRequest(row.displayItem, monitor: monitor)
                         } label: { Text(.Board.boardReviewAssignmentHide) }
                         .buttonStyle(.plain)
                         if let request = row.displayRequest {
@@ -609,8 +609,8 @@ private struct CommandCenterMRCardContent: View {
         }
         MRCommonMenuItems(item: item, monitor: monitor, agentContext: $agentContext,
             boardPin: cardPin, boardGitLabURL: row.displayURL,
-            onRemove: allowsRemoval ? { monitor.removeReviewedMergeRequest(row.displayItem) } : nil,
-            reviewAssignment: row.displayRequest)
+            hideItem: monitor.hideBoardTarget(for: row.displayItem) != nil ? row.displayItem : nil,
+            reviewAssignment: allowsRemoval ? row.displayRequest : nil)
     }
 
     private var chips: [MRCardPresentation.Chip] { presentation.chips }

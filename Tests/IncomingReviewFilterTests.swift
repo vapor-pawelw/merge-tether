@@ -86,6 +86,8 @@ struct IncomingReviewFilterTests {
         #expect(batches == [[2, 3, 4, 5]])
         #expect(final.entries[target(2)]?.outcome == .passed)
         #expect(settings.ignoredMergeRequests.contains(target(3)))
+        #expect(!settings.effectiveAutomationScope.resolve(target(3)).active)
+        #expect(!settings.permitsBoardAutomation(try request(3).webURL, target: target(3)))
         #expect(settings.reviewAssignments.entries(host: host, username: username)?
             .first(where: { $0.request.iid == 3 })?.newSince == nil)
         #expect(autoHidden.map(\.target) == [target(3)])
@@ -241,7 +243,7 @@ struct IncomingReviewFilterTests {
         let restore = try #require(card.actions.first { $0.id == RemoteAction.restoreHiddenReviewID })
         #expect(RemoteBoardAdapter.restoreHiddenReview(card, action: restore, monitor: monitor, account: "another@\(host)") == .changed)
         #expect(RemoteBoardAdapter.restoreHiddenReview(card, action: restore, monitor: monitor, account: account) == .completed)
-        #expect(monitor.removeReviewedMergeRequest(item))
+        #expect(monitor.hideBoardMergeRequest(item))
         #expect(RemoteBoardAdapter.restoreHiddenReview(card, action: restore, monitor: monitor, account: account) == .changed)
         let filteredCard = try #require(board().hiddenReviews?.first { $0.mergeRequestIID == 3 })
         #expect(filteredCard.canLeaveReview == nil)

@@ -104,6 +104,7 @@ enum FollowUpVerificationStore {
             projectID: work.projectID, iid: work.iid)
         let assignmentPermitted = handoff.dependsOnAssignment && settings.treatAssignedMergeRequestsAsOwn
         let pushAllowed = canPush(handoff, configuration: settings.automation)
+            && !settings.ignoredMergeRequests.contains(target)
             && (!handoff.dependsOnAssignment || assignmentPermitted)
         let record = Run(runID: handoff.id, host: work.host, projectID: work.projectID, iid: work.iid,
                          username: handoff.key.username, pushAllowed: pushAllowed,

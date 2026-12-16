@@ -28,6 +28,24 @@ func presentCodingAssistantSetup() {
 }
 
 @MainActor
+func hideBoardMergeRequest(_ item: MergeRequestAttentionMonitor.Item, monitor: TodoMonitorService) {
+    let active = monitor.hasWorkInterruptedByHide(item)
+    if active {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: .Board.boardHideActiveTitle)
+        alert.informativeText = String(localized: .Board.boardHideActiveExplanation)
+        let hide = alert.addButton(withTitle: String(localized: .Board.boardHideActiveAction))
+        hide.hasDestructiveAction = true
+        hide.keyEquivalent = ""
+        alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
+        let revision = monitor.glab.accountRevision
+        guard alert.runModal() == .alertFirstButtonReturn, monitor.glab.accountRevision == revision else { return }
+    }
+    monitor.hideBoardMergeRequest(item, confirmedInterruption: active)
+}
+
+@MainActor
 func confirmMRAction(id: String, title: LocalizedStringResource, button: LocalizedStringResource? = nil,
                      message: String) -> Bool {
     let preferences = MRActionConfirmationPreferences()

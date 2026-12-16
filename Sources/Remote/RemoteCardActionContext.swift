@@ -11,11 +11,13 @@ import MergeTetherRemote
     let isDraft: Bool
     let isFinished: Bool
     let isReviewed: Bool
+    let isOwn: Bool
     let monitor: TodoMonitorService
 
     init?(card: RemoteCard, board: MergeRequestBoardSnapshot, monitor: TodoMonitorService) {
-        if card.id.hasPrefix("hidden-review:") {
-            guard let review = monitor.hiddenReviewAssignments.first(where: {
+        if card.id.hasPrefix("hidden-review:") || card.id.hasPrefix("hidden-own:") {
+            let candidates = card.id.hasPrefix("hidden-own:") ? monitor.hiddenOwnMergeRequests : monitor.hiddenReviewAssignments
+            guard let review = candidates.first(where: {
                 card.id == RemoteBoardAdapter.hiddenAssignmentCardID($0) && card.url == $0.url
             }), let context = Self(hiddenReview: review, monitor: monitor) else { return nil }
             self = context
@@ -38,6 +40,7 @@ import MergeTetherRemote
         self.isDraft = row?.isDraft ?? (request?.isDraft ?? false)
         self.isFinished = request.map { $0.state != .opened } ?? false
         self.isReviewed = board.reviewed.contains { $0.id.projectID == projectID && $0.id.iid == iid }
+        self.isOwn = board.own.contains { $0.id.projectID == projectID && $0.id.iid == iid }
         self.monitor = monitor
     }
 
@@ -51,7 +54,8 @@ import MergeTetherRemote
         self.hiddenReview = hiddenReview
         self.isDraft = request?.isDraft ?? false
         self.isFinished = request.map { !$0.isOpen } ?? false
-        self.isReviewed = true
+        self.isOwn = hiddenReview.isOwnMergeRequest == true
+        self.isReviewed = !self.isOwn
         self.monitor = monitor
     }
 
@@ -64,14 +68,17 @@ import MergeTetherRemote
         .init(monitor: monitor, target: target, projectPath: url.gitLabProjectPath, isDraft: isDraft, confirm: { _ in true })
     }
 
-    func project(_ card: inout RemoteCard) {
+    func project(_ card: inout RemoteCard, includesOwnHide: Bool = false) {
         if card.id.hasPrefix("mr:"), let item, let contextTarget = monitor.agentContextTarget(for: item) {
             card.hasAgentContext = monitor.settings.agentContextText(for: contextTarget) != nil
         }
         if hiddenReview == nil {
             card.pinned = pin.map { monitor.settings.boardPins.contains($0) }
             if !isFinished, editor.isAvailable { card.automation = automation(editor) }
-            card.canRemoveFromBoard = canRemove ? true : nil
+            if let item = removableItem(includesOwnHide: includesOwnHide) {
+                card.canRemoveFromBoard = true
+                card.hideInterruptsWork = monitor.hasWorkInterruptedByHide(item)
+            }
             card.canAcknowledgeFinished = item.flatMap { monitor.canAcknowledgeFinishedMergeRequest($0) ? true : nil }
         }
         card.canLeaveReview = reviewToLeave == nil ? nil : true
@@ -84,7 +91,8 @@ import MergeTetherRemote
             try RemoteDigest.token(target), card.url?.absoluteString ?? "", card.head ?? "",
             card.contextRevision ?? "", String(isDraft), String(isFinished),
             try RemoteDigest.token(card.pinned), try RemoteDigest.token(card.automation),
-            try RemoteDigest.token(card.canRemoveFromBoard), try RemoteDigest.token(card.canLeaveReview),
+            try RemoteDigest.token(card.canRemoveFromBoard), try RemoteDigest.token(card.hideInterruptsWork),
+            try RemoteDigest.token(card.canLeaveReview),
             try RemoteDigest.token(card.canAcknowledgeFinished)
         ]
         guard let hiddenReview else { return try RemoteDigest.token(context) }
@@ -92,7 +100,8 @@ import MergeTetherRemote
             try RemoteDigest.token(reviewToLeave.flatMap { monitor.selfReviewerRemoval(for: $0) })])
     }
 
-    func execute(_ change: RemoteCardChange) async -> RemoteCommandResult.Status {
+    func execute(_ change: RemoteCardChange, includesOwnHide: Bool = false,
+                 confirmedInterruption: Bool = false) async -> RemoteCommandResult.Status {
         if let hiddenReview {
             guard monitor.isCurrentHiddenReview(hiddenReview) else { return .changed }
             switch change {
@@ -113,8 +122,9 @@ import MergeTetherRemote
             return monitor.lastError == nil && !monitor.attention.hasError && !monitor.authoredMergeRequests.hasError
                 ? .completed : .failed
         case .remove:
-            guard canRemove, let item else { return .changed }
-            return monitor.removeReviewedMergeRequest(item) ? .completed : .failed
+            guard let item = removableItem(includesOwnHide: includesOwnHide),
+                  confirmedInterruption || !monitor.hasWorkInterruptedByHide(item) else { return .changed }
+            return monitor.hideBoardMergeRequest(item, confirmedInterruption: confirmedInterruption) ? .completed : .failed
         case .leaveReview:
             guard let request = reviewToLeave else { return .changed }
             return await monitor.leaveReview(request, accountRevision: monitor.glab.accountRevision)
@@ -177,10 +187,13 @@ import MergeTetherRemote
         }
     }
 
-    private var canRemove: Bool {
-        guard !isFinished, isReviewed, let request = item?.mergeRequest else { return false }
-        return !monitor.settings.owns(request, username: target.username) && request.projectID == target.projectID
-            && request.iid == target.iid && request.webURL == url
+    private func removableItem(includesOwnHide: Bool) -> MergeRequestAttentionMonitor.Item? {
+        guard !isFinished, isReviewed || (includesOwnHide && isOwn), let item, let request,
+              monitor.settings.owns(request, username: target.username) == isOwn else { return nil }
+        var displayed = item
+        displayed.mergeRequest = request
+        displayed.url = url
+        return monitor.hideBoardTarget(for: displayed) == target ? displayed : nil
     }
 
     private var reviewToLeave: GitLabMergeRequest? {

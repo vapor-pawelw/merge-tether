@@ -4250,6 +4250,14 @@ final class MergeRequestAttentionMonitor {
         reReviewCoordinator?.cancelRuntimePreparation(outsideScope: scope)
     }
 
+    func isCheckingAutomaticAction(for target: MRAutomationScope.Target) -> Bool {
+        actionPromptGate.isChecking(target)
+    }
+
+    func cancelAutomaticActionChecks(for targets: Set<MRAutomationScope.Target>) {
+        actionPromptGate.cancel(for: targets)
+    }
+
     func automationConfigurationChanged(outsideScope scope: MRAutomationScope? = nil) {
         authorFeedbackCoordinator?.cancel(outsideScope: scope)
         draftProofRecoveryCoordinator?.cancel(outsideScope: scope)

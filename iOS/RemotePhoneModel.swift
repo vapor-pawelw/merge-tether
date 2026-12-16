@@ -500,7 +500,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                            RemoteMessage.reviewerEditingCapability, RemoteMessage.reviewerBatchCapability,
                            RemoteMessage.cardActionsCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
                            RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability,
-                           RemoteMessage.draftSelectionCapability],
+                           RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability],
             refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
                 .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {
@@ -926,11 +926,27 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         return result.status
     }
 
+    struct HiddenCardNotice: Identifiable {
+        let id: UUID
+        let title: String
+    }
+
+    private(set) var hiddenCardNotice: HiddenCardNotice?
+
+    func dismissHiddenCardNotice(_ id: UUID) {
+        if hiddenCardNotice?.id == id { hiddenCardNotice = nil }
+    }
+
     func changeCard(_ change: RemoteCardChange, card: RemoteCard, inSheet: Bool = false) async -> RemoteCommandResult.Status {
         guard let action = card.actions.first(where: { $0.kind == .editCard }),
               let argument = change.argument,
               let result = await submitCommand(card: card, action: action, argument: argument) else { return .changed }
-        if inSheet, result.status != .uncertain, state.result?.id == result.id { state.acknowledgeResult() }
+        if change == .remove, result.status == .completed {
+            hiddenCardNotice = .init(id: result.id, title: card.title)
+            if state.result?.id == result.id { state.acknowledgeResult() }
+        } else if inSheet, result.status != .uncertain, state.result?.id == result.id {
+            state.acknowledgeResult()
+        }
         return result.status
     }
 

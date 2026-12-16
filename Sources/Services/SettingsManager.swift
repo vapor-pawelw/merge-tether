@@ -326,6 +326,7 @@ final class SettingsManager {
     /// Also used by queued workers, which have a separate CLI session. The
     /// toolbar's service filter is deliberately independent of this decision.
     func permitsBoardAutomation(_ url: URL?, target: MRAutomationScope.Target) -> Bool {
+        guard !ignoredMergeRequests.contains(target.forAccount(.init(host: target.host, username: target.username))) else { return false }
         guard requiresAuthenticatedAccount else { return true }
         guard let url, url.belongsToCodeHost(target.host), let account = activeAccounts[url.requestProvider],
               account.host == target.host, account.username == target.username,
@@ -460,16 +461,22 @@ final class SettingsManager {
               request.webURL.isGitLabMergeRequest(host: target.host, iid: iid),
               [.opened, .closed, .merged].contains(request.state), reviewerID > 0 else { return false }
         var updated = hiddenMergeRequests
-        if request.reviewers?.contains(where: { $0.id == reviewerID }) == false {
+        let isOwnHide = updated.details[target]?.isOwnMergeRequest == true
+        let stillRelevant = isOwnHide
+            ? owns(request, userID: reviewerID) || (treatAssignedMergeRequestsAsOwn && request.assignees == nil)
+            : request.reviewers?.contains(where: { $0.id == reviewerID }) != false
+        if !stillRelevant {
             var assignments = reviewAssignments
-            if assignments.removeAssignment(target), !saveReviewAssignments(assignments) { return false }
+            if !isOwnHide, assignments.removeAssignment(target), !saveReviewAssignments(assignments) { return false }
             updated.targets.remove(target)
-            return saveHiddenMergeRequests(updated)
+            let saved = saveHiddenMergeRequests(updated)
+            return saved && !isOwnHide
         }
         var review = updated.details[target] ?? .init(target: target, title: request.title, url: request.webURL,
                                                       manuallyHidden: true)
         if let previous = review.request, previous.state == request.state, previous.title == request.title,
-           previous.webURL == request.webURL, previous.author == request.author, previous.reviewers == request.reviewers {
+           previous.webURL == request.webURL, previous.author == request.author, previous.reviewers == request.reviewers,
+           !isOwnHide || (previous.assignees == request.assignees && previous.isDraft == request.isDraft) {
             return false
         }
         review.title = request.title

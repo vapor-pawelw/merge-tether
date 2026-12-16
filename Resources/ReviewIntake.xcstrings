@@ -341,13 +341,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The verifier hid “%@”."
+            "value": "“%@” was added for review. Your rules hid it and paused automation."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Weryfikator ukrył MR „%@”."
+            "value": "Dodano „%@” do przeglądu. Reguły ukrywania wstrzymały automatyzację i ukryły kartę."
           }
         }
       }
@@ -378,13 +378,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "The verifier hid %lld merge request."
+                  "value": "%lld request was added for review. Your rules hid it and paused automation."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "The verifier hid %lld merge requests."
+                  "value": "%lld requests were added for review. Your rules hid them and paused automation."
                 }
               }
             }
@@ -396,25 +396,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Weryfikator ukrył %lld MR."
+                  "value": "Dodano %lld MR do przeglądu. Reguły ukrywania wstrzymały automatyzację i ukryły kartę."
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Weryfikator ukrył %lld MR-y."
+                  "value": "Dodano %lld MR-y do przeglądu. Reguły ukrywania wstrzymały automatyzację i ukryły ich karty."
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Weryfikator ukrył %lld MR-ów."
+                  "value": "Dodano %lld MR-ów do przeglądu. Reguły ukrywania wstrzymały automatyzację i ukryły ich karty."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Weryfikator ukrył %lld MR-a."
+                  "value": "Dodano %lld MR do przeglądu. Reguły ukrywania wstrzymały automatyzację i ukryły ich karty."
                 }
               }
             }
@@ -462,13 +462,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatically hidden by the verifier"
+            "value": "Added for review, then hidden with automation paused by your rules"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatycznie ukryty przez weryfikator"
+            "value": "Dodano do przeglądu. Reguły ukryły kartę i wstrzymały automatyzację."
           }
         }
       }

@@ -54,6 +54,16 @@ struct RemoteBoardView: View {
                 } else if let board = model.state.board {
                     VStack(alignment: .leading, spacing: 12) {
                         connectionStatus
+                        if let notice = model.hiddenCardNotice {
+                            Text(.Board.boardReviewAssignmentHidden(notice.title))
+                                .font(.subheadline)
+                                .padding(.horizontal)
+                                .task(id: notice.id) {
+                                    do { try await Task.sleep(for: .seconds(8)) }
+                                    catch { return }
+                                    model.dismissHiddenCardNotice(notice.id)
+                                }
+                        }
                         if board.automationPaused == true {
                             Text(.Remote.remoteAutomationPaused).font(.caption).foregroundStyle(.orange).padding(.horizontal)
                         }
@@ -66,7 +76,7 @@ struct RemoteBoardView: View {
                         }
                         RemoteLaneBoard(lanes: board.lanes.filter { $0.id != .other }, onOpen: { selected = .init(card: $0) },
                             onOpenCTA: { selected = .init(card: $0, cta: $1) },
-                            model: model, hiddenReviews: board.hiddenReviews ?? [],
+                            model: model, hiddenReviews: board.hiddenReviews ?? [], hiddenOwn: board.hiddenOwn ?? [],
                             onRefresh: { await model.refreshContent() })
                         if let updated = board.updatedAt {
                             HStack { Text(.Remote.remoteUpdated); Text(updated, style: .relative) }

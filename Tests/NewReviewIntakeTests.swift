@@ -12,8 +12,11 @@ struct NewReviewIntakeTests {
     private var target: MRAutomationScope.Target { .init(host: host, username: "alice", projectID: 1, iid: 42) }
 
     private func fixture(preset: AutomationPreset, addDirectly: Bool = true, state: String = "opened",
-                         reviewers: String? = nil, exactReadFails: Bool = false,
+                         reviewers: String? = nil, exactReadFails: Bool = false, owned: Bool = false,
                          gitLab: InMemoryGitLab? = nil,
+                         cancelPolicyJob: @escaping @MainActor (UUID, SettingsManager) -> Void = {
+                             AssistantAutomationRunner.cancel($0, settings: $1, origin: .policy)
+                         },
                          body: (TodoMonitorService, SettingsManager) async throws -> Void) async throws {
         let name = "NewReviewIntakeTests-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -25,12 +28,18 @@ struct NewReviewIntakeTests {
         let gitlab = gitLab ?? InMemoryGitLab()
         defer { gitlab.close() }
         gitlab.write("todos", todoJSON)
-        let live = mergeRequestJSON.replacingOccurrences(of: #""state":"opened""#, with: #""state":"\#(state)""#)
+        let pair = #""id":9,"username":"bob","name":"Bob""#
+        let requestJSON = owned ? mergeRequestJSON.replacingOccurrences(of: pair, with: #""id":7,"username":"alice","name":"Alice""#)
+            : mergeRequestJSON
+        let live = requestJSON.replacingOccurrences(of: #""state":"opened""#, with: #""state":"\#(state)""#)
         gitlab.write("merge-request", reviewers.map { "\(live.dropLast()),\"reviewers\":\($0)}" } ?? live)
         gitlab.handler = { [mergeRequestJSON] request in
             if request.arguments.first == "config" { return InMemoryGitLab.output(host) }
             if request.arguments.first == "auth" { return InMemoryGitLab.output(error: "Logged in to \(host) as alice") }
             if request.arguments.contains(where: { $0.hasPrefix("/todos?") }) { return try gitlab.response("todos") }
+            if owned, request.endpoint.hasPrefix("/merge_requests?"), request.endpoint.contains("author_id=7") {
+                return InMemoryGitLab.output("[\(requestJSON)]")
+            }
             if !addDirectly, request.endpoint.hasPrefix("/merge_requests?scope=all&state=opened&reviewer_id=7") {
                 return InMemoryGitLab.output("[\(mergeRequestJSON)]")
             }
@@ -50,7 +59,7 @@ struct NewReviewIntakeTests {
         settings.resolvedHost = host
         settings.onboardingCompleted = false
         let monitor = TodoMonitorService(settings: settings, glab: glab,
-            notifications: NotificationService(authorization: { .denied }, post: { _ in }))
+            notifications: NotificationService(authorization: { .denied }, post: { _ in }), cancelPolicyJob: cancelPolicyJob)
         defer { monitor.stopTimer() }
         await monitor.bootstrap()
         if !addDirectly {
@@ -62,6 +71,73 @@ struct NewReviewIntakeTests {
             try #require(settings.reviewAssignments.entries(host: host, username: "alice")?.map(\.request.iid) == [42])
         }
         try await body(monitor, settings)
+    }
+
+    @Test func hidingAnOwnedRequestPausesItsRulesAndRestoresItFromItsOwnLane() async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .trusted, reviewers: "[]", owned: true, gitLab: gitlab) { monitor, settings in
+            gitlab.write("todos", "[]")
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("merge-request"))
+            settings.mrLifecycleLedger.record(request, for: target)
+            settings.automation.scope[target] = .forceOn
+            settings.save()
+            let row = try #require(monitor.boardSnapshot.own.first { $0.id == request.mergeRequestID })
+            let account = "alice@\(host)"
+            let card = RemoteCard(id: "mr:1:42", title: request.title, project: "group/repo", url: request.webURL)
+            let context = try #require(RemoteCardActionContext(card: card, board: monitor.boardSnapshot, monitor: monitor))
+            #expect(await context.execute(.remove) == .changed)
+            #expect(!monitor.hasWorkInterruptedByHide(row.displayItem))
+            #expect(await context.execute(.remove, includesOwnHide: true) == .completed)
+            #expect(monitor.boardSnapshot.own.isEmpty && monitor.hiddenReviewAssignments.isEmpty)
+            #expect(monitor.hiddenOwnMergeRequests.map(\.target) == [target])
+            #expect(monitor.hiddenReviewNotifications.isEmpty)
+            #expect(settings.automation.scope[target] == .forceOn)
+            #expect(!settings.effectiveAutomationScope.resolve(target).active)
+            #expect(!settings.permitsBoardAutomation(request.webURL, target: target))
+
+            monitor.attention.refresh(host: host, username: target.username, todos: [])
+            await monitor.refreshManually()
+            #expect(monitor.hiddenOwnMergeRequests.map(\.target) == [target])
+            #expect(monitor.boardSnapshot.own.isEmpty)
+            let session = UUID()
+            let board = RemoteBoardAdapter.board(monitor: monitor, session: session, account: account,
+                includesCardActions: true, includesReviewBoard: true, includesOwnHide: true)
+            let hidden = try #require(board.hiddenOwn?.first)
+            #expect(hidden.automation == nil && hidden.canLeaveReview == nil)
+            #expect(board.hiddenReviews?.isEmpty == true)
+            let saved = try #require(monitor.hiddenOwnMergeRequests.first)
+            #expect(monitor.restoreReviewedMergeRequests([saved]))
+            #expect(settings.effectiveAutomationScope.resolve(target).active)
+            #expect(settings.permitsBoardAutomation(request.webURL, target: target))
+            #expect(monitor.hiddenOwnMergeRequests.isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func hidingDuringWorkRequiresConsentAndStopsOnlyTheSelectedRequest(owned: Bool) async throws {
+        let gitlab = InMemoryGitLab()
+        var stopped: Set<UUID> = []
+        try await fixture(preset: .manual, owned: owned, gitLab: gitlab, cancelPolicyJob: { id, _ in
+            stopped.insert(id)
+        }) { monitor, settings in
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("merge-request"))
+            let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+                url: request.webURL, mergeRequest: request)
+            let jobs = [42, 43].map { iid in
+                AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+                    work: .init(host: host, projectID: 1, iid: iid), username: target.username, workspace: "", access: .gitLabRead),
+                    title: "Work", prompt: "Work", createdAt: .now, allowsPush: false, execution: .init(state: .running))
+            }
+            settings.assistantHandoffs = jobs
+            #expect(monitor.hasWorkInterruptedByHide(item))
+            #expect(!monitor.hideBoardMergeRequest(item))
+            #expect(stopped.isEmpty && settings.ignoredMergeRequests.isEmpty)
+
+            #expect(monitor.hideBoardMergeRequest(item, confirmedInterruption: true))
+            #expect(stopped == [jobs[0].id])
+            #expect(settings.ignoredMergeRequests == [target])
+            #expect(monitor.undoableReviewRemovals.first?.reviews.map(\.target) == [target])
+        }
     }
 
     @Test(arguments: [AutomationPreset.manual, .safe])

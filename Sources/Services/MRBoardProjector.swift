@@ -220,7 +220,12 @@ struct MRBoardProjector {
         }
     }
     var browser: MergeRequestBrowserSnapshot {
-        .init(openItems: catalogItems, authored: input.authored, host: input.account.host, username: input.account.username,
+        let authored = input.authored.filter { status in
+            let request = status.request
+            return scopeTarget(projectID: request.projectID, iid: request.iid, url: request.webURL)
+                .map { !input.hiddenTargets.contains($0) } ?? true
+        }
+        return .init(openItems: catalogItems, authored: authored, host: input.account.host, username: input.account.username,
             scope: input.automation.scope, ownCatalogIsAuthoritative: input.ownCatalogIsAuthoritative, draftsLast: input.draftsLast,
             treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn)
     }

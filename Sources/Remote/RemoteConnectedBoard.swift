@@ -44,15 +44,16 @@ struct RemoteConnectedBoard {
         monitors.first { $0.provider == CodeHost.service(forCardID: id) }
     }
 
-    func project(session: UUID, order: Bool, actions: Bool, reviews: Bool) -> RemoteBoard {
+    func project(session: UUID, order: Bool, actions: Bool, reviews: Bool, ownHide: Bool = false) -> RemoteBoard {
         var boards = monitors.map { monitor in
             var board = RemoteBoardAdapter.board(monitor: monitor, session: session, account: monitor.remoteAccount,
-                includesBoardOrder: order, includesCardActions: actions, includesReviewBoard: reviews)
+                includesBoardOrder: order, includesCardActions: actions, includesReviewBoard: reviews, includesOwnHide: ownHide)
             if monitor.provider == .gitHub {
                 for lane in board.lanes.indices {
                     board.lanes[lane].cards = board.lanes[lane].cards.map { Self.scoped($0, provider: .gitHub) }
                 }
                 board.hiddenReviews = board.hiddenReviews?.map { Self.scoped($0, provider: .gitHub) }
+                board.hiddenOwn = board.hiddenOwn?.map { Self.scoped($0, provider: .gitHub) }
             }
             return board
         }
@@ -71,6 +72,7 @@ struct RemoteConnectedBoard {
             if other.refreshing == true { result.refreshing = true }
             result.updatedAt = [result.updatedAt, other.updatedAt].compactMap { $0 }.min()
             if let hidden = other.hiddenReviews { result.hiddenReviews = (result.hiddenReviews ?? []) + hidden }
+            if let hidden = other.hiddenOwn { result.hiddenOwn = (result.hiddenOwn ?? []) + hidden }
             for lane in other.lanes {
                 if let index = result.lanes.firstIndex(where: { $0.id == lane.id }) {
                     result.lanes[index].cards += lane.cards

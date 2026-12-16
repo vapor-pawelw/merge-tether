@@ -50,13 +50,18 @@ struct RemoteCardCornerActions: View {
                 menu(url)
             }
         }
-        .confirmationDialog(Text((reviewRemoval ?? .hide).title), isPresented: Binding(
+        .confirmationDialog(Text(reviewRemoval == .hide && card.hideInterruptsWork == true
+            ? .Board.boardHideActiveTitle : (reviewRemoval ?? .hide).title), isPresented: Binding(
             get: { reviewRemoval != nil }, set: { if !$0 { reviewRemoval = nil } }
         ), titleVisibility: .visible, presenting: reviewRemoval) { removal in
-            Button(role: .destructive) { submit(removal.change) } label: { Text(removal.title) }
+            Button(role: .destructive) { submit(removal.change) } label: {
+                Text(removal == .hide && card.hideInterruptsWork == true ? .Board.boardHideActiveAction : removal.title)
+            }
         } message: { removal in
             if removal == .leave {
                 Text(.Board.boardReviewAssignmentLeaveExplanation)
+            } else if card.hideInterruptsWork == true {
+                Text(.Board.boardHideActiveExplanation)
             } else {
                 Text(model?.state.board?.hiddenReviews != nil
                     ? .RemoteCardActions.remoteCardActionsHideReviewExplanation : .Board.boardReviewAssignmentHideExplanation)
@@ -121,7 +126,10 @@ struct RemoteCardCornerActions: View {
             if card.canRemoveFromBoard == true || card.canLeaveReview == true {
                 Section {
                     if card.canRemoveFromBoard == true {
-                        Button(role: .destructive) { reviewRemoval = .hide } label: {
+                        Button(role: .destructive) {
+                            if card.hideInterruptsWork == false { submit(.remove) }
+                            else { reviewRemoval = .hide }
+                        } label: {
                             Label(.Board.boardReviewAssignmentHide, systemImage: "eye.slash")
                         }
                         .disabled(!canEdit)

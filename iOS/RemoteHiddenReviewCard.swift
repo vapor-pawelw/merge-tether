@@ -6,6 +6,7 @@ import UIKit
 struct RemoteHiddenReviewCard: View {
     let card: RemoteCard
     let model: RemotePhoneModel
+    var isOwn = false
 
     @State private var reviewToLeave: RemoteCard?
 
@@ -25,15 +26,21 @@ struct RemoteHiddenReviewCard: View {
             actions.fixedSize()
             HStack(spacing: 8) {
                 reference
-                Spacer(minLength: 0)
-                RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
-                    readOnly: true)
-                    .fixedSize(horizontal: true, vertical: false)
+                if !isOwn {
+                    Spacer(minLength: 0)
+                    approvalBadge
+                }
             }
             Text(verbatim: card.title)
                 .font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 .opacity(opacity)
-            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            Group {
+                if isOwn {
+                    approvalBadge
+                } else {
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -60,6 +67,12 @@ struct RemoteHiddenReviewCard: View {
         }
     }
 
+    private var approvalBadge: some View {
+        RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
+            readOnly: true)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
     private var reference: some View {
         let service = model.showsRepositoryService && !card.repositoryName.isEmpty ? card.service : nil
         return HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -71,6 +84,13 @@ struct RemoteHiddenReviewCard: View {
             if let iid = card.mergeRequestIID {
                 Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
                     .opacity(opacity)
+            }
+            if isOwn, let badge = card.presentation?.draftBadge {
+                Text(verbatim: badge)
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(.secondary.opacity(0.1), in: Capsule())
+                    .fixedSize()
             }
         }
         .font(.caption).foregroundStyle(.secondary)

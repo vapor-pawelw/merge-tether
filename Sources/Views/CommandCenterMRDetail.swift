@@ -601,8 +601,9 @@ private struct CommandCenterMRDetailContent: View {
     private var headerMenu: some View {
         BoardActionsMenu {
             MRCommonMenuItems(item: item, monitor: monitor, agentContext: $agentContext,
-                onRemove: isReviewed ? { monitor.removeReviewedMergeRequest(item) } : nil,
-                reviewAssignment: presentationRow.displayRequest)
+                hideItem: (isReviewed || presentationRow.isOwnMergeRequest(viewer: monitor.glab.currentUsername))
+                    && monitor.hideBoardTarget(for: presentationRow.displayItem) != nil ? presentationRow.displayItem : nil,
+                reviewAssignment: isReviewed ? presentationRow.displayRequest : nil)
         }
     }
 

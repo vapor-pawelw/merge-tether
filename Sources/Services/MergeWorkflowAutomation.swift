@@ -128,7 +128,14 @@ final class MergeWorkflowAutomation {
     private let retryWait: ReadOnlyAssessmentRetry.Wait
     private let now: ReadOnlyAssessmentRetry.Clock
     private var work: Task<Void, Never>?
+    private var runningTarget: MRAutomationScope.Target?
     var hasActiveWork: Bool { work != nil }
+
+    func isRunning(for target: MRAutomationScope.Target) -> Bool { runningTarget == target }
+
+    func cancelWork(for targets: Set<MRAutomationScope.Target>) {
+        if let runningTarget, targets.contains(runningTarget) { work?.cancel() }
+    }
     private var polling = false
     @ObservationIgnored private var pendingObservation: (
         authored: [GitLabMergeRequest], host: String, user: GitLabAuthenticatedUser, revision: UInt64
@@ -534,6 +541,10 @@ final class MergeWorkflowAutomation {
             update(entry.id, .queued)
         }
         for next in currentAdmissions.reversed() where next.state == .queued && next.assistantJobID == nil {
+            let request = next.event.mergeRequest
+            let target = MRAutomationScope.Target.mergeRequest(host: next.host, username: next.user.username,
+                projectID: request.projectID, iid: request.iid)
+            guard !settings.ignoredMergeRequests.contains(target) else { continue }
             let mode = configuredRule(for: next.event)?.mode
             if next.event.kind == .blockerChange, mode == .assistant,
                next.event.blockerDiagnosis.map({ hasEquivalentBlockerDiagnosis($0, for: next) }) != false {
@@ -578,9 +589,11 @@ final class MergeWorkflowAutomation {
                 $0.waitingForCodingAssistant = nil
                 $0.preparedReviewJobID = preparedReviewJobID
             }
+            runningTarget = target
             work = Task {
                 defer {
                     work = nil
+                    runningTarget = nil
                     startNext()
                 }
                 do {

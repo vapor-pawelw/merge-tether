@@ -48,13 +48,13 @@ struct MRCommonMenuItems: View {
     @Binding var agentContext: MRAgentContextPresentation?
     var boardPin: BoardCardPin? = nil
     var boardGitLabURL: URL? = nil
-    var onRemove: (() -> Void)? = nil
+    var hideItem: MergeRequestAttentionMonitor.Item? = nil
     var reviewAssignment: GitLabMergeRequest? = nil
     @State private var startingReview = false
     private var isFinished: Bool { MergeRequestFinishedState(item.mergeRequest) != nil }
 
     var body: some View {
-        let hide = isFinished ? nil : onRemove
+        let hide = isFinished ? nil : hideItem
         OpenInGitLabMenuLink(url: boardGitLabURL ?? item.url, showsOptionClick: boardGitLabURL != nil)
         CopyMergeRequestLinkButton(url: item.url)
         GitLabRefreshButton(monitor: monitor, itemID: item.id)
@@ -106,9 +106,7 @@ struct MRCommonMenuItems: View {
         }
         if let hide {
             Button(role: .destructive) {
-                guard confirmMRAction(id: "hideReviewAssignment", title: .Board.boardReviewAssignmentHide,
-                    message: String(localized: .Board.boardReviewAssignmentHideExplanation)) else { return }
-                hide()
+                hideBoardMergeRequest(hide, monitor: monitor)
             } label: {
                 Label { Text(.Board.boardReviewAssignmentHide) } icon: { Image(systemName: "eye.slash") }
             }

@@ -7,6 +7,7 @@ struct RemoteLaneBoard: View {
     let onOpenCTA: (RemoteCard, RemoteCardCTA) -> Void
     let model: RemotePhoneModel
     let hiddenReviews: [RemoteCard]
+    let hiddenOwn: [RemoteCard]
     var onRefresh: (() async -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -105,7 +106,8 @@ struct RemoteLaneBoard: View {
                 ForEach(lanes) { lane in
                     RemoteLaneView(lane: lane, showsHeader: showsLaneHeader, onOpen: onOpen, onOpenCTA: onOpenCTA,
                         model: model, dragSession: dragSession, filter: filter(for: lane.id), supportsReviewBoard: supportsReviewBoard,
-                        hiddenReviews: lane.id == .reviewed ? hiddenReviews : [], onRefresh: onRefresh)
+                        hiddenCards: lane.id == .own ? hiddenOwn : lane.id == .reviewed ? hiddenReviews : [],
+                        onRefresh: onRefresh)
                         .frame(width: laneWidth, height: max(1, size.height - 12))
                         .id(lane.id)
                 }
@@ -129,7 +131,7 @@ private struct RemoteLaneView: View {
     let dragSession: BoardDragSession<RemoteBoardOrderMove.Source>
     @Binding var filter: RemoteBoardLaneFilter
     let supportsReviewBoard: Bool
-    let hiddenReviews: [RemoteCard]
+    let hiddenCards: [RemoteCard]
     @State private var hiddenExpanded = false
     var onRefresh: (() async -> Void)? = nil
 
@@ -170,7 +172,7 @@ private struct RemoteLaneView: View {
             hasPromotedReview: cards.contains { $0.orderGroup?.automationEnabled == false && !isInactive($0) })
         let cardPositions = positions(in: cards)
         return LazyVStack(spacing: 0) {
-            if cards.isEmpty && (hiddenReviews.isEmpty || filter.isActive) {
+            if cards.isEmpty && (hiddenCards.isEmpty || filter.isActive) {
                 Text(filter.isActive ? .Board.boardFiltersEmpty : .Remote.remoteEmpty)
                     .foregroundStyle(.secondary).padding(.top, 30)
             }
@@ -192,14 +194,14 @@ private struct RemoteLaneView: View {
                     .frame(maxWidth: .infinity)
                     .modifier(dropTarget(at: last.id, fixedInsertion: .after))
             }
-            if !hiddenReviews.isEmpty {
+            if !hiddenCards.isEmpty {
                 Button {
                     withAnimation(reduceMotion ? nil : .default) { hiddenExpanded.toggle() }
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: hiddenExpanded ? "chevron.down" : "chevron.right")
                             .accessibilityHidden(true)
-                        Text(.BoardActivity.hiddenSection(hiddenReviews.count)).monospacedDigit()
+                        Text(.BoardActivity.hiddenSection(hiddenCards.count)).monospacedDigit()
                         Rectangle().fill(.secondary.opacity(0.2)).frame(height: 1).accessibilityHidden(true)
                     }
                     .font(.caption.weight(.semibold))
@@ -211,10 +213,10 @@ private struct RemoteLaneView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(Text(hiddenExpanded ? .RemoteCardActions.remoteCardActionsSectionExpanded
                     : .RemoteCardActions.remoteCardActionsSectionCollapsed))
-                .accessibilityIdentifier("remote.reviewed.hidden")
+                .accessibilityIdentifier("remote.\(lane.id.rawValue).hidden")
                 if hiddenExpanded {
-                    ForEach(positions(in: hiddenReviews), id: \.id) { position in
-                        RemoteHiddenReviewCard(card: hiddenReviews[position.index], model: model)
+                    ForEach(positions(in: hiddenCards), id: \.id) { position in
+                        RemoteHiddenReviewCard(card: hiddenCards[position.index], model: model, isOwn: lane.id == .own)
                             .padding(.vertical, 6)
                     }
                 }

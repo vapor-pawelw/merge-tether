@@ -34,7 +34,7 @@ struct ReviewRemovalBanner: View {
 
     var body: some View {
         HStack {
-            Text(title).lineLimit(1).help(Text(title))
+            Text(title).lineLimit(2).help(Text(title))
             Spacer()
             if removal.reviews.count > 1 {
                 Button(.ReviewIntake.reviewIntakeShowHidden) { showingReviews.toggle() }

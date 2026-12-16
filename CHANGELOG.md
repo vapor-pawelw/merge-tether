@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Hide individual requests in **My merge requests** and **Reviewing**. Hidden cards have a compact layout, and automation is paused until you restore the request. MergeTether asks before stopping active work. Review intake rules can hide and pause new review requests before work starts.
 - An owl holding a page of code is the new app icon on Mac, iPhone and iPad. In the Mac menu bar, the owl sleeps until something needs your attention, then opens its eyes and turns orange.
 - Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.
 - Put the coding agent picker above the CLI statuses in Agent settings. Show short statuses and explain problems when setting up or using the selected agent.

@@ -397,13 +397,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@” is now hidden."
+            "value": "“%@” was hidden. Automation is paused until you restore it."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ukryto „%@”."
+            "value": "Ukryto „%@”. Automatyzacja jest wstrzymana do czasu przywrócenia MR-a."
           }
         }
       }
@@ -1043,6 +1043,27 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Try again" } },
         "pl": { "stringUnit": { "state": "translated", "value": "Spróbuj ponownie" } }
+      }
+    },
+    "board.hide.activeTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stop work and hide this merge request?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przerwać pracę i ukryć ten MR?"}}
+      }
+    },
+    "board.hide.activeExplanation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will stop the current work and pause automation for this merge request until you restore it."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether przerwie bieżącą pracę i wstrzyma automatyzację tego MR-a do czasu jego przywrócenia."}}
+      }
+    },
+    "board.hide.activeAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stop and hide"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przerwij i ukryj"}}
       }
     },
     "board.reviewAssignment.hideExplanation": {

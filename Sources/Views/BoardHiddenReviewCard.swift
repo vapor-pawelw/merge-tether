@@ -4,13 +4,15 @@ import SwiftUI
 struct BoardHiddenAssignmentCard: View {
     let review: HiddenReview
     let monitor: TodoMonitorService
+    var isOwn = false
     @Environment(\.colorScheme) private var colorScheme
     @State private var request: GitLabMergeRequest?
     @State private var approvals: MergeRequestApprovalProgress?
     @State private var metadataLoadID: UUID?
 
     var body: some View {
-        let request = request ?? monitor.boardDisplayRequest(for: review.target, url: review.url)
+        let display = monitor.hiddenReviewDisplay(review)
+        let request = request ?? display.request
         let repositoryPath = review.url.gitLabProjectPath
         let contentOpacity = 0.5
         let shape = RoundedRectangle(cornerRadius: 8)
@@ -29,19 +31,27 @@ struct BoardHiddenAssignmentCard: View {
                 BoardActionsMenu { menuItems }
                 Button(.Board.boardReviewAssignmentRestore, action: restoreReview)
                     .buttonStyle(.bordered)
+                    .disabled(!monitor.canRestoreHiddenReview(review))
             }
             .fixedSize()
             HStack(spacing: 8) {
                 BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID, service: monitor.provider,
-                    repositoryPath: repositoryPath, contentOpacity: contentOpacity)
-                Spacer(minLength: 0)
-                BoardApprovalProgressBadge(progress: approvals, reviewers: request?.reviewers,
-                    viewerUsername: review.target.username, isOwnMergeRequest: false, readOnly: true)
-                    .fixedSize(horizontal: true, vertical: false)
+                    repositoryPath: repositoryPath, contentOpacity: contentOpacity,
+                    draftTint: isOwn && request?.isDraft == true ? .secondary : nil)
+                if !isOwn {
+                    Spacer(minLength: 0)
+                    approvalBadge(for: request, progress: approvals ?? display.approvals)
+                }
             }
             BoardCardTitle(title: request?.title ?? review.title, repositoryPath: repositoryPath, titleColor: .secondary)
                 .opacity(contentOpacity)
-            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+            Group {
+                if isOwn {
+                    approvalBadge(for: request, progress: approvals ?? display.approvals)
+                } else {
+                    Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+                }
+            }
         }
         .controlSize(.small)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -76,10 +86,17 @@ struct BoardHiddenAssignmentCard: View {
         Button(action: restoreReview) {
             Label(.Board.boardReviewAssignmentRestore, systemImage: "arrow.uturn.backward")
         }
-        if let request {
+        .disabled(!monitor.canRestoreHiddenReview(review))
+        if !isOwn, let request {
             LeaveReviewButton(request: request, monitor: monitor,
                 confirmationExplanation: .Board.boardReviewAssignmentLeaveHiddenExplanation, afterLeaving: loadMetadata)
         }
+    }
+
+    private func approvalBadge(for request: GitLabMergeRequest?, progress: MergeRequestApprovalProgress?) -> some View {
+        BoardApprovalProgressBadge(progress: progress, reviewers: request?.reviewers,
+            viewerUsername: review.target.username, isOwnMergeRequest: isOwn, readOnly: true)
+            .fixedSize(horizontal: true, vertical: false)
     }
 
     private func restoreReview() {

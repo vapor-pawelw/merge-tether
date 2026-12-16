@@ -14,7 +14,7 @@ final class TodoAutomationService {
         case notAdmitted(Reason)
     }
 
-    private var running: Set<TodoAutomationReceipt> = []
+    private var running: [TodoAutomationReceipt: MRAutomationScope.Target] = [:]
     private var ineligible: Set<TodoAutomationReceipt> = []
     private var unconfirmedMissingReceipts: Set<TodoAutomationReceipt> = []
     private struct RunningScript {
@@ -26,6 +26,18 @@ final class TodoAutomationService {
     private var scriptTasks: [UUID: RunningScript] = [:]
 
     var hasActiveActions: Bool { !running.isEmpty || !scriptTasks.isEmpty }
+
+    func hasActiveAction(for target: MRAutomationScope.Target) -> Bool {
+        running.values.contains(target)
+    }
+
+    func cancelActions(for targets: Set<MRAutomationScope.Target>) {
+        for script in scriptTasks.values {
+            let target = MRAutomationScope.Target.mergeRequest(host: script.work.host, username: script.username,
+                projectID: script.work.projectID, iid: script.work.iid)
+            if targets.contains(target) { script.task.cancel() }
+        }
+    }
 
     func cancelRunningScripts(outsideScope scope: MRAutomationScope? = nil) {
         for script in scriptTasks.values {
@@ -70,7 +82,7 @@ final class TodoAutomationService {
         let tracked = settings.automationReceipts.union(settings.automationAttemptReceipts)
             .union(settings.pendingTodoAcknowledgements.map(receipt(for:))).union(ineligible)
         let missing = tracked.filter { key in
-            key.accountUserID == nil && key.host == host && key.username == username && !fetchedIDs.contains(key.todoID) && !running.contains(key)
+            key.accountUserID == nil && key.host == host && key.username == username && !fetchedIDs.contains(key.todoID) && running[key] == nil
         }
         // GitLab's offset pagination can skip an item when an earlier page changes.
         let confirmed = missing.intersection(unconfirmedMissingReceipts)
@@ -95,7 +107,7 @@ final class TodoAutomationService {
         let key = TodoAutomationReceipt(host: host, username: username, todoID: todo.id)
         if ineligible.contains(key) { return nil }
         if let author = todo.target.author, !event.accepts(author: author, username: username) { return nil }
-        if running.contains(key) { return .running }
+        if running[key] != nil { return .running }
         let rule = settings.automation[event]
         if settings.automationReceipts.contains(key) { return rule.runner == .assistant ? .queuedForAssistant : .finished }
         if settings.automationAttemptReceipts.contains(key) { return .failed }
@@ -128,7 +140,8 @@ final class TodoAutomationService {
 
         let key = TodoAutomationReceipt(host: host, username: username, todoID: todo.id)
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: todo.project.id, iid: iid)
-        guard manual || settings.automation.scope.resolve(target).active else { return false }
+        guard !settings.ignoredMergeRequests.contains(target),
+              manual || settings.automation.scope.resolve(target).active else { return false }
         let manualAcknowledgement = TodoActionAcknowledgement(host: host, username: username, todo: todo.feedbackIdentity)
         if settings.automationReceipts.contains(key) {
             if manual && rule.runner == .shell {
@@ -141,8 +154,9 @@ final class TodoAutomationService {
 
         let assistant = rule.runner == .assistant ? settings.automation.selectedAssistant : nil
         guard rule.runner != .assistant || assistant != nil else { return false }
-        guard running.insert(key).inserted else { return false }
-        defer { running.remove(key) }
+        guard running[key] == nil else { return false }
+        running[key] = target
+        defer { running[key] = nil }
         let workspace = assistant == nil ? "" : settings.automation.assistantWorkspace
         let invocation = Invocation(
             rule: rule, assistant: assistant, workspace: workspace,
@@ -190,6 +204,7 @@ final class TodoAutomationService {
         }
         let stackPosition = assistant == nil ? nil : await glab.stackPosition(for: work)
         guard isPending(), glab.accountRevision == accountRevision, settings.automation[event] == rule,
+              !settings.ignoredMergeRequests.contains(target),
               manual || settings.automation.scope.resolve(target).active,
               assistant == nil || (settings.automation.selectedAssistant == assistant
                   && settings.automation.assistantWorkspace == workspace
@@ -199,13 +214,14 @@ final class TodoAutomationService {
         if assistant == nil, !manual {
             let configuration = settings.automation
             guard configuration.selectedAssistant != nil, await canAutomate(configuration.assistant), !Task.isCancelled,
-                  settings.automation == configuration, isPending(),
+                  settings.automation == configuration, isPending(), !settings.ignoredMergeRequests.contains(target),
                   settings.automation.scope.resolve(target).active else { return false }
         }
         // Mark a side effect as attempted only after evidence and account checks.
         settings.automationAttemptReceipts.insert(key)
         settings.save()
-        guard settings.automaticActionsAllowed, (manual || settings.automaticWritesAllowed), isPending() else { return false }
+        guard settings.automaticActionsAllowed, (manual || settings.automaticWritesAllowed), isPending(),
+              !settings.ignoredMergeRequests.contains(target) else { return false }
         if assistant == nil || event != .authorFeedback || noteIDs.isEmpty || !AssistantAutomationRunner.attachFeedbackTodo(
             acknowledgement, noteIDs: noteIDs, work: work, username: username, settings: settings
         ) {
@@ -219,7 +235,8 @@ final class TodoAutomationService {
         settings.automationReceipts.insert(key)
         if manual && assistant == nil { settings.pendingTodoAcknowledgements.insert(manualAcknowledgement) }
         settings.save()
-        guard settings.automaticActionsAllowed, (manual || settings.automaticWritesAllowed), isPending() else { return false }
+        guard settings.automaticActionsAllowed, (manual || settings.automaticWritesAllowed), isPending(),
+              !settings.ignoredMergeRequests.contains(target) else { return false }
         let currentRule = settings.automation[event]
         return assistant == nil && (manual || (currentRule.isEnabled && currentRule.markDoneOnSuccess))
     }

@@ -276,6 +276,7 @@ final class ReReviewCoordinator {
     }
 
     private func runtimePermitsReReview(_ context: Context) -> Bool {
+        guard !settings.ignoredMergeRequests.contains(context.target) else { return false }
         if manualReReviewApprovals[context] != nil { return true }
         guard let runtimeScope, runtimeScope.host == context.host, runtimeScope.username == context.username,
               runtimeScope.revision == context.revision else { return true }
