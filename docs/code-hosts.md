@@ -5,7 +5,7 @@ MergeTether uses the signed-in CLIs on the Mac. You can connect one GitHub accou
 ## Set up an account
 
 1. Choose either service or both during onboarding or open **Settings → Connections**. **Skip** on the first step leaves both off. **Skip** on the sign-in step keeps the accounts that signed in successfully. An empty board links back to Connections.
-2. Both screens show whether the app found each CLI before you connect. If needed, install `gh` with `brew install gh` or `glab` with `brew install glab`, then choose **Re-check**.
+2. Both screens show whether the app found the CLI for each enabled service. If needed, install `gh` with `brew install gh` or `glab` with `brew install glab`, then choose **Re-check**.
 3. GitHub defaults to `github.com`, including for Enterprise accounts hosted there. If you use another domain, select **GitHub Enterprise with a custom domain** and enter the hostname of the web interface, for example `github.example.org`. An existing custom domain selects the checkbox automatically. For an active connection, choose **Apply domain** or clear the checkbox and choose **Switch to github.com** to confirm the change. GitLab uses the default host in `glab`.
 4. Enabling a service checks your login. Choose **Sign in with Terminal** to start `gh auth login --hostname github.com` (or your chosen domain) or `glab auth login` in macOS Terminal. You can also copy the command. MergeTether rechecks pending sign-ins when you return. Use **Re-check** to check manually.
 5. Check that the host and username are the ones you want. If a repository is missing, verify that this account can read it. GitHub notifications, review writes and Actions reruns require the corresponding access on the server.
