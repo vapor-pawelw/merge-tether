@@ -30,7 +30,10 @@ struct AutomationPackageStep: View {
                         onRefresh: monitor.refreshAvailableAssistants,
                         statuses: monitor.assistantDependencies.statuses
                     )
-                    if assistant == .opencode { OpenCodeModelField(model: $openCodeModel) }
+                    if assistant == .opencode {
+                        OpenCodeModelPicker(model: $openCodeModel,
+                            status: monitor.assistantDependencies.statuses[.opencode])
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         AutomationPackagePicker(selection: $selection)
                         AutomationPresetDescription(preset: selection)

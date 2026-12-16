@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.
 - Put the coding agent picker above the CLI statuses in Agent settings. Show short statuses and explain problems when setting up or using the selected agent.
 - Use agent-neutral wording in Agent settings, task time limits, and onboarding.
 - Show GitHub and GitLab CLI status in onboarding and Connections only when the corresponding integration is enabled.

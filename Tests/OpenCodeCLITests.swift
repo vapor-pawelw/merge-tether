@@ -75,6 +75,107 @@ struct OpenCodeCLITests {
         #expect(AssistantCLIHealthIssue.confirmsSuccess(success, assistant: .opencode))
     }
 
+    @Test func recommendationsIntersectAvailableNonFreeModelsAcrossBothAgentsAndRoles() throws {
+        let catalog = try Self.catalog([
+            Self.model("openai", "gpt-6.2-sol"),
+            Self.model("openai", "gpt-6.2-astra"),
+            Self.model("openai", "gpt-6.1-terra"),
+            Self.model("openrouter", "anthropic/claude-opus-5-5"),
+            Self.model("proxy", "fast-review", modelID: "claude-haiku-5-5"),
+            Self.model("opencode", "big-pickle", input: 0),
+            Self.model("openrouter", "other/model:free", input: 0)
+        ])
+        #expect(catalog.hasNonFreeModels)
+        let recommended = catalog.options(showAll: false)
+        #expect(recommended.nonFree == [
+            "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openrouter/anthropic/claude-opus-5-5", "proxy/fast-review"
+        ])
+        #expect(recommended.free.isEmpty)
+        let all = catalog.options(showAll: true)
+        #expect(all.nonFree == [
+            "openai/gpt-6.1-terra", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol",
+            "openrouter/anthropic/claude-opus-5-5", "proxy/fast-review"
+        ])
+        #expect(all.free == ["opencode/big-pickle", "openrouter/other/model:free"])
+    }
+
+    @Test func freeOnlyCatalogShowsAllModelsWithoutAFilter() throws {
+        let catalog = try Self.catalog([
+            Self.model("opencode", "big-pickle", input: 0),
+            Self.model("opencode", "big-pickle", input: 0),
+            Self.model("opencode", "unpriced-offer", input: nil),
+            Self.model("openrouter", "openai/gpt-6.2-sol", input: 0)
+        ])
+        #expect(!catalog.hasNonFreeModels)
+        let options = catalog.options(showAll: false)
+        #expect(options.nonFree.isEmpty)
+        #expect(options.free == ["opencode/big-pickle", "opencode/unpriced-offer", "openrouter/openai/gpt-6.2-sol"])
+    }
+
+    @Test func mixedCatalogWithoutRecommendationsKeepsTheFilterAndDoesNotShowFreeModelsByDefault() throws {
+        let catalog = try Self.catalog([
+            Self.model("custom", "unpriced", input: nil),
+            Self.model("custom", "output-priced", input: 0, output: 1),
+            Self.model("opencode", "big-pickle", input: 0)
+        ])
+        #expect(catalog.hasNonFreeModels)
+        #expect(catalog.options(showAll: false).nonFree.isEmpty)
+        #expect(catalog.options(showAll: false).free.isEmpty)
+        #expect(catalog.options(showAll: true).nonFree == ["custom/output-priced", "custom/unpriced"])
+        #expect(catalog.options(showAll: true).free == ["opencode/big-pickle"])
+    }
+
+    @Test(arguments: [true, false])
+    func catalogWaitsForProviderPluginsAndClosesItsPrivateServerLease(apiSucceeds: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let executable = folder.appending(path: "opencode")
+        let script = """
+            #!/bin/sh
+            test "$OPENCODE_CONFIG_PROJECT_DISABLE" = 1 && test -n "$OPENCODE_PASSWORD" || exit 1
+            case "$*" in
+              "serve --stdio --hostname 127.0.0.1 --port 0")
+                echo '{"url":"http://127.0.0.1:49152"}'
+                read -r ignored
+                touch "\(folder.appending(path: "closed").path)"
+                ;;
+              "models --server http://127.0.0.1:49152")
+                touch plugins-ready
+                ;;
+              "api --server http://127.0.0.1:49152 GET /api/model")
+                test -f plugins-ready || exit 2
+                echo '{"data":[]}'
+                exit \(apiSucceeds ? 0 : 3)
+                ;;
+              *) exit 4 ;;
+            esac
+            """
+        try Data(script.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        if apiSucceeds {
+            let catalog = try await OpenCodeCLI.modelCatalog(executable: executable)
+            #expect(!catalog.hasNonFreeModels)
+            #expect(catalog.options(showAll: false).free.isEmpty)
+        } else {
+            await #expect(throws: OpenCodeCLI.Failure.self) {
+                try await OpenCodeCLI.modelCatalog(executable: executable)
+            }
+        }
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "closed").path))
+    }
+
+    private static func catalog(_ models: [[String: Any]]) throws -> OpenCodeCLI.ModelCatalog {
+        let data = try JSONSerialization.data(withJSONObject: ["data": models])
+        return try JSONDecoder().decode(OpenCodeCLI.ModelCatalog.self, from: data)
+    }
+
+    private static func model(_ provider: String, _ id: String, modelID: String? = nil,
+                              input: Double? = 1, output: Double = 0) -> [String: Any] {
+        let cost: [[String: Any]] = input.map { [["input": $0, "output": output, "cache": ["read": 0, "write": 0]]] } ?? []
+        return ["providerID": provider, "id": id, "modelID": modelID ?? id, "cost": cost]
+    }
+
     @Test func modelRoundTripsInAgentPreferencesAndAutomation() throws {
         var settings = AutomationSettings()
         #expect(settings.openCodeModel.isEmpty)
