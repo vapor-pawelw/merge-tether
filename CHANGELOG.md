@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.
 - Mac Automation settings show the profile, scope and default repository actions in Overview. Expand **Detailed rules** for triggers, filters and advanced permissions.
 - Refresh the Mac, iPhone and iPad app icon with two interwoven branches and a red merge node. The Mac menu bar uses a matching monochrome mark.
 - Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.
