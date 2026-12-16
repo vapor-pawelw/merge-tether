@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/mergetether-icon.png" alt="MergeTether app icon" width="128"/>
+<img src="docs/images/mergetether-icon.png" alt="MergeTether owl holding a page of code" width="128"/>
 
 # MergeTether
 
@@ -17,7 +17,7 @@ See which reviews need you, what’s blocking your merges, and what Codex, Claud
 
 - **Triage in one place.** See your changes and the ones you review. Filter by GitHub or GitLab, or keep both visible. The inbox brings together unread GitHub notifications, GitLab to-dos and changes that need a look.
 - **See what’s blocking a merge.** Check pipelines, approvals, open discussions, and merge dependencies, including stacked MRs, from the card. Open the MR for the discussion, private drafts, and activity history.
-- **Catch the decisions that need you.** The menu bar flags work that needs your input, from a reply draft ready to publish to an automation run that needs a retry. Optional macOS notifications surface the same decisions.
+- **Catch the decisions that need you.** The menu bar owl opens its eyes and turns orange when a reply draft is ready to publish, an automation run needs a retry, or another decision needs your input. Optional macOS notifications surface the same decisions.
 
 The board defaults to manual ordering. Drag an MR above, between, or below cards in the same column, automation section, and pin group. On a paired iPhone, touch and hold a card to reorder it on both devices. Choose automatic ordering or turn off attention-based promotion in **Settings → Merge requests**.
 

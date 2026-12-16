@@ -1,22 +1,23 @@
 # MergeTether icon
 
-Two branches cross and loop around a vermilion merge commit. The open tips, dark navy and teal ink, and warm paper give the mark the look of a small screen print.
+A navy owl watches over a page of code on a coral background. Its yellow eyes look down at the page.
 
 ## Artwork
 
 - The [iOS master](../../iOS/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png) is an opaque 1024 × 1024 square. iOS masks the corners.
-- The [Mac catalog](../../Resources/Assets.xcassets/AppIcon.appiconset) uses the same artwork inside a continuous rounded square with transparent margins. The tile is 824 px wide on a 1024 px canvas. The 16 px export uses a 14 px tile and aligns the open tips to the pixel grid.
+- The [Mac catalog](../../Resources/Assets.xcassets/AppIcon.appiconset) uses the full owl from 64 px up. The largest export places an 824 px continuous rounded square on a transparent 1024 px canvas.
+- The 16 and 32 px Mac exports use a separate drawing of the head. The eyes and beak are larger and the page is omitted to keep the face legible. The tiles are 14 and 26 px wide respectively.
 - The [README image](../images/mergetether-icon.png) is a copy of the largest Mac icon.
-- The [menu bar drawing](../../Sources/Views/MenuBarLogo.swift) keeps the tips open and fills the merge node for contrast at 18 pt. It follows the system menu bar color and turns orange when an action needs attention.
+- The [18 pt menu bar drawing](../../Sources/Views/MenuBarLogo.swift) uses a system-tinted template with closed eyes when no action is pending. When an item needs attention, the owl turns orange and looks down at the card. The eyes change shape so the two states are distinguishable without color.
 
 ## Generation
 
-The illustration was generated with Codex’s built-in image tool. The first reference was a dark blue concept with two interwoven ribbons and open tips. The second was the previous cream MergeTether icon with three solid nodes.
+The original illustration was a navy owl with golden eyes on a pistachio background. Codex’s built-in image tool recolored it using the prompt below. The small Mac icons and menu bar states were drawn separately with Core Graphics.
 
 ### Selected prompt
 
-> Use case: logo-brand. Design a very graphic, lightly retro version of this MergeTether app icon. Image 1 shows the two upper Git eyelets and the strong knot silhouette to reinterpret. Image 2 is a reference for the relationship of the orange lower commit dot to the branch ends, and for the printed warmth.
+> Use case: precise-object-edit. App icon production art for MergeTether. Image 1 is the edit target. Perform only a careful color regrade of this exact graphic. Preserve the existing owl design, silhouette, positioning and scale with near pixel-for-pixel fidelity. A tiny refresh towards a more contemporary graphic icon, keeping the characteristic printed charm, with livelier colors, a little less pastel and gentle gradients in select places.
 >
-> Art direct it as a 1960s modernist Polish matchbox emblem, bold and reductive with real character. A huge, compact two-ink ligature made from two broad, curved, hand-cut strips in very dark petroleum navy and rich deep sea teal. An open circular eyelet at each top end. The strips cross just once and curve down to hug ONE large flat vermilion red circular commit at the bottom, snug in the loop. Make the overpass unambiguous with a sliver of paper knockout. Give it a subtle jaunty tilt and a real optical rhythm, not perfectly mechanical symmetry. Only three inks on uniform rich, buttery warm light cream paper. Fine real relief-print ink tooth mainly in the dark shapes, very slight uneven hand-cut edges. Sophisticated, witty and clean enough to read as a bold mark at 24px, like an old graphic designer's own colophon.
+> Recolor the background to a lively, warm coral-vermilion, with a single soft color transition from bright, juicy apricot-orange #FF9952 at upper left to clear poppy coral #FF5857 at bottom-right. Warm and vibrant, but restrained enough to support the owl. Keep the owl extremely dark ink navy, with just a hint of richer blue at the top. The eyes are zestful golden yellow, with a trace of warmer mango yellow at their base, and the beak a punchy mandarin orange. The paper is warm white with a subtle cream undertone.
 >
-> One single emblem, around 72% of the square width, centered with generous space from all edges. Full bleed flat warm light cream background runs to all four SHARP SQUARE corners. Straight-on square 1:1 production artwork only. No rounded icon tile or printed card border, no scene, no lettering. No gradient, no soft 3D shading, no glossy objects, no fake distress, no stars, no ornament, no extra illustrations, no presentation sheet.
+> Keep exactly the two pointed ear tufts, two large circular eyes with flat solid navy pupils looking down towards the card, triangular beak, two wing shapes with their narrow negative space slots, the little folded-corner paper snuggled in the owl's wings. Keep the dark code mark on the paper exactly "</>" in its present bold geometry and placement. Keep the perfectly balanced original composition and all negative spaces. Preserve very slight tactile print grain, finer and cleaner than the reference. All color transitions should be smooth, slight and confined to their graphic shapes. Flat 2D color art with hard crisp edge boundaries. No new shapes, no 3D, no strokes, no dots or highlights on pupils, no drop shadows, reflections, gloss, bevels, scenery, lettering or glow. No outer tile, border or premade rounded corners. Single square, full-bleed, opaque 1:1 graphic extending to all four SHARP corners.
