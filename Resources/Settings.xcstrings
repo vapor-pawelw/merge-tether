@@ -983,7 +983,7 @@
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "macOS can’t save settings. Automation is paused."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "macOS nie może zapisać ustawień. Automatyzacja wstrzymana."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Błąd zapisu w macOS. Automatyzacja wstrzymana."}}
       }
     },
     "settings.persistence.syncRestored": {
@@ -1014,18 +1014,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Tylko do odczytu"}}
       }
     },
+    "settings.persistence.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check Again"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź zapis"}}
+      }
+    },
     "settings.persistence.checkHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Check if saving works without applying changes or resuming automation."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź zapis bez stosowania zmian i wznawiania automatyzacji."}}
+        "en": {"stringUnit": {"state": "translated", "value": "This check won’t apply changes or resume automation."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Test zapisu nie zmieni ustawień ani nie wznowi automatyzacji."}}
       }
     },
     "settings.persistence.checkFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Saving is still unavailable. You can keep editing in this window."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zapis nadal jest niedostępny. Możesz dalej edytować ustawienia w tym oknie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Your edits are only in this window. Try again later."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiany są tylko w tym oknie. Spróbuj ponownie później."}}
       }
     },
     "settings.persistence.pausedTitle": {

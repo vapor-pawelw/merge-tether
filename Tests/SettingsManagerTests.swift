@@ -1,11 +1,31 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import MergeTether
 
 @MainActor
 @Suite("SettingsManager")
 struct SettingsManagerTests {
+    @Test(arguments: ["en", "pl"])
+    func saveWarningFitsAtMinimumWidthWithoutRetryingOrReverting(_ language: String) throws {
+        let suite = "SettingsNoticeLayout.\(UUID())"
+        let defaults = try #require(HistoryWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        defaults.synchronizationFails = true
+        try #require(!settings.save())
+        let writes = defaults.writesByKey
+        let syncs = defaults.synchronizations
+        var reverted = false
+        let notice = SettingsPersistenceNotice(settings: settings, revert: { reverted = true })
+            .environment(\.locale, Locale(identifier: language))
+        let narrow = NSHostingView(rootView: notice.frame(width: 680)).fittingSize
+        let wide = NSHostingView(rootView: notice.frame(width: 900)).fittingSize
+        #expect(narrow.height > 0 && narrow.height == wide.height)
+        #expect(!reverted && defaults.writesByKey == writes && defaults.synchronizations == syncs)
+    }
+
     @Test func codingAgentCanRemainUnselectedAcrossRestart() throws {
         let suite = "CodingAgentSelection.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))

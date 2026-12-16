@@ -121,7 +121,7 @@ When all feedback is verified, required replies are published and the existing a
 
 Choose **No coding agent**, **Codex**, **Claude** or **OpenCode** in **Settings → Agent**. Agent selection, models, reasoning and task timeouts take effect when you close the Settings window. The pending changes banner also offers **Apply Now** and **Revert Changes**. Applying these preferences cancels active app-owned agent work through the existing configuration change flow.
 
-When MergeTether knows it cannot save settings, Agent and Automation show a warning and hide their Apply buttons. Closing Settings leaves the agent draft unapplied for the current app session. For a macOS write failure, expand the warning and choose **Check again**. This retries saving the failure record without applying your edits or resuming automation. A separate problem with action history can keep automation paused even when settings can be saved.
+When MergeTether knows it cannot save settings, Agent and Automation show a warning and hide their Apply buttons. Closing Settings leaves the agent draft unapplied for the current app session. For a macOS write failure, choose **Check Again** in the warning. This retries saving the failure record without applying your edits or resuming automation. If saving still fails, the warning expands to explain that edits are temporary. A separate problem with action history can keep automation paused even when settings can be saved.
 
 When switching to an agent, setup verifies the executable and supported headless options. It also checks sign-in for Codex and Claude. For a missing or incompatible CLI, setup links to the provider’s installation guide. Follow the guide and choose **Check again** when the CLI is available. Sign-in opens Terminal.
 

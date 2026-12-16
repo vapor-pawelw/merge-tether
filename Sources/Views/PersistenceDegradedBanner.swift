@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsPersistenceNotice: View {
     let settings: SettingsManager
     var revert: (() -> Void)? = nil
+    @State private var isExpanded = false
     @State private var recheckSucceeded: Bool?
 
     private var title: LocalizedStringResource {
@@ -16,14 +17,14 @@ struct SettingsPersistenceNotice: View {
 
     var body: some View {
         if !settings.automaticActionsAllowed {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                DisclosureGroup {
-                    details
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                DisclosureGroup(isExpanded: $isExpanded) {
+                    Text(details)
                         .font(.callout)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 36)
-                        .padding(.top, 6)
+                        .padding(.top, 4)
                 } label: {
                     Label {
                         Text(title).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
@@ -32,10 +33,20 @@ struct SettingsPersistenceNotice: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let revert {
-                    Button(action: revert) { Text(.AutomationProfiles.revert) }
-                        .fixedSize()
+                HStack(spacing: 8) {
+                    if let revert {
+                        Button(action: revert) { Text(.AutomationProfiles.revert) }
+                    }
+                    if settings.configurationSaveBlock == .synchronization {
+                        Button {
+                            let saved = settings.persistenceStore.recheckSynchronization()
+                            recheckSucceeded = saved
+                            isExpanded = !saved
+                        } label: { Text(.Settings.settingsPersistenceCheck) }
+                        .help(Text(.Settings.settingsPersistenceCheckHelp))
+                    }
                 }
+                .fixedSize()
             }
             .padding(.horizontal, 22).padding(.vertical, 10)
             .background(Color.orange.opacity(0.1))
@@ -45,22 +56,14 @@ struct SettingsPersistenceNotice: View {
         }
     }
 
-    @ViewBuilder
-    private var details: some View {
+    private var details: LocalizedStringResource {
         switch settings.configurationSaveBlock {
         case .synchronization:
-            HStack(spacing: 12) {
-                Text(recheckSucceeded == false ? .Settings.settingsPersistenceCheckFailed : .Settings.settingsPersistenceCheckHelp)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button {
-                    recheckSucceeded = settings.persistenceStore.recheckSynchronization()
-                } label: { Text(.Settings.settingsAssistantSetupRecheck) }
-                .fixedSize()
-            }
+            recheckSucceeded == false ? .Settings.settingsPersistenceCheckFailed : .Settings.settingsPersistenceCheckHelp
         case .unreadableSettings:
-            Text(.Settings.settingsPersistenceUnreadableHelp)
+            .Settings.settingsPersistenceUnreadableHelp
         case nil:
-            Text(.Settings.settingsPersistencePausedHelp)
+            .Settings.settingsPersistencePausedHelp
         }
     }
 }
