@@ -155,8 +155,6 @@ struct CodeHostConfiguration: View {
         if enabled {
             CLIStatus(service: service, path: monitor.glab.executableURL, compact: compact,
                       searching: monitor.isCheckingConnection && monitor.glab.executableURL == nil)
-        } else {
-            AvailableCLI(monitor: monitor, compact: compact)
         }
     }
 
@@ -199,40 +197,6 @@ struct CodeHostConfiguration: View {
             defer { changing = false }
             guard connections.setupRevision == revision else { return }
             await connections.setEnabled(enabled, for: service, hostname: host)
-        }
-    }
-}
-
-/// File discovery is independent of the account session. Looking at a disabled
-/// connection must never run its CLI, change settings or start background work.
-private struct AvailableCLI: View {
-    let monitor: TodoMonitorService
-    let compact: Bool
-    @State private var path: URL?
-    @State private var searching = true
-    @State private var request = 0
-
-    var body: some View {
-        HStack {
-            CLIStatus(service: monitor.provider, path: path, compact: compact, searching: searching)
-            if !compact { Spacer() }
-            Button {
-                request += 1
-            } label: {
-                Label(.Settings.settingsIntegrationRecheck, systemImage: "arrow.clockwise")
-                    .labelStyle(.iconOnly)
-            }
-            .buttonStyle(.borderless)
-            .help(Text(.Settings.settingsIntegrationRecheck))
-            .disabled(searching)
-        }
-        .task(id: request) {
-            searching = true
-            let file = await OnboardingDetector.findExecutable(for: monitor.provider,
-                preferred: monitor.settings.executable(for: monitor.provider))
-            guard !Task.isCancelled else { return }
-            path = file
-            searching = false
         }
     }
 }

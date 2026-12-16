@@ -98,7 +98,10 @@ struct CodingAgentSettingsTab: View {
                 Form {
                     provider
                     if editor.draft.selectedAssistant == .opencode {
-                        Section { OpenCodeModelField(model: $editor.draft.openCodeModel) }
+                        Section {
+                            OpenCodeModelPicker(model: $editor.draft.openCodeModel,
+                                status: monitor.assistantDependencies.statuses[.opencode])
+                        }
                     } else if let assistant = editor.draft.selectedAssistant {
                         assistantModelFields(assistant)
                         Section {
@@ -127,12 +130,30 @@ struct CodingAgentSettingsTab: View {
                 available: monitor.availableAssistants,
                 onRefresh: monitor.refreshAvailableAssistants,
                 statuses: monitor.assistantDependencies.statuses,
+                showsSelectionFirst: true,
                 onSetupReady: { editor.finishAssistantSetup($0, monitor: monitor) }
             )
+
+            if let warning = selectedAgentWarning {
+                AssistantSetupWarning(message: warning)
+            }
 
             PersistenceDegradedBanner(settings: monitor.settings)
         } footer: {
             Text(.Settings.settingsAssistantUseHelp)
+        }
+    }
+
+    private var selectedAgentWarning: LocalizedStringResource? {
+        guard let assistant = editor.draft.selectedAssistant else { return nil }
+        if let status = monitor.assistantDependencies.statuses[assistant], !status.isReady {
+            return status.message(for: assistant)
+        }
+        guard let hold = monitor.cliHealth.hold(for: assistant) else { return nil }
+        let name = String(localized: assistant.displayName)
+        switch hold.issue.kind {
+        case .loginRequired: return .Settings.settingsAssistantStatusLogin(name)
+        case .rateLimited: return .CLIHealth.cliHealthLimitTitle(name)
         }
     }
 
@@ -285,10 +306,109 @@ struct CodingAgentSettingsTab: View {
 }
 
 
-struct OpenCodeModelField: View {
+struct OpenCodeModelPicker: View {
     @Binding var model: String
+    let status: AssistantDependencyStatus?
+    @State private var catalog: OpenCodeCLI.ModelCatalog?
+    @State private var loadFailed = false
+    @State private var showAll = false
+    @State private var enterManually = false
+    @State private var refresh = 0
+
+    private struct Request: Equatable {
+        let executable: URL?
+        let refresh: Int
+    }
+
+    private var executable: URL? {
+        guard case .ready(let url) = status else { return nil }
+        return url
+    }
 
     var body: some View {
+        let request = Request(executable: executable, refresh: refresh)
+        VStack(alignment: .leading, spacing: 8) {
+            if let catalog {
+                catalogPicker(catalog)
+                DisclosureGroup(isExpanded: $enterManually) {
+                    manualField
+                } label: { Text(.Settings.settingsOpenCodeModelManual) }
+            } else if executable != nil && !loadFailed {
+                ProgressView {
+                    Text(.Settings.settingsOpenCodeModelLoading)
+                }
+                .controlSize(.small)
+            } else {
+                if loadFailed {
+                    Text(.Settings.settingsOpenCodeModelLoadFailed)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                manualField
+            }
+            if executable != nil && (catalog != nil || loadFailed) {
+                Button {
+                    refresh += 1
+                } label: { Text(.Settings.settingsOpenCodeModelRefresh) }
+            }
+        }
+        .task(id: request) {
+            catalog = nil
+            loadFailed = false
+            guard let executable = request.executable else { return }
+            let result = try? await OpenCodeCLI.modelCatalog(executable: executable)
+            guard !Task.isCancelled else { return }
+            catalog = result
+            loadFailed = result == nil
+            if result?.hasNonFreeModels == false { showAll = false }
+        }
+    }
+
+    @ViewBuilder
+    private func catalogPicker(_ catalog: OpenCodeCLI.ModelCatalog) -> some View {
+        let options = catalog.options(showAll: showAll)
+        Picker(selection: $model) {
+            if model.isEmpty {
+                Text(.Settings.settingsOpenCodeModelChoose).tag("").disabled(true)
+            } else if !options.nonFree.contains(model) && !options.free.contains(model) {
+                Text(verbatim: model).tag(model)
+            }
+            if !options.nonFree.isEmpty {
+                if showAll {
+                    Section {
+                        modelOptions(options.nonFree)
+                    } header: { Text(.Settings.settingsOpenCodeModelNonFree) }
+                } else {
+                    modelOptions(options.nonFree)
+                }
+            }
+            if !options.free.isEmpty {
+                Section {
+                    modelOptions(options.free)
+                } header: { Text(.Settings.settingsOpenCodeModelFree) }
+            }
+        } label: { Text(.Settings.settingsOpenCodeModel) }
+        .pickerStyle(.menu)
+        if catalog.hasNonFreeModels {
+            Toggle(isOn: $showAll) { Text(.Settings.settingsCodingAgentShowNonRecommendedModels) }
+                .toggleStyle(.checkbox)
+        }
+        if options.nonFree.isEmpty && options.free.isEmpty {
+            Text(catalog.hasNonFreeModels
+                ? .Settings.settingsOpenCodeModelNoRecommended : .Settings.settingsOpenCodeModelEmpty)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func modelOptions(_ references: [String]) -> some View {
+        ForEach(references, id: \.self) { reference in
+            Text(verbatim: reference).tag(reference)
+        }
+    }
+
+    @ViewBuilder
+    private var manualField: some View {
         TextField(.Settings.settingsOpenCodeModel, text: $model, prompt: Text(verbatim: "provider/model"))
             .autocorrectionDisabled()
         Text(.Settings.settingsOpenCodeModelHelp)

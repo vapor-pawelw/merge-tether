@@ -22,7 +22,11 @@ struct AssistantSetupView: View {
             if setup.isWorking {
                 HStack { ProgressView().controlSize(.small); Text(.Settings.settingsAssistantSetupChecking) }
             } else if let status = setup.status {
-                Text(status.message(for: setup.assistant)).foregroundStyle(status.isReady ? .green : .orange)
+                if status.isReady {
+                    Text(status.message(for: setup.assistant)).foregroundStyle(.green)
+                } else {
+                    AssistantSetupWarning(message: status.message(for: setup.assistant))
+                }
                 switch status {
                 case .missingCLI, .invalidCLI:
                     Text(.Settings.settingsAssistantSetupInstallHelp).font(.caption).foregroundStyle(.secondary)
@@ -74,7 +78,34 @@ struct AssistantSetupView: View {
     }
 }
 
+struct AssistantSetupWarning: View {
+    let message: LocalizedStringResource
+
+    var body: some View {
+        Label {
+            Text(message).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 extension AssistantDependencyStatus {
+    var compactLabel: LocalizedStringResource {
+        switch self {
+        case .ready: .Settings.settingsAutomationAssistantDetected
+        case .missingCLI: .Settings.settingsAutomationAssistantMissing
+        case .invalidCLI: .Settings.settingsAutomationAssistantInvalid
+        case .loginRequired: .Settings.settingsAutomationAssistantSignIn
+        }
+    }
+
     func message(for assistant: AutomationAssistant) -> LocalizedStringResource {
         let name = String(localized: assistant.displayName)
         switch self {

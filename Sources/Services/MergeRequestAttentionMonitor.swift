@@ -326,6 +326,7 @@ final class MergeRequestAttentionMonitor {
     @ObservationIgnored private var automaticResumeTasks: [AutomaticResumeKey: Task<Void, Never>] = [:]
     @ObservationIgnored private var automaticActionIdleWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var hasError = false
+    private(set) var hasOnlyDraftReadErrors = false
     /// Initial catalog readiness is sticky within this account session. Later
     /// metadata or transport failures retain the last authoritative catalog.
     private var syncedCatalogRevision: UInt64?
@@ -741,7 +742,6 @@ final class MergeRequestAttentionMonitor {
                 try await poll(account, todos: todos, revision: revision)
             } catch {
                 if isCurrent(account, revision: revision) {
-                    hasError = true
                     recordCatalogResult(["Verify PR catalog account — \(GitHubRefreshDiagnostics.reason(error))"], revision: revision)
                     for id in attentionRecords.keys { attentionRecords[id]?.evidence.reviewingProgress = nil }
                     clearApprovalProgress()
@@ -750,9 +750,11 @@ final class MergeRequestAttentionMonitor {
         }
     }
 
-    private func recordCatalogResult(_ failures: [String], revision: UInt64) {
+    private func recordCatalogResult(_ failures: [String], draftFailures: [String] = [], revision: UInt64) {
+        hasError = !failures.isEmpty || !draftFailures.isEmpty
+        hasOnlyDraftReadErrors = glab.provider == .gitHub && failures.isEmpty && !draftFailures.isEmpty
         guard glab.provider == .gitHub else { return }
-        glab.githubRefreshDiagnostics.recordCatalog(.inbox, revision: revision, failures: failures)
+        glab.githubRefreshDiagnostics.recordCatalog(.inbox, revision: revision, failures: failures + draftFailures)
     }
 
     private func resetAccountState(for account: Account) {
@@ -772,6 +774,7 @@ final class MergeRequestAttentionMonitor {
         latestOpenForRunCleanup = [:]
         recentTodos = []
         hasError = false
+        hasOnlyDraftReadErrors = false
         hasOwnListing = false
         syncedCatalogRevision = nil
         confirmationStates = [:]
@@ -856,7 +859,6 @@ final class MergeRequestAttentionMonitor {
             try await poll(account, todos: todos, revision: key.revision, automaticResume: (id, key.action))
         } catch {
             if isCurrent(account, revision: key.revision) {
-                hasError = true
                 recordCatalogResult(["Verify PR catalog account — \(GitHubRefreshDiagnostics.reason(error))"], revision: key.revision)
                 clearApprovalProgress()
             }
@@ -1451,6 +1453,7 @@ final class MergeRequestAttentionMonitor {
             }
         }
         var results: [Item] = []
+        var draftFailures: [String] = []
         var authoredUnansweredFeedback: [Item.ID: Bool] = [:]
         var reReviewCandidates: [(GitLabMergeRequest, ReReviewFeedback, Int)] = []
         let ordered = candidates.values.sorted { ($0.id.projectID, $0.id.iid) < ($1.id.projectID, $1.id.iid) }
@@ -1462,7 +1465,7 @@ final class MergeRequestAttentionMonitor {
             let reviewRevisions = Dictionary(uniqueKeysWithValues: batch.map {
                 ($0.id, settings?.commentReviewRevision(for: commentReviewTarget($0.id, account: account)) ?? 0)
             })
-            await withTaskGroup(of: (Item, [String], ReReviewFeedback?, [GitLabMergeRequestDiscussion]?, Set<Int>,
+            await withTaskGroup(of: (Item, String?, String?, ReReviewFeedback?, [GitLabMergeRequestDiscussion]?, Set<Int>,
                                      GitLabMergeRequest?, Date?, ApprovalBaselineRead?).self) { group in
                 for item in batch {
                     let approvedHead = approvedHeads[item.id]
@@ -1658,17 +1661,16 @@ final class MergeRequestAttentionMonitor {
                             }
                         }
                         let feedback = discussions.map { ReReviewFeedback(discussions: $0, authorID: user.id) }
-                        var detailFailures = [draftRead.failure].compactMap { $0 }
-                        if (item.isAuthored || hasDrafts), discussions == nil {
-                            detailFailures.append(discussionRead.failure ?? "Read PR discussions — Missing PR details")
-                        }
-                        return (updated, detailFailures,
+                        let discussionFailure = (item.isAuthored || hasDrafts) && discussions == nil
+                            ? (discussionRead.failure ?? "Read PR discussions — Missing PR details") : nil
+                        return (updated, draftRead.failure, discussionFailure,
                             feedback, discussions, contextDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead)
                     }
                 }
-                for await (var item, detailFailures, feedback, discussions, workerDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
+                for await (var item, draftFailure, discussionFailure, feedback, discussions, workerDraftIDs,
+                           recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
                     guard isCurrent(account, revision: revision) else { return }
-                    let success = detailFailures.isEmpty
+                    let success = draftFailure == nil && discussionFailure == nil
                     settings?.observeCommentReview(item.drafts.filter { publishedDrafts[item.id]?.contains($0) != true },
                         for: commentReviewTarget(item.id, account: account), revision: reviewRevisions[item.id] ?? 0)
                     item.requiresCommentReview = commentReviewPending(item.id, account: account)
@@ -1827,15 +1829,15 @@ final class MergeRequestAttentionMonitor {
                         applyReReviewPresentation(&item, unanswered: feedback?.hasUnansweredFeedback != false)
                     }
                     results.append(item)
-                    catalogFailures.append(contentsOf: detailFailures)
+                    if let draftFailure { draftFailures.append(draftFailure) }
+                    if let discussionFailure { catalogFailures.append(discussionFailure) }
                 }
             }
         }
         guard isCurrent(account, revision: revision) else { return }
         if feedbackDecision == nil {
             catalogFailures.append(contentsOf: trackedFailures)
-            hasError = !catalogFailures.isEmpty
-            recordCatalogResult(catalogFailures, revision: revision)
+            recordCatalogResult(catalogFailures, draftFailures: draftFailures, revision: revision)
             hasOwnListing = owned != nil
         }
         let openIDs = Set(currentListed.filter { $0.state == .opened }.map {
@@ -1955,7 +1957,7 @@ final class MergeRequestAttentionMonitor {
             guard let request = item.mergeRequest, let head = request.sha else { continue }
             _ = await performApproval(of: item.id, head: head, automatic: true)
         }
-        if let cleanup, catalogFailures.isEmpty, pendingRefresh == nil, isCurrent(account, revision: revision) {
+        if let cleanup, catalogFailures.isEmpty, draftFailures.isEmpty, pendingRefresh == nil, isCurrent(account, revision: revision) {
             if boardForRunCleanup == nil { await reclaimRuns(cleanup) }
             else { pendingRunCleanup = cleanup }
         }

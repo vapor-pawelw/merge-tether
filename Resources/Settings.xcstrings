@@ -933,8 +933,8 @@
     "settings.assistant.useHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs agent tasks through Codex, Claude or OpenCode CLI."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania asystenta przez Codex CLI, Claude CLI lub OpenCode CLI."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs tasks locally using the selected coding agent’s CLI."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania lokalnie przez CLI wybranego agenta programistycznego."}}
       }
     },
     "settings.assistant.applyNotice": {
@@ -1290,10 +1290,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "CLI ready"
+            "value": "Ready"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "CLI jest gotowe"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Gotowy"}}
       }
     },
     "settings.automation.assistant.missing": {
@@ -1302,10 +1302,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "CLI not ready"
+            "value": "Missing"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "CLI wymaga konfiguracji"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak"}}
+      }
+    },
+    "settings.automation.assistant.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cannot run"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie uruchamia się"}}
+      }
+    },
+    "settings.automation.assistant.sign.in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Needs sign-in"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wymaga logowania"}}
+      }
+    },
+    "settings.automation.assistant.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unavailable"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Niedostępny"}}
       }
     },
     "settings.automation.package.recommended": {
@@ -1456,15 +1477,78 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a model from opencode models for coding and verification. Connect its provider in OpenCode Desktop or the CLI. A #variant suffix selects a reasoning variant when the model supports it."
+            "value": "Use the provider/model ID from OpenCode. Add #variant to select a reasoning variant the model supports."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wybierz model z listy opencode models do zadań i weryfikacji. Połącz jego dostawcę w OpenCode Desktop lub CLI. Sufiks #wariant wybiera tryb rozumowania, jeśli model go obsługuje."
+            "value": "Użyj identyfikatora dostawca/model z OpenCode. Dopisz #wariant, aby wybrać tryb rozumowania obsługiwany przez model."
           }
         }
+      }
+    },
+    "settings.open.code.model.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Choose a model"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wybierz model"}}
+      }
+    },
+    "settings.open.code.model.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "OpenCode found no available models. Connect a provider in OpenCode and refresh the list."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "OpenCode nie znalazł dostępnych modeli. Połącz dostawcę w OpenCode i odśwież listę."}}
+      }
+    },
+    "settings.open.code.model.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Free models"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Bezpłatne modele"}}
+      }
+    },
+    "settings.open.code.model.load.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t load the OpenCode model list. Refresh the list or enter a model manually."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się wczytać listy modeli OpenCode. Odśwież listę lub wpisz model ręcznie."}}
+      }
+    },
+    "settings.open.code.model.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loading OpenCode models…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wczytywanie modeli OpenCode…"}}
+      }
+    },
+    "settings.open.code.model.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Enter a model manually"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wpisz model ręcznie"}}
+      }
+    },
+    "settings.open.code.model.no.recommended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No recommended models are available. Turn on Show non-recommended models to see all available models."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak dostępnych polecanych modeli. Zaznacz „Pokaż też modele spoza zaleceń”, aby zobaczyć wszystkie dostępne modele."}}
+      }
+    },
+    "settings.open.code.model.non.free": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paid models and models without pricing"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Płatne modele i modele bez danych o cenie"}}
+      }
+    },
+    "settings.open.code.model.refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Refresh models"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odśwież modele"}}
       }
     },
     "settings.open.code.model.required": {
@@ -1473,13 +1557,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter an OpenCode model in provider/model format."
+            "value": "Choose an OpenCode model or enter it in provider/model format."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wpisz model OpenCode w formacie dostawca/model."
+            "value": "Wybierz model OpenCode lub wpisz go w formacie dostawca/model."
           }
         }
       }
@@ -2946,10 +3030,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ is missing. Coding agent automation is unavailable until the CLI is installed."
+            "value": "The %@ CLI is missing. Install it to run tasks with this agent."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brakuje %@. Zainstaluj CLI, aby korzystać z automatyzacji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Brakuje CLI agenta %@. Zainstaluj je, aby uruchamiać jego zadania."}}
       }
     },
     "settings.assistant.status.invalid": {
@@ -2958,10 +3042,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ cannot run or needs an update. Coding agent automation is unavailable."
+            "value": "%@ cannot run. Check whether its CLI needs an update."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie można uruchomić %@. Sprawdź, czy CLI wymaga uaktualnienia."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie można uruchomić agenta %@. Sprawdź, czy jego CLI wymaga aktualizacji."}}
       }
     },
     "settings.assistant.status.login": {
@@ -2970,10 +3054,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ needs sign-in. Coding agent automation is unavailable."
+            "value": "Sign in to %@ before running tasks with this agent."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się w %@, aby korzystać z automatyzacji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do %@, aby uruchamiać zadania tego agenta."}}
       }
     },
     "settings.verification.title": {

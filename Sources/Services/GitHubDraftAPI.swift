@@ -39,13 +39,28 @@ extension GitHubProvider {
     }
 
     func drafts(_ project: Int, _ iid: Int, _ host: String, _ user: Int) async throws -> [ReviewDraft] {
+        let revision = service.accountRevision
         let store = try draftStore(project, iid, host)
         guard store.key.userID == user, !draftLocked(store) else { throw CancellationError() }
         if try store.load().transaction != nil { try await recover(store) }
-        let live = try await conversation(project, iid, host)
-        let state = try store.load()
-        guard state.transaction == nil, !draftLocked(store) else { throw CancellationError() }
-        return try live.pending(state).entries.map { $0.draft(userID: user, head: live.head, base: live.base) }
+
+        func read() async throws -> [ReviewDraft] {
+            try Task.checkCancellation()
+            guard service.accountRevision == revision, !draftLocked(store) else { throw CancellationError() }
+            let live = try await conversation(project, iid, host)
+            let state = try store.load()
+            guard service.accountRevision == revision, state.transaction == nil, !draftLocked(store) else {
+                throw CancellationError()
+            }
+            return try live.pending(state).entries.map { $0.draft(userID: user, head: live.head, base: live.base) }
+        }
+
+        do {
+            return try await read()
+        } catch PendingDraftError.missingReview, PendingDraftError.incompleteCommentList {
+            // A review can change between the review and thread pages. Re-read the complete snapshot once.
+            return try await read()
+        }
     }
 
     func createDraft(_ proposal: ReadOnlyReviewResult.Draft, projectID: Int, iid: Int, host: String,

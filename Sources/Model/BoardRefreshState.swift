@@ -3,7 +3,7 @@ import Observation
 
 /// The initial catalog sync is distinct from later background refreshes.
 enum BoardRefreshState: Equatable {
-    case syncing, unavailable, current
+    case syncing, unavailable, partial, current
 
     init(todosReady: Bool, catalogReady: Bool, authoredReady: Bool,
          isRefreshing: Bool, hasError: Bool) {

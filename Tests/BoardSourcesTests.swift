@@ -196,39 +196,70 @@ struct BoardSourcesTests {
         #expect(hub.searches.last == "is:pr is:open author:@me")
     }
 
-    @Test func gitHubReportNamesTheStepThatMakesAnOtherwiseSyncedInboxUnavailable() async throws {
+    @Test func gitHubInboxKeepsCurrentPRsAndNotificationsWhenDraftDetailsFail() async throws {
         defer { cleanup() }
         let connections = try await setup()
         let monitor = connections.gitHub
         defer {
+            monitor.authoredMergeRequests.setVisible(false)
             monitor.stopTimer()
             hub.transformPull = nil
+            hub.pullListingResponse = nil
         }
         let account = try #require(monitor.glab.boardAccount)
         try #require(connections.applyBoardSources([account: .all]))
         connections.settings.onboardingCompleted = true
         hub.additionalEndpoint = { endpoint, _, _ in
             guard endpoint == "notifications?all=false&per_page=100" else { throw InMemoryGitHub.Failure.unexpected }
-            return [[]] as [[InMemoryGitHub.JSON]]
+            var notification = self.notification(id: 1, path: "org/example")
+            notification["repository"] = ["id": self.hub.project, "node_id": "repo", "full_name": "org/example"]
+            return [[notification]]
         }
+        hub.summary = "Previously loaded draft"
+        monitor.authoredMergeRequests.setVisible(true)
+        await monitor.refreshManually()
+
+        try #require(monitor.inboxRefreshState == .current)
+        let previousDrafts = try #require(monitor.attention.items.first { $0.url == hub.url }?.drafts)
+        try #require(previousDrafts.count == 1)
+        let notifications = monitor.currentAccountTodos
+        try #require(notifications.map(\.id) == [1])
         var review = hub.review(80)
         review["comments"] = ["totalCount": 1]
         let inconsistentReviews = hub.connection([review])
-        hub.transformPull = { $0["reviews"] = inconsistentReviews }
+        hub.transformPull = { pull in
+            pull["title"] = "Updated pull request title"
+            pull["reviews"] = inconsistentReviews
+        }
 
         await monitor.refreshManually()
 
         try #require(monitor.lastRefresh != nil && monitor.lastError == nil && monitor.attention.hasSyncedCurrentCatalog)
-        #expect(monitor.inboxRefreshState == .unavailable)
+        #expect(monitor.boardRefreshState == .current)
+        #expect(monitor.inboxRefreshState == .partial)
+        #expect(monitor.connectedBoard.inboxState == .partial)
+        #expect(monitor.currentAccountTodos == notifications)
+        let item = try #require(monitor.attention.items.first { $0.url == hub.url })
+        #expect(item.title == "Updated pull request title")
+        #expect(item.drafts == previousDrafts)
+        #expect(item.automaticDraftIDs.isEmpty)
         let report = monitor.gitHubRefreshReport()
-        #expect(report.contains("Read private review drafts — Invalid or incomplete GitHub response (1)"))
+        #expect(report.contains("Read private review drafts — Pending review and thread comment counts differ (1)"))
         #expect(!report.contains(hub.url.absoluteString))
+        #expect(!report.contains(hub.summary))
         #expect(report.contains("No active or failed reads recorded for this session."))
 
+        hub.pullListingResponse = { _ in throw InMemoryGitHub.Failure.offline }
+        await monitor.refreshManually()
+        #expect(monitor.inboxRefreshState == .unavailable)
+        #expect(monitor.currentAccountTodos == notifications)
+
+        hub.pullListingResponse = nil
         hub.transformPull = nil
         await monitor.refreshManually()
 
         #expect(!monitor.attention.hasError)
+        #expect(monitor.inboxRefreshState == .current)
         let recovered = monitor.gitHubRefreshReport()
         #expect(recovered.contains("PR catalog and details at"))
         #expect(recovered.contains("No failures"))

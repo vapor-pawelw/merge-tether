@@ -342,6 +342,8 @@ struct CommandCenterView: View {
                 Image(systemName: "exclamationmark.triangle")
                 if monitor.glab.currentUsername == nil || monitor.lastError == .notAuthenticated {
                     Text(.Board.boardServicesGithubSignIn(monitor.settings.gitHubHost))
+                } else if monitor.inboxRefreshState == .partial {
+                    Text(.Board.boardServicesGithubDraftsFailed)
                 } else {
                     Text(.Board.boardServicesGithubFailed)
                 }

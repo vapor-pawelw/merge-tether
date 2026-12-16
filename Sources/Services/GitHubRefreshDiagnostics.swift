@@ -105,6 +105,7 @@ final class GitHubRefreshDiagnostics {
         case CodeHostError.cliNotInstalled: "GitHub CLI unavailable"
         case CodeHostError.notAuthenticated: "Sign-in or account verification failed"
         case CodeHostError.network: "Network connection failed"
+        case let error as GitHubProvider.PendingDraftError: error.rawValue
         case CodeHostError.decoding: "Invalid or incomplete GitHub response"
         case CodeHostError.nonZeroExit(let code, let stderr): exitReason(code, stderr: stderr)
         default: "Unexpected error"

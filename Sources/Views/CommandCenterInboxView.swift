@@ -64,24 +64,27 @@ struct CommandCenterInboxView: View {
 
     @ViewBuilder
     private func content(_ inbox: CommandCenterDisplayFrame.Inbox) -> some View {
+        let refreshState = monitor.connectedBoard.inboxState
         if inbox.items.isEmpty {
-            switch monitor.connectedBoard.inboxState {
+            switch refreshState {
             case .syncing:
                 ProgressView()
                     .accessibilityLabel(Text(.Board.boardInitialSync))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable:
-                unavailableState
+                refreshWarning(.Board.boardInboxUnavailable)
+            case .partial:
+                refreshWarning(.Board.boardServicesGithubDraftsFailed)
             case .current:
                 emptyState
             }
         } else {
-            if monitor.connectedBoard.inboxState == .unavailable {
+            if refreshState == .unavailable || refreshState == .partial {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
                         .accessibilityHidden(true)
-                    Text(.Board.boardInboxStale)
+                    Text(refreshState == .partial ? .Board.boardServicesGithubDraftsFailed : .Board.boardInboxStale)
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
@@ -112,13 +115,13 @@ struct CommandCenterInboxView: View {
         }
     }
 
-    private var unavailableState: some View {
+    private func refreshWarning(_ message: LocalizedStringResource) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 32, weight: .light))
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text(.Board.boardInboxUnavailable).font(.title3.weight(.medium))
+            Text(message).font(.title3.weight(.medium))
             retryButton.buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -22,12 +22,13 @@ enum OpenCodeCLI {
     }
 
     enum Failure: Error, CustomStringConvertible {
-        case modelRequired, modelUnavailable, processFailed(Int32), invalidEvents, incompleteResponse, invalidResponse, unexpectedTool
+        case modelRequired, modelUnavailable, catalogUnavailable, processFailed(Int32), invalidEvents, incompleteResponse, invalidResponse, unexpectedTool
 
         var description: String {
             switch self {
             case .modelRequired: "Choose an OpenCode model in Agent settings (provider/model)."
             case .modelUnavailable: "OpenCode cannot use the selected model. Check opencode models and Agent settings."
+            case .catalogUnavailable: "OpenCode did not return its model catalog."
             case .processFailed(let code): "OpenCode CLI exit \(code)."
             case .invalidEvents: "OpenCode returned invalid or failed run events."
             case .incompleteResponse: "OpenCode did not finish its response."
@@ -53,6 +54,146 @@ enum OpenCodeCLI {
             && !model.hasPrefix("-") && !model.unicodeScalars.contains {
                 CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
             }
+    }
+
+    struct ModelCatalog: Decodable, Sendable {
+        struct Model: Decodable, Sendable {
+            struct Cost: Decodable, Sendable {
+                struct Cache: Decodable, Sendable { let read: Double; let write: Double }
+                let input: Double
+                let output: Double
+                let cache: Cache
+
+                var chargesForUsage: Bool { input > 0 || output > 0 || cache.read > 0 || cache.write > 0 }
+            }
+
+            let id: String
+            let modelID: String
+            let providerID: String
+            let cost: [Cost]
+
+            var reference: String { "\(providerID)/\(id)" }
+            var isFree: Bool {
+                if cost.isEmpty { return providerID == "opencode" || providerID == "opencode-go" }
+                return !cost.contains(where: \.chargesForUsage)
+            }
+
+            var isRecommended: Bool {
+                [id, modelID].contains { identifier in
+                    let model = identifier.split(separator: "/").last.map(String.init) ?? identifier
+                    return ModelCatalog.recommendedIDs.contains(model)
+                }
+            }
+        }
+
+        private let data: [Model]
+        private static let recommendedIDs = Set(
+            (CodexReviewModel.recommendedForCoding + CodexReviewModel.recommendedForVerification).map(\.rawValue)
+                + (ClaudeModel.recommendedForCoding + ClaudeModel.recommendedForVerification).map(\.rawValue)
+        )
+
+        var hasNonFreeModels: Bool { data.contains { !$0.isFree } }
+
+        func options(showAll: Bool) -> (nonFree: [String], free: [String]) {
+            let nonFree = data.filter { !$0.isFree && (showAll || $0.isRecommended) }
+            let free = showAll || !hasNonFreeModels ? data.filter(\.isFree) : []
+            return (references(nonFree), references(free))
+        }
+
+        private func references(_ models: [Model]) -> [String] {
+            Set(models.map(\.reference).filter(OpenCodeCLI.validModel)).sorted()
+        }
+    }
+
+    static func modelCatalog(executable: URL) async throws -> ModelCatalog {
+        #if DEBUG
+        guard ProcessRunner.permitsTestExecutable(executable, environment: ProcessInfo.processInfo.environment,
+                temporaryDirectory: FileManager.default.temporaryDirectory) else { throw Failure.catalogUnavailable }
+        #endif
+        try Task.checkCancellation()
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var environment = try environment(AssistantCLI.environment, access: .tools)
+        environment["OPENCODE_PASSWORD"] = UUID().uuidString
+
+        let input = Pipe(), output = Pipe()
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"]
+        process.environment = environment
+        process.currentDirectoryURL = directory
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let tree = OwnedProcessTree()
+        let exited = AsyncStream<Void>.makeStream()
+        process.terminationHandler = { _ in
+            tree.finish()
+            exited.continuation.finish()
+        }
+
+        let startup = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(16))
+        let stdout = output.fileHandleForReading
+        stdout.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty { startup.continuation.finish() }
+            else if case .dropped = startup.continuation.yield(chunk) { startup.continuation.finish() }
+        }
+        defer { stdout.readabilityHandler = nil }
+        try process.run()
+        tree.start(process.processIdentifier)
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+
+        let result: Result<ModelCatalog, Error>
+        do {
+            let url = try await catalogServerURL(startup)
+            // The models command waits for provider plugins before reading the catalog.
+            let ready = try await ProcessRunner.run(executable, arguments: ["models", "--server", url.absoluteString],
+                environment: environment, currentDirectory: directory, timeout: 15)
+            guard ready.exitCode == 0 else { throw Failure.processFailed(ready.exitCode) }
+            let catalog = try await ProcessRunner.run(executable,
+                arguments: ["api", "--server", url.absoluteString, "GET", "/api/model"],
+                environment: environment, currentDirectory: directory, timeout: 15)
+            guard catalog.exitCode == 0 else { throw Failure.processFailed(catalog.exitCode) }
+            result = .success(try JSONDecoder().decode(ModelCatalog.self, from: catalog.stdout))
+        } catch {
+            result = .failure(error)
+        }
+
+        // Closing the lease lets OpenCode flush its local database before cleanup.
+        try? input.fileHandleForWriting.close()
+        let stop = Task.detached {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            tree.terminate()
+        }
+        defer { stop.cancel() }
+        await Task { for await _ in exited.stream {} }.value
+        return try result.get()
+    }
+
+    private static func catalogServerURL(_ startup: (stream: AsyncStream<Data>, continuation: AsyncStream<Data>.Continuation))
+        async throws -> URL {
+        struct Ready: Decodable { let url: URL }
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            startup.continuation.finish()
+        }
+        defer { deadline.cancel() }
+        var buffer = Data()
+        for await chunk in startup.stream {
+            buffer.append(chunk)
+            guard buffer.count <= 4_096 else { break }
+            guard let newline = buffer.firstIndex(of: 10) else { continue }
+            let url = try JSONDecoder().decode(Ready.self, from: buffer.prefix(upTo: newline)).url
+            guard url.scheme == "http", url.host() == "127.0.0.1", url.port != nil,
+                  url.user() == nil, url.password() == nil else { break }
+            return url
+        }
+        try Task.checkCancellation()
+        throw Failure.catalogUnavailable
     }
 
     static func arguments(model: String, access: Access) throws -> [String] {

@@ -566,8 +566,10 @@ final class TodoMonitorService {
     }
 
     var inboxRefreshState: BoardRefreshState {
-        // The board keeps its usable catalog. The Inbox also reports failed reads after initial sync.
-        inboxReadFailed ? .unavailable : initialRefreshState
+        if inboxReadFailed { return .unavailable }
+        let state = initialRefreshState
+        if state == .current, settings.onboardingCompleted, attention.hasOnlyDraftReadErrors { return .partial }
+        return state
     }
 
     var isRefreshingInbox: Bool {
@@ -600,7 +602,8 @@ final class TodoMonitorService {
 
     private var inboxReadFailed: Bool {
         lastError != nil || (glab.currentUsername == nil && glab.authStatus != .unknown)
-            || (settings.onboardingCompleted && (attention.hasError || authoredMergeRequests.hasError))
+            || (settings.onboardingCompleted &&
+                ((attention.hasError && !attention.hasOnlyDraftReadErrors) || authoredMergeRequests.hasError))
     }
 
     private var initialRefreshState: BoardRefreshState {
