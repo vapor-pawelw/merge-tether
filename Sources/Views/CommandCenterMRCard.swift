@@ -75,32 +75,34 @@ private struct CommandCenterMRCardContent: View {
                     actionsBlocked: presentation.actionsBlocked || isStarting || finishingCommentReview,
                     projectedControls: presentation.mergeControls,
                     onReviewFeedback: { openAttention(.feedback) },
-                    showsExplanations: false, showsRecoveryActions: false, textFont: .callout,
+                    showsExplanations: false, showsRecoveryActions: false,
+                    showsMergeAction: presentation.boardPrimary == .merge, textFont: .callout,
                     coveredBlockers: shownRequirements?.coveredBlockers ?? [],
                     hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission,
                     statusTopPadding: humanAction == nil ? 0 : 8, statusOpacity: contentOpacity,
                     statusLayout: MRCardStatusLayout(heading: cardHeading, status: cardStatus.opacity(contentOpacity)),
-                    assignmentClaim: presentation.assignmentClaimRequest,
-                    statusTrailer: { mergeActionStatus }) { hasDirectMergeAction in
+                    assignmentClaim: presentation.boardPrimary == .claim ? presentation.assignmentClaimRequest : nil,
+                    statusTrailer: { mergeActionStatus }) { _ in
                     if isNewReview && !showsInlineHide {
                         Button(action: markReviewSeen) {
                             Label { Text(.Board.boardReviewAssignmentSeen) } icon: { Image(systemName: "checkmark") }
                         }
                         .buttonStyle(.bordered)
                     }
-                    if humanAction?.action == .retryRun {
+                    if presentation.showsRunAlongsideRetry {
                         Button { openAttention(.assistantRuns) } label: { Text(.MRHumanAction.mrHumanActionActionReviewRun) }
                             .buttonStyle(.plain)
                     }
                     Spacer(minLength: 6)
                     if let pendingPrimary {
                         primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
-                    } else if presentation.assignmentClaimRequest == nil {
-                        primaryAction(hasDirectMergeAction: hasDirectMergeAction)
+                    } else {
+                        primaryAction
                         if presentation.showsManualApprovalShortcut,
                            let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
                            approval.change == .approve {
-                            primary(approval.change.title, enabled: !approval.isBusy) { pendingApproval = approval }
+                            Button { markReviewSeen(); pendingApproval = approval } label: { Text(approval.change.title) }
+                                .buttonStyle(.bordered).disabled(isStarting || finishingCommentReview || approval.isBusy)
                         }
                     }
                     if showsInlineHide {
@@ -400,21 +402,28 @@ private struct CommandCenterMRCardContent: View {
     private var neutralStatus: LocalizedStringResource? { presentation.cardNeutralStatus }
 
     @ViewBuilder
-    private func primaryAction(hasDirectMergeAction: Bool) -> some View {
-        if let job = row.latestJob, job.execution?.state.isActive == true {
-            Button(role: .destructive) {
-                markReviewSeen()
-                monitor.cancelAssistantJob(job.id)
-            } label: { Text(.AssistantJobs.assistantJobsStop) }
-                .buttonStyle(.plain)
-        } else if let action = humanAction {
-            if !hasDirectMergeAction || ![.reviewMerge, .reviewDecision].contains(action.action) {
-                humanActionButton(action).disabled(actionWaitsForRefresh(action) && (busy || presentation.isRefreshingAttention))
+    private var primaryAction: some View {
+        switch presentation.boardPrimary {
+        case .stop:
+            if let job = row.latestJob {
+                Button(role: .destructive) {
+                    markReviewSeen()
+                    monitor.cancelAssistantJob(job.id)
+                } label: { Text(.AssistantJobs.assistantJobsStop) }
+                    .buttonStyle(.plain)
             }
-        } else if !busy, allowsRemoval {
-            reviewingAction
-        } else if isDraft, item.isAuthored {
-            MarkMergeRequestReadyButton(item: item, monitor: monitor).buttonStyle(.bordered)
+        case .workflow:
+            if let action = humanAction {
+                humanActionButton(action).disabled(actionWaitsForRefresh(action) && (busy || presentation.isRefreshingAttention))
+            } else {
+                reviewingAction
+            }
+        case .markReady:
+            MarkMergeRequestReadyButton(item: item, monitor: monitor).buttonStyle(.borderedProminent)
+        case .feedback:
+            primary(.MRHumanAction.mrHumanActionActionReviewFeedback) { openAttention(.feedback) }
+        case .claim, .merge, .none:
+            EmptyView()
         }
     }
 
@@ -577,7 +586,7 @@ private struct CommandCenterMRCardContent: View {
                 MRActionProgressLabel(working: isStarting) { Text(title).lineLimit(1) }
             }
         }
-        .buttonStyle(.bordered).disabled(isStarting || finishingCommentReview || !enabled).mrActionHelp(cta)
+        .buttonStyle(.borderedProminent).disabled(isStarting || finishingCommentReview || !enabled).mrActionHelp(cta)
     }
 
     private func start(_ operation: @escaping @MainActor () async -> Void) {

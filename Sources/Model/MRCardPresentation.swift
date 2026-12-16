@@ -370,10 +370,40 @@ struct MRCardPresentation {
         return .init(title: .Board.boardAssignmentClaimConfirmed, symbol: "person.crop.circle.badge.checkmark")
     }
 
-    var showsAdditionalCommentReview: Bool {
-        finishedState == nil && item.requiresCommentReview && item.drafts.isEmpty
-            && (humanAction?.kind != .commentReview || assignmentClaimRequest != nil)
+    /// Shortcuts on an open MR. Details keeps the complete set of eligible commands.
+    enum BoardPrimary {
+        case claim, stop, workflow, merge, markReady, feedback, none
     }
+
+    var boardPrimary: BoardPrimary {
+        guard finishedState == nil else { return .none }
+        if row.latestJob?.execution?.state.isActive == true { return .stop }
+        if assignmentClaimRequest != nil { return .claim }
+        guard !actionsBlocked || preservesConfirmedAttention else { return .none }
+        if mergeControls.action != nil, humanAction == nil || humanAction?.action == .reviewMerge
+            || humanAction?.action == .reviewDecision { return .merge }
+        if humanAction?.action == .reviewMerge { return .none }
+        if humanAction != nil { return .workflow }
+        if allowsRemoval {
+            guard !busy, actionLabel != nil else { return .none }
+            if reviewingContext.nextStep == .monitoring && reviewingContext.approvalFindingBlock == nil {
+                return .none
+            }
+            return .workflow
+        }
+        if row.isDraft && row.item.isAuthored { return .markReady }
+        if case .feedback = mergeControls.blocker, !working, !refreshFailed { return .feedback }
+        return .none
+    }
+
+    var showsAdditionalCommentReview: Bool {
+        boardPrimary == .claim && item.requiresCommentReview && item.drafts.isEmpty
+    }
+
+    var showsRunAlongsideRetry: Bool {
+        boardPrimary == .workflow && humanAction?.action == .retryRun
+    }
+
     var waitingStatus: MRWaitingStatus? {
         // A quiet background read keeps the settled waiting list; only a shown refresh replaces it.
         guard mergeStage == nil, !busy, !working, !waitingOnCLI, !(isRefreshingAttention && showsReadProgress), !refreshFailed,
@@ -414,7 +444,7 @@ struct MRCardPresentation {
     }
     var cardNextStep: String? { reviewCompletionInDetailsOnly ? nil : nextStep }
     var showsManualApprovalShortcut: Bool {
-        allowsRemoval && finishedState == nil && !actionsBlocked && !refreshFailed && humanAction == nil
+        boardPrimary == .workflow && allowsRemoval && !actionsBlocked && !refreshFailed && humanAction == nil
             && reviewingContext.approvalFindingBlock != nil
     }
     var nextStepExplainsReviewStatus: Bool {

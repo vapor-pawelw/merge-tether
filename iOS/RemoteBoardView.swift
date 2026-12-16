@@ -353,9 +353,6 @@ struct RemoteCardView: View {
     var onOpenCTA: ((RemoteCardCTA) -> Void)? = nil
     var actionsModel: RemotePhoneModel? = nil
     private var primaryCTA: RemoteCardCTA? { card.primaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
-    private var claimIsPrimary: Bool {
-        card.actions.contains { $0.kind == .claimAssignment && $0.id == primaryCTA?.actionID }
-    }
     private var secondaryCTA: RemoteCardCTA? { card.presentation?.secondaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var additionalCTAs: [RemoteCardCTA] { (card.presentation?.additionalCTAs ?? []).filter { !$0.duplicatesCardTap } }
     private var statusContext: RemoteCardStatusContext? { card.presentation?.statusContext }
@@ -379,14 +376,11 @@ struct RemoteCardView: View {
             ? Color(red: 0.79, green: 0.70, blue: 0.92)
             : Color(red: 0.38, green: 0.27, blue: 0.52)
     }
-    private var directAction: RemoteAction? {
-        guard let actionsModel else { return nil }
-        let actions = actionsModel.pendingActionCard.flatMap { $0.id == card.id ? $0.actions : nil } ?? card.actions
-        let boundIDs = [primaryCTA, secondaryCTA].compactMap { $0?.actionID } + additionalCTAs.compactMap(\.actionID)
-        return actions.first {
-            ($0.kind == .finishCommentReview && !boundIDs.contains($0.id)) || ($0.kind == .markDone
-                && ((card.id.hasPrefix("completion:") && $0.id == "seen")
-                    || (card.id.hasPrefix("todo:") && $0.id == "markDone")))
+    private var acknowledgement: RemoteAction? {
+        guard actionsModel != nil else { return nil }
+        return card.actions.first {
+            $0.kind == .markDone && ((card.id.hasPrefix("completion:") && $0.id == "seen")
+                || (card.id.hasPrefix("todo:") && $0.id == "markDone"))
         }
     }
     private var inlineApproval: RemoteAction? {
@@ -394,8 +388,8 @@ struct RemoteCardView: View {
         return card.actions.first { $0.kind == .personalApprove && $0.label != nil }
     }
     private var hasCardActions: Bool {
-        primaryCTA != nil || secondaryCTA != nil || directAction != nil || inlineApproval != nil
-            || gitLabCheckURL != nil || !additionalCTAs.isEmpty
+        primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
+            || !additionalCTAs.isEmpty
     }
     private var activationTitle: LocalizedStringResource {
         actionsModel != nil && card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
@@ -452,7 +446,7 @@ struct RemoteCardView: View {
 
     @ViewBuilder
     private var cardActions: some View {
-        if let cta = primaryCTA { boardCTA(cta, prominent: claimIsPrimary) }
+        if let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
         if let action = inlineApproval, let actionsModel {
             RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
                                           dismissOnApproval: false, minimumLabelHeight: nil)
@@ -476,33 +470,20 @@ struct RemoteCardView: View {
             }
         }
         ForEach(Array(additionalCTAs.enumerated()), id: \.offset) { _, cta in boardCTA(cta) }
-        if let gitLabCheckURL { gitLabCheckLink(gitLabCheckURL) }
-        if let action = directAction, let actionsModel {
+        if let action = acknowledgement, let actionsModel {
             let pending = actionsModel.pendingActionCard?.id == card.id ? actionsModel.state.pending : nil
-            let seen = action.kind == .markDone
-            let todoRead = seen && card.id.hasPrefix("todo:")
-            let actionIdentifier = todoRead ? "mark-read" : (seen ? "seen" : "finish-comment-review")
-            let button = Button {
-                if seen {
-                    Task { await actionsModel.perform(card: card, action: action) }
-                } else {
-                    onOpenCTA?(.init(title: String(localized: .CommentReview.commentReviewFinish),
-                        destination: .actions, actionID: action.id))
-                }
+            let todoRead = card.id.hasPrefix("todo:")
+            Button {
+                Task { await actionsModel.perform(card: card, action: action) }
             } label: {
                 RemoteActionProgressLabel(running: pending?.actionID == action.id) {
                     if let label = action.label { Text(verbatim: label) }
-                    else if todoRead { Text(.Board.boardEventMarkRead) }
-                    else { Text(seen ? .Remote.remoteSeen : .CommentReview.commentReviewFinish) }
+                    else { Text(todoRead ? .Board.boardEventMarkRead : .Remote.remoteSeen) }
                 }
             }
-            Group {
-                if seen && action.label == nil { button.tint(.secondary) }
-                else if claimIsPrimary { button }
-                else { button.buttonStyle(.borderedProminent) }
-            }
+            .tint(action.label == nil ? Color.secondary : Color.accentColor)
             .modifier(RemoteActionAvailability(state: actionsModel.state))
-            .accessibilityIdentifier("remote.\(actionIdentifier).\(card.id)")
+            .accessibilityIdentifier("remote.\(todoRead ? "mark-read" : "seen").\(card.id)")
         }
     }
 
@@ -516,7 +497,7 @@ struct RemoteCardView: View {
                 } else { onOpenCTA?(cta) }
             }
         return Group {
-            if prominent { button.buttonStyle(.borderedProminent) }
+            if prominent, action?.kind != .stopJob, action?.kind != .markDone { button.buttonStyle(.borderedProminent) }
             else { button }
         }
         .accessibilityIdentifier(action?.kind == .finishCommentReview
@@ -525,6 +506,7 @@ struct RemoteCardView: View {
 
     private func gitLabCheckLink(_ url: URL) -> some View {
         Link(destination: url) { Text(.MergeActions.mergeActionsCheckGitLab) }
+            .font(.subheadline).buttonStyle(.bordered)
     }
     @ViewBuilder private var compactContent: some View {
         if isMergeRequestCard {

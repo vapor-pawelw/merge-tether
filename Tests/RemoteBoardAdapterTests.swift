@@ -54,38 +54,6 @@ import MergeTetherRemote
         #expect(phone.primaryCTA?.actionID == intent.id)
     }
 
-    @Test func mergeKeepsTheIndependentBoardActionAndTheMatchingToken() throws {
-        let merge = RemoteAction(id: "enqueueMerge", kind: .enqueueMerge, token: "enqueue", label: "Add to merge train")
-        let claim = RemoteAction(id: "claimAssignment", kind: .claimAssignment, token: "claim", label: "Claim")
-        let checkThreads = RemoteAction(id: "checkThreads", kind: .checkThreads, token: "threads", label: "Check threads")
-        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "repo", url: nil, actions: [merge, claim])
-
-        RemoteBoardAdapter.projectBoardActions(&card, humanAction: .reviewMerge)
-
-        #expect(card.primaryCTA?.actionID == claim.id)
-        let mergeCTA = try #require(card.presentation?.secondaryCTA)
-        #expect(mergeCTA.title == merge.label)
-        #expect(RemoteCardSelection(card: card, cta: mergeCTA).action(in: card) == merge)
-        card.actions = [claim, checkThreads]
-        RemoteBoardAdapter.projectBoardActions(&card, humanAction: .reviewMerge)
-        #expect(card.presentation?.additionalCTAs?.map(\.actionID) == [checkThreads.id])
-        card.actions.append(merge)
-        card.removeActions { _ in true }
-        #expect(card.primaryCTA == nil && card.presentation?.secondaryCTA == nil && card.presentation?.additionalCTAs == nil)
-    }
-
-    @Test(arguments: [false, true])
-    func phoneUsesTheExecutableMergeActionOrLeavesTheCardAsTheEntryPoint(_ canEnqueue: Bool) {
-        let merge = RemoteAction(id: "enqueueMerge", kind: .enqueueMerge, token: "enqueue", label: "Set to auto-merge")
-        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "repo", url: nil,
-            actions: canEnqueue ? [merge] : [], primaryCTA: .init(title: "Review merge…", destination: .actions))
-
-        RemoteBoardAdapter.projectBoardActions(&card, humanAction: .reviewMerge)
-
-        #expect(card.primaryCTA?.title == (canEnqueue ? merge.label : nil))
-        #expect(card.primaryCTA?.actionID == (canEnqueue ? merge.id : nil))
-    }
-
     @Test func phoneKeepsRefreshFailureVisibleBesidePreservedAttention() throws {
         var evidence = try item()
         evidence.isAuthored = true
@@ -161,7 +129,8 @@ import MergeTetherRemote
             primaryCTA: .init(title: "Handle feedback", destination: .feedback))
         let bound = RemoteBoardAdapter.bindingPrimaryAction(card, humanAction: .handleFeedback, actionID: "prepare", nextStep: .monitoring)
         #expect(bound.primaryCTA?.actionID == "prepare")
-        #expect(bound.presentation?.secondaryCTA?.actionID == "markReady")
+        #expect(bound.presentation?.secondaryCTA == nil)
+        #expect(bound.actions == card.actions)
     }
 
     @Test func verificationRetriesHaveDistinctActionsWhenFailuresOverlap() throws {
@@ -301,19 +270,23 @@ import MergeTetherRemote
         #expect(bound.primaryCTA?.actionID == "verifyReReview")
     }
 
-    @Test(arguments: ["none", "overview", "drafts"])
-    func markReadyRemainsReachableWithoutReplacingACommentReview(_ destination: String) throws {
-        let action = try JSONDecoder().decode(RemoteAction.self,
-            from: Data(#"{"id":"markReady","kind":"markReady","token":"checked"}"#.utf8))
-        let cta: RemoteCardCTA? = destination == "none" ? nil
-            : .init(title: "Review", destination: destination == "overview" ? .overview : .drafts)
-        let card = RemoteCard(id: "mr:1:2", title: "Draft: Feature", project: "g/p", url: nil,
-            actions: [action], primaryCTA: cta)
-        let bound = RemoteBoardAdapter.bindingPrimaryAction(card, humanAction: nil, nextStep: .monitoring)
-        let ready = destination == "drafts" ? bound.presentation?.secondaryCTA : bound.primaryCTA
-        #expect(ready?.actionID == action.id)
-        #expect(ready?.destination == .actions)
-        if destination == "drafts" { #expect(bound.primaryCTA == cta) }
+    @Test(arguments: [false, true])
+    func markReadyIsTheShortcutOnlyWhenTheDraftHasNoReviewStep(_ hasDrafts: Bool) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1, draft: true)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, drafts: hasDrafts ? attentionFixtureDrafts(1) : [], mergeRequest: request, isAuthored: true)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: hasDrafts))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: false, assistantReady: true)
+        var card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        let ready = RemoteAction(id: "markReady", kind: .markReady, token: "checked")
+        card.actions.append(ready)
+        RemoteBoardAdapter.projectBoardActions(&card, model: model)
+        #expect(model.boardPrimary == (hasDrafts ? .workflow : .markReady))
+        #expect(card.primaryCTA?.actionID == (hasDrafts ? "publish" : ready.id))
+        #expect(card.presentation?.secondaryCTA == nil)
+        #expect(card.actions.contains(ready))
     }
 
     @Test func assistantSetupRemainsNavigationAndDoesNotBecomeARunCommand() {
@@ -452,13 +425,25 @@ import MergeTetherRemote
         let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
             attentionPresentation: .init(evidence: item, humanActionRequired: false))
         let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row, assistantReady: true),
-            allowsRemoval: false, assistantReady: true)
+            allowsRemoval: false, assistantReady: true, mergeStatus: gate == "ready" ? status : nil)
         let original = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@gitlab.example.test"), model: model)
         #expect(original.presentation?.status == String(localized: .AutomationProgress.progressMonitoring))
         let card = RemoteBoardAdapter.mergePresentation(original, item: item, status: gate == "unavailable" ? nil : status,
             evidenceMatchesCatalogContext: gate != "context", hasCurrentCatalog: gate != "staleCatalog")
         if gate == "ready" {
             #expect(card == original)
+            #expect(model.boardPrimary == .merge)
+            var phone = card
+            RemoteBoardAdapter.projectBoardActions(&phone, model: model)
+            #expect(phone.primaryCTA == nil)
+            let merge = RemoteAction(id: "enqueueMerge", kind: .enqueueMerge, token: "enqueue", label: "Add to merge train")
+            phone.actions.append(merge)
+            RemoteBoardAdapter.projectBoardActions(&phone, model: model)
+            let shortcut = try #require(phone.primaryCTA)
+            #expect(shortcut.title == merge.label)
+            #expect(RemoteCardSelection(card: phone, cta: shortcut).action(in: phone) == merge)
+            phone.removeActions { _ in true }
+            #expect(phone.primaryCTA == nil)
         } else {
             let expected: LocalizedStringResource = switch gate {
             case "reply": ManualMergeBlocker.feedback(.reply).title
@@ -478,7 +463,7 @@ import MergeTetherRemote
             #expect(!card.actions.contains { [.merge, .enqueueMerge].contains($0.kind) })
             if ["reply", "question", "failed"].contains(gate) { #expect(card.primaryCTA?.destination == .feedback) }
             if ["replyDiscussions", "replyCapability"].contains(gate) {
-                #expect(card.primaryCTA?.destination == .feedback || card.presentation?.secondaryCTA?.destination == .feedback)
+                #expect(card.presentation?.secondaryCTA == nil)
                 #expect(!card.actions.contains { [.verify, .merge, .enqueueMerge, .resolveThreads].contains($0.kind) })
             }
             #expect(card.actions.filter { $0.kind == .verify }.map(\.id)
@@ -953,6 +938,9 @@ import MergeTetherRemote
         let cta = try #require(card["primaryCTA"] as? [String: Any])
         #expect(cta["title"] as? String == String(localized: .MRHumanAction.mrHumanActionActionRetryRun))
         #expect(cta["destination"] as? String == "assistantRuns")
+        let presentation = try #require(card["presentation"] as? [String: Any])
+        let secondary = try #require(presentation["secondaryCTA"] as? [String: Any])
+        #expect(secondary["destination"] as? String == "assistantRuns")
     }
 
     @Test func workingAndPublishingCardsKeepReadOnlyContentWithoutOfferingATask() throws {

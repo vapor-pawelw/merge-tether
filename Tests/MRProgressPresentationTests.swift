@@ -19,6 +19,12 @@ struct MRProgressPresentationTests {
         let model = activeReview(with: item)
 
         try #require(model.working && model.humanAction == nil)
+        #expect(model.boardPrimary == .stop)
+        var card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        card.actions.append(.init(id: "stop", kind: .stopJob, token: "run", label: "Stop"))
+        RemoteBoardAdapter.projectBoardActions(&card, model: model)
+        #expect(card.primaryCTA?.actionID == "stop")
+        #expect(card.presentation?.secondaryCTA == nil)
         #expect(!section.showsNextStep(for: model, isRecheckingFeedback: false))
         #expect(section.showsNextStep(for: failed, isRecheckingFeedback: false))
         #expect(section.showsNextStep(for: model, isRecheckingFeedback: true))
@@ -48,6 +54,19 @@ struct MRProgressPresentationTests {
         #expect(model.humanAction?.kind == .commentReview)
         #expect(model.confirmationOffers.finishCommentReview)
         #expect(model.showsAdditionalCommentReview == awaitsClaim)
+        #expect(model.boardPrimary == (awaitsClaim ? .claim : .workflow))
+        var card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        let threads = RemoteAction(id: "checkThreads", kind: .checkThreads, token: "scope", label: "Resolve…")
+        card.actions.append(threads)
+        if awaitsClaim {
+            card.actions.append(.init(id: "claim", kind: .claimAssignment, token: "claim", label: "Claim"))
+        }
+        let commands = card.actions
+        RemoteBoardAdapter.projectBoardActions(&card, model: model)
+        #expect(card.primaryCTA?.actionID == (awaitsClaim ? "claim" : "finishCommentReview"))
+        #expect(card.presentation?.secondaryCTA?.actionID == (awaitsClaim ? "finishCommentReview" : nil))
+        #expect(card.presentation?.additionalCTAs == nil)
+        #expect(card.actions == commands)
     }
 
     @Test(arguments: ["finished", "confirmation", "cli", "quietRead", "visibleRead", "idle"])
@@ -340,6 +359,10 @@ struct MRProgressPresentationTests {
             allowsRemoval: false, assistantReady: true, showsReadProgress: false)
         #expect(!model.working && !model.busy && model.activityStartedAt == nil)
         #expect(model.status == "Awaiting confirmation from @reviewer")
+        #expect(model.boardPrimary == .none)
+        var card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        RemoteBoardAdapter.projectBoardActions(&card, model: model)
+        #expect(card.primaryCTA == nil && card.presentation?.secondaryCTA == nil)
     }
 
     @Test(arguments: [AssistantJobExecution.State.queued, .running, .succeeded], [false, true])

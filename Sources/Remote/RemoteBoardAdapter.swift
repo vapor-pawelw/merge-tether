@@ -421,7 +421,7 @@ import MergeTetherRemote
                     if let claim = assignmentClaim(for: row, monitor: monitor, account: account) {
                         card.actions.append(claim)
                     }
-                    projectBoardActions(&card, humanAction: humanAction?.action)
+                    projectBoardActions(&card, model: presentation)
                     projectPolicyHolds(&card, row: row, monitor: monitor)
                     if card.boardTraits?.isNew == true, let action = reviewAssignmentAction(for: row, monitor: monitor, account: account) {
                         card.actions.append(action)
@@ -697,9 +697,6 @@ import MergeTetherRemote
         }
         if let recovery = controls.feedbackRecovery, recovery.recoveryAction != nil,
            checked?.submissionState.title == nil {
-            if card.primaryCTA?.destination != .feedback, card.presentation?.secondaryCTA == nil {
-                card.presentation?.secondaryCTA = .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
-            }
             if !recovery.replySourceIDs.isEmpty {
                 card.detail += "\n\n" + String(localized: .MergeActions.mergeActionsReplySources(recovery.replySourceIDs.count))
                 if checked?.blockers.contains(.discussions) == true || request.blockingDiscussionsResolved == false {
@@ -1090,7 +1087,7 @@ import MergeTetherRemote
         let steps = model.stepChain.map { $0.steps.map { String(localized: $0) } }
         let pendingDrafts = finished != nil || model.working ? nil : MRPendingDraftsSummary(item: model.row.item)
         let repository = card.project.split(separator: "/").last ?? Substring(card.project)
-        let retryCTA: RemoteCardCTA? = human?.action == .retryRun
+        let retryCTA: RemoteCardCTA? = model.showsRunAlongsideRetry
             ? .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewRun), destination: .assistantRuns) : nil
         let refreshFailed = finished == nil && !model.working && model.refreshFailed
         let status = refreshFailed
@@ -1148,19 +1145,6 @@ import MergeTetherRemote
     static func bindingPrimaryAction(_ original: RemoteCard, humanAction: MRHumanAction.Action?,
                                      actionID: String? = nil, nextStep: ReviewingContext.NextStep,
                                      pendingReviewID: UUID? = nil) -> RemoteCard {
-        var card = bindingExecutableAction(original, humanAction: humanAction, actionID: actionID,
-            nextStep: nextStep, pendingReviewID: pendingReviewID)
-        if let ready = card.actions.first(where: { $0.kind == .markReady }) {
-            let cta = RemoteCardCTA(title: String(localized: .Remote.remoteMarkReady), destination: .actions, actionID: ready.id)
-            if card.primaryCTA == nil || card.primaryCTA?.duplicatesCardTap == true { card.primaryCTA = cta }
-            else { addBoardCTA(cta, to: &card) }
-        }
-        return card
-    }
-
-    private static func bindingExecutableAction(_ original: RemoteCard, humanAction: MRHumanAction.Action?,
-                                                actionID: String?, nextStep: ReviewingContext.NextStep,
-                                                pendingReviewID: UUID?) -> RemoteCard {
         guard let cta = original.primaryCTA, cta.destination != .setup else { return original }
         let kind: RemoteActionKind
         let expectedID: String?
@@ -1192,39 +1176,30 @@ import MergeTetherRemote
         return card
     }
 
-    static func projectBoardActions(_ card: inout RemoteCard, humanAction: MRHumanAction.Action?) {
-        if humanAction == .reviewMerge, card.primaryCTA?.actionID == nil, card.primaryCTA?.destination == .actions {
-            card.primaryCTA = nil
+    /// Bind the Mac's shortcuts to existing commands without pruning the Details action list.
+    static func projectBoardActions(_ card: inout RemoteCard, model: MRCardPresentation) {
+        let actions = card.actions
+        func shortcut(_ kinds: RemoteActionKind..., title: LocalizedStringResource? = nil) -> RemoteCardCTA? {
+            guard let action = actions.first(where: { kinds.contains($0.kind) }),
+                  let label = action.label ?? title.map({ String(localized: $0) }) else { return nil }
+            return .init(title: label, destination: .actions, actionID: action.id)
         }
-        if let action = card.actions.first(where: { $0.kind == .claimAssignment })
-            ?? card.actions.first(where: { $0.kind == .stopJob }), let title = action.label {
-            card.primaryCTA = .init(title: title, destination: .actions, actionID: action.id)
+        let workflow = card.primaryCTA
+        card.primaryCTA = switch model.boardPrimary {
+        case .claim: shortcut(.claimAssignment)
+        case .stop: shortcut(.stopJob)
+        case .merge: shortcut(.merge, .enqueueMerge)
+        case .markReady: shortcut(.markReady, title: .Remote.remoteMarkReady)
+        case .workflow: workflow
+        case .feedback: .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
+        case .none: nil
         }
-        for action in card.actions {
-            guard let title = action.label else { continue }
-            let cta = RemoteCardCTA(title: title, destination: .actions, actionID: action.id)
-            switch action.kind {
-            case .merge, .enqueueMerge:
-                let replacesMergeReview = card.primaryCTA?.actionID == nil
-                    && humanAction == .reviewDecision
-                if card.primaryCTA == nil || card.primaryCTA?.duplicatesCardTap == true || replacesMergeReview {
-                    card.primaryCTA = cta
-                } else { addBoardCTA(cta, to: &card) }
-            case .checkThreads:
-                addBoardCTA(cta, to: &card)
-            default: break
-            }
+        if model.showsAdditionalCommentReview {
+            card.presentation?.secondaryCTA = shortcut(.finishCommentReview, title: .CommentReview.commentReviewFinish)
+        } else if !model.showsRunAlongsideRetry {
+            card.presentation?.secondaryCTA = nil
         }
-    }
-
-    private static func addBoardCTA(_ cta: RemoteCardCTA, to card: inout RemoteCard) {
-        var presentation = card.presentation ?? .init(repository: card.project)
-        if presentation.secondaryCTA == nil {
-            presentation.secondaryCTA = cta
-        } else {
-            presentation.additionalCTAs = (presentation.additionalCTAs ?? []) + [cta]
-        }
-        card.presentation = presentation
+        card.presentation?.additionalCTAs = nil
     }
 
     static func contextRevision(_ request: GitLabMergeRequest) -> String? {

@@ -23,6 +23,15 @@ Credentials for both services and automation settings remain on the Mac.
 | Merge, merge train and thread resolution | The host sends the Mac’s readiness state, checks the selected merge mode, and prepares the exact eligible threads before resolving them. The phone shows queued, in-train, uncertain and checked outcomes. |
 | Inbox, automation and card actions | The Mac owns read acknowledgements, review visibility, automation policy, ordering and per-card state. A phone can navigate its last board while a refresh or connection failure prevents writes. Local setup and other Mac-only tools stay on the Mac. |
 
+The Mac chooses the primary shortcut on both boards. A card highlights the
+current decision, such as finishing comment review. Passive monitoring needs no button. Stop keeps its destructive styling.
+When retrying a run, you can also inspect that run. When claiming an assignment,
+you can still finish pending comment review. When findings block automatic
+approval, you can inspect discussions and approve manually if eligible.
+Other operations, such as checking which threads can be resolved or marking a
+draft ready while reviewing comments, remain in Details. Moving an operation
+off the card leaves its authorization and confirmation requirements unchanged.
+
 In Details, the Mac supplies which drafts can be selected and which should start
 selected. An incoming draft stays unchecked in an open selection. Clicking Publish
 captures the chosen draft versions before the prompt opens. A change to a selected

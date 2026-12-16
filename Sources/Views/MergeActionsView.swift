@@ -13,6 +13,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     /// Details hides reply sources while its feedback check already lists them.
     var showsReplySources = true
     var showsRecoveryActions = true
+    var showsMergeAction: Bool
     var showsFeedbackVerification = true
     var showsStatusCard = false
     var textFont: Font = .subheadline
@@ -44,7 +45,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     init(item: MergeRequestAttentionMonitor.Item, monitor: TodoMonitorService, evidenceMatchesCatalogContext: Bool = true,
          actionsBlocked: Bool = false, projectedControls: MRManualMergePresentation? = nil, onReviewFeedback: (() -> Void)? = nil, showsExplanations: Bool = true,
          showsReplySources: Bool = true,
-         showsRecoveryActions: Bool = true, showsFeedbackVerification: Bool = true, showsStatusCard: Bool = false,
+         showsRecoveryActions: Bool = true, showsMergeAction: Bool = true, showsFeedbackVerification: Bool = true, showsStatusCard: Bool = false,
          textFont: Font = .subheadline, coveredBlockers: Set<MergeRequestBlocker> = [],
          hidesBlockedActions: Bool = false, highlightedSubmission: MergeSubmissionState? = nil,
          statusTopPadding: CGFloat = 0, statusOpacity: Double = 1,
@@ -57,6 +58,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
         self.actionsBlocked = actionsBlocked; self.projectedControls = projectedControls; self.onReviewFeedback = onReviewFeedback
         self.showsExplanations = showsExplanations; self.showsReplySources = showsReplySources
         self.showsRecoveryActions = showsRecoveryActions
+        self.showsMergeAction = showsMergeAction
         self.showsFeedbackVerification = showsFeedbackVerification
         self.showsStatusCard = showsStatusCard
         self.textFont = textFont
@@ -100,7 +102,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     private var directMergeAction: MergeSubmissionAction? {
         if case let .merge(action) = pendingAction { return action }
         let canConfirmChangedAction = state == .changed && status?.action != attemptedAction
-        guard owned, state == .none || canConfirmChangedAction, !hidesActions else { return nil }
+        guard showsMergeAction, owned, state == .none || canConfirmChangedAction, !hidesActions else { return nil }
         return controls.action
     }
     private var needsGitLabCheck: Bool {
@@ -166,7 +168,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
                         .mrActionHelp(.resolveThreads, detail: .MergeActions.mergeActionsResolveScope)
                     }
                     if showsRecoveryActions, !hidesActions { feedbackRecoveryAction }
-                    if needsGitLabCheck { Link(destination: item.url) { Text(.MergeActions.mergeActionsCheckGitLab) } }
+                    if showsRecoveryActions, needsGitLabCheck { Link(destination: item.url) { Text(.MergeActions.mergeActionsCheckGitLab) } }
                 }
                 additionalActions(directMergeAction != nil && !actionsBlocked && !working)
             }
