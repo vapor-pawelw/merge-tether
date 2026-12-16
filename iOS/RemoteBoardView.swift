@@ -276,7 +276,6 @@ private struct RemoteCardCTAButton: View {
     let state: RemotePhoneState?
     var action: RemoteAction? = nil
     var running = false
-    var usesPlainLabel = false
     let onTap: () -> Void
 
     var body: some View {
@@ -291,13 +290,9 @@ private struct RemoteCardCTAButton: View {
 
     private var button: some View {
         Button(role: action?.kind == .stopJob ? .destructive : nil, action: onTap) {
-            let label = RemoteActionProgressLabel(running: running) {
+            RemoteActionProgressLabel(running: running) {
                 RemoteActionLabel(action: action, title: Text(verbatim: cta.title))
-            }
-            if usesPlainLabel {
-                label.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            } else {
-                label
+                    .multilineTextAlignment(.leading)
             }
         }
     }
@@ -425,6 +420,10 @@ struct RemoteCardView: View {
                 compactContent
                 if onOpen != nil && hasCardActions {
                     VStack(alignment: .leading, spacing: 8) { cardActions }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.roundedRectangle(radius: 10))
+                        .controlSize(.regular)
+                        .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -455,8 +454,8 @@ struct RemoteCardView: View {
     private var cardActions: some View {
         if let cta = primaryCTA { boardCTA(cta, prominent: claimIsPrimary) }
         if let action = inlineApproval, let actionsModel {
-            RemotePersonalApprovalControl(card: card, action: action, model: actionsModel, dismissOnApproval: false)
-                .buttonStyle(.bordered)
+            RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
+                                          dismissOnApproval: false, minimumLabelHeight: nil)
         }
         if let secondary = secondaryCTA {
             if let actionsModel, card.id.hasPrefix("completion:"),
@@ -469,13 +468,10 @@ struct RemoteCardView: View {
                         Text(verbatim: secondary.title)
                     }
                 }
-                .font(.subheadline.weight(.medium)).buttonStyle(.bordered).controlSize(.large)
                 .modifier(RemoteActionAvailability(state: actionsModel.state))
             } else {
                 RemoteCardCTAButton(cta: secondary, state: actionsModel?.state,
-                                    action: card.actions.first { $0.id == secondary.actionID },
-                                    usesPlainLabel: true) { onOpenCTA?(secondary) }
-                    .font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
+                                    action: card.actions.first { $0.id == secondary.actionID }) { onOpenCTA?(secondary) }
                     .accessibilityIdentifier("remote.secondary-cta.\(card.id)")
             }
         }
@@ -501,11 +497,10 @@ struct RemoteCardView: View {
                 }
             }
             Group {
-                if seen && action.label == nil { button.buttonStyle(.bordered).tint(.secondary) }
-                else if claimIsPrimary { button.buttonStyle(.bordered) }
+                if seen && action.label == nil { button.tint(.secondary) }
+                else if claimIsPrimary { button }
                 else { button.buttonStyle(.borderedProminent) }
             }
-            .font(.subheadline.weight(.semibold)).controlSize(.large)
             .modifier(RemoteActionAvailability(state: actionsModel.state))
             .accessibilityIdentifier("remote.\(actionIdentifier).\(card.id)")
         }
@@ -522,16 +517,14 @@ struct RemoteCardView: View {
             }
         return Group {
             if prominent { button.buttonStyle(.borderedProminent) }
-            else { button.buttonStyle(.bordered) }
+            else { button }
         }
-        .font(.subheadline.weight(.semibold)).controlSize(.large)
         .accessibilityIdentifier(action?.kind == .finishCommentReview
             ? "remote.finish-comment-review.\(card.id)" : "remote.cta.\(card.id)")
     }
 
     private func gitLabCheckLink(_ url: URL) -> some View {
         Link(destination: url) { Text(.MergeActions.mergeActionsCheckGitLab) }
-            .font(.subheadline).buttonStyle(.bordered).controlSize(.large)
     }
     @ViewBuilder private var compactContent: some View {
         if isMergeRequestCard {

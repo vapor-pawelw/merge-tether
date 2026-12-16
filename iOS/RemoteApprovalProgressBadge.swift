@@ -149,6 +149,7 @@ struct RemotePersonalApprovalControl: View {
     let action: RemoteAction
     let model: RemotePhoneModel
     var dismissOnApproval = true
+    var minimumLabelHeight: CGFloat? = 44
     @Environment(\.dismiss) private var dismiss
     @State private var confirmation: Confirmation?
     @State private var needsRefresh = false
@@ -170,7 +171,7 @@ struct RemotePersonalApprovalControl: View {
                 confirmation = .init(id: id, card: latest, action: action, account: board.account)
             } label: {
                 Label(action.kind.title, systemImage: action.kind == .removeApproval ? "minus.circle" : "checkmark.seal")
-                    .frame(minHeight: 44)
+                    .frame(minHeight: minimumLabelHeight)
             }
             .disabled(!model.state.canAct(now: now))
             .accessibilityIdentifier("remote.approvals.personalAction")
