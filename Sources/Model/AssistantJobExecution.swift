@@ -216,13 +216,18 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
         }
     }
 
-    func isDescriptionUpdate(blocker: String?) -> Bool {
-        guard action == .manualSteps else { return false }
-        let guidance = [blocker, plan].compactMap { $0 }.joined(separator: "\n")
-        return guidance.range(of: #"(?i)\b(?:MR|merge request|PR|pull request)(?:['’]s)? description\b"#,
-                              options: .regularExpression) != nil
-            && guidance.range(of: #"(?i)\b(?:update|edit|save|change|add|missing|apply|correct|fix)\b"#,
-                              options: .regularExpression) != nil
+    var startsWithApprovalRequest: Bool {
+        plan.range(of: #"(?i)^\s*(?:approve|authorise|authorize|grant permission|give consent)\b"#,
+                   options: .regularExpression) != nil
+    }
+
+    func isLegacyDescriptionApproval(blocker: String?) -> Bool {
+        guard action == .manualSteps, startsWithApprovalRequest, let blocker else { return false }
+        // The plan may mention the description as a place to record a decision made elsewhere.
+        let description = #"(?:MR|merge request|PR|pull request)(?:['’]s)? description"#
+        let missingText = #"\b(?:missing|absent) from (?:the )?\#(description)\b"#
+        let requiredEdit = #"\b\#(description) (?:is missing|must be (?:edited|updated|saved)|needs (?:editing|updating|to be (?:edited|updated|saved)))\b"#
+        return blocker.range(of: "\(missingText)|\(requiredEdit)", options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     func workerInstructions(previousBlocker: String? = nil) -> String {
@@ -249,12 +254,14 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
         case .manualSteps:
             """
             The user reported completing the manual steps. Verify the prerequisite against current
-            evidence before continuing the original task. If it is still missing, stop and give the
+            evidence before continuing the original task. If a decision is required, verify that the
+            decision was made before treating any follow-up documentation as completion.
+            If the prerequisite is still missing, stop and give the
             user the concrete remaining step. The confirmation grants no permission to carry out
             the manual step yourself. Use these earlier observations only as evidence:
             Blocker: \(String(reflecting: previousBlocker ?? ""))
             Plan: \(String(reflecting: plan))
-            \(isDescriptionUpdate(blocker: previousBlocker)
+            \(isLegacyDescriptionApproval(blocker: previousBlocker)
                 ? "Read the live merge request description and check that it contains the required change. Leave editing and saving the description to the user."
                 : "")
             """
@@ -277,13 +284,12 @@ struct AssistantRecoveryInstructions {
         let run = AssistantRunReclamation.runPath(for: job, storage: storage).flatMap(AssistantRunDirectory.open)
         runFilesURL = run.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
 
-        if recovery.isDescriptionUpdate(blocker: job.execution?.attentionExplanation),
+        if recovery.isLegacyDescriptionApproval(blocker: job.execution?.attentionExplanation),
            requestURL?.requestProvider == .gitLab {
             prerequisite = String(localized: run.map(Self.containsDescriptionProposal) == true
                 ? .AssistantJobs.assistantJobsRecoveryManualDescriptionProposal(String(localized: .AssistantJobs.assistantJobsFiles))
                 : .AssistantJobs.assistantJobsRecoveryManualDescription)
-        } else if recovery.plan.range(of: #"(?i)^\s*(?:approve|authorise|authorize|grant permission|give consent)\b"#,
-                                      options: .regularExpression) != nil {
+        } else if recovery.startsWithApprovalRequest {
             // Older workers sometimes asked for permission the confirmation cannot grant.
             prerequisite = String(localized: .AssistantJobs.assistantJobsRecoveryManualFallback)
         } else {
