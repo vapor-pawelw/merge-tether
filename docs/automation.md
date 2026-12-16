@@ -175,7 +175,7 @@ When an assigned check needs an installed, configured local runtime that is stop
 
 Workers get a private `PUB_CACHE` for Flutter and a `MERGETETHER_BUILD_DIR` path for disposable verification output. MergeTether cleans those directories after a worker finishes, including failed checks. Keep source changes and evidence outside them. The agent also removes build products it created elsewhere in the checkout.
 
-Docker cleanup is best effort. Before pulling or building an image, the agent checks the local daemon and existing image IDs and tags. After testing, it may remove the exact new reference only on the same daemon and only when it can confirm exclusive ownership and no container or other worker needs it. Shared or pre-existing images stay in place. The agent reports uncertain cases and never forces removal or runs a global prune.
+Docker cleanup is best effort. Before pulling or building an image, the agent checks the local daemon, existing tags and all local image IDs. It records the acquisition and cleanup decision in `verification-resources.jsonl` in the private run folder. After testing, the agent may remove an image by its full immutable ID only on the same daemon, after confirming exclusive ownership and checking other tags, containers and concurrent use. Shared or pre-existing images stay in place. The agent reports uncertain cases and never forces removal or runs a global prune. MergeTether never uses a tag or the log alone to delete images later.
 
 ### Full review
 

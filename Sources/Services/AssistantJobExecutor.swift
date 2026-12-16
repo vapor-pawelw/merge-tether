@@ -329,12 +329,17 @@ enum AssistantJobExecutor {
             PUB_CACHE for Flutter. Keep checkouts, local edits, patches, logs and evidence outside those two paths.
             After checks, including failures, remove only generated files you created, including build products left in
             the checkout. Preserve source, undelivered changes, proof and anything pre-existing or shared.
-            Before pulling or building a Docker image, record the local daemon ID, context, image IDs and tags.
-            Use docker image inspect on the exact reference before and after, use unique run tags where possible
-            and run disposable test containers with --rm. After verification, on the same Docker context and daemon,
-            check all running and stopped containers, tags, IDs and concurrent users again. Only for a new, unchanged,
-            exclusively run-owned image (including a Flutter test image), use docker image rm --no-prune on the exact
-            reference without force. Never remove a pre-existing image or tag, never prune, and leave volumes alone.
+            Before pulling or building a Docker image, check the local daemon ID and context, snapshot all local
+            image IDs (docker image ls --all --no-trunc --quiet) and use docker image inspect on the exact reference.
+            Use a unique tag and run ID label for builds, and --rm for disposable test containers. Append one JSON
+            line to MERGETETHER_RESOURCE_LOG before acquisition, after acquisition and after cleanup. Record only the
+            run ID \(handoff.id.uuidString), phase, context, daemon ID, reference, immutable image ID, whether the
+            reference or ID predated this run, and the cleanup decision. Never log credentials or raw inspect output.
+            After verification, on the same Docker context and daemon, recheck the reference, other tags, running
+            and stopped containers and concurrent users. A tag, timestamp or log entry alone cannot establish ownership.
+            Only for a new, unchanged, exclusively run-owned image (including a Flutter test image) with no other
+            tags or users, use docker image rm --no-prune with its full immutable image ID, without force.
+            Never remove a pre-existing image or tag, never prune, and leave volumes alone.
             If ownership or exclusive use is uncertain, leave it in place and mention it in the summary.
             This is an empty scratch directory, not an existing repository. If you need source code, read the live source project
             (project ID \(request.sourceProjectID ?? request.projectID)) with \(provider.executable), obtain its clone URL, and clone it beneath this directory.

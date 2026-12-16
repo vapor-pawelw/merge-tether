@@ -24,6 +24,7 @@ struct AssistantJobInvocation {
         for key in ["TMPDIR", "TMP", "TEMP"] { environment[key] = temporaryDirectory.path }
         environment["MERGETETHER_BUILD_DIR"] = temporaryDirectory.appending(path: Self.buildDirectoryName).path
         environment["PUB_CACHE"] = temporaryDirectory.appending(path: Self.pubCacheName).path
+        environment["MERGETETHER_RESOURCE_LOG"] = workspace.appending(path: "verification-resources.jsonl").path
         // Java on macOS does not derive java.io.tmpdir from TMPDIR. Quotes are
         // parsed by the JVM itself and preserve Application Support paths.
         let javaTemporaryDirectory = temporaryDirectory.path.replacingOccurrences(of: "\\", with: "\\\\")

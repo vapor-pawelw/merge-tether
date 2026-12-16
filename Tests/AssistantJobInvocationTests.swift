@@ -168,6 +168,8 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("docker image inspect") && instructions.contains("docker image rm"))
         #expect(instructions.contains("pre-existing or shared") && instructions.contains("never prune"))
         #expect(instructions.contains("same Docker context and daemon") && instructions.contains("stopped containers"))
+        #expect(instructions.contains("MERGETETHER_RESOURCE_LOG") && instructions.contains("immutable image ID"))
+        #expect(instructions.contains("run ID") && instructions.contains("other tags"))
         #expect(instructions.contains("Do not stop other work, bypass checks or security controls, or request interactive passwords"))
         #expect(instructions.contains("does not authorize replaying GitLab writes or expanding task permissions"))
         #expect(instructions.contains("Informational acknowledgements are performed by MergeTether"))
@@ -338,6 +340,7 @@ struct AssistantJobInvocationTests {
         #expect(environment["TMPDIR"] == invocation.temporaryDirectory.path)
         #expect(environment["MERGETETHER_BUILD_DIR"] == invocation.temporaryDirectory.appending(path: "mergetether-build").path)
         #expect(environment["PUB_CACHE"] == invocation.temporaryDirectory.appending(path: "flutter-pub").path)
+        #expect(environment["MERGETETHER_RESOURCE_LOG"] == folder.appending(path: "verification-resources.jsonl").path)
         #expect(environment["JAVA_TOOL_OPTIONS"]?.contains("-Djava.io.tmpdir=") == true)
         let child = try await ProcessRunner.run(URL(fileURLWithPath: "/bin/sh"),
             arguments: ["-c", "test -n \"$TMPDIR\" && printf writable > \"$TMPDIR/probe\""],
