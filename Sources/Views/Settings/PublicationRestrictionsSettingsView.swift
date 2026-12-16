@@ -142,7 +142,8 @@ private struct AIReplyTrustSettings: View {
                 Text(.PublicationPolicy.publicationAiReplyTrustEmpty).font(.caption).foregroundStyle(.secondary)
             }
             if !records.isEmpty {
-                Text(.AutomationProfiles.savesImmediately).font(.caption).foregroundStyle(.secondary)
+                Text(settings.persistenceStore.synchronizationFailed ? .Settings.settingsPersistenceReadOnly : .AutomationProfiles.savesImmediately)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(records) { record in
                 Picker(selection: choice(for: record)) {
@@ -153,6 +154,7 @@ private struct AIReplyTrustSettings: View {
                     Text(verbatim: record.label)
                 }
                 .accessibilityIdentifier("ai-reply-author-choice.\(record.id.authorID)")
+                .disabled(settings.persistenceStore.synchronizationFailed)
             }
             if saveFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
         } label: {

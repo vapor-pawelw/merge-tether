@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Agent and Automation settings now warn you when saving is unavailable and hide Apply until the issue is resolved. You can check again without applying changes or restarting automation.
 - Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.
 - Compare automation profiles and change common rules on one Mac settings screen. Preview the setup before enabling it, see agent tasks alongside public actions, and open each action for filters and other options. The preview also shows when applying changes will leave automation paused.
 - Refresh the Mac, iPhone and iPad app icon with two interwoven branches and a red merge node. The Mac menu bar uses a matching monochrome mark.

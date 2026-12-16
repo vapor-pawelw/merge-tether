@@ -46,6 +46,10 @@ final class SettingsPolicyEditor {
         automationEnabled && [draft.reviewRequested, draft.authorFeedback].contains { $0.isEnabled && !$0.isConfigured }
     }
 
+    func canApply(in settings: SettingsManager) -> Bool {
+        settings.configurationSaveBlock == nil && !hasIncompleteRule
+    }
+
     func activationMessage(settings: SettingsManager) -> LocalizedStringResource? {
         guard automationEnabled != (saveState.accepted.packageDecision == .enabled) else { return nil }
         guard automationEnabled else { return .AutomationProfiles.disableAfterApply }
@@ -106,6 +110,7 @@ final class SettingsPolicyEditor {
 
     func apply(monitor: TodoMonitorService) {
         let settings = monitor.settings
+        guard canApply(in: settings) else { return }
         updateAgentPreferences(from: settings)
         if draft.aiCommentCriteriaOverride == nil { draft.aiCommentCriteria = AICommentOriginAssessor.criteriaInstructions }
         let custom = AutomationProfileSnapshot.custom(from: draft) ?? sessionCustom
@@ -129,6 +134,7 @@ struct SettingsPolicyFooter: View {
     @State private var assistantToVerify: AutomationAssistant?
 
     var body: some View {
+        let canApply = editor.canApply(in: monitor.settings)
         Divider()
         HStack(alignment: .center, spacing: 16) {
             if page == .overview && editor.automationEnabled {
@@ -139,9 +145,7 @@ struct SettingsPolicyFooter: View {
                 }
                 .fixedSize()
             }
-            if editor.saveState.failed {
-                Text(.AutomationProfiles.saveFailed).foregroundStyle(.red).font(.caption)
-            } else if editor.hasIncompleteRule {
+            if editor.hasIncompleteRule {
                 Button {
                     let review = editor.draft.reviewRequested
                     page = review.isEnabled && !review.isConfigured ? .reviews : .feedback
@@ -150,7 +154,9 @@ struct SettingsPolicyFooter: View {
                 }
                 .buttonStyle(.link)
                 .help(Text(.Settings.settingsAutomationIncomplete))
-            } else if let message = editor.activationMessage(settings: monitor.settings) {
+            } else if canApply && editor.saveState.failed {
+                Text(.AutomationProfiles.saveFailed).foregroundStyle(.red).font(.caption)
+            } else if canApply, let message = editor.activationMessage(settings: monitor.settings) {
                 Text(message).font(.caption).foregroundStyle(.secondary)
             } else if hasUnappliedChanges {
                 Text(.AutomationProfiles.unsavedChanges).font(.caption).foregroundStyle(.secondary)
@@ -167,13 +173,15 @@ struct SettingsPolicyFooter: View {
                 && editor.sessionCustom == monitor.settings.automationProfileHistory.available(for: editor.saveState.accepted)
                 && !editor.saveState.failed)
 
-            Button {
-                if let assistant = editor.assistantRequiringSetup(comparedTo: monitor.settings.acceptedAutomation) {
-                    assistantToVerify = assistant
-                } else { editor.apply(monitor: monitor) }
-            } label: { Text(.Settings.settingsAutomationApply) }
-            .buttonStyle(.borderedProminent)
-            .disabled(!hasUnappliedChanges || editor.hasIncompleteRule)
+            if canApply {
+                Button {
+                    if let assistant = editor.assistantRequiringSetup(comparedTo: monitor.settings.acceptedAutomation) {
+                        assistantToVerify = assistant
+                    } else { editor.apply(monitor: monitor) }
+                } label: { Text(.Settings.settingsAutomationApply) }
+                .buttonStyle(.borderedProminent)
+                .disabled(!hasUnappliedChanges)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -209,22 +217,7 @@ struct AutomationSettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !settings.automaticActionsAllowed {
-                DisclosureGroup {
-                    Text(.Settings.settingsPersistencePausedHelp)
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 6)
-                } label: {
-                    Label {
-                        Text(.AutomationProfiles.dataPause).fontWeight(.medium)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                }
-                .padding(.horizontal, 22).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.orange.opacity(0.1))
-            }
+            SettingsPersistenceNotice(settings: settings)
             if automationPaused && (editor.automationEnabled || settings.acceptedAutomation.packageDecision == .enabled) {
                 Label(.AutomationProfiles.globallyPaused, systemImage: "pause.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,6 +232,7 @@ struct AutomationSettingsTab: View {
                 Divider()
                 if page == .scope {
                     AutomationScopeSettingsView(monitor: monitor)
+                        .disabled(settings.configurationSaveBlock != nil)
                 } else {
                     Form { detailFields }
                         .formStyle(.grouped)
@@ -276,7 +270,8 @@ struct AutomationSettingsTab: View {
             if page.showsPublicPermission {
                 AutomationPublicActionsToggle(isOn: $editor.draft.allowAutomaticPublicActions)
             } else if page == .scope {
-                Text(.Settings.settingsAutomationScopeImmediate).font(.callout).foregroundStyle(.secondary)
+                Text(settings.configurationSaveBlock == nil ? .Settings.settingsAutomationScopeImmediate : .Settings.settingsPersistenceReadOnly)
+                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 22).padding(.vertical, 14)
@@ -685,8 +680,9 @@ struct AutomationSettingsTab: View {
             .toggleStyle(.checkbox)
             ReviewParticipationSettingsSection(monitor: monitor)
         } header: {
-            Text(.AutomationProfiles.immediateChanges)
+            Text(settings.persistenceStore.synchronizationFailed ? .Settings.settingsPersistenceReadOnly : .AutomationProfiles.immediateChanges)
         }
+        .disabled(settings.persistenceStore.synchronizationFailed)
     }
 
     enum Page: Hashable {

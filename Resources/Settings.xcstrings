@@ -940,8 +940,8 @@
     "settings.assistant.applyNotice": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Agent settings take effect when you close Settings. Applying them stops active agent tasks."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Ustawienia agenta wejdą w życie po zamknięciu okna Ustawień. Ich zastosowanie zatrzyma trwające zadania agenta."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Applying changes now or when you close Settings stops active agent tasks."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zastosowanie zmian teraz lub przy zamknięciu okna zatrzyma trwające zadania agenta."}}
       }
     },
     "settings.assistant.applyNow": {
@@ -951,11 +951,18 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zastosuj teraz"}}
       }
     },
+    "settings.assistant.pendingAutomation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Apply the pending changes in Automation first."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Najpierw zastosuj zmiany w zakładce Automatyzacja."}}
+      }
+    },
     "settings.assistant.saveFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Could not save your agent settings. Try applying them again."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać ustawień agenta. Spróbuj zastosować je ponownie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t save changes. Try again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać zmian. Spróbuj ponownie."}}
       }
     },
     "settings.codingAgent.showNonRecommendedModels": {
@@ -970,6 +977,55 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "No coding agent"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Brak asystenta"}}
+      }
+    },
+    "settings.persistence.syncBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "macOS can’t save settings. Automation is paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "macOS nie może zapisać ustawień. Automatyzacja wstrzymana."}}
+      }
+    },
+    "settings.persistence.syncRestored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You can save settings again. Automation remains paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapis znów działa. Automatyzacja pozostaje wstrzymana."}}
+      }
+    },
+    "settings.persistence.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Can’t read saved settings. Saving and automation are paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie można odczytać ustawień. Zapis i automatyzacja są wstrzymane."}}
+      }
+    },
+    "settings.persistence.unreadableHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether keeps unreadable data intact. Restore a working copy and reopen the app."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether zachowuje nieczytelne dane. Przywróć ich poprawną kopię i otwórz aplikację ponownie."}}
+      }
+    },
+    "settings.persistence.readOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Read only"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Tylko do odczytu"}}
+      }
+    },
+    "settings.persistence.checkHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check if saving works without applying changes or resuming automation."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź zapis bez stosowania zmian i wznawiania automatyzacji."}}
+      }
+    },
+    "settings.persistence.checkFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Saving is still unavailable. You can keep editing in this window."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapis nadal jest niedostępny. Możesz dalej edytować ustawienia w tym oknie."}}
       }
     },
     "settings.persistence.pausedTitle": {

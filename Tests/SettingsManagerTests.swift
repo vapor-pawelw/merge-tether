@@ -115,6 +115,7 @@ struct SettingsManagerTests {
         defaults.rejectedKey = "automation"
         #expect(!editor.apply(monitor: monitor, navigation: navigation))
         #expect(editor.saveFailed && editor.hasChanges && resumes == 0)
+        #expect(editor.applyState(in: settings) == .retry)
         #expect(settings.automation.selectedAssistant == .codex)
         #expect(SettingsManager(defaults: defaults).automation.selectedAssistant == .codex)
 
@@ -122,6 +123,162 @@ struct SettingsManagerTests {
         #expect(editor.apply(monitor: monitor, navigation: navigation))
         #expect(!editor.saveFailed && !editor.hasChanges && resumes == 1)
         #expect(SettingsManager(defaults: defaults).automation.selectedAssistant == .claude)
+    }
+
+    @Test(arguments: [true, false])
+    func preferencesOutageBlocksBothEditorsUntilRechecked(knownBeforeEditing: Bool) throws {
+        let suite = "AgentSettingsOutage.\(UUID())"
+        let defaults = try #require(HistoryWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.selectedAssistant = .codex
+        try #require(settings.save())
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let monitor = TodoMonitorService(settings: settings, glab: gitlab.service(host: "example.test", username: "alice"),
+            assistantDependencies: AssistantDependencyMonitor(probe: { _ in .missingCLI }))
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        let automation = SettingsPolicyEditor(settings: settings)
+        let navigation = SettingsNavigation()
+        var resumes = 0
+        navigation.showCodingAgent(onConfigured: { resumes += 1 })
+        let accepted = settings.acceptedAutomation
+        defaults.synchronizationFails = true
+        if knownBeforeEditing {
+            #expect(!settings.save())
+            #expect(editor.applyState(in: settings) == .storageBlocked)
+            #expect(editor.apply(monitor: monitor, navigation: navigation))
+        }
+        editor.draft.selectedAssistant = .claude
+        automation.automationEnabled = true
+        if !knownBeforeEditing {
+            #expect(editor.applyState(in: settings) == .ready)
+            #expect(!editor.apply(monitor: monitor, navigation: navigation))
+        }
+
+        let writes = defaults.writesByKey
+        let syncs = defaults.synchronizations
+        #expect(settings.configurationSaveBlock == .synchronization)
+        let state = editor.applyState(in: settings)
+        #expect(state == .storageBlocked && !state.canApply && state.pendingMessage == nil)
+        #expect(!editor.apply(monitor: monitor, navigation: navigation))
+        let observer = SettingsWindowCloseObserver.ObserverView()
+        var appliedOnClose: Bool?
+        observer.onClose = { appliedOnClose = editor.apply(monitor: monitor, navigation: navigation) }
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = observer
+        window.close()
+        #expect(appliedOnClose == false)
+        #expect(!automation.canApply(in: settings))
+        automation.apply(monitor: monitor)
+        #expect(defaults.writesByKey == writes && defaults.synchronizations == syncs)
+        #expect(settings.automation == accepted && settings.acceptedAutomation == accepted)
+        #expect(editor.hasChanges && editor.draft.selectedAssistant == .claude && resumes == 0)
+
+        // A no-op flush can report success even while the next real write will fail.
+        #expect(defaults.synchronize())
+        #expect(!settings.persistenceStore.recheckSynchronization())
+        #expect(!editor.applyState(in: settings).canApply)
+        defaults.synchronizationFails = false
+        #expect(settings.persistenceStore.recheckSynchronization())
+        var expectedWrites = writes
+        expectedWrites["settingsPersistenceFailures", default: 0] += 2
+        #expect(defaults.writesByKey == expectedWrites)
+        #expect(settings.configurationSaveBlock == nil && !settings.automaticActionsAllowed)
+        #expect(settings.acceptedAutomation == accepted && editor.hasChanges && resumes == 0)
+        #expect(automation.canApply(in: settings))
+        automation.draft.reviewRequested.isEnabled = true
+        automation.draft.reviewRequested.promptTemplate = ""
+        #expect(automation.hasIncompleteRule && !automation.canApply(in: settings))
+        automation.apply(monitor: monitor)
+        #expect(defaults.writesByKey == expectedWrites && settings.acceptedAutomation == accepted)
+        #expect(editor.applyState(in: settings) == .ready)
+        #expect(editor.apply(monitor: monitor, navigation: navigation))
+        #expect(!editor.hasChanges && resumes == 1)
+        let restored = SettingsManager(defaults: defaults)
+        #expect(restored.acceptedAutomation.selectedAssistant == .claude)
+        #expect(restored.acceptedAutomation.packageDecision == accepted.packageDecision)
+        #expect(!restored.automaticActionsAllowed && restored.configurationSaveBlock == nil)
+    }
+
+    @Test(arguments: ["automation", "boardSourcesByAccount", "independentApprovalPreferences", "mergeRequestRecords"])
+    func unreadableRequiredSettingsPreventApplyingWithoutWriting(_ key: String) throws {
+        let defaults = makeDefaults()
+        let bytes = Data("invalid".utf8)
+        defaults.set(bytes, forKey: key)
+        let settings = SettingsManager(defaults: defaults)
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        editor.draft.selectedAssistant = .codex
+        #expect(settings.configurationSaveBlock == .unreadableSettings)
+        #expect(editor.applyState(in: settings) == .storageBlocked)
+        #expect(defaults.data(forKey: key) == bytes && defaults.object(forKey: key + ".corrupt") == nil)
+        editor.revert()
+        #expect(!editor.hasChanges && editor.applyState(in: settings) == .storageBlocked)
+        #expect(!settings.save())
+    }
+
+    @Test func aJournalHoldDoesNotPreventSavingValidAgentPreferences() throws {
+        let defaults = makeDefaults()
+        defaults.set(Data("unreadable".utf8), forKey: "reReviewReceipts")
+        let settings = SettingsManager(defaults: defaults)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let monitor = TodoMonitorService(settings: settings, glab: gitlab.service(host: "example.test", username: "alice"),
+            assistantDependencies: AssistantDependencyMonitor(probe: { _ in .missingCLI }))
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        #expect(!settings.automaticActionsAllowed && settings.configurationSaveBlock == nil)
+        editor.draft.selectedAssistant = .codex
+        #expect(editor.applyState(in: settings) == .ready)
+        #expect(editor.apply(monitor: monitor, navigation: SettingsNavigation()))
+        #expect(settings.acceptedAutomation.selectedAssistant == .codex && !settings.automaticActionsAllowed)
+    }
+
+    @Test func anUnreadableAccountArchiveOnlyBlocksSettingsThatNeedIt() {
+        let defaults = makeDefaults()
+        let bytes = Data("invalid".utf8)
+        defaults.set(bytes, forKey: "mergeRequestAccountRecords")
+        let settings = SettingsManager(defaults: defaults)
+        #expect(settings.configurationSaveBlock == nil && settings.save())
+        let account = GitLabAccountIdentity(host: "example.test", username: "alice", userID: 1)
+        #expect(!settings.bindAuthenticatedAccount(account))
+        #expect(settings.configurationSaveBlock == .unreadableSettings)
+        #expect(defaults.data(forKey: "mergeRequestAccountRecords") == bytes)
+    }
+
+    @Test func recheckingStorageNeverOverwritesAnUnreadableFailureRecord() throws {
+        let suite = "AgentSettingsFailureRecord.\(UUID())"
+        let defaults = try #require(HistoryWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bytes = Data("invalid".utf8)
+        defaults.set(bytes, forKey: "settingsPersistenceFailures")
+        let settings = SettingsManager(defaults: defaults)
+        defaults.synchronizationFails = true
+        #expect(!settings.save())
+        #expect(settings.configurationSaveBlock == .unreadableSettings)
+        let writes = defaults.writesByKey
+        #expect(!settings.persistenceStore.recheckSynchronization())
+        #expect(defaults.writesByKey == writes && defaults.data(forKey: "settingsPersistenceFailures") == bytes)
+        defaults.synchronizationFails = false
+        #expect(settings.save() && !settings.automaticActionsAllowed)
+    }
+
+    @Test func agentApplyRequiresValidInputAndAnAcceptedAutomationPolicy() {
+        let settings = SettingsManager(defaults: makeDefaults())
+        let editor = CodingAgentSettingsEditor(settings: settings)
+        #expect(editor.applyState(in: settings) == .unchanged)
+        editor.draft.selectedAssistant = .opencode
+        editor.draft.openCodeModel = ""
+        #expect(editor.applyState(in: settings) == .invalidModel)
+        editor.draft.selectedAssistant = .codex
+        editor.draft.workerExecutionTimeout.projectOverrides = [.init(host: "", projectID: 0, limit: .standard)]
+        #expect(editor.applyState(in: settings) == .invalidTimeout)
+        editor.draft.workerExecutionTimeout.projectOverrides.removeAll()
+        settings.automation.assistantWorkspace = "/tmp/pending-automation"
+        #expect(editor.applyState(in: settings) == .pendingAutomation)
+        #expect(!editor.applyState(in: settings).canApply && !editor.saveFailed)
+        #expect(settings.save())
+        #expect(editor.applyState(in: settings) == .ready)
     }
 
     @Test func decodingLegacyAutomationKeepsItsConfiguredProvider() throws {
@@ -729,13 +886,18 @@ private final class HistoryWriteDefaults: UserDefaults {
     var historyWrites = 0
     var writesByKey: [String: Int] = [:]
     var synchronizationFails = false
+    var synchronizations = 0
+    private var hasPendingWrites = false
     override func set(_ value: Any?, forKey key: String) {
+        hasPendingWrites = true
         if key == "assistantHandoffs" { historyWrites += 1 }
         writesByKey[key, default: 0] += 1
         super.set(value, forKey: key)
     }
     override func synchronize() -> Bool {
+        synchronizations += 1
+        defer { hasPendingWrites = false }
         let saved = super.synchronize()
-        return !synchronizationFails && saved
+        return saved && !(synchronizationFails && hasPendingWrites)
     }
 }
