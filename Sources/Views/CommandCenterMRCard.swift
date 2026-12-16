@@ -467,8 +467,8 @@ private struct CommandCenterMRCardContent: View {
             primary(action.actionLabel) { openAttention(.assistantRuns) }
         case .retryRun:
             if let job = action.retryJob {
-                let title = monitor.recoverySuggestion(for: job)?.actionTitle ?? action.actionLabel
-                primary(title, cta: .retryRun,
+                let recovery = monitor.recoverySuggestion(for: job)
+                primary(recovery?.actionTitle ?? action.actionLabel, cta: recovery == nil ? .retryRun : .viewRunRecovery,
                         enabled: job.execution?.state.isActive == false
                             && !AssistantAutomationRunner.isWorking(on: job.key.work)) {
                     guard !isStarting else { return }

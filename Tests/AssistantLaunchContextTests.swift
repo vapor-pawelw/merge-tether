@@ -103,4 +103,21 @@ struct AssistantLaunchContextTests {
         #expect(secondFile != file)
         #expect(try String(contentsOf: secondFile, encoding: .utf8) == mrURL.absoluteString)
     }
+
+    @MainActor @Test func aPreparedDiscussionReachesTheSupportedDesktopDestinations() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mrURL = try #require(URL(string: "https://gitlab.example.test/team+owner/repo/-/merge_requests/7"))
+        let message = "Which decision is required? Compare A + B & C.\nUse the recorded evidence."
+        let context = AssistantLaunchContext(url: mrURL, initialMessage: message)
+        let expected = "\(mrURL.absoluteString)\n\n\(message)"
+
+        for draft in [context.t3CodeDraftURL, context.openCodeDraftURL(directory: root)] {
+            let query = try #require(draft.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+            #expect(query.queryItems?.first(where: { $0.name == "prompt" })?.value == expected)
+            #expect(query.percentEncodedQuery?.contains("+") == false)
+        }
+        let attachment = try AssistantContextLauncher.writeAttachment(context, in: root)
+        #expect(try String(contentsOf: attachment, encoding: .utf8) == expected)
+    }
 }

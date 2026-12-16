@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Reset an individual task or AI assessment prompt in Settings. For approval, merge and review filters, **Clear Criteria** returns the field to its empty default.
+- Agent and Automation settings warn you when saving is unavailable and hide Apply. Choose **Check Again** directly in the warning to retry without applying changes or resuming automation.
+- Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.
+- Compare automation profiles and change common rules on one Mac settings screen. While automation is off, dimmed profile cards show which profile will apply when you turn it on. See agent tasks alongside public actions and open each action for filters and other options. The preview also shows when applying changes will leave automation paused.
+- Skip a queued re-review when a verified review already covers the current revision, target and conversation. Finishing comment review can then proceed to approval under the configured policy.
+- Use **Delete draft (dismiss finding)** on Mac, iPhone and iPad to remove a draft and dismiss its finding in one step. The standalone draft deletion option was removed.
+- Open a conversation about a blocked run from **View recovery steps**. The prompt describes the pending decision and asks the agent to compare possible next steps.
+- On Mac, **View recovery steps** explains what you need to do before retrying a blocked agent run. It preserves required decisions even when the plan also proposes an MR description edit. Ask the agent can explain the button, the recorded blocker and the available run result for your own MR.
+- Give conflict workers the saved Agent context. Workers stay within the assigned change and report unrelated inherited issues privately while continuing independent work.
+- Offer a confirmed one-commit Checkstyle hook exception when all violations were inherited unchanged from either merge parent and the staged resolution passes verification.
 - Hide individual requests in **My merge requests** and **Reviewing**. Hidden cards have a compact layout, and automation is paused until you restore the request. MergeTether asks before stopping active work. Review intake rules can hide and pause new review requests before work starts.
 - An owl holding a page of code is the new app icon on Mac, iPhone and iPad. In the Mac menu bar, the owl sleeps until something needs your attention, then opens its eyes and turns orange.
 - Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.

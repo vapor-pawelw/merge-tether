@@ -160,6 +160,8 @@ struct BoardJobStatusActions: View {
                     }
                     .buttonStyle(.plain)
                 } else {
+                    let recovery = monitor.recoverySuggestion(for: handoff)
+                    let cta: MRActionCTA = recovery == nil ? .retryRun : .viewRunRecovery
                     Button {
                         guard !retrying, !AssistantAutomationRunner.isWorking(on: handoff.key.work) else { return }
                         guard let choice = confirmAssistantRetry(handoff, monitor: monitor,
@@ -170,12 +172,11 @@ struct BoardJobStatusActions: View {
                             await monitor.retryAssistantJob(handoff.id, recovery: choice.recovery)
                         }
                     } label: {
-                        MRActionLabel(title: monitor.recoverySuggestion(for: handoff)?.actionTitle
-                            ?? .MRHumanAction.mrHumanActionActionRetryRun, cta: .retryRun)
+                        MRActionLabel(title: recovery?.actionTitle ?? .MRHumanAction.mrHumanActionActionRetryRun, cta: cta)
                     }
                     .environment(\.codingProviderGlyph, handoff.key.assistant.glyph)
                     .buttonStyle(.bordered)
-                    .mrActionHelp(.retryRun)
+                    .mrActionHelp(cta)
                     .disabled(retrying || AssistantAutomationRunner.isWorking(on: handoff.key.work))
                 }
             }

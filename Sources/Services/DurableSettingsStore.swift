@@ -10,6 +10,8 @@ final class DurableSettingsStore {
     private static let failureKey = "settingsPersistenceFailures"
     private let defaults: UserDefaults
     private(set) var failures: [String: Failure] = [:]
+    // Historical failures keep automation paused even after saving becomes possible again.
+    private(set) var synchronizationFailed = false
     @ObservationIgnored private var corrupt: [String: NSObject] = [:]
     @ObservationIgnored private var backups: [String: String] = [:]
     @ObservationIgnored private var savedValues: [String: Data] = [:]
@@ -50,6 +52,14 @@ final class DurableSettingsStore {
         return fingerprint
     }
 
+    func hasUnreadableValue(forKey key: String) -> Bool {
+        corrupt[key] != nil
+    }
+
+    var canRecheckSynchronization: Bool {
+        synchronizationFailed && corrupt[Self.failureKey] == nil
+    }
+
     /// Called by explicit save, never by view evaluation or initialization.
     func preserveCorruptValues() {
         for (key, raw) in corrupt {
@@ -87,11 +97,21 @@ final class DurableSettingsStore {
 
     @discardableResult
     func synchronize() -> Bool {
-        guard defaults.synchronize() else {
+        if canRecheckSynchronization { return recheckSynchronization() }
+        synchronizationFailed = !defaults.synchronize()
+        guard !synchronizationFailed else {
             recordFailure("settingsPersistence", .synchronize)
             return false
         }
         return true
+    }
+
+    /// An empty synchronize() can succeed during an outage. Retry the key-only hold,
+    /// never either editor's draft, and keep the hold in place on success.
+    func recheckSynchronization() -> Bool {
+        guard canRecheckSynchronization else { return !synchronizationFailed }
+        synchronizationFailed = !persistFailureKeys()
+        return !synchronizationFailed
     }
 
     /// Write failures can leave a valid but obsolete journal. Retain a key-only hold
@@ -102,11 +122,16 @@ final class DurableSettingsStore {
             failures[key] = failure
         }
         guard failure != .decode, corrupt[Self.failureKey] == nil else { return }
+        if !persistFailureKeys() {
+            failures["settingsPersistence"] = .synchronize
+            synchronizationFailed = true
+        }
+    }
+
+    private func persistFailureKeys() -> Bool {
         let previous = defaults.stringArray(forKey: Self.failureKey) ?? []
         let keys = Set(previous).union(failures.filter { $0.value != .decode }.keys).sorted()
         defaults.set(keys, forKey: Self.failureKey)
-        if defaults.stringArray(forKey: Self.failureKey) != keys || !defaults.synchronize() {
-            failures["settingsPersistence"] = .synchronize
-        }
+        return defaults.stringArray(forKey: Self.failureKey) == keys && defaults.synchronize()
     }
 }

@@ -80,7 +80,7 @@ import MergeTetherRemote
                 head: "a9f36b246dde", detail: String(localized: .MRHumanAction.mrHumanActionPublicationSingle),
                 drafts: [.init(id: 1, body: "Handled the retry case and added coverage for the duplicate response.",
                     replyRecipients: [.init(name: "Alexandra Example With A Long Display Name", username: "reviewer1")])],
-                actions: [.init(id: "publish", kind: .publish, token: "preview"), .init(id: "deleteDraft:1", kind: .deleteDraft, token: "preview"),
+                actions: [.init(id: "publish", kind: .publish, token: "preview"),
                           .init(id: "commentOrigin", kind: .setCommentOrigin, token: "preview"),
                           .init(id: "ignoreSuggestion:1", kind: .ignoreSuggestion, token: "preview",
                               confirmationText: "Keep the cached confirmation visible if a retry is interrupted.",

@@ -151,7 +151,10 @@ struct AssistantJobRow: View {
                     } else if PipelineJobReconciliation.isObsolete(handoff, request: monitor.currentRequest(for: handoff)) {
                         Text(.MRFreshness.mrFreshnessHistoricalRun).font(.caption).foregroundStyle(.secondary)
                     } else if !finished, execution.state != .succeeded, execution.state != .feedbackResolved, !handoff.isObsoleteReminder {
+                        let recovery = monitor.recoverySuggestion(for: handoff)
+                        let cta: MRActionCTA = recovery == nil ? .retryRun : .viewRunRecovery
                         Button {
+                            guard !isRetrying, !AssistantAutomationRunner.isWorking(on: handoff.key.work) else { return }
                             guard let choice = confirmAssistantRetry(handoff, monitor: monitor,
                                 title: .AssistantJobs.assistantJobsRetry) else { return }
                             isRetrying = true
@@ -162,9 +165,9 @@ struct AssistantJobRow: View {
                                 retryError = monitor.assistantJobActionError
                             }
                         } label: {
-                            MRActionLabel(title: monitor.recoverySuggestion(for: handoff)?.actionTitle
-                                ?? .AssistantJobs.assistantJobsRetry, cta: .retryRun, working: isRetrying)
+                            MRActionLabel(title: recovery?.actionTitle ?? .AssistantJobs.assistantJobsRetry, cta: cta, working: isRetrying)
                         }
+                        .mrActionHelp(cta)
                         .environment(\.codingProviderGlyph, handoff.key.assistant.glyph)
                         .disabled(isRetrying
                                   || AssistantAutomationRunner.isWorking(on: handoff.key.work))

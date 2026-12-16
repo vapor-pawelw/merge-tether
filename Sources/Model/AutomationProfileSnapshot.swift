@@ -18,6 +18,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
     let approvalByPrompt: Bool?
     let mergeByPrompt: Bool?
     let mergeAuthorOnly: Bool?
+    let mergeWithOtherAssignees: Bool?
     let requiresAssignmentClaim: Bool?
     let followUpPush: Bool
     let ownThreadResolution: Bool
@@ -28,6 +29,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
     let pipelineOwnership: Bool
     private(set) var startNewReviews: Bool?
     let publication: AutomationPublicationMode
+    let independentPublicationRules: Bool?
     let requireAI: Bool
     let botReplies: Bool?
     let otherReviewThreadReplies: Bool?
@@ -47,6 +49,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
         approvalByPrompt = configuration.autoApproveMode == .prompt
         mergeByPrompt = configuration.autoMergeMode == .prompt
         mergeAuthorOnly = configuration.autoMergeAuthorOnly
+        mergeWithOtherAssignees = configuration.autoMergeWithOtherAssignees ? true : nil
         requiresAssignmentClaim = configuration.requiresAssignmentClaim
         followUpPush = configuration.allowFollowUpPush
         ownThreadResolution = configuration.autoResolveOwnReviewThreads
@@ -57,6 +60,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
         pipelineOwnership = configuration.autoClaimPipelineFailures
         startNewReviews = configuration.startNewReviewsAutomatically
         publication = configuration.publicationMode
+        independentPublicationRules = configuration.hasIndependentPublicationRules ? true : nil
         requireAI = configuration.publicationRestrictions.requireAI
         botReplies = configuration.publicationRestrictions.allowBotReplies
         otherReviewThreadReplies = configuration.publishOtherReviewThreadReplies ? true : nil
@@ -102,6 +106,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
         configuration.autoApprovePrompt.required = approvalByPrompt == true
         configuration.autoMergePrompt.required = mergeByPrompt == true
         configuration.autoMergeAuthorOnly = mergeAuthorOnly ?? true
+        configuration.autoMergeWithOtherAssignees = mergeWithOtherAssignees ?? false
         configuration.requiresAssignmentClaim = requiresAssignmentClaim ?? true
         configuration.allowFollowUpPush = followUpPush
         configuration.autoResolveOwnReviewThreads = ownThreadResolution
@@ -111,10 +116,7 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
         configuration.allowConflictPush = conflictPush
         configuration.autoClaimPipelineFailures = pipelineOwnership
         configuration.startNewReviewsAutomatically = startNewReviews ?? reviewStartConfirmation.map { !$0 } ?? true
-        configuration.publicationMode = publication
-        configuration.publicationRestrictions.requireAI = requireAI
-        configuration.publicationRestrictions.allowBotReplies = botReplies ?? false
-        configuration.publishOtherReviewThreadReplies = otherReviewThreadReplies ?? false
+        configuration.restoreProfilePublication(from: self)
         reviewRule.apply(to: &configuration.reviewRequested)
         feedbackRule.apply(to: &configuration.authorFeedback)
         for trigger in MergeWorkflowTrigger.allCases {

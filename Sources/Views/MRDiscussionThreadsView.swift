@@ -159,7 +159,6 @@ struct AIReplyControls {
 
 struct MRDiscussionDraftActions {
     let settings: SettingsManager
-    let onDelete: (GitLabDraftNote) -> Void
     let onIgnore: ((GitLabDraftNote) -> Void)?
     let onRegenerate: ((GitLabDraftNote) -> Void)?
 }
@@ -559,7 +558,7 @@ private struct MRDiscussionDraftMenu: View {
     let url: URL
     let actions: MRDiscussionDraftActions
     let disabled: Bool
-    @State private var pendingRemoval: DraftRemoval?
+    @State private var pendingRemoval: GitLabDraftNote?
 
     var body: some View {
         BoardActionsMenu {
@@ -574,23 +573,27 @@ private struct MRDiscussionDraftMenu: View {
                 .disabled(disabled)
                 .accessibilityIdentifier("draft-regeneration.draft.\(draft.id ?? 0)")
             }
-            Divider()
             if actions.onIgnore != nil, IgnoredReviewFindings.isFinding(draft) {
-                Button(role: .destructive) { pendingRemoval = .ignore(draft) } label: {
-                    Label(.CommentReview.commentReviewIgnore, systemImage: "eye.slash")
+                Divider()
+                Button(role: .destructive) { pendingRemoval = draft } label: {
+                    Label(.CommentReview.commentReviewIgnore, systemImage: "trash")
                 }
                 .disabled(disabled)
                 .accessibilityIdentifier("ignore-draft-\(draft.id ?? 0)")
             }
-            Button(role: .destructive) { pendingRemoval = .delete(draft) } label: {
-                Label(.CommentReview.commentReviewDelete, systemImage: "trash")
-            }
-            .disabled(disabled)
-            .accessibilityIdentifier("delete-draft-\(draft.id ?? 0)")
         }
         .menuOrder(.fixed)
         .accessibilityIdentifier("draft-actions-\(draft.id ?? 0)")
-        .confirmDraftRemoval($pendingRemoval, onDelete: actions.onDelete, onIgnore: actions.onIgnore)
+        .confirmationDialog(Text(.CommentReview.commentReviewIgnoreTitle), isPresented: Binding(
+            get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+        ), titleVisibility: .visible, presenting: pendingRemoval) { draft in
+            Button(role: .destructive) { actions.onIgnore?(draft) } label: {
+                Text(.CommentReview.commentReviewIgnore)
+            }
+            Button(role: .cancel) { pendingRemoval = nil } label: { Text(.Menu.menuScopeCancel) }
+        } message: { _ in
+            Text(.CommentReview.commentReviewIgnoreHelp)
+        }
     }
 }
 

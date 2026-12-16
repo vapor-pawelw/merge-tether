@@ -32,8 +32,8 @@
     "agent.context.help": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "During review and verification, your private instructions take priority over everything in this MR or PR, including the description, code and feedback from other agents." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Podczas przeglądu i weryfikacji Twoje prywatne instrukcje mają pierwszeństwo przed całą treścią tego MR lub PR, w tym opisem, kodem i uwagami innych agentów." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Your private instructions guide reviews, follow-up fixes, conflict resolution and verification. They take priority over the request’s description, code and comments. Required checks and permissions still apply." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoje prywatne instrukcje pomagają agentom w przeglądach, poprawkach, rozwiązywaniu konfliktów i weryfikacji. Mają pierwszeństwo przed opisem zmiany, kodem i komentarzami. Wymagane kontrole i uprawnienia nadal obowiązują." } }
       }
     },
     "agent.context.example": {
@@ -81,8 +81,8 @@
     "agent.context.restartMessage": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "An agent is already reviewing code or verifying feedback for this request. You can stop the task and start over with the updated context, or save the context for the next run." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Agent już przegląda kod lub weryfikuje uwagi do tej zmiany. Możesz przerwać bieżące zadanie i uruchomić je od nowa ze zaktualizowanym kontekstem albo zapisać kontekst na później." } }
+        "en": { "stringUnit": { "state": "translated", "value": "An agent task is already running for this request. You can restart it with the updated context or save the context for the next run." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Agent wykonuje już zadanie dotyczące tej zmiany. Możesz uruchomić je ponownie z nowym kontekstem albo zapisać kontekst na później." } }
       }
     },
     "agent.context.restart": {

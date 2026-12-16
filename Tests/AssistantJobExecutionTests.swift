@@ -117,6 +117,27 @@ import Testing
         }
     }
 
+    @Test(arguments: ["Approve description update", "Publish comments", "Merge now"])
+    func storedManualRecoveryShowsTheActionTheButtonActuallyPerforms(_ title: String) throws {
+        let payload = """
+            {"status":"blocked","summary":"A release note is missing.",
+            "recovery":{"kind":"manualSteps","title":"\(title)",
+            "plan":"Authorise the update, apply the prepared description and verify it.","risk":null}}
+            """
+        let result = try AssistantJobResult.codex(Data(payload.utf8))
+        let stored = AssistantJobExecution(state: .blocked, summary: result.summary, recovery: result.blockedRecovery)
+        let restored = try JSONDecoder().decode(AssistantJobExecution.self, from: JSONEncoder().encode(stored))
+
+        for candidate in [result.blockedRecovery, restored.recovery] {
+            let recovery = try #require(candidate)
+            for (locale, expected) in [("en", "View recovery steps"), ("pl", "Zobacz kroki naprawy")] {
+                var label = recovery.actionTitle
+                label.locale = Locale(identifier: locale)
+                #expect(String(localized: label) == expected)
+            }
+        }
+    }
+
     @Test func unusableRecoveryAdviceDoesNotReplaceTheExistingRetry() {
         let valid = AssistantJobRecovery(kind: "retryWithPlan", title: "Retry the affected checks again",
             plan: "Rerun the affected tests with their existing configuration.", risk: nil)

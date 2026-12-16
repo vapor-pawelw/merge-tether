@@ -382,7 +382,7 @@ private struct RemoteDiscussionCard: View {
                 }.padding(.top, 12)
             }
             ForEach(drafts) { draft in
-                RemoteDraftCard(draft: draft, deleteAction: nil, extraContext: draftContexts[String(draft.id)],
+                RemoteDraftCard(draft: draft, extraContext: draftContexts[String(draft.id)],
                     proposedSolution: proposalIDs.contains(draft.id), canAct: false, onAction: { _ in })
                     .padding(.top, 12)
                     .accessibilityIdentifier("remote.thread-draft.\(draft.id)")

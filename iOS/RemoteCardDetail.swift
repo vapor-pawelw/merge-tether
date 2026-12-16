@@ -130,15 +130,13 @@ struct RemoteCardDetail: View {
             .alert(Text(confirmationTitle), isPresented: Binding(
                 get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
             )) {
-                Button(role: confirmation?.kind == .deleteDraft || confirmation?.kind == .ignoreReviewFinding
-                       || confirmation?.kind == .stopJob ? .destructive : nil) {
+                Button(role: confirmation?.kind == .ignoreReviewFinding || confirmation?.kind == .stopJob ? .destructive : nil) {
                     guard let action = confirmation, let card = confirmationCard else { return }
                     let approval = approvalID
                     confirmation = nil; confirmationCard = nil; approvalID = nil
                     Task { await model.perform(card: card, action: action, approvalID: approval) }
                 } label: {
                     switch confirmation?.kind {
-                    case .deleteDraft: Text(.CommentReview.commentReviewDelete)
                     case .ignoreReviewFinding: Text(.CommentReview.commentReviewIgnore)
                     case .reReview, .merge, .enqueueMerge, .claimAssignment: Text(confirmation?.kind.title ?? .Remote.remoteConfirm)
                     case .prepare, .retryJob, .verify:
@@ -162,7 +160,7 @@ struct RemoteCardDetail: View {
                 } else if let text = confirmation?.confirmationText { Text(verbatim: text) }
                 else if confirmation?.kind == .reReview { Text(.Remote.remoteReReviewConfirmation) }
                 else if confirmation?.kind == .ignoreReviewFinding { Text(.CommentReview.commentReviewIgnoreHelp) }
-                else { Text(confirmation?.kind == .deleteDraft ? .CommentReview.commentReviewDeleteHelp : .Remote.remoteConfirmHelp) }
+                else { Text(.Remote.remoteConfirmHelp) }
             }
             .sheet(item: $workflowConfirmation) { confirmation in
                 RemoteWorkflowConfirmationSheet(confirmation: confirmation) { remember in
@@ -192,7 +190,6 @@ struct RemoteCardDetail: View {
 
     private var confirmationTitle: LocalizedStringResource {
         switch confirmation?.kind {
-        case .deleteDraft: .CommentReview.commentReviewDeleteTitle
         case .ignoreReviewFinding: .CommentReview.commentReviewIgnoreTitle
         default: confirmation?.kind.title ?? .Remote.remoteConfirm
         }
@@ -400,7 +397,6 @@ struct RemoteCardDetail: View {
                 ForEach(drafts) { draft in
                     let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
                     RemoteDraftCard(draft: draft,
-                        deleteAction: actionCard?.actions.first { $0.kind == .deleteDraft && $0.id == "deleteDraft:\(draft.id)" },
                         ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
                         publishAction: actionCard?.draftPublication == nil
                             ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,

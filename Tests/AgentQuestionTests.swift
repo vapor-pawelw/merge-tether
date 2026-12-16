@@ -159,6 +159,76 @@ extension AgentQuestionTests {
         #expect(!AgentQuestionSource.isSourcePath("Sources/../secret.swift"))
     }
 
+    @MainActor @Test func ownCardExplainsManualRecoveryEvenWhenBoardEvidenceIsStale() async throws {
+        let name = "AgentQuestionTests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsManager(defaults: defaults)
+        let gitLab = InMemoryGitLab()
+        defer { gitLab.close() }
+        let requestJSON = """
+            {"project_id":7,"iid":42,"author":{"id":1,"username":"author","name":"Author"},"title":"Sample","labels":[],
+             "web_url":"https://gitlab.example.test/group/repo/-/merge_requests/42","state":"opened",
+             "source_branch":"feature","target_branch":"main","sha":"\(String(repeating: "1", count: 40))",
+             "head_pipeline":{"id":10,"status":"success"},
+             "detailed_merge_status":"discussions_not_resolved","blocking_discussions_resolved":false}
+            """
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
+        let target = MRAutomationScope.Target(host: "gitlab.example.test", username: "author", projectID: 7, iid: 42)
+        gitLab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case "get": return InMemoryGitLab.output("gitlab.example.test")
+            case "status": return InMemoryGitLab.output("Logged in to gitlab.example.test as author")
+            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"author"}"#)
+            case "/projects/7/merge_requests/42": return InMemoryGitLab.output(requestJSON)
+            case let endpoint where endpoint.hasSuffix("?per_page=100"): return InMemoryGitLab.output("[]")
+            default: return try gitLab.unexpected(call)
+            }
+        }
+        let glab = gitLab.service(host: target.host, username: target.username)
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = glab.resolvedHost
+        settings.mrLifecycleLedger.record(request, for: target)
+        var job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: target.host, projectID: 7, iid: 42), username: target.username,
+            workspace: "/private/fixture", access: .gitLabRead), title: "Worker", prompt: "Assigned follow-up",
+            createdAt: .distantPast, allowsPush: false)
+        job.mergeRequestURL = request.webURL
+        job.taskPrompt = "Check the change"
+        job.workflow = .followUp
+        job.expectedHeadSHA = request.sha
+        job.execution = .init(state: .blocked, output: "Private worker transcript",
+            workingDirectory: "/private/fixture", blocker: "A release note is missing from the MR description.",
+            recovery: .init(kind: "manualSteps", title: "Approve description update",
+                            plan: "Authorise the update, apply the prepared description and verify it.", risk: nil))
+        settings.assistantHandoffs = [job]
+        let monitor = TodoMonitorService(settings: settings, glab: glab)
+
+        let snapshot = monitor.agentQuestionContext()
+        let card = try #require(snapshot.cards.first { $0.url == request.webURL })
+        let run = try #require(card.stoppedRun)
+        let action = try #require(run.primaryAction)
+        let encoded = String(decoding: try JSONEncoder().encode(card), as: UTF8.self)
+        let details = await monitor.freshAgentQuestionDetails(for: [42])
+        let detail = try #require(details.first)
+
+        #expect(card.lane == "Own" && !card.evidenceCurrent)
+        #expect(card.pipeline == "success" && card.unresolvedDiscussions == true)
+        #expect(run.blocker == "A release note is missing from the MR description.")
+        #expect(action.kind == "manualSteps" && action.label == "View recovery steps")
+        #expect(action.onClick == "Opens recovery instructions. A retry requires your confirmation.")
+        #expect(action.confirmationLabel == "Steps completed. Retry")
+        #expect(action.onConfirmation?.contains("existing permissions") == true)
+        #expect(action.manualPrerequisite?.contains("save the description in GitLab") == true)
+        #expect(run.runResultAvailable && !run.runFilesAvailable)
+        #expect(!encoded.contains("Approve description update"))
+        #expect(!encoded.contains("Private worker transcript") && !encoded.contains("private\\/fixture"))
+        #expect(detail.reviewAutomation == nil)
+        #expect(detail.gitLabStatus?.pipelineStatus == "success")
+        #expect(detail.gitLabStatus?.blockingDiscussionsResolved == false)
+    }
+
     @MainActor @Test func restoresConversationAndResumesTheSameSessionUntilCleared() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

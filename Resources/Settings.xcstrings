@@ -940,8 +940,8 @@
     "settings.assistant.applyNotice": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Agent settings take effect when you close Settings. Applying them stops active agent tasks."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Ustawienia agenta wejdą w życie po zamknięciu okna Ustawień. Ich zastosowanie zatrzyma trwające zadania agenta."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Applying changes now or when you close Settings stops active agent tasks."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zastosowanie zmian teraz lub przy zamknięciu okna zatrzyma trwające zadania agenta."}}
       }
     },
     "settings.assistant.applyNow": {
@@ -951,11 +951,18 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zastosuj teraz"}}
       }
     },
+    "settings.assistant.pendingAutomation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Apply the pending changes in Automation first."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Najpierw zastosuj zmiany w zakładce Automatyzacja."}}
+      }
+    },
     "settings.assistant.saveFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Could not save your agent settings. Try applying them again."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać ustawień agenta. Spróbuj zastosować je ponownie."}}
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t save changes. Try again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać zmian. Spróbuj ponownie."}}
       }
     },
     "settings.codingAgent.showNonRecommendedModels": {
@@ -970,6 +977,62 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "No coding agent"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Brak asystenta"}}
+      }
+    },
+    "settings.persistence.syncBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "macOS can’t save settings. Automation is paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Błąd zapisu w macOS. Automatyzacja wstrzymana."}}
+      }
+    },
+    "settings.persistence.syncRestored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You can save settings again. Automation remains paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapis znów działa. Automatyzacja pozostaje wstrzymana."}}
+      }
+    },
+    "settings.persistence.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Can’t read saved settings. Saving and automation are paused."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie można odczytać ustawień. Zapis i automatyzacja są wstrzymane."}}
+      }
+    },
+    "settings.persistence.unreadableHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether keeps unreadable data intact. Restore a working copy and reopen the app."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether zachowuje nieczytelne dane. Przywróć ich poprawną kopię i otwórz aplikację ponownie."}}
+      }
+    },
+    "settings.persistence.readOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Read only"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Tylko do odczytu"}}
+      }
+    },
+    "settings.persistence.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check Again"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź zapis"}}
+      }
+    },
+    "settings.persistence.checkHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This check won’t apply changes or resume automation."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Test zapisu nie zmieni ustawień ani nie wznowi automatyzacji."}}
+      }
+    },
+    "settings.persistence.checkFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your edits are only in this window. Try again later."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiany są tylko w tym oknie. Spróbuj ponownie później."}}
       }
     },
     "settings.persistence.pausedTitle": {
@@ -1014,10 +1077,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Track review waiting locally. This event never starts an agent or creates comments."
+            "value": "Tracks waiting time locally. This event never starts an agent or posts comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Rejestruj lokalnie oczekiwanie na przegląd. To zdarzenie dotyczy tylko śledzenia stanu, bez uruchamiania agenta i tworzenia komentarzy."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Aplikacja śledzi czas oczekiwania lokalnie. To zdarzenie nie uruchamia agenta ani nie publikuje komentarzy."}}
       }
     },
     "settings.automation.profilePermissionsHelp": {
@@ -2095,10 +2158,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run with coding agent CLI"
+            "value": "Run agent"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Uruchom przez CLI asystenta"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Uruchom agenta"}}
       }
     },
     "settings.automation.workflow.mode.notify": {
@@ -2143,10 +2206,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview and Track event record events in Activity without starting work. Run with coding agent CLI starts a task. System notifications follow the General setting and alert you only to new work needing your attention."
+            "value": "“Log a preview” and “Track event” record events in Activity. Only “Run agent” starts a task. Manage notifications in General."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "„Zapisz podgląd” i „Śledź zdarzenie” zapisują zdarzenia w Aktywności bez uruchamiania pracy. „Uruchom przez CLI asystenta” uruchamia zadanie. Powiadomienia systemowe korzystają z ustawień ogólnych i informują tylko o nowej pracy wymagającej Twojej uwagi."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "„Zapisz podgląd” i „Śledź zdarzenie” dodają wpisy do Aktywności. Tylko „Uruchom agenta” rozpoczyna zadanie. Powiadomienia ustawisz w sekcji Ogólne."}}
       }
     },
     "settings.automation.workflow.newDiscussion": {
@@ -2155,10 +2218,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New merge request discussion"
+            "value": "New discussion on an MR"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nowa dyskusja w merge requeście"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowa dyskusja w MR"}}
       }
     },
     "settings.automation.workflow.pipelineFailure": {
@@ -2215,10 +2278,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge request changes after review"
+            "value": "MR changes after review"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana merge requesta po przeglądzie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana w MR po przeglądzie"}}
       }
     },
     "settings.automation.workflow.reviewWaiting": {
@@ -3325,10 +3388,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatically claim failed pipeline work"
+            "value": "Automatically claim failed pipelines"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie podejmuj naprawę nieudanych pipeline’ów"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie przejmuj obsługę błędów pipeline’u"}}
       }
     },
     "settings.automation.pipelineOwnershipHelp": {
@@ -3337,10 +3400,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check existing reservations and atomically claim unowned failures on your MRs. Turn off to confirm each handoff. Pipeline evidence and push permissions are checked separately."
+            "value": "Claim failures on your MRs if no one else is working on them. Turn off to confirm each time. Push permissions are checked separately."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzaj istniejące rezerwacje i atomowo rezerwuj obsługę wolnych awarii w Twoich MR. Wyłącz tę opcję, aby potwierdzać każde przekazanie. Dane pipeline’u i uprawnienie do wysyłania zmian są sprawdzane osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przejmuj obsługę błędów w swoich MR-ach, jeśli nikt się nimi nie zajmuje. Wyłącz, by za każdym razem decydować samodzielnie. Uprawnienia do wysyłania zmian są sprawdzane osobno."}}
       }
     },
     "settings.assignedOwnership.toggle": {

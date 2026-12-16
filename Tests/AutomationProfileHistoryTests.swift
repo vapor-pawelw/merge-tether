@@ -5,6 +5,46 @@ import Testing
 
 @MainActor
 struct AutomationProfileHistoryTests {
+    @Test(arguments: [false, true])
+    func returningToCustomRestoresSharedMergePermissionAndIndependentPublishing(_ enabled: Bool) throws {
+        var source = AutomationSettings()
+        source.applyPreset(.trusted, for: .codex)
+        source.autoMergeWithOtherAssignees = enabled
+        source.autoMergeMode = .prompt
+        source.allowAutomaticPublicActions = false
+        if enabled { source.setAutomaticAIReplies(true) }
+        source.startNewReviewsAutomatically = false
+        let snapshot = try #require(AutomationProfileSnapshot.custom(from: source))
+        let reloaded = try JSONDecoder().decode(AutomationProfileSnapshot.self, from: JSONEncoder().encode(snapshot))
+
+        var target = AutomationSettings()
+        target.applyPreset(enabled ? .safe : .full, for: .codex)
+        reloaded.apply(to: &target)
+        #expect(target.autoMergeWithOtherAssignees == enabled)
+        #expect(target.hasGlobalPublicationConsent == enabled)
+        #expect(!target.hasAutomaticPublicActionConsent)
+        #expect(target.autoMergeMode == .prompt)
+        #expect(AutomationProfileSnapshot(target) == snapshot)
+    }
+
+    @Test func legacyCustomDoesNotAcquirePublicationOrSharedMergePermissionFromTheSelectedProfile() throws {
+        var source = customSettings()
+        source.allowAutomaticPublicActions = false
+        let snapshot = AutomationProfileSnapshot(source)
+        var data = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any])
+        data.removeValue(forKey: "mergeWithOtherAssignees")
+        data.removeValue(forKey: "independentPublicationRules")
+        let legacy = try JSONDecoder().decode(AutomationProfileSnapshot.self, from: JSONSerialization.data(withJSONObject: data))
+
+        var target = AutomationSettings()
+        target.applyPreset(.full, for: .codex)
+        target.allowAutomaticPublicActions = false
+        target.setPublishAllComments(true)
+        legacy.apply(to: &target)
+        #expect(!target.autoMergeWithOtherAssignees)
+        #expect(!target.hasGlobalPublicationConsent)
+    }
+
     @Test(arguments: ["consent", "publicActions", "eventOff", "eventPreview", "eventNotify", "projects", "ready"])
     func infrastructureRetryConfigurationReflectsPrerequisitesWithoutErasingTheSavedChoice(_ missing: String) {
         var configuration = AutomationSettings()

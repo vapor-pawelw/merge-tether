@@ -634,7 +634,7 @@ private struct CommandCenterMRDetailContent: View {
                         AgentDiagnosticDetails(reason: detail)
                     }
                     attentionSourceEvidence(for: action, citationContext: citationContext)
-                    if action.action == .retryRun, let job = jobs.first {
+                    if action.action == .retryRun, let job = action.retryJob {
                         HStack {
                             retryStoppedRun(job, title: action.actionLabel).buttonStyle(.borderedProminent)
                             Button { openHistory(proxy: proxy) } label: {
@@ -719,7 +719,9 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private func retryStoppedRun(_ job: AssistantAutomationRunner.Handoff, title: LocalizedStringResource) -> some View {
-        Button {
+        let recovery = monitor.recoverySuggestion(for: job)
+        let cta: MRActionCTA = recovery == nil ? .retryRun : .viewRunRecovery
+        return Button {
             guard !isRetrying,
                   let choice = confirmAssistantRetry(job, for: item, monitor: monitor, title: title) else { return }
             isRetrying = true
@@ -731,10 +733,10 @@ private struct CommandCenterMRDetailContent: View {
                 retryError = monitor.assistantJobActionError
             }
         } label: {
-            MRActionLabel(title: monitor.recoverySuggestion(for: job)?.actionTitle ?? title, cta: .retryRun, working: isRetrying)
+            MRActionLabel(title: recovery?.actionTitle ?? title, cta: cta, working: isRetrying)
         }
         .environment(\.codingProviderGlyph, job.key.assistant.glyph)
-        .mrActionHelp(.retryRun)
+        .mrActionHelp(cta)
         .disabled(isRetrying || job.execution?.state.isActive != false
                   || AssistantAutomationRunner.isWorking(on: job.key.work))
     }
@@ -855,7 +857,6 @@ private struct CommandCenterMRDetailContent: View {
             showDraftPreview: false, showHeader: false, selection: $publicationSession.selection,
             draftWorkers: monitor.attention.draftWorkerIDs(for: item.id),
             onPublishSelected: publishSelected, requiresSelection: true, publicationResult: publicationSession.result,
-            onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
             onFinishCommentReview: { _ = await monitor.attention.finishCommentReview(item) },
             additionalActions: EmptyView())
     }
@@ -1255,7 +1256,6 @@ private struct CommandCenterMRDetailContent: View {
             selectionDisabled: discussionTarget == nil || isDecidingAIReply
                 || monitor.attention.confirmationStates[item.id]?.isBusy == true,
             draftActions: .init(settings: monitor.settings,
-                onDelete: { draft in Task { await monitor.attention.deleteDraft(draft, from: item.id) } },
                 onIgnore: ignoreReviewFinding,
                 onRegenerate: regenerateDraft),
             aiReplyControls: aiReplyControls,

@@ -19,6 +19,33 @@ struct AgentQuestionContext: Encodable, Sendable {
     }
 
     struct Card: Encodable, Sendable {
+        struct Freshness: Encodable, Sendable {
+            let boardCurrent: Bool
+            let matchesCatalog: Bool
+            let attentionReadFailed: Bool
+            let refreshingAttention: Bool
+
+            var isCurrent: Bool { boardCurrent && matchesCatalog && !attentionReadFailed && !refreshingAttention }
+        }
+
+        struct StoppedRun: Encodable, Sendable {
+            struct Action: Encodable, Sendable {
+                let kind: String
+                let label: String
+                let onClick: String
+                var confirmationLabel: String? = nil
+                var onConfirmation: String? = nil
+                var manualPrerequisite: String? = nil
+                var retryNormallyEffect: String? = nil
+            }
+
+            let state: AssistantJobExecution.State
+            let blocker: String?
+            let primaryAction: Action?
+            let runResultAvailable: Bool
+            let runFilesAvailable: Bool
+        }
+
         let lane: String
         let project: String?
         let iid: Int
@@ -40,6 +67,8 @@ struct AgentQuestionContext: Encodable, Sendable {
         let gitLabMergeStatus: String?
         let gitLabHasConflicts: Bool?
         let evidenceCurrent: Bool
+        let freshness: Freshness
+        let stoppedRun: StoppedRun?
         var activeAgentStartedAt: Date? = nil
     }
 
@@ -567,8 +596,10 @@ struct AgentQuestionContext: Encodable, Sendable {
         guard let target = scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: url),
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
         let request = row.displayRequest
-        let current = boardCurrent && row.evidenceMatchesCatalogContext && !attentionRefreshFailed(for: row)
-            && !isRecheckingAttention(for: row)
+        let freshness = AgentQuestionContext.Card.Freshness(boardCurrent: boardCurrent,
+            matchesCatalog: row.evidenceMatchesCatalogContext, attentionReadFailed: attentionRefreshFailed(for: row),
+            refreshingAttention: isRecheckingAttention(for: row))
+        let current = freshness.isCurrent
         let status = request.flatMap { request in current && authored?.matchesCurrentRequest(request) == true ? authored : nil }
         let reading: MREffectivePolicyPresentation.ReadState = current ? .current : .unavailable
         let input = MREffectivePolicyPresentation.Input(request: request, target: target, settings: settings,
@@ -597,6 +628,42 @@ struct AgentQuestionContext: Encodable, Sendable {
             eligibleForAutoMerge: status == nil ? nil : row.isEligibleForAutomaticMerge,
             mergeBlockers: blockers, mergeSubmission: input.submission == .none ? nil : input.submission.rawValue,
             gitLabMergeStatus: request?.detailedMergeStatus?.rawValue, gitLabHasConflicts: request?.hasConflicts,
-            evidenceCurrent: current, activeAgentStartedAt: row.latestJob?.progressStartedAt(processStarts: settings.assistantProcessStarts))
+            evidenceCurrent: current, freshness: freshness,
+            stoppedRun: lane == "Own" ? agentQuestionStoppedRun(for: row, target: target) : nil,
+            activeAgentStartedAt: row.latestJob?.progressStartedAt(processStarts: settings.assistantProcessStarts))
+    }
+
+    private func agentQuestionStoppedRun(for row: MergeRequestBoardSnapshot.Row, target: MRAutomationScope.Target)
+        -> AgentQuestionContext.Card.StoppedRun? {
+        guard row.stoppedJobNeedsAttention, let job = row.latestJob, let execution = job.operationalExecution,
+              job.key.automationTarget == target, job.mergeRequestURL == row.displayURL else { return nil }
+        let presentation = MRCardPresentation(row: row, monitor: self, allowsRemoval: false)
+        let action = presentation.boardPrimary == .workflow ? presentation.humanAction : nil
+        let recovery = action?.retryJob.flatMap(recoverySuggestion(for:))
+        let instructions = recovery.flatMap {
+            $0.action == .manualSteps ? AssistantRecoveryInstructions(recovery: $0, job: job) : nil
+        }
+        let primary: AgentQuestionContext.Card.StoppedRun.Action?
+        switch action?.action {
+        case .retryRun:
+            if let recovery, let kind = recovery.action {
+                primary = .init(kind: kind.rawValue, label: String(localized: recovery.actionTitle),
+                    onClick: String(localized: .AssistantJobs.assistantJobsRecoveryOpen),
+                    confirmationLabel: String(localized: recovery.acceptTitle),
+                    onConfirmation: String(localized: recovery.confirmationEffect),
+                    manualPrerequisite: instructions.map { cleanQuestionEvidence($0.prerequisite) },
+                    retryNormallyEffect: String(localized: .AssistantJobs.assistantJobsRecoveryNormalEffect(
+                        String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))))
+            } else if let action {
+                primary = .init(kind: "retryRun", label: String(localized: action.actionLabel), onClick: MRActionCTA.retryRun.help)
+            } else { primary = nil }
+        case .reviewRun:
+            let label = String(localized: .MRHumanAction.mrHumanActionActionReviewRun)
+            primary = .init(kind: "reviewRun", label: label, onClick: label)
+        default: primary = nil
+        }
+        let runFiles = AssistantRunReclamation.runPath(for: job).flatMap(AssistantRunDirectory.open)
+        return .init(state: execution.state, blocker: execution.attentionExplanation.map(cleanQuestionEvidence),
+            primaryAction: primary, runResultAvailable: true, runFilesAvailable: runFiles != nil)
     }
 }

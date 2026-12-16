@@ -111,6 +111,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Kopiuj link"}}
       }
     },
+    "assistant.context.copyPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Copy prompt"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Kopiuj prompt"}}
+      }
+    },
     "assistant.context.failed": {
       "extractionState": "manual",
       "localizations": {

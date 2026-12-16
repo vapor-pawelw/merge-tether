@@ -204,55 +204,31 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete draft only"
+            "value": "Delete draft"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Usuń tylko szkic"}}
-      }
-    },
-    "commentReview.deleteTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete only this draft?"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Usunąć tylko ten szkic?"}}
-      }
-    },
-    "commentReview.deleteHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "MergeTether will remove the draft. The review verdict still applies. Any concern raised in this draft can still block approval or come up again in a later review. When you’re done with the drafts, choose Finish comment review."
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z serwisu. Zapisana ocena MR-a nadal obowiązuje. Uwaga ze szkicu może dalej blokować zatwierdzenie albo wrócić w kolejnym przeglądzie. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Usuń szkic"}}
       }
     },
     "commentReview.ignore": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Dismiss finding and delete draft"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Odrzuć uwagę i usuń szkic"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Delete draft (dismiss finding)"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Usuń szkic (odrzuć uwagę)"}}
       }
     },
     "commentReview.ignoreTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Dismiss this finding and delete the draft?"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Odrzucić tę uwagę i usunąć szkic?"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Delete this draft and dismiss its finding?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Usunąć szkic i odrzucić zawartą w nim uwagę?"}}
       }
     },
     "commentReview.ignoreHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will remove the draft and remember your decision for this merge request. Future reviews will skip this finding when assessing whether the merge request can be approved. When you’re done with the drafts, choose Finish comment review."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic z serwisu i zapamięta Twoją decyzję dla tego MR-a. W kolejnych przeglądach pominie tę uwagę przy ocenie, czy MR można zatwierdzić. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will remove the draft and remember that this finding is dismissed. When you’re done with the drafts, choose Finish comment review. Approval can reuse the current review if it still covers the merge request and the remaining findings meet your approval threshold."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether usunie szkic i zapamięta odrzucenie tej uwagi. Po przejrzeniu szkiców wybierz „Zakończ przegląd komentarzy”. Przy zatwierdzaniu można wykorzystać ostatni przegląd, jeśli nadal obejmuje aktualny stan MR-a, a pozostałe uwagi spełniają ustawiony próg zatwierdzania."}}
       }
     },
     "commentReview.finish": {

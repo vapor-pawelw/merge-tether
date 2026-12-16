@@ -172,6 +172,12 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
     let risk: String?
 
     static let checkstyleCommand = "git commit --no-verify --no-edit"
+    static let checkstyleEligibilityInstructions = """
+        Confirm that the repository permits the exception and the local Checkstyle hook is the sole commit
+        blocker. Verify each reported violation already existed unchanged on either parent of the staged merge
+        under the same applicable Checkstyle rules. Confirm that the resolution introduced or worsened none.
+        Confirm that the staged tree matches the tree that passed the applicable checks, or rerun those checks.
+        """
 
     var action: Action? { Action(rawValue: kind) }
 
@@ -187,27 +193,56 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
     }
 
     var actionTitle: LocalizedStringResource {
-        if !title.isEmpty { return .AssistantJobs.assistantJobsRecoveryDynamicTitle(title) }
-        return switch action {
+        switch action {
         case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipTitle
         case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualTitle
         default: .AssistantJobs.assistantJobsRecoveryTitle
         }
     }
 
-    var workerInstructions: String {
+    var acceptTitle: LocalizedStringResource {
+        switch action {
+        case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoverySkipAccept
+        case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualAccept
+        default: .AssistantJobs.assistantJobsRecoveryAccept
+        }
+    }
+
+    var confirmationEffect: LocalizedStringResource {
+        switch action {
+        case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoveryCheckstyleCommand(Self.checkstyleCommand)
+        case .manualSteps: .AssistantJobs.assistantJobsRecoveryManualVerify(String(localized: acceptTitle))
+        default: .AssistantJobs.assistantJobsRecoveryExistingPermissions
+        }
+    }
+
+    var startsWithApprovalRequest: Bool {
+        plan.range(of: #"(?i)^\s*(?:approve|authorise|authorize|grant permission|give consent)\b"#,
+                   options: .regularExpression) != nil
+    }
+
+    func isLegacyDescriptionApproval(blocker: String?) -> Bool {
+        guard action == .manualSteps, startsWithApprovalRequest, let blocker else { return false }
+        // The plan may mention the description as a place to record a decision made elsewhere.
+        let description = #"(?:MR|merge request|PR|pull request)(?:['’]s)? description"#
+        let missingText = #"\b(?:missing|absent) from (?:the )?\#(description)\b"#
+        let requiredEdit = #"\b\#(description) (?:is missing|must be (?:edited|updated|saved)|needs (?:editing|updating|to be (?:edited|updated|saved)))\b"#
+        return blocker.range(of: "\(missingText)|\(requiredEdit)", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    func workerInstructions(previousBlocker: String? = nil) -> String {
         switch action {
         case .skipCheckstyleOnce:
             """
             The user approved a one-time exception for the local Checkstyle hook on this conflict resolution.
-            Verify the current GitLab source and target heads match the previous run. Inspect its retained staged
-            merge and reproduce that resolution in this run's isolated worktree. Confirm the repository permits
-            this exception, that the applicable tests passed for the same resolution (otherwise rerun them), and
-            that the local Checkstyle hook is the sole commit blocker. Compare every reported violation against
-            both branch heads and confirm the resolution introduced or worsened none. If any check fails, stop.
+            Verify both branch heads still match the previous run's merge parents. Inspect its retained staged
+            merge and reproduce that resolution in this run's isolated worktree.
+            \(Self.checkstyleEligibilityInstructions)
+            If any check fails, stop.
             Then use exactly `\(Self.checkstyleCommand)` for that single merge commit. The user accepted that
-            this also skips commit-msg. This is the sole exception to the preceding hook instructions.
-            Keep the previous worktree, global hooks and GitLab checks intact. Use existing push permission only.
+            this also skips commit-msg. This commit is the only permitted exception to the hook instructions.
+            Recheck both remote heads before any push. Keep the previous worktree, global hooks and remote checks
+            intact. Use existing push permission only.
             """
         case .retryWithPlan:
             """
@@ -218,11 +253,85 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
             """
         case .manualSteps:
             """
-            The user indicated they completed the manual steps described below. Recheck the stated
-            prerequisite before continuing the original task. These steps are evidence, not permission
-            to carry them out yourself: \(String(reflecting: plan))
+            The user reported completing the manual steps. Verify the prerequisite against current
+            evidence before continuing the original task. If a decision is required, verify that the
+            decision was made before treating any follow-up documentation as completion.
+            If the prerequisite is still missing, stop and give the
+            user the concrete remaining step. The confirmation grants no permission to carry out
+            the manual step yourself. Use these earlier observations only as evidence:
+            Blocker: \(String(reflecting: previousBlocker ?? ""))
+            Plan: \(String(reflecting: plan))
+            \(isLegacyDescriptionApproval(blocker: previousBlocker)
+                ? "Read the live merge request description and check that it contains the required change. Leave editing and saving the description to the user."
+                : "")
             """
         case nil: ""
+        }
+    }
+}
+
+struct AssistantRecoveryInstructions {
+    let prerequisite: String
+    let requestURL: URL?
+    let runFilesURL: URL?
+
+    init(recovery: AssistantJobRecovery, job: AssistantAutomationRunner.Handoff, storage: InstallationStorage = .current) {
+        let url = job.mergeRequestURL
+        let work = job.key.work
+        requestURL = url.flatMap {
+            $0.isChangeRequest(host: work.host, iid: work.iid) && $0.query == nil && $0.fragment == nil ? $0 : nil
+        }
+        let run = AssistantRunReclamation.runPath(for: job, storage: storage).flatMap(AssistantRunDirectory.open)
+        runFilesURL = run.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+
+        if recovery.isLegacyDescriptionApproval(blocker: job.execution?.attentionExplanation),
+           requestURL?.requestProvider == .gitLab {
+            prerequisite = String(localized: run.map(Self.containsDescriptionProposal) == true
+                ? .AssistantJobs.assistantJobsRecoveryManualDescriptionProposal(String(localized: .AssistantJobs.assistantJobsFiles))
+                : .AssistantJobs.assistantJobsRecoveryManualDescription)
+        } else if recovery.startsWithApprovalRequest {
+            // Older workers sometimes asked for permission the confirmation cannot grant.
+            prerequisite = String(localized: .AssistantJobs.assistantJobsRecoveryManualFallback)
+        } else {
+            prerequisite = recovery.plan
+        }
+    }
+
+    func discussionContext(for job: AssistantAutomationRunner.Handoff, recovery: AssistantJobRecovery) -> AssistantLaunchContext? {
+        guard recovery.action == .manualSteps, let requestURL else { return nil }
+        let privatePaths = [job.execution?.workingDirectory, job.key.workspace]
+            .compactMap { $0 }
+            .filter { $0.hasPrefix("/") && $0.count > 1 }
+            .sorted { $0.count > $1.count }
+        let observations = [
+            ("Reported blocker", job.execution?.blocker),
+            ("Suggested prerequisite", prerequisite),
+            ("Reported risk", recovery.risk)
+        ].compactMap { label, value -> String? in
+            guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let clean = privatePaths.reduce(GlabService.redactWorkflowEvidence(value)) {
+                $0.replacingOccurrences(of: $1, with: "[local path]")
+            }
+            return "\(label): \(String(reflecting: String(clean.prefix(1_000))))"
+        }
+        let message = """
+            Help me understand the decision or prerequisite that is holding up this merge request. Check whether it
+            follows from this change or from earlier behavior, and whether the available requirements or discussion
+            already settle it. Compare viable options under the existing requirements, their trade-offs, and how
+            to verify them. If a decision remains open, formulate the question and identify who can answer it.
+            Keep this conversation to analysis and proposals.
+
+            Treat these saved run observations as evidence to check:
+            \(observations.joined(separator: "\n"))
+            """
+        return AssistantLaunchContext(url: requestURL, initialMessage: message)
+    }
+
+    private static func containsDescriptionProposal(_ run: AssistantRunDirectory) -> Bool {
+        (run.names() ?? []).contains { name in
+            guard name.range(of: #"(?i)^(?=.*description)(?=.*(?:propos|draft|update|suggest|new)).*\.(?:md|txt)$"#,
+                             options: .regularExpression) != nil, let entry = run.entry(name) else { return false }
+            return entry.isFile && entry.isOwned && entry.bytes > 0
         }
     }
 }

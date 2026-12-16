@@ -3,7 +3,6 @@ import MergeTetherRemote
 
 struct RemoteDraftCard: View {
     let draft: RemoteDraft
-    let deleteAction: RemoteAction?
     var ignoreFindingAction: RemoteAction? = nil
     var publishAction: RemoteAction? = nil
     var selection: Binding<Bool>? = nil
@@ -45,11 +44,17 @@ struct RemoteDraftCard: View {
                     .discussionControl()
                     .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
                 }
-                if let deleteAction {
-                    draftRemovalControl(deleteAction)
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .disabled(!canAct)
-                        .discussionControl()
+                if let ignoreFindingAction {
+                    let running = runningActionID == ignoreFindingAction.id
+                    Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
+                        RemoteActionProgressLabel(running: running) { Image(systemName: "trash") }
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel(Text(running ? .Remote.remoteRunning : .CommentReview.commentReviewIgnore))
+                    .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .disabled(!canAct)
+                    .discussionControl()
                 }
             }
             if let recipients = draft.replyRecipients,
@@ -131,35 +136,6 @@ struct RemoteDraftCard: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5) }
         .accessibilityIdentifier("remote.draft.\(draft.id)")
-    }
-
-    @ViewBuilder
-    private func draftRemovalControl(_ deleteAction: RemoteAction) -> some View {
-        if let ignoreFindingAction {
-            let running = runningActionID == deleteAction.id || runningActionID == ignoreFindingAction.id
-            Menu {
-                Button(role: .destructive) { onAction(deleteAction) } label: {
-                    Label(.CommentReview.commentReviewDelete, systemImage: "trash")
-                }
-                .accessibilityIdentifier("remote.delete-draft.\(draft.id)")
-                Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
-                    Label(.CommentReview.commentReviewIgnore, systemImage: "eye.slash")
-                }
-                .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
-            } label: {
-                RemoteActionProgressLabel(running: running) { Image(systemName: "ellipsis.circle") }
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityLabel(Text(running ? .Remote.remoteRunning : .CommandCenter.commandCenterActions))
-            .accessibilityIdentifier("remote.draft-removal.\(draft.id)")
-        } else {
-            Button { onAction(deleteAction) } label: {
-                RemoteActionProgressLabel(running: runningActionID == deleteAction.id) { Image(systemName: "trash") }
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .accessibilityLabel(Text(runningActionID == deleteAction.id ? .Remote.remoteRunning : .CommentReview.commentReviewDelete))
-            .accessibilityIdentifier("remote.delete-draft.\(draft.id)")
-        }
     }
 
     @ViewBuilder

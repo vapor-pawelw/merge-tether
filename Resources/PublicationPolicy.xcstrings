@@ -108,13 +108,8 @@
     },
     "publication.aiCommentCriteriaHelp": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Edit the criteria used to assess whether a comment was written with AI. This affects both comment badges and which replies can be published automatically. Apply Changes saves your prompt. A blank prompt restores the default." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zmień kryteria oceny, czy komentarz napisano z pomocą AI. Wpływają na oznaczenia komentarzy i kwalifikację odpowiedzi do automatycznej publikacji. Kliknij „Zastosuj zmiany”, aby zapisać prompt. Puste pole przywraca domyślną treść." } } }
-    },
-    "publication.restoreAICommentCriteria": {
-      "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Restore Default Prompt" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Przywróć domyślny prompt" } } }
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "Affects AI badges and automatic reply publishing. Leave blank to use the default prompt." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpływa na oznaczenia AI i automatyczną publikację odpowiedzi. Puste pole przywraca domyślny prompt." } } }
     },
     "publication.aiRequiredByMode": {
       "extractionState": "manual",

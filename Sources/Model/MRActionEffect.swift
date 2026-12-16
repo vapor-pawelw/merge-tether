@@ -71,7 +71,7 @@ enum MRActionFollowUp: Equatable, Sendable {
 /// One description per merge request call to action. Labels stay at their call
 /// sites; the icon and hover text always come from here so they cannot diverge.
 enum MRActionCTA: String, CaseIterable, Sendable {
-    case runReview, retryRun, handleFeedback, diagnosePipeline, resolveConflicts, confirmPipelineHandoff
+    case runReview, retryRun, viewRunRecovery, handleFeedback, diagnosePipeline, resolveConflicts, confirmPipelineHandoff
     case addAndHandle
     case verifyFeedback, verifyReReview, retryDraftVerification, resolveThreads
     case publishComments, approve, merge, markReady, requestReReview
@@ -99,7 +99,7 @@ enum MRActionCTA: String, CaseIterable, Sendable {
         case .verifyFeedback, .verifyReReview, .retryDraftVerification, .resolveThreads: .aiCheck
         case .publishComments, .approve, .markReady, .requestReReview: .gitLab
         case .merge: .gitLabWithAICheck
-        case .finishCommentReview, .refreshFromGitLab, .ignoreSuggestion: .local
+        case .finishCommentReview, .refreshFromGitLab, .ignoreSuggestion, .viewRunRecovery: .local
         }
     }
 
@@ -125,6 +125,7 @@ enum MRActionCTA: String, CaseIterable, Sendable {
         switch self {
         case .runReview: .ActionEffects.runReview
         case .retryRun: .ActionEffects.retryRun
+        case .viewRunRecovery: .AssistantJobs.assistantJobsRecoveryOpen
         case .handleFeedback: .ActionEffects.handleFeedback
         case .diagnosePipeline: .ActionEffects.diagnosePipeline
         case .resolveConflicts: .ActionEffects.resolveConflicts
