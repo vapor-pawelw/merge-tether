@@ -314,7 +314,7 @@ To-dos are incoming events. A recognized update for an MR already on the board u
 These settings control how new review requests reach Reviewing.
 
 - **Add new review requests straight to Reviewing** (Settings → Merge requests, on by default) includes current open GitLab reviewer assignments, including drafts, and incoming review requests in Reviewing. Turn it off to leave new candidates with a review to-do in Inbox until you add them. Other events outside the board, such as a failed pipeline, can still offer **Add and handle**.
-- **Start new reviews without confirmation** (Settings → Automation → Incoming review requests) controls automatic review starts. It is on for Safe, Trusted and Max, subject to the usual rules, scope and CLI readiness. With automation off, you start reviews yourself. When a new review waits for a start, its card offers the review action.
+- **Start new reviews without confirmation** (Settings → Automation → Review requests) controls automatic review starts. It is on for Safe, Trusted and Max, subject to the usual rules, scope and CLI readiness. With automation off, you start reviews yourself. When a new review waits for a start, its card offers the review action.
 
 The first successful assignment list establishes a baseline without badges when Reviewing was empty. When it already had cards, additional assignments are marked **New** on the first sync after upgrade. On Mac, iPhone, and iPad, click or tap a new card, its badge, or **Mark as seen** to clear the highlight. The next click or tap on the card opens Details. To open Details and keep **New**, choose **Show details** from the card's **Actions** menu. Header controls such as copying the link, pinning, and viewing automation or approvals keep the badge visible. The card's review and workflow buttons also mark it as seen. Automatic review starts leave the badge visible. An unavailable assignment list retains the last successful result for that account.
 
@@ -334,7 +334,7 @@ Events that cannot be classified safely remain in **Inbox** for manual reading; 
 
 ## Automation profiles
 
-Open **Settings → Automation**. With automation off you can preview the configuration that will take effect when you enable it. First-time setup starts with Safe. Existing Manual setups open with the switch off, and older settings without consent stay undecided. Turn on **Automate merge requests** to choose a profile or edit individual rules. **Apply Changes** saves your choices. Turning automation off preserves your configuration for the next time. Use the board toolbar to pause and resume temporarily. Onboarding starts with automation off and requires a signed-in agent when you turn it on.
+Open **Settings → Automation**. With automation off you can preview the configuration that will take effect when you enable it. First-time setup starts with Safe. Existing Manual setups open with the switch off, and older settings without consent stay undecided. Turn on **Automate merge requests** to choose a profile or edit individual rules. **Apply Changes** saves your choices. Turning automation off preserves your configuration for the next time. Use the board toolbar to pause and resume temporarily. Applying a profile does not lift a pause. Expand the saved-data warning for details if action history or permissions are unavailable. Onboarding starts with automation off and requires a signed-in agent when you turn it on.
 
 | Profile | Automatic preparation | Publication and delivery |
 | --- | --- | --- |
@@ -354,7 +354,7 @@ A matching profile is recognized from the current permissions, independently of 
 
 You can start reviews and take GitLab actions yourself with any profile or with automation off. A manually started review can save private drafts. Separate permissions govern pushes and discussion resolution for tasks you start, and older settings without consent keep those permissions off. Turning off **Automatic public actions** keeps approvals, pushes and merges manual. Automatic reviews and local preparation can continue, and explicit publication rules can still allow eligible replies or comments.
 
-Open **Incoming review requests** for review starts and resolving your own threads. **Feedback on my MRs** contains verification, re-review requests and discussion resolution after acceptance. **Settings → Agent → Agent settings** contains provider-specific models and reasoning options.
+Open **Review requests** for review starts and resolving your own threads. **Feedback on my MRs** contains verification, re-review requests and discussion resolution after acceptance. **Settings → Agent → Agent settings** contains provider-specific models and reasoning options.
 
 Safe has an independent public-action boundary. Private drafts and local preparation can continue, but enabling an individual delivery switch does not bypass that boundary. Explicit manual actions remain available. With follow-up push disabled, local code proposals remain in the task result rather than creating completion replies that imply a delivered fix.
 
@@ -512,7 +512,7 @@ Re-review uses a complete author-feedback assessment for the current MR evidence
 
 ## Accepted feedback on your own merge requests
 
-**Settings → Automation → Feedback on my MRs → Resolve addressed threads after reviewer acceptance** is enabled by Trusted and Max. Safe leaves it off. Existing explicit settings are preserved until a profile or permission is changed. It applies only to your own open MRs within the effective automation policy, including explicitly enabled Drafts and requires the signed-in selected CLI.
+**Settings → Automation → Feedback on my MRs → Resolve threads when the reviewer accepts the fixes** is enabled by Trusted and Max. Safe leaves it off. Existing explicit settings are preserved until a profile or permission is changed. It applies only to your own open MRs within the effective automation policy, including explicitly enabled Drafts and requires the signed-in selected CLI.
 
 This switch controls automatic thread resolution. Turning it off still permits semantic verification and configured author follow-ups; it does not remove the feedback check required for automatic merge.
 

@@ -46,6 +46,15 @@ final class SettingsPolicyEditor {
         automationEnabled && [draft.reviewRequested, draft.authorFeedback].contains { $0.isEnabled && !$0.isConfigured }
     }
 
+    func activationMessage(settings: SettingsManager) -> LocalizedStringResource? {
+        guard automationEnabled != (saveState.accepted.packageDecision == .enabled) else { return nil }
+        guard automationEnabled else { return .AutomationProfiles.disableAfterApply }
+        guard settings.automationGloballyEnabled, settings.automaticActionsAllowed else {
+            return .AutomationProfiles.staysPaused
+        }
+        return .AutomationProfiles.enableAfterApply
+    }
+
     enum AutomaticWriteBlock: Equatable {
         case savedDataUnavailable, globalPause, automationDisabled, privateMode
 
@@ -141,9 +150,8 @@ struct SettingsPolicyFooter: View {
                 }
                 .buttonStyle(.link)
                 .help(Text(.Settings.settingsAutomationIncomplete))
-            } else if editor.automationEnabled != (editor.saveState.accepted.packageDecision == .enabled) {
-                Text(editor.automationEnabled ? .AutomationProfiles.enableAfterApply : .AutomationProfiles.disableAfterApply)
-                    .font(.caption).foregroundStyle(.secondary)
+            } else if let message = editor.activationMessage(settings: monitor.settings) {
+                Text(message).font(.caption).foregroundStyle(.secondary)
             } else if hasUnappliedChanges {
                 Text(.AutomationProfiles.unsavedChanges).font(.caption).foregroundStyle(.secondary)
             } else if !editor.automationEnabled {
@@ -201,7 +209,22 @@ struct AutomationSettingsTab: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PersistenceDegradedBanner(settings: settings)
+            if !settings.automaticActionsAllowed {
+                DisclosureGroup {
+                    Text(.Settings.settingsPersistencePausedHelp)
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                } label: {
+                    Label {
+                        Text(.AutomationProfiles.dataPause).fontWeight(.medium)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                }
+                .padding(.horizontal, 22).padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.1))
+            }
             if automationPaused && (editor.automationEnabled || settings.acceptedAutomation.packageDecision == .enabled) {
                 Label(.AutomationProfiles.globallyPaused, systemImage: "pause.fill")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -219,6 +242,7 @@ struct AutomationSettingsTab: View {
                 } else {
                     Form { detailFields }
                         .formStyle(.grouped)
+                        .textFieldStyle(.roundedBorder)
                         .id(page)
                 }
             }

@@ -26,6 +26,7 @@ struct MergeWorkflowSettingsSection: View {
                 }
                 TextField(text: rule.projects) { Text(.PublicationPolicy.publicationRepositories) }
                     .autocorrectionDisabled()
+                    .help(Text(.Settings.settingsAutomationWorkflowProjectsHelp))
                 TextField(text: rule.targetBranches) { Text(.AutomationProfiles.targetBranches) }
                     .autocorrectionDisabled()
                 TextField(text: rule.requiredLabel) { Text(.AutomationProfiles.requiredLabel) }
@@ -56,7 +57,7 @@ struct MergeWorkflowSettingsSection: View {
                         Text(mode.displayLabel).tag(mode)
                     }
                 } label: { Text(trigger.displayLabel) }
-                .labelsHidden().frame(width: 174)
+                .labelsHidden().pickerStyle(.menu).fixedSize()
                 .disabled(!settings.hasAutomaticActionConsent)
             }
         }
@@ -114,14 +115,13 @@ extension MergeWorkflowTrigger {
     }
 }
 
-
 private extension MergeWorkflowMode {
     var displayLabel: LocalizedStringResource {
         switch self {
         case .off: .Settings.settingsAutomationWorkflowModeOff
         case .preview: .Settings.settingsAutomationWorkflowModePreview
         case .notify: .Settings.settingsAutomationWorkflowModeNotify
-        case .assistant: .AutomationProfiles.runAgent
+        case .assistant: .Settings.settingsAutomationWorkflowModeAssistant
         }
     }
 }

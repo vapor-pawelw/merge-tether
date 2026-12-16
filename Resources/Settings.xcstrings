@@ -1014,10 +1014,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Track review waiting locally. This event never starts an agent or creates comments."
+            "value": "Tracks waiting time locally. This event never starts an agent or posts comments."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Rejestruj lokalnie oczekiwanie na przegląd. To zdarzenie dotyczy tylko śledzenia stanu, bez uruchamiania agenta i tworzenia komentarzy."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Aplikacja śledzi czas oczekiwania lokalnie. To zdarzenie nie uruchamia agenta ani nie publikuje komentarzy."}}
       }
     },
     "settings.automation.profilePermissionsHelp": {
@@ -2095,10 +2095,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run with coding agent CLI"
+            "value": "Run agent"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Uruchom przez CLI asystenta"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Uruchom agenta"}}
       }
     },
     "settings.automation.workflow.mode.notify": {
@@ -2143,10 +2143,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preview and Track event record events in Activity without starting work. Run with coding agent CLI starts a task. System notifications follow the General setting and alert you only to new work needing your attention."
+            "value": "“Log a preview” and “Track event” record events in Activity. Only “Run agent” starts a task. Manage notifications in General."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "„Zapisz podgląd” i „Śledź zdarzenie” zapisują zdarzenia w Aktywności bez uruchamiania pracy. „Uruchom przez CLI asystenta” uruchamia zadanie. Powiadomienia systemowe korzystają z ustawień ogólnych i informują tylko o nowej pracy wymagającej Twojej uwagi."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "„Zapisz podgląd” i „Śledź zdarzenie” dodają wpisy do Aktywności. Tylko „Uruchom agenta” rozpoczyna zadanie. Powiadomienia ustawisz w sekcji Ogólne."}}
       }
     },
     "settings.automation.workflow.newDiscussion": {
@@ -2155,10 +2155,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New merge request discussion"
+            "value": "New discussion on an MR"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nowa dyskusja w merge requeście"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowa dyskusja w MR"}}
       }
     },
     "settings.automation.workflow.pipelineFailure": {
@@ -2215,10 +2215,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Merge request changes after review"
+            "value": "MR changes after review"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana merge requesta po przeglądzie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana w MR po przeglądzie"}}
       }
     },
     "settings.automation.workflow.reviewWaiting": {
@@ -3325,10 +3325,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatically claim failed pipeline work"
+            "value": "Automatically claim failed pipelines"
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie podejmuj naprawę nieudanych pipeline’ów"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie przejmuj obsługę błędów pipeline’u"}}
       }
     },
     "settings.automation.pipelineOwnershipHelp": {
@@ -3337,10 +3337,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check existing reservations and atomically claim unowned failures on your MRs. Turn off to confirm each handoff. Pipeline evidence and push permissions are checked separately."
+            "value": "Claim failures on your MRs if no one else is working on them. Turn off to confirm each time. Push permissions are checked separately."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzaj istniejące rezerwacje i atomowo rezerwuj obsługę wolnych awarii w Twoich MR. Wyłącz tę opcję, aby potwierdzać każde przekazanie. Dane pipeline’u i uprawnienie do wysyłania zmian są sprawdzane osobno."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przejmuj obsługę błędów w swoich MR-ach, jeśli nikt się nimi nie zajmuje. Wyłącz, by za każdym razem decydować samodzielnie. Uprawnienia do wysyłania zmian są sprawdzane osobno."}}
       }
     },
     "settings.assignedOwnership.toggle": {

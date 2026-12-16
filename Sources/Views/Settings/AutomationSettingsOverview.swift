@@ -178,7 +178,8 @@ struct AutomationSettingsOverview: View {
                      status: LocalizedStringResource, warning: Bool = false) -> some View {
         let content = HStack(spacing: 8) {
             rowLabel(destination, title: title, symbol: symbol)
-            Text(status).foregroundStyle(warning ? Color.orange : Color.secondary)
+            Spacer(minLength: 0)
+            Text(status).font(.callout).foregroundStyle(warning ? Color.orange : Color.secondary)
                 .multilineTextAlignment(.trailing)
             if enabled { chevron }
         }
@@ -201,7 +202,7 @@ struct AutomationSettingsOverview: View {
             Button { page = destination } label: {
                 rowLabel(destination, title: title, symbol: symbol)
                     .padding(.leading, 12).padding(.trailing, 6)
-                    .frame(minHeight: 44).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             control()
@@ -223,7 +224,6 @@ struct AutomationSettingsOverview: View {
                 }
             }
             .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
         }
     }
 

@@ -3,6 +3,25 @@ import Testing
 @testable import MergeTether
 
 struct AutomationSettingsScopeTests {
+    @MainActor @Test func enablingDoesNotPromiseToResumePausedAutomation() throws {
+        let domain = "AutomationSettingsScopeTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = SettingsManager(defaults: defaults)
+        let editor = SettingsPolicyEditor(settings: settings)
+        #expect(editor.activationMessage(settings: settings) == nil)
+
+        editor.automationEnabled = true
+        #expect(editor.activationMessage(settings: settings) == .AutomationProfiles.enableAfterApply)
+        #expect(settings.setAutomationGloballyEnabled(false))
+        #expect(editor.activationMessage(settings: settings) == .AutomationProfiles.staysPaused)
+        #expect(settings.setAutomationGloballyEnabled(true))
+        settings.recordPersistenceFailure("reReviewReceipts")
+        #expect(editor.activationMessage(settings: settings) == .AutomationProfiles.staysPaused)
+        editor.automationEnabled = false
+        #expect(editor.activationMessage(settings: settings) == nil)
+    }
+
     @MainActor @Test(arguments: [AutomationPackageDecision.undecided, .disabled, .enabled])
     func previewIsReadOnlyAndMatchesTheNextActivation(_ decision: AutomationPackageDecision) throws {
         let domain = "AutomationSettingsScopeTests.\(UUID().uuidString)"
