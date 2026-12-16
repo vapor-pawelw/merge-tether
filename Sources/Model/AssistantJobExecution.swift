@@ -172,6 +172,12 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
     let risk: String?
 
     static let checkstyleCommand = "git commit --no-verify --no-edit"
+    static let checkstyleEligibilityInstructions = """
+        Confirm that the repository permits the exception and the local Checkstyle hook is the sole commit
+        blocker. Verify each reported violation already existed unchanged on either parent of the staged merge
+        under the same applicable Checkstyle rules. Confirm that the resolution introduced or worsened none.
+        Confirm that the staged tree matches the tree that passed the applicable checks, or rerun those checks.
+        """
 
     var action: Action? { Action(rawValue: kind) }
 
@@ -200,14 +206,14 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
         case .skipCheckstyleOnce:
             """
             The user approved a one-time exception for the local Checkstyle hook on this conflict resolution.
-            Verify the current GitLab source and target heads match the previous run. Inspect its retained staged
-            merge and reproduce that resolution in this run's isolated worktree. Confirm the repository permits
-            this exception, that the applicable tests passed for the same resolution (otherwise rerun them), and
-            that the local Checkstyle hook is the sole commit blocker. Compare every reported violation against
-            both branch heads and confirm the resolution introduced or worsened none. If any check fails, stop.
+            Verify both branch heads still match the previous run's merge parents. Inspect its retained staged
+            merge and reproduce that resolution in this run's isolated worktree.
+            \(Self.checkstyleEligibilityInstructions)
+            If any check fails, stop.
             Then use exactly `\(Self.checkstyleCommand)` for that single merge commit. The user accepted that
-            this also skips commit-msg. This is the sole exception to the preceding hook instructions.
-            Keep the previous worktree, global hooks and GitLab checks intact. Use existing push permission only.
+            this also skips commit-msg. This commit is the only permitted exception to the hook instructions.
+            Recheck both remote heads before any push. Keep the previous worktree, global hooks and remote checks
+            intact. Use existing push permission only.
             """
         case .retryWithPlan:
             """

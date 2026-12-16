@@ -22,6 +22,18 @@ enum AssistantAutomationRunner {
         Do not create standalone draft notes or self-review findings on my own MR. Report pipeline repairs and status summaries in the run result only. Save warranted replies in the existing incoming reviewer discussion using its verified discussion_id. An explicit user request for a standalone comment is a separate manual publication decision, never permission to publish it automatically.
         """
 
+    nonisolated static let requestScopeInstructions = """
+        Keep the work within the assigned MR or PR change and task. Read surrounding code and history as needed
+        to understand the change and establish the baseline. Compare against the relevant unchanged revision
+        before attributing an issue or failed check to this change. A conflict repair may integrate the checked
+        target and make the adaptations required to preserve the intended behavior of both sides.
+        Leave unrelated pre-existing issues unchanged. Use permitted workarounds and focused verification to
+        keep independent work moving. Mention verified inherited issues privately in the run summary when useful.
+        Do not add a finding, unrelated edit or blocker solely for an unchanged issue outside the task.
+        If an inherited failure still prevents a required check or completion after permitted recovery, report
+        the specific missing evidence or blocked operation. Keep all required checks and permissions in force.
+        """
+
     enum MRWorkflow: String, Codable, Sendable {
         case review, followUp, draftReply
 
@@ -227,6 +239,14 @@ enum AssistantAutomationRunner {
         /// Legacy full-review intent, retained when decoding older runs.
         var reviewFromScratch: Bool? = nil
         var taskIntent: TaskIntent? = nil
+
+        @MainActor var usesAgentContext: Bool {
+            let intent = taskIntent ?? AssistantAutomationRunner.legacyTaskIntent(self)
+            guard pipelineReservation == nil, foreignPipelineDiagnosis == nil, workflowEventKind != .pipelineFailure,
+                  intent != .pipelineDiagnosis else { return false }
+            return workflow == .review || workflow == .followUp || reviewModel != nil || intent == .conflictResolution
+        }
+
         @MainActor var recoverySuggestion: AssistantJobRecovery? {
             guard !isObsoleteReminder, readOnlyReview != true, taskPrompt != nil, mergeRequestURL != nil,
                   let execution, execution.state == .blocked, execution.pendingWorkerAudit == nil,
@@ -240,11 +260,11 @@ enum AssistantAutomationRunner {
                   let directory = execution.workingDirectory, !directory.isEmpty else { return nil }
             if let suggestion { return suggestion }
 
-            // Older runs already report this specific blocker and retain the staged merge.
+            // Older runs can name the hook in the summary alone.
             guard let blocker = execution.attentionExplanation?.lowercased(),
-                  blocker.contains("checkstyle"), blocker.contains("hook"),
-                  blocker.contains("existing") || blocker.contains("inherited"),
-                  execution.summary?.localizedCaseInsensitiveContains("staged") == true else { return nil }
+                  let summary = execution.summary?.lowercased(), summary.contains("staged"),
+                  blocker.contains("checkstyle"), blocker.contains("hook") || summary.contains("checkstyle hook"),
+                  blocker.contains("existing") || blocker.contains("inherited") else { return nil }
             return .init(kind: AssistantJobRecovery.Action.skipCheckstyleOnce.rawValue, title: "",
                 plan: String(localized: .AssistantJobs.assistantJobsRecoveryLegacyPlan), risk: nil)
         }

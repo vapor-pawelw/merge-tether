@@ -123,8 +123,8 @@
     "assistant.jobs.recovery.legacy.plan": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "The conflict resolution is already staged. A retry can reuse it after checking that the reported violations were already present on both branches."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Rozwiązanie konfliktu jest już przygotowane do zatwierdzenia. Przy ponowieniu można je wykorzystać po sprawdzeniu, czy zgłoszone naruszenia występowały już w obu gałęziach."}}
+        "en": {"stringUnit": {"state": "translated", "value": "The conflict resolution is already staged. A retry can reuse it after confirming that each reported violation was inherited unchanged from either branch."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Rozwiązanie konfliktu jest już przygotowane do zatwierdzenia. Przy ponowieniu można je wykorzystać po potwierdzeniu, że każde zgłoszone naruszenie występowało w niezmienionej postaci w co najmniej jednej z gałęzi."}}
       }
     },
     "assistant.jobs.recovery.checkstyle.command": {

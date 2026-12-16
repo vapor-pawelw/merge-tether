@@ -298,6 +298,7 @@ enum AssistantJobExecutor {
             This worker has a fixed execution limit of \(workerTimeout.minutes) minutes for this run. Expiry stops the worker
             and records failure; it does not automatically restart the task or repeat a push.
             Keep working files and isolated Git worktrees beneath this run's working directory. Never modify another checkout.
+            \(AssistantAutomationRunner.requestScopeInstructions)
             Preserve the MR's Draft or Ready status. Never mark a Draft ready, undraft it, or merge it in this worker.
             MergeTether handles an explicit user's Mark ready action separately; Draft automation does not authorize that change.
             If an assigned check or mandatory commit hook fails because an installed and configured local runtime
@@ -381,9 +382,10 @@ enum AssistantJobExecutor {
             In plan, describe the exact proposed steps and relevant commands in up to 600 characters.
             Use risk to explain meaningful side effects or uncertainty in up to 300 characters; otherwise set it to null.
             Use manualSteps if the user must act before retrying, or retryWithPlan if a targeted retry can help within existing permissions.
-            Use skipCheckstyleOnce only for a conflict repair with a retained staged merge and relevant verification,
-            where the repository permits a one-time exception and the local Checkstyle hook alone blocks the commit
-            on violations present on both branch heads. Preview the command \(AssistantJobRecovery.checkstyleCommand),
+            Use skipCheckstyleOnce only for a conflict repair with a retained staged merge and current source and
+            target heads matching its two parents. Before offering this recovery:
+            \(AssistantJobRecovery.checkstyleEligibilityInstructions)
+            Preview the command \(AssistantJobRecovery.checkstyleCommand),
             explain the hook risk, and return a blocked result so MergeTether can ask the user to confirm.
             """ + ignoredFeedback.instructions + ignoredReviewFindings + approvedRevisionInstructions
                 + settings.reviewParticipationPreferences.workerInstructions(host: handoff.key.work.host, username: handoff.key.username)

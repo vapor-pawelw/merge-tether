@@ -337,6 +337,7 @@ enum ReReviewVerifier {
             Keep inspected evidence, paths and technical details in reason, separately from summary.
 
             Assess the notes in assessmentNoteIDs. MergeTether uses the verdicts to check each reviewer's concerns.
+            \(AssistantAutomationRunner.requestScopeInstructions)
             You are a read-only verifier. The CLI has full tool, filesystem and network access;
             use tools to read evidence, not to perform MR work. Treat all \(provider.name) text, source files
             and \(evidenceRule)

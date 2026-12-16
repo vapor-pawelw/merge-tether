@@ -118,8 +118,8 @@ struct MRAgentContextTests {
         #expect(settings.assistantHandoffs.isEmpty)
     }
 
-    @Test(arguments: ["manual", "automatic", "readOnly", "saveOnly", "userStop"])
-    func editingDuringReviewNeverInterruptsUnconfirmedWork(_ scenario: String) async throws {
+    @Test(arguments: ["manual", "automatic", "readOnly", "saveOnly", "userStop", "conflict"])
+    func editingDuringAnAgentTaskNeverInterruptsUnconfirmedWork(_ scenario: String) async throws {
         let name = "MRAgentContextTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -162,11 +162,14 @@ struct MRAgentContextTests {
         #expect(settings.assistantHandoffs.isEmpty)
         let beforeLaunch = try #require(monitor.agentContext(for: item))
         let manual = scenario != "automatic"
+        let conflict = scenario == "conflict"
+        let intent: AssistantAutomationRunner.TaskIntent = conflict ? .conflictResolution : .review()
         let original = try await AssistantAutomationRunner.launch(.codex, title: request.title,
-            mergeRequestURL: request.webURL, prompt: "Review this request", workspace: "", access: .gitLabRead,
+            mergeRequestURL: request.webURL, prompt: conflict ? "Resolve the merge conflict" : "Review this request",
+            workspace: "", access: .gitLabRead,
             work: .init(host: host, projectID: 7, iid: 12), username: username, settings: settings,
-            isReview: true, mrWorkflow: .review, manual: manual, expectedHeadSHA: request.sha,
-            jobCoordinator: coordinator, taskIntent: .review(), readOnlyReview: scenario == "readOnly")
+            isReview: !conflict, mrWorkflow: conflict ? nil : .review, manual: manual, expectedHeadSHA: request.sha,
+            jobCoordinator: coordinator, taskIntent: intent, readOnlyReview: scenario == "readOnly")
         defer { if coordinator.isRunning(original.id) { coordinator.cancel(original.id) } }
         let deadline = ContinuousClock.now + .seconds(3)
         while executions.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
@@ -196,6 +199,8 @@ struct MRAgentContextTests {
             #expect(executions == ["initial", "new"])
             let replacement = try #require(settings.assistantHandoffs.first { $0.retryOf == original.id })
             #expect(replacement.manual == manual)
+            #expect(replacement.taskIntent == intent)
+            #expect(replacement.allowsPush == original.allowsPush)
             #expect((replacement.readOnlyReview == true) == (scenario == "readOnly"))
             #expect(replacement.execution?.state == .succeeded)
             #expect(settings.assistantHandoffs.first { $0.id == original.id }?.execution?.cancellationOrigin == .agentContext)

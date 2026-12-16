@@ -509,20 +509,29 @@ import Testing
         #expect(prompt.contains("<gitlab-evidence>\n\(check)\n</gitlab-evidence>"))
     }
 
-    @Test func aSavedCheckstyleBlockOffersRecoveryOnlyForAStagedConflictResolution() throws {
+    @Test(arguments: [
+        "The pre-commit hook rejected three existing Checkstyle violations.",
+        "Checkstyle rejected ten test methods inherited from main. The permitted one-time exception does not apply."
+    ])
+    func aSavedCheckstyleBlockOffersRecoveryOnlyForAStagedConflictResolution(_ blocker: String) throws {
         var original = job(state: .blocked)
         original.taskIntent = .conflictResolution
         original.expectedHeadSHA = String(repeating: "a", count: 40)
         original.taskPrompt = "Resolve the merge conflict in this GitLab merge request."
         original.mergeRequestURL = URL(string: "https://gitlab.example.org/g/p/-/merge_requests/2")
         original.execution?.workingDirectory = "/private/worker-run"
-        original.execution?.summary = "The resolution remains staged."
-        original.execution?.blocker = "The pre-commit hook rejected three existing Checkstyle violations."
+        original.execution?.summary = "The Checkstyle hook rejected the commit. The resolution remains staged."
+        original.execution?.blocker = blocker
 
         let recovery = try #require(original.recoverySuggestion)
         #expect(recovery.action == .skipCheckstyleOnce)
         #expect(recovery.workerInstructions.contains("git commit --no-verify --no-edit"))
-        #expect(recovery.workerInstructions.contains("both branch heads"))
+        #expect(recovery.workerInstructions.contains("either parent"))
+        #expect(recovery.workerInstructions.contains("introduced or worsened"))
+
+        var noStagedMerge = original
+        noStagedMerge.execution?.summary = "The Checkstyle hook rejected the commit."
+        #expect(noStagedMerge.recoverySuggestion == nil)
 
         var unrelated = original
         unrelated.taskIntent = .pipelineDiagnosis
@@ -532,6 +541,18 @@ import Testing
         #expect(newViolations.recoverySuggestion == nil)
         original.retryRecovery = recovery
         #expect(original.recoverySuggestion == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func conflictWorkersUseTheRequestsAgentContext(_ legacy: Bool) {
+        var conflict = job()
+        conflict.taskIntent = legacy ? nil : .conflictResolution
+        conflict.taskPrompt = "Resolve the merge conflict in this GitLab merge request."
+
+        #expect(conflict.usesAgentContext)
+
+        conflict.taskIntent = .pipelineDiagnosis
+        #expect(!conflict.usesAgentContext)
     }
 
     @Test func authenticatedBlockedCompletionRestoresTheRecoverySuggestion() async throws {
