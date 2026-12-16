@@ -108,7 +108,10 @@ struct ConnectedBoard {
         let states = monitors.map(\.boardRefreshState)
         state = states.contains(.current) ? .current : states.contains(.syncing) ? .syncing : .unavailable
         let inboxStates = monitors.map(\.inboxRefreshState)
-        inboxState = inboxStates.contains(.unavailable) ? .unavailable : inboxStates.contains(.syncing) ? .syncing : .current
+        if inboxStates.contains(.unavailable) { inboxState = .unavailable }
+        else if inboxStates.contains(.syncing) { inboxState = .syncing }
+        else if inboxStates.contains(.partial) { inboxState = .partial }
+        else { inboxState = .current }
     }
 
     var manualOrderEntries: [MRBoardManualOrder.Entry] {

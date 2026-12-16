@@ -195,6 +195,16 @@ extension GitHubProvider {
     func draftLocked(_ store: GitHubDraftStore) -> Bool { Self.editing.contains(store.file) }
 }
 
+extension GitHubProvider {
+    enum PendingDraftError: String, Error {
+        case missingReview = "Pending comments have no pending review"
+        case reviewIdentity = "Could not verify the identity of the pending review"
+        case incompleteCommentList = "Pending review and thread comment counts differ"
+        case commentIdentity = "Could not verify the identity of a pending comment"
+        case ambiguousDraftIdentity = "Ambiguous pending draft identity"
+    }
+}
+
 extension GitHubProvider.Conversation {
     /// Removing the first comment may also remove its thread and orphan replies.
     /// Only a standalone root can be safely moved to a new GitHub thread.
@@ -212,22 +222,27 @@ extension GitHubProvider.Conversation {
             thread.comments.nodes.filter { $0.state == "PENDING" }.map { (thread, $0) }
         }
         guard let review = reviews.first else {
-            guard comments.isEmpty else { throw CodeHostError.decoding("GitHub omitted a pending review") }
+            guard comments.isEmpty else { throw GitHubProvider.PendingDraftError.missingReview }
             return (nil, [])
         }
-        guard reviews.count == 1, !review.id.isEmpty, review.author?.databaseId == user, review.comments.totalCount == comments.count else {
-            throw CodeHostError.decoding("Incomplete GitHub pending review")
+        guard reviews.count == 1, !review.id.isEmpty, review.author?.databaseId == user else {
+            throw GitHubProvider.PendingDraftError.reviewIdentity
+        }
+        guard review.comments.totalCount == comments.count else {
+            throw GitHubProvider.PendingDraftError.incompleteCommentList
         }
         var entries: [GitHubDraftStore.Entry] = []
         if !review.body.isEmpty {
-            guard let id = GitHubCommentKind.review.noteID(review.fullDatabaseId.value) else { throw CancellationError() }
+            guard let id = GitHubCommentKind.review.noteID(review.fullDatabaseId.value) else {
+                throw GitHubProvider.PendingDraftError.reviewIdentity
+            }
             entries.append(.init(id: state.aliases[review.id] ?? id, node: review.id, body: review.body,
                                  anchor: nil, replyTo: state.generalReplies[review.id], summary: true))
         }
         for (thread, comment) in comments {
             guard !comment.id.isEmpty, comment.author?.databaseId == user, comment.pullRequestReview?.id == review.id,
                   let id = GitHubCommentKind.inline.noteID(comment.fullDatabaseId.value) else {
-                throw CodeHostError.decoding("GitHub pending comment belongs to another review")
+                throw GitHubProvider.PendingDraftError.commentIdentity
             }
             let reply = comment.replyTo != nil
             let anchor: GitHubDraftStore.Anchor? = reply ? nil :
@@ -239,7 +254,7 @@ extension GitHubProvider.Conversation {
                                  anchor: anchor, replyTo: reply ? thread.id : nil, summary: false))
         }
         guard Set(entries.map(\.id)).count == entries.count, Set(entries.map(\.node)).count == entries.count else {
-            throw CodeHostError.decoding("Ambiguous GitHub draft identity")
+            throw GitHubProvider.PendingDraftError.ambiguousDraftIdentity
         }
         return (review, entries.sorted { $0.id < $1.id })
     }

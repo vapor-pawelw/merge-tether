@@ -121,6 +121,23 @@
         }
       }
     },
+    "board.services.githubDraftsFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t refresh some private GitHub review drafts."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się odświeżyć części prywatnych szkiców recenzji z GitHuba."
+          }
+        }
+      }
+    },
     "board.services.githubFailed": {
       "extractionState": "manual",
       "localizations": {

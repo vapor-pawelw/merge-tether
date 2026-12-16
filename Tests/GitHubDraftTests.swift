@@ -4,6 +4,31 @@ import Testing
 
 @MainActor
 struct GitHubDraftTests {
+    @Test(arguments: [true, false])
+    func readingAnInconsistentPendingReviewRetriesOnce(recoverable: Bool) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(1, "private comment")
+        var review = api.review(80)
+        review["comments"] = ["totalCount": 2]
+        let inconsistentReviews = api.connection([review])
+        var reads = 0
+        api.transformPull = { pull in
+            reads += 1
+            if reads == 1 || !recoverable { pull["reviews"] = inconsistentReviews }
+        }
+        let service = try await api.connect()
+        if recoverable {
+            #expect(try await api.drafts(service).compactMap(\.note) == ["private comment"])
+        } else {
+            await #expect(throws: GitHubProvider.PendingDraftError.incompleteCommentList) {
+                try await api.drafts(service)
+            }
+        }
+        #expect(reads == 2)
+        #expect(api.operations.isEmpty)
+    }
+
     @Test func selectiveReviewPreservesIdenticalDraftsAndLogicalIDsAcrossTwoSubmissions() async throws {
         let api = InMemoryGitHub()
         defer { api.cleanup() }
