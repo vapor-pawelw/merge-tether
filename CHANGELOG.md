@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Refresh the Mac, iPhone and iPad app icon with two interwoven branches and a red merge node. The Mac menu bar uses a matching monochrome mark.
 - Pick OpenCode models from the CLI catalog in Settings or onboarding. See available recommendations by default, or all free models when those are the only options.
 - Put the coding agent picker above the CLI statuses in Agent settings. Show short statuses and explain problems when setting up or using the selected agent.
 - Use agent-neutral wording in Agent settings, task time limits, and onboarding.
