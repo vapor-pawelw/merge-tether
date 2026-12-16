@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Use agent-neutral wording in Agent settings, task time limits, and onboarding.
 - Mac and iOS cards highlight the next MR action. Related choices such as viewing a failed run before retrying stay together. Find other actions, including thread resolution, in Details.
 - Use compact, leading-aligned buttons for all actions on iPhone and iPad board cards, including **Review feedback**.
 - Workers clean up private build output and Flutter package caches after verification, including failed checks. They record Docker images acquired for the run and check whether they can safely remove them.

@@ -19,10 +19,10 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automation uses a configured Codex, Claude or OpenCode CLI. You can manage merge requests yourself with automation off."
+            "value" : "Automation requires a configured coding agent CLI. You can manage merge requests yourself with automation off."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja korzysta ze skonfigurowanego Codex CLI, Claude CLI lub OpenCode CLI. Przy wyłączonej automatyzacji możesz samodzielnie obsługiwać merge requesty."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyzacja wymaga skonfigurowanego CLI agenta programistycznego. Przy wyłączonej automatyzacji możesz samodzielnie obsługiwać merge requesty."}}
       }
     },
     "onboarding.automation.title" : {

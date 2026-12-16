@@ -933,8 +933,8 @@
     "settings.assistant.useHelp": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs agent tasks through Codex, Claude or OpenCode CLI."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania asystenta przez Codex CLI, Claude CLI lub OpenCode CLI."}}
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether runs tasks locally using the selected coding agent’s CLI."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "MergeTether uruchamia zadania lokalnie przez CLI wybranego agenta programistycznego."}}
       }
     },
     "settings.assistant.applyNotice": {
