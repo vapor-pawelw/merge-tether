@@ -76,42 +76,80 @@ extension AssistantRunRepository {
         guard let objects = await Self.git(revisions, in: directory, input: Data(unreachable.utf8)),
               objects.exitCode == 0 else { return false }
         guard !objects.stdout.isEmpty else { return true }
-        guard let pack = await Self.git(["pack-objects", "--stdout", "--quiet"], in: directory, input: objects.stdout),
-              pack.exitCode == 0, pack.stdout.starts(with: Data("PACK".utf8)) else { return false }
-        return recovery.save(pack.stdout, as: "changes.pack") && recovery.save(objects.stdout, as: "objects.txt")
+        guard await Self.savePack(objects.stdout, in: directory, to: recovery, as: "changes.pack") else { return false }
+        return recovery.save(objects.stdout, as: "objects.txt")
     }
 
     private static let patchOptions = ["diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames"]
 
+    private static func savePack(_ objects: Data, in repository: AssistantRunDirectory,
+                                 to recovery: AssistantRunRecovery, as name: String) async -> Bool {
+        guard let pack = await git(["pack-objects", "--stdout", "--quiet"], in: repository, input: objects),
+              pack.exitCode == 0, pack.stdout.starts(with: Data("PACK".utf8)) else { return false }
+        return recovery.save(pack.stdout, as: name)
+    }
+
+    /// A combined diff cannot reproduce the index stages or a binary conflict resolution.
+    /// Preserve those objects and snapshot the working files as individual patches.
+    private static func preserveIndex(in checkout: AssistantRunDirectory, to recovery: AssistantRunRecovery,
+                                      prefix: String) async -> (individual: Set<String>, conflicts: Set<String>)? {
+        guard let index = await git(["ls-files", "-z", "-v", "--stage"], in: checkout), index.exitCode == 0,
+              let entries = String(data: index.stdout, encoding: .utf8) else { return nil }
+        var individual = Set<String>(), conflicts = Set<String>(), objects = Set<String>()
+        var stages = Data()
+        for record in entries.split(separator: "\0") {
+            if record.hasPrefix("H "), !record.hasPrefix("H 160000 ") { continue }
+            guard let separator = record.firstIndex(of: "\t") else { return nil }
+            let fields = record[..<separator].split(separator: " ")
+            guard fields.count == 4 else { return nil }
+            let path = String(record[record.index(after: separator)...])
+            if fields[1] == "160000" {
+                // A populated gitlink may own another index and unpublished changes.
+                guard fields[3] == "0", fileIsPresent(path, in: checkout, allowEmptyDirectory: true) == false else { return nil }
+                continue
+            }
+            individual.insert(path)
+            guard fields[3] != "0" else { continue }
+            guard GlabService.isFullGitSHA(String(fields[2])) else { return nil }
+            conflicts.insert(path)
+            objects.insert(String(fields[2]))
+            stages.append(contentsOf: record.dropFirst(2).utf8)
+            stages.append(0)
+        }
+        if !conflicts.isEmpty {
+            let ids = Data((objects.sorted().joined(separator: "\n") + "\n").utf8)
+            guard await savePack(ids, in: checkout, to: recovery, as: "\(prefix)-conflicts.pack"),
+                  recovery.save(stages, as: "\(prefix)-conflicts.index") else { return nil }
+        }
+        return (individual, conflicts)
+    }
+
     private func preserveEdits(in recovery: AssistantRunRecovery) async -> Bool {
         for (index, checkout) in checkouts.enumerated() {
             let prefix = "checkout-\(index)"
-            var changed = false
+            guard let savedIndex = await Self.preserveIndex(in: checkout, to: recovery, prefix: prefix) else { return false }
+            var changed = !savedIndex.conflicts.isEmpty
             // A --no-checkout clone may contain a patch or other local files. Diffing
             // a missing index would produce fake deletions and require missing blobs.
             if checkout !== directory || metadata.entry("index") != nil {
-                let options = Self.patchOptions + ["--ignore-submodules=all"]
-                guard let staged = await Self.git(options + ["--cached"], in: checkout), staged.exitCode == 0,
-                      let unstaged = await Self.git(options, in: checkout), unstaged.exitCode == 0,
+                let paths = ["--"] + savedIndex.conflicts.sorted().map { ":(exclude,literal)\($0)" }
+                let stagedOptions = Self.patchOptions + ["--cached", "--ignore-submodules=none"] + paths
+                let unstagedOptions = Self.patchOptions + ["--ignore-submodules=all"] + paths
+                guard let staged = await Self.git(stagedOptions, in: checkout), staged.exitCode == 0,
+                      let unstaged = await Self.git(unstagedOptions, in: checkout), unstaged.exitCode == 0,
                       recovery.save(staged.stdout, as: "\(prefix)-staged.patch"),
                       recovery.save(unstaged.stdout, as: "\(prefix)-unstaged.patch") else { return false }
-                changed = !staged.stdout.isEmpty || !unstaged.stdout.isEmpty
+                changed = changed || !staged.stdout.isEmpty || !unstaged.stdout.isEmpty
             }
             guard let others = await Self.git(["ls-files", "-z", "--others", "--exclude-standard"], in: checkout),
                   others.exitCode == 0,
                   let ignored = await Self.git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], in: checkout),
-                  ignored.exitCode == 0,
-                  let indexFlags = await Self.git(["ls-files", "-z", "-v", "--cached"], in: checkout),
-                  indexFlags.exitCode == 0 else { return false }
-            let hidden = Set(Self.records(indexFlags.stdout).compactMap { record -> String? in
-                guard let flag = record.first, flag == "S" || flag.isLowercase else { return nil }
-                return String(record.dropFirst(2))
-            })
+                  ignored.exitCode == 0 else { return false }
             let local = Self.records(ignored.stdout).filter { !Self.isBuildProduct($0) }
-            let files = Self.records(others.stdout) + local + hidden.sorted()
+            let files = Self.records(others.stdout) + local + savedIndex.individual.sorted()
             for (file, path) in files.enumerated() {
                 guard !Task.isCancelled, let present = Self.fileIsPresent(path, in: checkout) else { return false }
-                if !present && hidden.contains(path) { continue }
+                if !present && savedIndex.individual.contains(path) { continue }
                 guard present, let patch = await Self.git(Self.patchOptions + ["--no-index", "--", "/dev/null", path], in: checkout),
                       patch.exitCode == 1, !patch.stdout.isEmpty,
                       recovery.save(patch.stdout, as: "\(prefix)-file-\(file).patch") else { return false }
@@ -129,14 +167,18 @@ extension AssistantRunRepository {
 
     /// Missing parent folders are normal for a sparse checkout. Existing inaccessible
     /// paths and symlink ancestors must still block removal.
-    private static func fileIsPresent(_ path: String, in checkout: AssistantRunDirectory) -> Bool? {
+    private static func fileIsPresent(_ path: String, in checkout: AssistantRunDirectory,
+                                      allowEmptyDirectory: Bool = false) -> Bool? {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         var folder = checkout
         for (index, name) in parts.enumerated() {
             guard !name.isEmpty, name != ".", name != ".." else { return nil }
             guard let entry = folder.entry(name) else { return folder.names()?.contains(name) == false ? false : nil }
             guard entry.isOwned else { return nil }
-            if index == parts.count - 1 { return entry.isFile || entry.isLink ? true : nil }
+            if index == parts.count - 1 {
+                if allowEmptyDirectory, entry.isDirectory, folder.child(name)?.names()?.isEmpty == true { return false }
+                return entry.isFile || entry.isLink ? true : nil
+            }
             guard let child = folder.child(name) else { return nil }
             folder = child
         }

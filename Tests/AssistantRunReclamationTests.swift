@@ -521,6 +521,84 @@ struct AssistantRunReclamationTests {
         #expect(try recovered.contains { try Data(contentsOf: $0).range(of: marker) != nil })
     }
 
+    @Test(arguments: [true, false])
+    func anEmbeddedRepositoryWithItsOwnChangesIsNotAnEmptySubmodule(_ populated: Bool) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let initial = try await initialize(clone)
+        let nested = try fixture.directory("repo/nested")
+        let ref = populated ? try await initialize(nested) : initial
+        try await git(["update-index", "--add", "--cacheinfo", "160000,\(ref),nested"], in: clone)
+        try await git(["commit", "-m", "Record nested repository"], in: clone)
+        let head = try await git(["rev-parse", "HEAD"], in: clone)
+        let local = nested.appending(path: "pom.xml")
+        let edits = Data("work in another repository".utf8)
+        if populated { try edits.write(to: local) }
+
+        // when
+        try await fixture.clean(state: "closed", head: head)
+
+        // then
+        #expect(exists(clone) == populated)
+        if populated { #expect(try Data(contentsOf: local) == edits) }
+    }
+
+    @Test(arguments: [true, false])
+    func restoresTheConflictIndexAndBinaryWorkingCopyAfterAnInterruptedMerge(_ keepFile: Bool) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let clone = try fixture.directory("repo")
+        let head = try await initialize(clone)
+        let restored = fixture.home.appending(path: "restored")
+        try await git(["clone", "--no-local", "--", clone.path, restored.path], in: fixture.home)
+        let original = try await git(["rev-parse", "HEAD:pom.xml"], in: clone)
+        let ours = try await git(["hash-object", "-w", "--stdin"], in: clone, input: Data([0, 27, 249]))
+        let theirs = try await git(["hash-object", "-w", "--stdin"], in: clone, input: Data([0, 49, 251]))
+        let stages = "0 \(String(repeating: "0", count: 40))\tpom.xml\n100644 \(original) 1\tpom.xml\n"
+            + "100644 \(ours) 2\tpom.xml\n100644 \(theirs) 3\tpom.xml\n"
+        try await git(["update-index", "--index-info"], in: clone, input: Data(stages.utf8))
+        let resolution = Data([0, 42, 255, 17])
+        let file = clone.appending(path: "pom.xml")
+        if keepFile { try resolution.write(to: file) }
+        else { try FileManager.default.removeItem(at: file) }
+        let ignored = clone.appending(path: ".gitignore")
+        try Data("target/\nstaged/\n".utf8).write(to: ignored)
+        try await git(["add", "--", ".gitignore"], in: clone)
+        try Data("target/\nunstaged/\n".utf8).write(to: ignored)
+
+        // when
+        try await fixture.clean(state: "closed", head: head)
+
+        // then
+        #expect(!exists(clone))
+        let files = try recoveryFiles(in: fixture)
+        func saved(_ suffix: String) throws -> Data {
+            let url = try #require(files.first { $0.lastPathComponent == "checkout-0-\(suffix)" })
+            return try Data(contentsOf: url)
+        }
+        try await git(["index-pack", "--stdin"], in: restored, input: saved("conflicts.pack"))
+        try await git(["apply", "--index", "-"], in: restored, input: saved("staged.patch"))
+        try await git(["apply", "-"], in: restored, input: saved("unstaged.patch"))
+        try await git(["update-index", "-z", "--index-info"], in: restored, input: saved("conflicts.index"))
+        let destination = restored.appending(path: "pom.xml")
+        try FileManager.default.removeItem(at: destination)
+        if keepFile {
+            try await git(["apply", "-"], in: restored, input: saved("file-0.patch"))
+            #expect(try Data(contentsOf: destination) == resolution)
+        } else {
+            #expect(!files.contains { $0.lastPathComponent.contains("-file-") })
+        }
+        #expect(try await git(["rev-parse", ":2:pom.xml"], in: restored) == ours)
+        #expect(try await git(["rev-parse", ":3:pom.xml"], in: restored) == theirs)
+        try await git(["cat-file", "-e", ours], in: restored)
+        try await git(["cat-file", "-e", theirs], in: restored)
+        #expect(try await git(["show", ":.gitignore"], in: restored) == "target/\nstaged/")
+        #expect(try Data(contentsOf: restored.appending(path: ".gitignore")) == Data("target/\nunstaged/\n".utf8))
+    }
+
     @Test(arguments: ["unpublished", "dangling", "no-reflog"])
     func keepsLocalCommitsRecoverableAfterRemovingTheCheckout(_ scenario: String) async throws {
         // given
