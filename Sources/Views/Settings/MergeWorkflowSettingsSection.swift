@@ -18,6 +18,11 @@ struct MergeWorkflowSettingsSection: View {
                 }
             } label: { Text(.Settings.settingsAutomationWorkflowMode) }
             .disabled(!settings.hasAutomaticActionConsent)
+            if trigger == .reviewWaiting {
+                Stepper(value: rule.waitHours, in: 1...720) {
+                    Text(.Settings.settingsAutomationWorkflowWaitHours(rule.wrappedValue.waitHours))
+                }
+            }
         } header: { Text(.Settings.settingsAutomationPageWorkflow) }
         footer: {
             if trigger == .reviewWaiting { Text(.Settings.settingsAutomationWorkflowReviewWaitingHelp) }
@@ -25,19 +30,27 @@ struct MergeWorkflowSettingsSection: View {
         }
 
         Section {
-            TextField(text: rule.projects) { Text(.Settings.settingsAutomationWorkflowProjects) }
-                .autocorrectionDisabled()
-            TextField(text: rule.targetBranches) { Text(.Settings.settingsAutomationWorkflowTargetBranches) }
-                .autocorrectionDisabled()
-            TextField(text: rule.requiredLabel) { Text(.Settings.settingsAutomationWorkflowRequiredLabel) }
-                .autocorrectionDisabled()
-            if trigger == .reviewWaiting {
-                Stepper(value: rule.waitHours, in: 1...720) {
-                    Text(.Settings.settingsAutomationWorkflowWaitHours(rule.wrappedValue.waitHours))
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField(text: rule.projects) { Text(.Settings.settingsAutomationWorkflowProjects) }
+                        .autocorrectionDisabled()
+                    TextField(text: rule.targetBranches) { Text(.Settings.settingsAutomationWorkflowTargetBranches) }
+                        .autocorrectionDisabled()
+                    TextField(text: rule.requiredLabel) { Text(.Settings.settingsAutomationWorkflowRequiredLabel) }
+                        .autocorrectionDisabled()
+                    Text(.Settings.settingsAutomationWorkflowProjectsHelp).font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack {
+                    Text(.AutomationProfiles.eventFilters)
+                    if hasFilters {
+                        Spacer()
+                        Text(.AutomationProfiles.eventFiltersSet).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
-        } header: { Text(.AutomationProfiles.eventFilters) }
-        footer: { Text(.Settings.settingsAutomationWorkflowProjectsHelp) }
+        }
 
         if trigger == .pipelineFailure { pipelineActions }
     }
@@ -74,6 +87,13 @@ struct MergeWorkflowSettingsSection: View {
     private var rule: Binding<MergeWorkflowRule> {
         let selected = trigger
         return Binding(get: { settings.workflowRules[selected] }, set: { settings.workflowRules[selected] = $0 })
+    }
+
+    private var hasFilters: Bool {
+        let current = rule.wrappedValue
+        return [current.projects, current.targetBranches, current.requiredLabel].contains {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 }
 

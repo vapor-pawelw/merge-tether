@@ -31,13 +31,11 @@ struct PublicationRestrictionsSettingsView: View {
                     Text(.PublicationPolicy.publicationRequireAI)
                 }
                 .toggleStyle(.checkbox)
-                Text(.PublicationPolicy.publicationAiRepliesHelp).font(.caption).foregroundStyle(.secondary)
                 Toggle(isOn: Binding(get: { !globallyPaused && restrictions.allowBotReplies },
                     set: { filters.wrappedValue.allowBotReplies = $0 })) {
                     Text(.PublicationPolicy.publicationAllowBotReplies)
                 }
                 .toggleStyle(.checkbox)
-                Text(.PublicationPolicy.publicationBotRepliesHelp).font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!filtersActive)
             DisclosureGroup {
@@ -69,10 +67,21 @@ struct PublicationRestrictionsSettingsView: View {
                 }
             }
             if filtersActive && requiresAI {
-                Text(.PublicationPolicy.publicationAiReplyTrustHelp).font(.caption).foregroundStyle(.secondary)
                 AIReplyTrustSettings(glab: glab, settings: settings)
             }
-            Text(.PublicationPolicy.publicationAutomationOnlyHelp).font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(.PublicationPolicy.publicationAiRepliesHelp)
+                    Text(.PublicationPolicy.publicationBotRepliesHelp)
+                    if filtersActive && requiresAI {
+                        Text(.PublicationPolicy.publicationAiReplyTrustHelp)
+                    }
+                    Text(.PublicationPolicy.publicationAutomationOnlyHelp)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
+            } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
         } header: { Text(.PublicationPolicy.publicationReplyRules) }
     }
 

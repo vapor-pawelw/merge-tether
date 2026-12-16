@@ -61,7 +61,7 @@ If an open thread says an issue is addressed or safe to defer and verification s
 
 **Settings → Merge requests → Use assignees to determine which MRs are mine** is on by default. **Mine** and its automation follow the current assignee list and fall back to the author when the list is empty. Assigning a merge request exclusively to others transfers responsibility, even when you created it. Turning the setting off bases **Mine** and its automation on authorship. The app rechecks ownership before author actions.
 
-**Settings → Automation → Profile & status → Confirm assigned requests before starting automation** adds a **Claim merge request** action in **Needs Attention** and MR Details when another author’s MR is assigned to you. Clicking it reads the current GitLab assignment and records the claim in MergeTether’s local settings for this account and MR. The card and MR Details show **Assignment confirmed** after the claim is saved, alongside the current automation status and any blockers. MergeTether immediately checks the MR’s feedback when the repository scope, Draft policy and preset allow it. Before claiming, explicit manual actions are available. Safe and Trusted enable this confirmation by default. Max leaves it off.
+**Settings → Automation → Detailed rules → Advanced → Confirm assigned requests before starting automation** adds a **Claim merge request** action in **Needs Attention** and MR Details when another author’s MR is assigned to you. Clicking it reads the current GitLab assignment and records the claim in MergeTether’s local settings for this account and MR. The card and MR Details show **Assignment confirmed** after the claim is saved, alongside the current automation status and any blockers. MergeTether immediately checks the MR’s feedback when the repository scope, Draft policy and preset allow it. Before claiming, explicit manual actions are available. Safe and Trusted enable this confirmation by default. Max leaves it off.
 
 If you previously reviewed the MR, your open published review threads appear in feedback after takeover. The verifier checks each original finding on the current source, and warranted fixes use the existing follow-up and push settings. Results for your own findings go in the run summary. Use **Resolve addressed threads…** to confirm closure after verification and any outstanding replies to other participants. Private review drafts remain available for your decision. Conflict repair checks your current assignment, including when you share it with the original author.
 
@@ -113,7 +113,7 @@ A reply that still needs a decision is identified as a **Prepared reply**, with 
 
 Incoming mentions without a known action may receive a read-only semantic assessment using the selected lightweight model. Only a proven informational event is acknowledged automatically, after a fresh account, MR and discussion check. Ambiguous or actionable notices stay available to read. Handled-event banners follow the existing optional banner preference.
 
-Bot authorship is separate from the AI-origin labels on comment text. MergeTether recognizes positive GitLab bot/service-account metadata and explicit entries in **Settings → Automation → Advanced → Bot accounts**. The local list resolves a username to its stable GitLab ID and belongs only to the current host and signed-in account; removing an entry restores GitLab's account classification. Names, comment style and an AI-assisted label do not declare a bot.
+Bot authorship is separate from the AI-origin labels on comment text. MergeTether recognizes positive GitLab bot/service-account metadata and explicit entries in **Settings → Automation → Detailed rules → Advanced → Bot accounts**. The local list resolves a username to its stable GitLab ID and belongs only to the current host and signed-in account; removing an entry restores GitLab's account classification. Names, comment style and an AI-assisted label do not declare a bot.
 
 When all feedback is verified, required replies are published and the existing automatic-resolution checks permit a write, bot participants do not need a human approval or acceptance reply. Mixed discussions retain every human participant's acceptance requirements, and excluded participants retain their communication restrictions. Bot declarations never satisfy GitLab approval rules or merge prerequisites. Automatic re-review invitations continue to use the current reviewer list and skip bot accounts. Details distinguish addressed feedback waiting for named human authors to resolve their threads from separate outstanding approvals. Bot badges and text-origin labels update as display metadata; they do not renew action permissions.
 
@@ -332,7 +332,7 @@ Events that cannot be classified safely remain in **Inbox** for manual reading; 
 
 ## Automation profiles
 
-Turn on **Enable merge request automation** at the top of **Settings → Automation** to reveal the automation pages. First-time setup starts with Safe. Choose Safe, Trusted or Max, adjust rules and scope, then select **Apply Changes**. Turning the switch off saves your configured rules for the next time you enable automation. The board toolbar offers a separate temporary pause and resume. Existing Manual setups open with the switch off, and older settings without consent stay undecided. Onboarding starts with automation off and requires a signed-in agent when you turn it on.
+Turn on **Enable merge request automation** at the top of **Settings → Automation** to choose an automation profile. First-time setup starts with Safe. Choose Safe, Trusted or Max, adjust rules and scope, then select **Apply Changes**. Turning the switch off saves your configured rules for the next time you enable automation. The board toolbar offers a separate temporary pause and resume. Existing Manual setups open with the switch off, and older settings without consent stay undecided. Onboarding starts with automation off and requires a signed-in agent when you turn it on.
 
 | Profile | Automatic preparation | Publication and delivery |
 | --- | --- | --- |
@@ -340,11 +340,11 @@ Turn on **Enable merge request automation** at the top of **Settings → Automat
 | **Trusted** | All supported automatic preparation. | Approve, push fixes, resolve verified eligible threads, request re-review and handle eligible pipeline actions. Publish only eligible replies to AI-assisted feedback. Other comments and every merge wait for you. |
 | **Max** | All supported automatic preparation. | Enable all supported automatic delivery, including eligible comment publication and merge, within active scope and the existing evidence, ownership and readiness checks. |
 
-**Profile & status** shows the profile selector, its summary and a link to Scope. The summary starts with a short description and lists the defaults for auto-merge, auto-approve and auto-publish before the other actions. You can customize these defaults on the Automation pages. Choosing a profile immediately fills the working form; **Apply Changes** commits it. A matching profile is recognized from the current permissions, independently of the last selected defaults used by reset buttons. Hand-editing the controls to reproduce a preset selects that preset automatically. Saved settings record the currently matching preset independently of the reset-button baseline. On an upgrade, a missing permission uses that active preset's default; customized configurations keep the conservative default. Explicit saved values are retained. Legacy settings infer a matching preset from their existing permissions before adopting the new default. New profile-managed settings must use this migration path and join profile matching and custom-profile snapshots.
+**Overview** shows the profile selector, the confirmation setting for public actions and the default behavior for publishing, approval, follow-up and conflict pushes, and merging. Pending edits show the defaults that would apply after saving. **Scope** shows where those rules can run. Expand **Detailed rules** to edit individual rules. Choosing a profile immediately fills the working form; **Apply Changes** commits it. A matching profile is recognized from the current permissions, independently of the last selected defaults used by reset buttons. Hand-editing the controls to reproduce a preset selects that preset automatically. Saved settings record the currently matching preset independently of the reset-button baseline. On an upgrade, a missing permission uses that active preset's default; customized configurations keep the conservative default. Explicit saved values are retained. Legacy settings infer a matching preset from their existing permissions before adopting the new default. New profile-managed settings must use this migration path and join profile matching and custom-profile snapshots.
 
 **Custom** becomes available after you create a nonmatching configuration. The form retains your latest custom permissions when you try another preset; an explicit save retains that choice across restarts. Choosing a preset does not erase the saved custom configuration. Returning to Custom restores the automation permissions and the profile-controlled AI requirement, while preserving current models, instructions, scope and other repository, author and event filters. Fresh installations with no custom configuration do not offer an empty Custom option. Older saved **With checkpoints** settings retain their permissions; they never acquire Trusted permissions on decode or upgrade.
 
-You can start reviews and take GitLab actions yourself with any profile or with automation off. A manually started review can save private drafts. Separate permissions govern pushes and discussion resolution for tasks you start, and older settings without consent keep those permissions off. **Limit automatic GitLab changes to private drafts** lets automatic reviews and local preparation run while you handle publishing, approvals, pushes, merges and other GitLab changes.
+You can start reviews and take GitLab actions yourself with any profile or with automation off. A manually started review can save private drafts. Separate permissions govern pushes and discussion resolution for tasks you start, and older settings without consent keep those permissions off. **Require confirmation for public actions** keeps approvals, pushes and merges manual. Automatic reviews and local preparation can continue, and explicit publication rules can still allow eligible replies or comments.
 
 **Review & feedback** holds review starts, author follow-ups and their GitLab permissions. **MR Events** puts each event’s action, filters and timing together, including CI retry prerequisites for pipeline failures, and has a separate section for conflict handling. **Publish & merge** holds automatic comment publication and merge. **Settings → Agent → Agent settings** contains provider-specific models and reasoning options.
 
@@ -360,7 +360,7 @@ Waiting for review never creates a comment or a draft. After the configured wait
 
 Automatic re-review in Trusted can continue after you deliver fixes or publish the pending replies. Local preparation is not evidence that a proposal reached the remote branch.
 
-MR event rules watch failed pipelines, new commits after review, author replies, merge blocker changes, merged stack dependencies and overdue reviews. Configure these in **Settings → Automation → MR Events**. Choose **Off**, **Log a preview**, **Track event** or **Run with agent CLI** for each rule. The two passive modes record activity without starting an agent task; notifications follow the human-attention policy below. Repository, target branch and label filters constrain event rules.
+MR event rules watch failed pipelines, new commits after review, author replies, merge blocker changes, merged stack dependencies and overdue reviews. Configure these in **Settings → Automation → Detailed rules → MR Events**. Choose **Off**, **Log a preview**, **Track event** or **Run with agent CLI** for each rule. The two passive modes record activity without starting an agent task; notifications follow the human-attention policy below. Repository, target branch and label filters constrain event rules.
 
 Merge-blocker changes remain visible in the event log. Known statuses such as pending approvals, unresolved discussions and a return to mergeable get an app explanation. In agent mode, MergeTether can diagnose blockers that need more evidence and departures from the merge train. It rechecks the blocker before launch or retry and deduplicates diagnoses against the same source and target evidence.
 
@@ -402,7 +402,7 @@ Use **Enable notifications** in the main window, onboarding or **Settings → No
 
 ## The human checkpoint
 
-**Settings → Automation → Publish & merge** contains **Default auto-publishing**. Approval, follow-up pushes and thread resolution are under **Review & feedback**. Conflict pushes are under **MR Events**.
+**Settings → Automation → Detailed rules → Publish & merge** contains **Default auto-publishing**. Approval, follow-up pushes and thread resolution are under **Review & feedback**. Conflict pushes are under **MR Events**.
 
 - **Auto-publish all comments** is selected by Max. The individual reply rules are inactive while this is selected. In this mode, the app waits until drafts stop changing across two refreshes and verifies current evidence before sending them. GitLab cannot identify which agent created a draft, so this can include your own pending drafts on MRs the agent worked on.
 - The independent **Auto-publish replies to AI-written comments** and **Auto-publish replies to bots** rules allow replies to their respective sources. Trusted enables both rules. Safe leaves all global publication rules off. An account name alone neither qualifies nor excludes a source. Each source must qualify under [AI reply trust](#ai-reply-trust). Style verdicts are probabilistic and tied to the source note ID and exact body hash. Likely manual, unassessed and uncertain sources keep their replies private. Edited comments and later follow-ups need current evidence of their own.
@@ -418,7 +418,7 @@ The style heuristic evaluates the full comment, weighs human and AI explanations
 
 Assessments record their criteria version. After a criteria change, older style verdicts are refreshed when a source needs a publication decision. Unchanged results using the current criteria remain cached. This does not change publication mode, scope, remote-fix proofs or other publication checks.
 
-Under **Settings → Automation → Advanced → AI comment assessment prompt**, edit the criteria for both comment badges and the AI condition for reply publication. Select **Restore Default Prompt** and then **Apply Changes** to return to the built-in criteria. A blank prompt also uses the built-in criteria. Assessments are reused only for the matching prompt. Bot identity checks, built-in attribution parsing and other publication requirements still apply.
+Under **Settings → Automation → Detailed rules → Advanced → AI comment assessment prompt**, edit the criteria for both comment badges and the AI condition for reply publication. Select **Restore Default Prompt** and then **Apply Changes** to return to the built-in criteria. A blank prompt also uses the built-in criteria. Assessments are reused only for the matching prompt. Bot identity checks, built-in attribution parsing and other publication requirements still apply.
 
 ### Optional publication conditions
 
@@ -474,7 +474,7 @@ The verifier proves the selected committed files reached the remote revision. Me
 
 ## Re-review readiness
 
-**Settings → Automation → Review & feedback → Re-review verification** is on for Safe, Trusted and Max, and off for Manual unless explicitly changed. It uses an independent verification model: Luna for Codex and Haiku for Claude by default.
+**Settings → Automation → Detailed rules → Review & feedback → Re-review verification** is on for Safe, Trusted and Max, and off for Manual unless explicitly changed. It uses an independent verification model: Luna for Codex and Haiku for Claude by default.
 
 **Verification reasoning** is shared by Codex and Claude across feedback verification, draft-claim checks and AI-assistance assessments. It offers Low, Medium and High, with High as the default for new and existing settings. Explicit saved choices are retained, including when applying a profile. The reasoning choice is separate from the coding agent’s reasoning setting.
 
@@ -488,7 +488,7 @@ After an unconfirmed request, a fresh GitLab `review_started` state for the same
 
 A reviewer’s explicit request to stop participating is assessed against an exact quote from their current comment. A pure opt-out needs no code change, reply, acknowledgement or reaction, and excludes that participant from re-review. Any genuine technical concern in the same comment still needs assessment and correction; an opt-out never supplies acceptance or permission to resolve a discussion.
 
-**Settings → Automation → Advanced → No automatic replies or review requests** stores explicit exclusions by GitLab host, signed-in account and stable participant ID. These exclusions apply to automatic replies, acknowledgements, reactions and reviewer invitations, including final write checks and worker instructions. They can be reversed with **Allow again**. Changing them invalidates affected readiness evidence without changing the automation profile. Existing drafts and history remain intact; manual checked publication remains a separate user action.
+**Settings → Automation → Detailed rules → Advanced → No automatic replies or review requests** stores explicit exclusions by GitLab host, signed-in account and stable participant ID. These exclusions apply to automatic replies, acknowledgements, reactions and reviewer invitations, including final write checks and worker instructions. They can be reversed with **Allow again**. Changing them invalidates affected readiness evidence without changing the automation profile. Existing drafts and history remain intact; manual checked publication remains a separate user action.
 
 The verifier correlates review summaries with the concrete findings they reference across discussions. A verified correction or substantive answer in the matching thread avoids a duplicate answer in the summary; distinct requests or remaining conditions still block readiness. Informational classification does not grant reviewer acceptance or consent to close referenced findings, and a summary awaiting reviewer reconsideration stays unsafe for informational closure.
 
@@ -504,7 +504,7 @@ Re-review uses a complete author-feedback assessment for the current MR evidence
 
 ## Accepted feedback on your own merge requests
 
-**Settings → Automation → Review & feedback → Resolve addressed feedback after reviewer acceptance** is enabled by Trusted and Max. Safe leaves it off. Existing explicit settings are preserved until a profile or permission is changed. It applies only to your own open MRs within the effective automation policy, including explicitly enabled Drafts and requires the signed-in selected CLI.
+**Settings → Automation → Detailed rules → Review & feedback → Resolve addressed feedback after reviewer acceptance** is enabled by Trusted and Max. Safe leaves it off. Existing explicit settings are preserved until a profile or permission is changed. It applies only to your own open MRs within the effective automation policy, including explicitly enabled Drafts and requires the signed-in selected CLI.
 
 This switch controls automatic thread resolution. Turning it off still permits semantic verification and configured author follow-ups; it does not remove the feedback check required for automatic merge.
 
@@ -635,7 +635,7 @@ Workers can set `proposedSolution` when the draft recommends a concrete solution
 
 ## Automatic approval and merge prompts
 
-Choose **Off**, **On** or **By prompt** for automatic approval in **Settings → Automation → Review & feedback** and for automatic merge in **Publish & merge**. You can describe cases to allow or cases to exclude. The configured verifier evaluates the criteria once the MR passes the ordinary readiness checks. An action requires a clear allow decision and fresh matching evidence. A denial, uncertain decision, blank prompt or unavailable verifier leaves the action to you.
+Choose **Off**, **On** or **By prompt** for automatic approval in **Settings → Automation → Detailed rules → Review & feedback** and for automatic merge in **Publish & merge**. You can describe cases to allow or cases to exclude. The configured verifier evaluates the criteria once the MR passes the ordinary readiness checks. An action requires a clear allow decision and fresh matching evidence. A denial, uncertain decision, blank prompt or unavailable verifier leaves the action to you.
 
 ### Qualification and readiness
 
@@ -655,7 +655,7 @@ The MR Event log records the verifier outcome and reason. A decision may be reus
 
 ## Automatic approval
 
-**Approve merge requests automatically** is enabled by Trusted and Max. Safe leaves it off. It is off in new or recommended settings until you choose a delivering profile or turn it on. Set **Automatically approve when** in **Settings → Automation → Review & feedback**. Changing presets keeps your selected threshold. Upgrades keep a saved permission and threshold; older settings without the permission inherit it only from an explicitly saved Trusted or Max profile.
+**Approve merge requests automatically** is enabled by Trusted and Max. Safe leaves it off. It is off in new or recommended settings until you choose a delivering profile or turn it on. Set **Automatically approve when** in **Settings → Automation → Detailed rules → Review & feedback**. Changing presets keeps your selected threshold. Upgrades keep a saved permission and threshold; older settings without the permission inherit it only from an explicitly saved Trusted or Max profile.
 
 | Threshold | Remaining issues allowed |
 | --- | --- |
@@ -702,7 +702,7 @@ Old verdict files without an authenticated account or evidence of the reviewed t
 | To-do events | A recognized event is marked read only after its MR action is durably recorded and the live MR refreshed. This acknowledges the event, not the agent’s work. Unknown events remain unread in Other. Explicitly ignored MR events are acknowledged without running a task. |
 | Legacy shell rules | Retained for reference and compatibility. They do not run automatically or get replaced by an AI task. Choose the selected agent CLI in Settings to migrate the handler. |
 
-The Mac toolbar's **Automation** button shows Play when automation is active and Pause when it is suspended. It asks you to confirm pausing or resuming automation app-wide. Pausing cancels running automatic tasks. Resuming can immediately run eligible actions under your saved settings. Select **Don't ask again** and confirm to skip both prompts in the future. Restore confirmations in **Settings → Automation → Advanced**.
+The Mac toolbar's **Automation** button shows Play when automation is active and Pause when it is suspended. It asks you to confirm pausing or resuming automation app-wide. Pausing cancels running automatic tasks. Resuming can immediately run eligible actions under your saved settings. Select **Don't ask again** and confirm to skip both prompts in the future. Restore confirmations in **Settings → Automation → Detailed rules → Advanced**.
 
 The **Automation** button at the top right of Mac cards and in Details shows Play or Pause for the MR's saved automation state. Click it to see the source, rules and holds. **Default** follows repository, Draft and global settings and displays the resulting action settings. **Off** pauses automation for the MR and displays each action as off. Both modes keep the choices saved under **On**. Select **On** again to restore and edit those choices. The main button and Option-click switch directly between enabled and paused. The global switch and public action permissions still apply, and pausing keeps the MR on your list. iOS Details shows the MR state and source under Overview.
 

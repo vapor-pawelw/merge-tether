@@ -160,13 +160,15 @@ struct AutomationSettingsTab: View {
     private var settings: SettingsManager { monitor.settings }
 
     @Bindable private var editor: SettingsPolicyEditor
-    @State private var page: Page = .checkpoints
+    @State private var page: Page
+    @State private var showsRulePages: Bool
     @State private var isChoosingWorkspace = false
     @State private var needsVerificationSetup = false
 
-    init(monitor: TodoMonitorService, initialPage: Page = .checkpoints, editor: SettingsPolicyEditor? = nil) {
+    init(monitor: TodoMonitorService, initialPage: Page = .overview, editor: SettingsPolicyEditor? = nil) {
         self.monitor = monitor
         _page = State(initialValue: initialPage)
+        _showsRulePages = State(initialValue: initialPage.isRulePage)
         self.editor = editor ?? SettingsPolicyEditor(settings: monitor.settings)
     }
 
@@ -174,36 +176,26 @@ struct AutomationSettingsTab: View {
         VStack(spacing: 0) {
             automationToggle
             PersistenceDegradedBanner(settings: settings)
-            if editor.automationEnabled {
-                if !settings.automationGloballyEnabled {
-                    Label(.AutomationProfiles.globallyPaused, systemImage: "pause.fill")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 10)
-                        .background(Color.orange.opacity(0.1))
-                }
+            if automationPaused && (editor.automationEnabled || settings.acceptedAutomation.packageDecision == .enabled) {
+                Label(.AutomationProfiles.globallyPaused, systemImage: "pause.fill")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .background(Color.orange.opacity(0.1))
+            }
+            Divider()
+            HStack(spacing: 0) {
+                sidebar
                 Divider()
-                HStack(spacing: 0) {
-                    List(selection: $page) {
-                        ForEach(Page.allCases, id: \.self) { page in
-                            Label { Text(page.title) } icon: { Image(systemName: page.symbol) }
-                                .tag(page)
-                        }
-                    }
-                    .listStyle(.sidebar)
-                    .frame(width: 190)
-
-                    Divider()
-
-                    pageContent
-                }
-            } else {
-                Spacer(minLength: 0)
+                pageContent
             }
             SettingsPolicyFooter(monitor: monitor, editor: editor)
         }
         .onChange(of: editor.automationEnabled) { _, enabled in
-            if enabled { page = .checkpoints }
+            if !enabled && page.isRulePage { page = .overview }
+        }
+        .onChange(of: showsRulePages) { _, expanded in
+            if !expanded && page.isRulePage { page = .overview }
         }
         .sheet(isPresented: $needsVerificationSetup) {
             let assistant = editor.draft.assistant
@@ -214,17 +206,47 @@ struct AutomationSettingsTab: View {
         }
     }
 
+    private var sidebar: some View {
+        List(selection: $page) {
+            sidebarRow(.overview)
+            sidebarRow(.scope)
+            if editor.automationEnabled {
+                Section {
+                    MRDetailDisclosureButton(isExpanded: $showsRulePages) {
+                        Text(.AutomationProfiles.detailedRules)
+                    }
+                    if showsRulePages {
+                        ForEach(Page.rulePages, id: \.self) { destination in
+                            sidebarRow(destination, indentation: 14)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .frame(width: 190)
+    }
+
+    private func sidebarRow(_ destination: Page, indentation: CGFloat = 0) -> some View {
+        Label { Text(destination.title) } icon: { Image(systemName: destination.symbol) }
+            .padding(.leading, indentation)
+            .tag(destination)
+    }
+
     private var automationToggle: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle(isOn: $editor.automationEnabled) {
                 Text(.AutomationProfiles.automationEnabled).font(.headline)
             }
             .toggleStyle(.switch)
-            Text(.AutomationProfiles.automationEnabledHelp).font(.caption).foregroundStyle(.secondary)
+            if editor.automationEnabled != (settings.acceptedAutomation.packageDecision == .enabled) {
+                Text(editor.automationEnabled ? .AutomationProfiles.enableAfterApply : .AutomationProfiles.disableAfterApply)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
     }
 
     @ViewBuilder
@@ -234,8 +256,8 @@ struct AutomationSettingsTab: View {
         } else {
             Form {
                 switch page {
-                case .checkpoints:
-                    packageFields
+                case .overview:
+                    overviewFields
                 case .todos:
                     reviewFields
                     feedbackFields
@@ -269,7 +291,6 @@ struct AutomationSettingsTab: View {
                              help: .Settings.settingsAutomationStartNewReviewsHelp, reset: .startNewReviews, effect: .agent)
                 .disabled(!editor.draft.hasAutomaticActionConsent || !editor.draft.reviewRequested.isEnabled
                     || editor.draft.reviewRequested.runner != .assistant)
-            Text(.Settings.settingsAutomationStartNewReviewsHelp).font(.caption).foregroundStyle(.secondary)
             AutomationRuleTemplateSettings(rule: $editor.draft.reviewRequested)
         } header: { Text(.AutomationProfiles.reviewRequestsSection) }
 
@@ -333,15 +354,21 @@ struct AutomationSettingsTab: View {
                     if enabled, let assistant = editor.draft.selectedAssistant,
                        assistant == settings.acceptedAutomation.selectedAssistant { needsVerificationSetup = true }
                     else { editor.draft.autoVerifyReReview = enabled }
-                }), .Settings.settingsVerificationEnabled, effect: .aiCheck)
-                Text(.Settings.settingsVerificationHelp).font(.caption).foregroundStyle(.secondary)
+                }), .Settings.settingsVerificationEnabled, effect: .aiCheck, detail: .Settings.settingsVerificationHelp)
                 Toggle(isOn: $editor.draft.autoReReviewEnabled) {
                     Text(.Settings.settingsAutomationAutoReReviewToggle)
                 }
                 .toggleStyle(.checkbox)
-                Text(.Settings.settingsAutomationAutoReReviewHelp).font(.caption).foregroundStyle(.secondary)
                 checkpointToggle($editor.draft.autoResolveAcceptedFeedback, .AuthorFeedback.authorFeedbackSetting,
                                  help: .AuthorFeedback.authorFeedbackSettingHelp, reset: .acceptedFeedbackResolution)
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(.Settings.settingsVerificationHelp)
+                        Text(.Settings.settingsAutomationAutoReReviewHelp)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                } label: { Text(.AutomationProfiles.reReviewHelp) }
             }
             .disabled(!editor.draft.hasAutomaticActionConsent)
         } header: { Text(.AutomationProfiles.authorReviewCompletionSection) }
@@ -446,41 +473,44 @@ struct AutomationSettingsTab: View {
 
     private var mergeFields: some View {
         Section {
-            VStack(alignment: .leading, spacing: 4) {
-                automaticActionPicker($editor.draft.autoMergeMode, .Settings.settingsAutomationAutoMergeToggle)
+            automaticActionPicker($editor.draft.autoMergeMode, .Settings.settingsAutomationAutoMergeToggle)
 
-                if !automationPaused && editor.draft.autoMergeMode == .prompt {
-                    actionPromptEditor($editor.draft.autoMergePrompt.criteria, .Settings.settingsAutomationMergePrompt)
-                }
-                Toggle(isOn: $editor.draft.autoMergeAuthorOnly) {
-                    Text(.Settings.settingsAutomationMergeAuthorOnly)
-                }
-                .toggleStyle(.checkbox)
-                .help(Text(.Settings.settingsAutomationMergeAuthorOnlyHelp))
-
-                Text(.Settings.settingsAutomationAutoMergeHelp)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if editor.draft.autoMergeEnabled {
-                    Toggle(isOn: $editor.draft.autoMergeWithOtherAssignees) {
-                        Text(.Settings.settingsAutomationAutoMergeWithOtherAssignees)
+            if !automationPaused && editor.draft.autoMergeMode == .prompt {
+                actionPromptEditor($editor.draft.autoMergePrompt.criteria, .Settings.settingsAutomationMergePrompt)
+            }
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle(isOn: $editor.draft.autoMergeAuthorOnly) {
+                        Text(.Settings.settingsAutomationMergeAuthorOnly)
                     }
                     .toggleStyle(.checkbox)
-                    TextField(text: $editor.draft.autoMergeProjects) {
-                        Text(.Settings.settingsAutomationAutoMergeProjects)
+                    .help(Text(.Settings.settingsAutomationMergeAuthorOnlyHelp))
+                    if editor.draft.autoMergeEnabled {
+                        Toggle(isOn: $editor.draft.autoMergeWithOtherAssignees) {
+                            Text(.Settings.settingsAutomationAutoMergeWithOtherAssignees)
+                        }
+                        .toggleStyle(.checkbox)
+                        TextField(text: $editor.draft.autoMergeProjects) {
+                            Text(.Settings.settingsAutomationAutoMergeProjects)
+                        }
+                        .autocorrectionDisabled()
+                        Text(.Settings.settingsAutomationAuthoredMergeRequestsProjectsHelp)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .autocorrectionDisabled()
+                    Text(.Settings.settingsAutomationAutoMergeHelp)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
+                .padding(.top, 8)
+            } label: {
+                Text(.AutomationProfiles.mergeConditions)
             }
-
         } header: { Text(.AutomationProfiles.mergeSection) }
         footer: {
-            VStack(alignment: .leading, spacing: 4) {
+            if automaticWriteBlock != nil {
                 automaticWriteNote
-                if editor.draft.autoMergeEnabled { Text(.Settings.settingsAutomationAuthoredMergeRequestsProjectsHelp) }
+            } else if editor.draft.autoMergeEnabled {
+                Text(.AutomationProfiles.mergeReadinessSummary)
             }
-            .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
         .help(Text(automationPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused : .Settings.settingsAutomationAutoMergeHelp))
@@ -538,50 +568,105 @@ struct AutomationSettingsTab: View {
     }
 
     @ViewBuilder
-    private var packageFields: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
+    private var overviewFields: some View {
+        if editor.automationEnabled {
+            Section {
                 AutomationSettingsProfilePicker(draft: $editor.draft, lastCustom: $editor.sessionCustom)
-                    .controlSize(.large)
-                if let preset = editor.draft.matchingPreset {
-                    AutomationPresetDescription(preset: preset)
-                } else {
-                    Text(.AutomationProfiles.customizedTitle).font(.caption.weight(.semibold))
-                    AutomationCustomProfileDescription(configuration: editor.draft)
-                    Text(editor.draft.baselinePreset == .checkpoints ? .AutomationProfiles.legacyHelp : .AutomationProfiles.customizedHelp)
-                        .font(.caption).foregroundStyle(.secondary)
+                Toggle(isOn: Binding(get: { !editor.draft.allowAutomaticPublicActions },
+                                     set: { editor.draft.allowAutomaticPublicActions = !$0 })) {
+                    Text(.AutomationProfiles.privateToggle)
                 }
-                if settings.automationProfileHistory.failure == .read {
-                    Text(.AutomationProfiles.historyReadFailed).font(.caption).foregroundStyle(.secondary)
-                }
+                .toggleStyle(.checkbox)
+                .help(Text(.AutomationProfiles.privateHelp))
+                .accessibilityHint(Text(.AutomationProfiles.privateHelp))
+                scopeRow
+            } footer: {
+                profileNotes
             }
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            Toggle(isOn: Binding(get: { !editor.draft.allowAutomaticPublicActions }, set: { editor.draft.allowAutomaticPublicActions = !$0 })) {
-                Text(.AutomationProfiles.privateToggle)
-            }
-            .toggleStyle(.checkbox)
-            .disabled(!editor.draft.hasAutomaticActionConsent)
-            Text(.AutomationProfiles.privateHelp).font(.caption).foregroundStyle(.secondary)
 
-            Toggle(isOn: $editor.draft.requiresAssignmentClaim) {
-                Text(.Settings.settingsAutomationRequireAssignmentClaim)
+            defaultActions
+        } else {
+            Section {
+                Text(.AutomationProfiles.automationOffOverview).foregroundStyle(.secondary)
+                scopeRow
             }
-            .toggleStyle(.checkbox)
-            .disabled(!editor.draft.hasAutomaticActionConsent)
-            Text(.Settings.settingsAutomationRequireAssignmentClaimHelp).font(.caption).foregroundStyle(.secondary)
-        } header: { Text(.AutomationProfiles.profileRulesSection) }
+        }
+    }
 
-        Section {
-            Text(.AutomationProfiles.scopeOverview).font(.caption).foregroundStyle(.secondary)
+    private var scopeRow: some View {
+        HStack(spacing: 12) {
+            Text(.Settings.settingsAutomationPageScope)
+            Spacer(minLength: 0)
+            Text(settings.configuredAutomation.scope.mode == .all
+                ? .Settings.settingsAutomationScopeAll : .Settings.settingsAutomationScopeSelected)
+                .foregroundStyle(.secondary)
             Button {
                 page = .scope
             } label: { Text(.AutomationProfiles.openScope) }
-        } header: { Text(.Settings.settingsAutomationPageScope) }
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private var profileNotes: some View {
+        if let preset = editor.draft.matchingPreset {
+            Text(preset.explanation)
+        } else if editor.draft.baselinePreset == .checkpoints {
+            Text(.AutomationProfiles.legacyProfileNote)
+        }
+        if settings.automationProfileHistory.failure == .read {
+            Text(.AutomationProfiles.historyReadFailed)
+        }
+    }
+
+    private var defaultActions: some View {
+        let summary = AutomationDefaultActions(configuration: editor.draft)
+        return Section {
+            VStack(spacing: 8) {
+                actionSummaryRow(.AutomationProfiles.publishComments, summary.publicationLabel)
+                actionSummaryRow(.AutomationProfiles.approveRequests, summary.approval.summaryLabel)
+                actionSummaryRow(.AutomationProfiles.pushFollowUpFixes,
+                    summary.followUpPush ? .AutomationProfiles.actionAutomatic : .AutomationProfiles.actionManual)
+                actionSummaryRow(.AutomationProfiles.pushConflictFixes,
+                    summary.conflictPush ? .AutomationProfiles.actionAutomatic : .AutomationProfiles.actionManual)
+                actionSummaryRow(.AutomationProfiles.mergeRequests, summary.merge.summaryLabel)
+            }
+        } header: {
+            Text(editor.draft == editor.saveState.accepted
+                ? .AutomationProfiles.defaultRepositoryActions : .AutomationProfiles.defaultActionsAfterApply)
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !editor.draft.allowAutomaticPublicActions && summary.publication != .manual {
+                    Text(.AutomationProfiles.explicitPublicationNote)
+                }
+                Text(.AutomationProfiles.defaultActionsHelp)
+            }
+        }
+    }
+
+    private func actionSummaryRow(_ title: LocalizedStringResource, _ status: LocalizedStringResource) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title)
+            Spacer(minLength: 0)
+            Text(status)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(status))
     }
 
     @ViewBuilder
     private var advancedFields: some View {
+        Section {
+            Toggle(isOn: $editor.draft.requiresAssignmentClaim) {
+                Text(.Settings.settingsAutomationRequireAssignmentClaim)
+            }
+            .toggleStyle(.checkbox)
+        } footer: {
+            Text(.Settings.settingsAutomationRequireAssignmentClaimHelp)
+        }
         Section {
             Toggle(isOn: Binding(
                 get: { settings.confirmGlobalAutomationChanges },
@@ -641,12 +726,15 @@ struct AutomationSettingsTab: View {
         }
     }
 
-    enum Page: CaseIterable {
-        case checkpoints, scope, todos, workflow, publication, advanced
+    enum Page: Hashable {
+        case overview, scope, todos, workflow, publication, advanced
+
+        static let rulePages: [Self] = [.todos, .workflow, .publication, .advanced]
+        var isRulePage: Bool { Self.rulePages.contains(self) }
 
         var symbol: String {
             switch self {
-            case .checkpoints: "hand.raised"
+            case .overview: "list.bullet.rectangle"
             case .scope: "scope"
             case .todos: "tray"
             case .workflow: "play.fill"
@@ -657,7 +745,7 @@ struct AutomationSettingsTab: View {
 
         var title: LocalizedStringResource {
             switch self {
-            case .checkpoints: .Settings.settingsAutomationPageCheckpoints
+            case .overview: .AutomationProfiles.overview
             case .scope: .Settings.settingsAutomationPageScope
             case .workflow: .Settings.settingsAutomationPageWorkflow
             case .publication: .AutomationProfiles.publicationPage
@@ -667,6 +755,47 @@ struct AutomationSettingsTab: View {
         }
     }
 
+}
+
+/// Global defaults before per-request overrides and runtime readiness checks.
+struct AutomationDefaultActions {
+    private let policy: AutomationSettings
+
+    init(configuration: AutomationSettings) {
+        policy = configuration.ignoringGlobalSuspension
+    }
+
+    var publication: AutomationPublicationMode {
+        policy.hasGlobalPublicationConsent && policy.automaticPublicationPolicy.hasAutomaticPublication
+            ? policy.publicationMode : .manual
+    }
+
+    var publicationLabel: LocalizedStringResource {
+        switch publication {
+        case .manual: .AutomationProfiles.actionPrivateDrafts
+        case .aiReplies:
+            policy.publicationRestrictions.allowBotReplies
+                ? .Settings.settingsAutomationPublicationAiReplies : .AutomationProfiles.repliesToAI
+        case .all, .filtered: publication.title
+        }
+    }
+
+    var approval: AutomaticActionMode { policy.hasAutomaticPublicActionConsent ? policy.autoApproveMode : .off }
+    var merge: AutomaticActionMode { policy.hasAutomaticPublicActionConsent ? policy.autoMergeMode : .off }
+    var followUpPush: Bool { policy.permitsFollowUpPush(manual: false) }
+    var conflictPush: Bool {
+        policy.hasAutomaticPublicActionConsent && policy.conflictTasksEnabled && policy.allowAssistantTools && policy.allowConflictPush
+    }
+}
+
+private extension AutomaticActionMode {
+    var summaryLabel: LocalizedStringResource {
+        switch self {
+        case .off: .AutomationProfiles.actionManual
+        case .on: .AutomationProfiles.actionAutomatic
+        case .prompt: .Settings.settingsAutomationActionByPrompt
+        }
+    }
 }
 
 @MainActor
