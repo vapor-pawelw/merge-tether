@@ -83,6 +83,13 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = remote
         NSApplication.shared.setActivationPolicy(.regular)
+        #if DEBUG || MERGETETHER_BUILD_TIME
+        // Local replacements can keep both the bundle ID and version of an older Dock tile.
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+        #endif
         monitor.notifications.onOpenMainWindow = { MainWindowPresentation.show() }
         updater.start { [weak self] in self?.connections.hasActiveWorkForUpdate ?? false }
     }
