@@ -199,7 +199,7 @@ private struct CommandCenterMRDetailContent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(presentation, showsDecisions: showsDecisions, showsFeedbackRecheck: failedFollowUp == nil && feedbackRecheck == nil,
                         isRecheckingFeedback: feedbackRecheck != nil).id(Anchor.overview)
-                    BusinessDecisionPanel(presentation: decisions, monitor: monitor)
+                    BusinessDecisionPanel(presentation: decisions, monitor: monitor, detailed: true)
                     if row.waitsForAssignmentClaim, let request = row.displayRequest {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(.Board.boardAssignmentAwaitingClaim)

@@ -1823,6 +1823,10 @@ final class TodoMonitorService {
             fingerprint: fingerprint, residual: residual, manual: manual)
     }
 
+    func removeBusinessDecision(_ record: BusinessDecisionRecord) throws {
+        try feedbackLaunches.removeDecision(record)
+    }
+
     func requestBusinessOptions(for record: BusinessDecisionRecord) async throws -> BusinessDecisionRecord {
         try await feedbackLaunches.requestOptions(for: record)
     }

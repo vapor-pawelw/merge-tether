@@ -30,18 +30,24 @@ struct BusinessDecisionSubmission {
         revision = glab.accountRevision
         configuration = settings.automation
         ignoredRevision = settings.feedbackSuggestionDecisions.revision(for: target)
-        guard isCurrent(record) else { throw Error.stale }
+        guard isStored(record) else { throw Error.stale }
     }
 
     func isCurrent(_ expected: BusinessDecisionRecord) -> Bool {
+        isStored(expected) && !expected.isContextOnly
+            && settings.agentContextRevision(for: target) == record.evidence.agentContextRevision
+    }
+
+    /// A purely local edit or removal needs the same owner and record, even if private
+    /// instructions have since changed. Starting or validating work also needs isCurrent.
+    private func isStored(_ expected: BusinessDecisionRecord) -> Bool {
         !Task.isCancelled && glab.accountRevision == revision && glab.resolvedHost == target.host
             && glab.currentUsername == target.username && glab.provider == expected.key.provider
             && settings.agentContextKey(for: target) == expected.key && settings.accountReadyForWrites(target)
             && settings.automaticActionsAllowed && settings.automation == configuration
-            && settings.agentContextRevision(for: target) == record.evidence.agentContextRevision
             && settings.feedbackSuggestionDecisions.revision(for: target) == ignoredRevision
             && !settings.ignoredMergeRequests.contains(target) && !settings.mrLifecycleLedger.isSuppressed(target)
-            && settings.businessDecisions(for: target).contains(expected)
+            && settings.storedBusinessDecisions(for: target).contains(expected)
     }
 
     private func read() async throws -> (GitLabAuthenticatedUser, GitLabMergeRequest, [GitLabMergeRequestDiscussion]) {
@@ -89,11 +95,12 @@ struct BusinessDecisionSubmission {
             || owed.contains(record.noteID))
     }
 
-    func replace(_ previous: BusinessDecisionRecord, with updated: BusinessDecisionRecord) throws {
+    func replace(_ previous: BusinessDecisionRecord, with updated: BusinessDecisionRecord?) throws {
         let store = settings.agentContexts
         var entries = store.decisions(for: previous.key)
         guard let index = entries.firstIndex(of: previous) else { throw Error.stale }
-        entries[index] = updated
+        if let updated { entries[index] = updated }
+        else { entries.remove(at: index) }
         guard store.saveDecisions(entries, for: previous.key) else { throw Error.unavailable }
     }
 }

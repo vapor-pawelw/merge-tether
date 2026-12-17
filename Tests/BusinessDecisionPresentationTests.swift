@@ -118,6 +118,7 @@ struct BusinessDecisionPresentationTests {
             written.text = "Preserve card access at the kiosk."
             let response = try #require(pending.newAnswer(for: written))
             #expect(response.option == nil && response.detail == written.text)
+            #expect(pending.answering(written)?.savedSelection == written)
             try await checkKeyboard(pending, selection: written)
             if let directory {
                 try render(BusinessDecisionSheet(record: pending, requestOptions: { pending }) { _, _ in },
@@ -156,6 +157,8 @@ struct BusinessDecisionPresentationTests {
         try #require(settings.agentContexts.saveDecisions([chosen], for: chosen.key))
         let saved = BusinessDecisionPresentation(row: row, monitor: monitor)
         #expect(saved.primary?.cardMessage == business.options.first?.outcome)
+        #expect(saved.saved == [chosen])
+        #expect(chosen.savedSelection == selection)
         #expect(saved.pending.isEmpty)
         #expect(monitor.agentQuestionContext().cards.first { $0.url == request.webURL }?.businessQuestions == nil)
         if let directory {
@@ -163,6 +166,23 @@ struct BusinessDecisionPresentationTests {
                        name: "saved", size: .init(width: 438, height: 358), language: language, directory: directory)
             try render(BusinessDecisionSheet(record: chosen) { _, _ in },
                 name: "edit", size: .init(width: 816, height: 760), language: language, directory: directory)
+        }
+        selection.choice = .custom
+        selection.text = "Keep the west door open."
+        #expect(chosen.answering(selection)?.savedSelection == selection)
+        selection.choice = .option(1)
+        selection.text = language == "pl" ? "Goście mogą przedłużyć wypożyczenie u bibliotekarza."
+                                            : "Guests can renew their books at the staffed desk."
+        let updated = try #require(chosen.answering(selection))
+        #expect(updated.savedSelection.choice == .option(1))
+        #expect(updated.savedSelection.text == selection.text)
+        var editor = updated.savedSelection
+        editor.choice = .custom
+        #expect(editor.text.isEmpty)
+        try #require(settings.agentContexts.saveDecisions([updated], for: chosen.key))
+        if let directory {
+            try render(CommandCenterMRDetail(item: item, monitor: monitor),
+                name: "saved-details", size: .init(width: 820, height: 740), language: language, directory: directory)
         }
         #expect(gitlab.requests.isEmpty)
     }

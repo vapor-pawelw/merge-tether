@@ -5,6 +5,76 @@ import Testing
 @MainActor
 struct MRFeedbackLaunchCoordinatorTests {
     @Test(arguments: [false, true])
+    func deletingASavedDecisionRetiresOnlyThatAnswer(_ resolved: Bool) async throws {
+        // given
+        let f = try Fixture(); defer { f.cleanup() }
+        let target = Fixture.target
+        let question = try f.productQuestion()
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(1)
+        selection.text = "Keep the west door open."
+        let choice = try #require(question.answering(selection))
+        try #require(f.settings.agentContexts.saveDecisions([choice], for: question.key))
+        if resolved {
+            let closed = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(
+                f.gitlab.text("discussions").replacingOccurrences(of: #""resolved":false"#, with: #""resolved":true"#).utf8))
+            f.settings.retireClosedDecisions(for: target, discussions: closed)
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: try f.item(), latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: try f.item(), humanActionRequired: false, verifiesFeedback: false))
+        let presentation = BusinessDecisionPresentation(row: row, monitor: f.monitor)
+        let saved = try #require(presentation.saved.first)
+        #expect(presentation.pending.isEmpty)
+        #expect((presentation.primary == nil) == resolved)
+        #expect(saved.isContextOnly == resolved)
+        #expect(saved.savedSelection == selection)
+        #expect(saved.newAnswer(for: saved.savedSelection) == nil)
+        #expect(f.settings.userBusinessDecisions(for: target, request: request).first?.userAnswer == selection.text)
+        try #require(f.settings.saveAgentContext("Keep member discounts.", for: target))
+        // when
+        var latest = saved
+        if resolved {
+            var edit = saved.savedSelection
+            edit.text = "Keep the east door open."
+            _ = try await f.owner.submit(saved, selection: edit) { _, _, _ in
+                Issue.record("Editing a resolved thread asked for new work.")
+                throw CancellationError()
+            }
+            #expect(throws: BusinessDecisionSubmission.Error.stale) { try f.owner.removeDecision(saved) }
+            latest = try #require(BusinessDecisionPresentation(row: row, monitor: f.monitor).saved.first)
+            #expect(latest.id != saved.id)
+            #expect(latest.isContextOnly)
+            #expect(f.settings.businessDecisions(for: target).isEmpty)
+            #expect(f.settings.userBusinessDecisions(for: target, request: request).first?.userAnswer == edit.text)
+        }
+        try f.monitor.removeBusinessDecision(latest)
+        // then
+        #expect(throws: BusinessDecisionSubmission.Error.stale) { try f.owner.removeDecision(latest) }
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.bindAuthenticatedAccount(Fixture.account))
+        #expect(restored.userBusinessDecisions(for: target, request: request).isEmpty)
+        #expect(restored.agentContextText(for: target) == "Keep member discounts.")
+        #expect(restored.assistantHandoffs.isEmpty)
+        #expect(f.gitlab.requests.isEmpty)
+        let updated = BusinessDecisionPresentation(row: row, monitor: f.monitor)
+        #expect(updated.saved.isEmpty)
+        if resolved {
+            #expect(restored.storedBusinessDecisions(for: target).isEmpty)
+            #expect(updated.pending.isEmpty)
+        } else {
+            let reopened = try #require(updated.pending.first)
+            #expect(reopened.id != saved.id)
+            #expect(reopened.answer == nil)
+            #expect(reopened.savedSelection == BusinessDecision.Selection())
+            #expect(reopened.question == question.question)
+            #expect(restored.businessDecisions(for: target) == [reopened])
+            #expect(restored.businessReplyRevision(for: target, discussionID: "receipt") == nil)
+            #expect(throws: BusinessDecisionSubmission.Error.incomplete) { try f.owner.removeDecision(reopened) }
+        }
+    }
+
+    @Test(arguments: [false, true])
     func closingAThreadKeepsTheUsersAnswerWithoutKeepingWorkOpen(_ duringAssessment: Bool) throws {
         // given
         let f = try Fixture(); defer { f.cleanup() }
