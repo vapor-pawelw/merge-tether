@@ -9,6 +9,7 @@ struct BusinessDecisionSubmission {
 
     struct Verified {
         let request: GitLabMergeRequest
+        let decision: BusinessDecisionRecord
         let needsWork: Bool
     }
 
@@ -19,6 +20,7 @@ struct BusinessDecisionSubmission {
     private let revision: UInt64
     private let configuration: AutomationSettings
     private let ignoredRevision: String
+    private let contextRevision: UUID?
 
     init(_ record: BusinessDecisionRecord, settings: SettingsManager, glab: GlabService) throws {
         guard let username = glab.currentUsername else { throw Error.stale }
@@ -30,12 +32,20 @@ struct BusinessDecisionSubmission {
         revision = glab.accountRevision
         configuration = settings.automation
         ignoredRevision = settings.feedbackSuggestionDecisions.revision(for: target)
+        contextRevision = settings.agentContextRevision(for: target)
         guard isStored(record) else { throw Error.stale }
+    }
+
+    var deferredCheck: BusinessDecisionRecord.DeferredCheck {
+        .init(assistant: configuration.selectedAssistant,
+              tools: configuration.permitsAssistantTools(project: record.evidence.request.url.gitLabProjectPath),
+              push: configuration.permitsFollowUpPush(manual: true), ignoredRevision: ignoredRevision)
     }
 
     func isCurrent(_ expected: BusinessDecisionRecord) -> Bool {
         isStored(expected) && !expected.isContextOnly
-            && settings.agentContextRevision(for: target) == record.evidence.agentContextRevision
+            && settings.agentContextRevision(for: target) == contextRevision
+            && (record.deferredCheck != nil || record.evidence.agentContextRevision == contextRevision)
     }
 
     /// A purely local edit or removal needs the same owner and record, even if private
@@ -50,25 +60,55 @@ struct BusinessDecisionSubmission {
             && settings.storedBusinessDecisions(for: target).contains(expected)
     }
 
-    private func read() async throws -> (GitLabAuthenticatedUser, GitLabMergeRequest, [GitLabMergeRequestDiscussion]) {
+    private struct Snapshot {
+        let user: GitLabAuthenticatedUser
+        let request: GitLabMergeRequest
+        let discussions: [GitLabMergeRequestDiscussion]
+        let evidence: BusinessDecisionRecord.Evidence
+    }
+
+    /// Only the first read of a queued answer may advance to a new revision. Both
+    /// sides of the actual semantic check must still describe exactly the same MR.
+    private func read(matching expected: BusinessDecisionRecord.Evidence?) async throws -> Snapshot {
         guard isCurrent(record) else { throw Error.stale }
         let source = record.key.request
         let user = try await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username,
                                                           expectedUserID: record.key.userID)
         let request = try await glab.fetchMergeRequest(projectID: source.projectID, iid: source.iid, host: target.host)
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: source.projectID, iid: source.iid, host: target.host)
-        guard isCurrent(record), settings.owns(request, userID: user.id),
-              settings.decisionEvidence(for: target, request: request, discussions: discussions, noteID: record.noteID) == record.evidence
-        else { throw Error.stale }
-        return (user, request, discussions)
+        guard isCurrent(record), settings.owns(request, userID: user.id), request.projectID == source.projectID,
+              request.iid == source.iid, request.webURL == record.evidence.request.url else { throw Error.stale }
+        if expected == nil {
+            settings.retireClosedDecisions(for: target, discussions: discussions)
+        }
+        guard isCurrent(record), let evidence = settings.decisionEvidence(for: target, request: request,
+            discussions: discussions, noteID: record.noteID), evidence.canVerify else { throw Error.stale }
+        if let expected {
+            guard evidence == expected else { throw Error.stale }
+        } else if !record.original.sameConcern(as: evidence) {
+            try reopen(at: evidence, reason: String(localized: .BusinessDecisions.decisionReviewChange))
+            throw Error.stale
+        }
+        return Snapshot(user: user, request: request, discussions: discussions, evidence: evidence)
+    }
+
+    private func reopen(at evidence: BusinessDecisionRecord.Evidence, reason: String,
+                        question: BusinessDecisionRecord.Question? = nil) throws {
+        var current = question ?? record.question
+        if question == nil, let business = current.business {
+            current.business = .init(requirement: business.requirement, consequence: business.consequence,
+                                     options: [], sources: [])
+        }
+        try replace(record, with: .init(key: record.key, question: current, evidence: evidence,
+                                        change: record.changed(reason: reason)))
     }
 
     func requestOptions(verify: @escaping ReReviewCoordinator.Verify) async throws -> BusinessDecisionRecord {
         guard record.needsComparison, record.answer == nil, record.evidence.canVerify else { throw Error.stale }
-        let (user, request, discussions) = try await read()
-        let result = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
-            user: user, host: target.host, settings: settings, glab: glab, purpose: .compare(record.noteID), verify: verify)
-        _ = try await read()
+        let live = try await read(matching: record.evidence)
+        let result = try await ManualFeedbackVerification.assess(request: live.request, discussions: live.discussions,
+            user: live.user, host: target.host, settings: settings, glab: glab, purpose: .compare(record.noteID), verify: verify)
+        _ = try await read(matching: live.evidence)
         let matches = result.assessment.assessedNotes.filter { $0.noteID == record.noteID }
         guard matches.count == 1, let verdict = matches.first, verdict.state == .uncertain,
               verdict.appliedBusinessDecisionID == nil, let question = verdict.manualDecision?.redacted,
@@ -79,20 +119,28 @@ struct BusinessDecisionSubmission {
     }
 
     func check(_ candidate: BusinessDecisionRecord, verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
-        let (user, request, discussions) = try await read()
-        let result = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
-            user: user, host: target.host, settings: settings, glab: glab, purpose: .validate(candidate), verify: verify)
-        let (_, live, _) = try await read()
+        let resuming = record.deferredCheck != nil && candidate.id == record.id
+        if resuming, record.deferredCheck != deferredCheck { throw Error.stale }
+        let before = try await read(matching: resuming ? nil : record.evidence)
+        let result = try await ManualFeedbackVerification.assess(request: before.request, discussions: before.discussions,
+            user: before.user, host: target.host, settings: settings, glab: glab, purpose: .validate(candidate), verify: verify)
+        let live = try await read(matching: before.evidence)
         guard let verdict = result.assessment.assessedNotes.first(where: { $0.noteID == record.noteID }),
               result.assessment.assessedNotes.filter({ $0.noteID == record.noteID }).count == 1 else { throw Error.stale }
         guard verdict.applies(candidate) else {
-            guard verdict.manualDecision?.business != nil else { throw Error.incomplete }
+            guard let question = verdict.manualDecision?.redacted, question.business != nil, question.isValid else {
+                throw Error.incomplete
+            }
+            if resuming { try reopen(at: live.evidence, reason: verdict.reason, question: question) }
             throw Error.conflict(String(GlabService.redactWorkflowEvidence(verdict.reason).prefix(600)))
         }
-        let owed = result.assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: user.id,
-            excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: target.host, username: user.username))
-        return .init(request: live, needsWork: result.assessment.automaticWorkNoteIDs.contains(record.noteID)
-            || owed.contains(record.noteID))
+        var confirmed = candidate
+        confirmed.evidence = live.evidence
+        confirmed.deferredCheck = nil
+        let owed = result.assessment.missingPublishedReplyNoteIDs(in: live.discussions, authorID: live.user.id,
+            excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: target.host, username: live.user.username))
+        return .init(request: live.request, decision: confirmed,
+                     needsWork: result.assessment.automaticWorkNoteIDs.contains(record.noteID) || owed.contains(record.noteID))
     }
 
     func replace(_ previous: BusinessDecisionRecord, with updated: BusinessDecisionRecord?) throws {

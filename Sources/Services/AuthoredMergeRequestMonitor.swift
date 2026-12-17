@@ -42,6 +42,12 @@ final class AuthoredMergeRequestMonitor {
         return true
     }
 
+    func hasActiveAction(for target: MRAutomationScope.Target) -> Bool {
+        guard let id = target.mergeRequestID, isCurrent(target.account) else { return false }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: id.projectID, iid: id.iid)
+        return mergingRequests[id] != nil || preparingConflicts[work] != nil || workflow.isRunning(for: target)
+    }
+
     private let settings: SettingsManager
     private let glab: GlabService
     private let canAutomate: @MainActor (AutomationAssistant) async -> Bool

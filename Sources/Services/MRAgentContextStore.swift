@@ -45,6 +45,12 @@ final class MRAgentContextStore {
         (decisions[key] ?? []).filter { $0.key == key }
     }
 
+    func deferredDecisions(provider: CodeHost, host: String, userID: Int) -> [BusinessDecisionRecord] {
+        decisions.keys.filter { $0.provider == provider && $0.host == host && $0.userID == userID }
+            .flatMap { decisions(for: $0) }
+            .filter { !$0.isContextOnly && !$0.isPending && $0.deferredCheck?.requiresRetry == false }
+    }
+
     @discardableResult
     func saveDecisions(_ values: [BusinessDecisionRecord], for key: Key, fromAssessment: Bool = false) -> Bool {
         guard values.allSatisfy({ $0.key == key }), Set(values.map(\.noteID)).count == values.count else { return false }

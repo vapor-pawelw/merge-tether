@@ -271,6 +271,11 @@ final class TodoMonitorService {
         return router
     }()
     private let cancelPolicyJob: @MainActor (UUID, SettingsManager) -> Void
+    private let businessDecisionVerifier: ReReviewCoordinator.Verify
+    @ObservationIgnored private var decisionChecks: Task<Void, Never>?
+    @ObservationIgnored private var checkDecisionsAgain = false
+    @ObservationIgnored private var waitingForChecks: Set<MRAutomationScope.Target> = []
+    private var restartingDecisionChecks: [UUID: MRAutomationScope.Target] = [:]
     @ObservationIgnored private lazy var feedbackLaunches: MRFeedbackLaunchCoordinator = {
         let residualLookup: @MainActor (GitLabMergeRequest, String) -> AuthorFeedbackResidual? = { [weak attention = attention] request, fingerprint in
             attention?.authorFeedbackCoordinator?.reviewContext(for: request, fingerprint: fingerprint)
@@ -306,6 +311,7 @@ final class TodoMonitorService {
         schedulePresentationNotification: @escaping PresentationNotificationScheduler = PresentationNotificationDelivery.schedule,
         assistantDependencies: AssistantDependencyMonitor = AssistantDependencyMonitor(),
         reviewJobCoordinator: AssistantJobCoordinator? = nil,
+        businessDecisionVerifier: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier,
         runStorage: InstallationStorage = .current,
         managed: Bool = false
     ) {
@@ -333,6 +339,7 @@ final class TodoMonitorService {
         self.incomingReviewFilter = IncomingReviewFilterCoordinator(settings: settings, glab: glab,
             dependencies: assistantDependencies, health: .shared)
         self.reviewJobCoordinator = reviewJobCoordinator
+        self.businessDecisionVerifier = businessDecisionVerifier
         self.attentionNotificationScheduler = AttentionNotificationScheduler(notifications: notifications)
         self.automation = automation
         self.cancelPolicyJob = cancelPolicyJob
@@ -473,6 +480,7 @@ final class TodoMonitorService {
         FollowUpVerificationStore.synchronizeRuns(settings: settings)
         guard refresh, sessionEnabled else { return }
         authoredMergeRequests.workflow.synchronizeAssistantJobs()
+        wakeDeferredDecisions()
         wakeAutomaticRetries()
         Task {
             await self.refreshAfterChange()
@@ -1616,6 +1624,9 @@ final class TodoMonitorService {
 
     func stopTimer() {
         stopAutomaticRetries()
+        decisionChecks?.cancel()
+        checkDecisionsAgain = false
+        waitingForChecks.removeAll()
         assistantLimitRecovery.stop()
         timer?.invalidate()
         timer = nil
@@ -1753,6 +1764,7 @@ final class TodoMonitorService {
             await settings.saveAfterRefresh()
             guard !Task.isCancelled, sessionEnabled, glab.accountRevision == fetched.revision,
                   glab.currentUsername == username, username == nil || glab.resolvedHost == host else { return }
+            if authenticated { wakeDeferredDecisions() }
             if let host, let username {
                 if settings.onboardingCompleted {
                     attention.refresh(host: host, username: username, todos: currentAccountTodos)
@@ -1835,18 +1847,41 @@ final class TodoMonitorService {
             fingerprint: fingerprint, residual: residual, manual: manual)
     }
 
+    func willDeferDecision(_ record: BusinessDecisionRecord) -> Bool {
+        guard !record.isContextOnly, let submission = try? BusinessDecisionSubmission(record, settings: settings, glab: glab)
+        else { return false }
+        return feedbackLaunches.willDefer(submission) || hasDecisionActivity(for: submission.target)
+    }
+
+    func isCheckingDecision(_ record: BusinessDecisionRecord) -> Bool {
+        feedbackLaunches.isChecking(record)
+    }
+
+    func retryBusinessDecision(_ record: BusinessDecisionRecord) throws {
+        try feedbackLaunches.retryDeferredDecision(record)
+        wakeDeferredDecisions()
+    }
+
     func removeBusinessDecision(_ record: BusinessDecisionRecord) throws {
+        let target = try BusinessDecisionSubmission(record, settings: settings, glab: glab).target
+        let checks = attention.agentContextVerificationIDs(for: target)
         try feedbackLaunches.removeDecision(record)
+        restartDecisionChecks(for: target, ids: checks)
     }
 
     func requestBusinessOptions(for record: BusinessDecisionRecord) async throws -> BusinessDecisionRecord {
-        try await feedbackLaunches.requestOptions(for: record)
+        try await feedbackLaunches.requestOptions(for: record, verify: businessDecisionVerifier)
     }
 
     func submitBusinessDecision(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
         let revision = glab.accountRevision
         do {
-            try await feedbackLaunches.submit(record, selection: selection)
+            let target = try BusinessDecisionSubmission(record, settings: settings, glab: glab).target
+            let checks = attention.agentContextVerificationIDs(for: target)
+            let result = try await feedbackLaunches.submit(record, selection: selection, deferCheck: hasDecisionActivity(for: target),
+                verify: businessDecisionVerifier)
+            restartDecisionChecks(for: target, ids: checks)
+            if result == .notAdmitted(.deferredDecision) { wakeDeferredDecisions() }
         } catch BusinessDecisionSubmission.Error.stale {
             if glab.accountRevision == revision, let username = glab.currentUsername {
                 let target = MRAutomationScope.Target.mergeRequest(host: record.key.host, username: username,
@@ -1856,6 +1891,70 @@ final class TodoMonitorService {
                 }
             }
             throw BusinessDecisionSubmission.Error.stale
+        }
+    }
+
+    /// Restart only the read-only stages already observing this request. A worker
+    /// that can change code or drafts retains the MR until jobFinished releases it.
+    private func restartDecisionChecks(for target: MRAutomationScope.Target, ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        let local = Set(settings.agentContextVerifications.ids(for: target)).intersection(ids)
+        settings.agentContextVerifications.restart(for: target, ids: local)
+        let remaining = ids.filter { !local.contains($0) }
+        guard !remaining.isEmpty else { return }
+        let revision = glab.accountRevision
+        let restart = UUID()
+        restartingDecisionChecks[restart] = target
+        Task { [weak self] in
+            guard let self else { return }
+            defer { restartingDecisionChecks[restart] = nil }
+            guard glab.accountRevision == revision, sessionEnabled else { return }
+            _ = await attention.restartAgentContextVerification(for: target, ids: remaining)
+        }
+    }
+
+    private func hasDecisionActivity(for target: MRAutomationScope.Target) -> Bool {
+        guard let id = target.mergeRequestID else { return false }
+        return restartingDecisionChecks.values.contains(target)
+            || settings.agentContextVerifications.isRunning(for: target)
+            || !attention.agentContextVerificationIDs(for: target).isEmpty
+            || attention.authorFeedbackCoordinator?.status(projectID: id.projectID, iid: id.iid)?.phase == .checking
+            || attention.confirmationStates[id]?.isBusy == true
+            || draftRegeneration.isSaving(id)
+            || authoredMergeRequests.hasActiveAction(for: target)
+            || automation.hasActiveAction(for: target)
+    }
+
+    /// Preflights and read-only checks have no jobFinished callback. Watch just
+    /// the work blocking this answer, including a verifier draining on restart.
+    private func canCheckDecision(_ submission: BusinessDecisionSubmission) -> Bool {
+        let target = submission.target
+        func busy() -> Bool {
+            feedbackLaunches.isPreparing(submission.record.key) || hasDecisionActivity(for: target)
+        }
+        guard busy() else { return true }
+        guard waitingForChecks.insert(target).inserted else { return false }
+        _ = withObservationTracking { busy() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.waitingForChecks.remove(target) != nil else { return }
+                self.wakeDeferredDecisions()
+            }
+        }
+        return false
+    }
+
+    /// Completion and an authenticated refresh may both wake the same saved
+    /// answer. Keep slow checks off the inbox refresh path and coalesce wakeups.
+    private func wakeDeferredDecisions() {
+        guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
+        if decisionChecks != nil { checkDecisionsAgain = true; return }
+        decisionChecks = Task { [weak self] in
+            guard let self else { return }
+            defer { decisionChecks = nil }
+            repeat {
+                checkDecisionsAgain = false
+                await feedbackLaunches.resumeDeferredDecisions(verify: businessDecisionVerifier, whenReady: canCheckDecision)
+            } while checkDecisionsAgain && !Task.isCancelled && sessionEnabled
         }
     }
 

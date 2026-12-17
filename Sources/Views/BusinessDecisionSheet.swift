@@ -4,6 +4,7 @@ import MergeTetherRemote
 struct BusinessDecisionSheet: View {
     enum Step { case choice, answer }
 
+    let deferCheck: Bool
     let requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)?
     let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void
     @Environment(\.dismiss) private var dismiss
@@ -17,9 +18,11 @@ struct BusinessDecisionSheet: View {
     @State private var error: BusinessDecisionSubmission.Error?
 
     init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection? = nil, step: Step = .choice, expanded: Bool = false,
+         deferCheck: Bool = false,
          requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
          submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void) {
         self.requestOptions = requestOptions
+        self.deferCheck = deferCheck
         self.submit = submit
         _record = State(initialValue: record)
         _selection = State(initialValue: selection ?? record.savedSelection)
@@ -240,7 +243,7 @@ struct BusinessDecisionSheet: View {
             if record.isContextOnly {
                 Text(.BusinessDecisions.decisionHistoryEdit)
             } else {
-                Text(.BusinessDecisions.decisionVerify)
+                Text(deferCheck ? .BusinessDecisions.decisionDeferHint : .BusinessDecisions.decisionVerify)
                 Text(.BusinessDecisions.decisionPrivacy).font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -315,7 +318,7 @@ struct BusinessDecisionSheet: View {
             if saving {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(record.isContextOnly ? .BusinessDecisions.decisionSaving : .BusinessDecisions.decisionChecking)
+                    Text(record.isContextOnly || deferCheck ? .BusinessDecisions.decisionSaving : .BusinessDecisions.decisionChecking)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -357,8 +360,13 @@ struct BusinessDecisionSheet: View {
         }
     }
 
+    private var saveLabel: LocalizedStringResource {
+        if record.isContextOnly { return .BusinessDecisions.decisionSaveChanges }
+        return deferCheck ? .BusinessDecisions.decisionSave : .BusinessDecisions.decisionSubmit
+    }
+
     private var saveButton: some View {
-        Button(record.isContextOnly ? .BusinessDecisions.decisionSaveChanges : .BusinessDecisions.decisionSubmit) {
+        Button(saveLabel) {
             guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
             saving = true
             error = nil
@@ -387,7 +395,7 @@ struct BusinessDecisionSheet: View {
         case .conflict(let reason): Text(verbatim: reason)
         case .busy: Text(.BusinessDecisions.decisionBusy)
         case .stale: Text(.BusinessDecisions.decisionStale)
-        case .unavailable: Text(record.isContextOnly ? .BusinessDecisions.decisionStoreFailed : .BusinessDecisions.decisionUnavailable)
+        case .unavailable: Text(record.isContextOnly || deferCheck ? .BusinessDecisions.decisionStoreFailed : .BusinessDecisions.decisionUnavailable)
         }
     }
 }

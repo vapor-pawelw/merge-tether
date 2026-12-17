@@ -97,7 +97,7 @@ struct AuthorFeedbackWorkerPlan {
             for note in assessment.assessedNotes { manual[note.noteID] = note.manualDecision }
         }
         let decisions = settings.businessDecisions(for: target).filter { scope.contains($0.noteID) }
-        for record in decisions where record.isPending { manual[record.noteID] = record.question }
+        for record in decisions where record.holdsWork { manual[record.noteID] = record.question }
         // A single reserved draft cannot be edited on behalf of only part of its thread.
         let selected = repair != nil && !manual.isEmpty ? [] : scope.subtracting(manual.keys)
         let held = manual.sorted { $0.key < $1.key }.map { AssistantJobResult.DecisionRequest(noteID: $0.key, decision: $0.value) }

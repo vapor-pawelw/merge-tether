@@ -108,8 +108,8 @@ struct BusinessDecisionPresentationTests {
             limited.business = .init(requirement: business.requirement, consequence: business.consequence,
                 options: Array(business.options.prefix(count)), sources: business.sources)
             let pending = BusinessDecisionRecord(key: record.key, question: limited, evidence: record.evidence)
-            if count == 0 && language == "en" {
-                try await checkRequestOptions(from: pending, to: record)
+            if count == 0 {
+                try await checkRequestOptions(from: pending, to: record, deferCheck: language == "pl")
             }
             var written = BusinessDecision.Selection()
             #expect(pending.newAnswer(for: written) == nil)
@@ -154,6 +154,30 @@ struct BusinessDecisionPresentationTests {
             try render(BusinessDecisionSheet(record: record, selection: selection) { _, _ in },
                 name: "selected", size: .init(width: 816, height: 718), language: language, directory: directory)
         }
+        var waiting = chosen
+        waiting.deferredCheck = try BusinessDecisionSubmission(record, settings: settings, glab: glab).deferredCheck
+        try #require(settings.agentContexts.saveDecisions([waiting], for: record.key))
+        let queued = BusinessDecisionPresentation(row: row, monitor: monitor)
+        #expect(queued.saved == [waiting])
+        #expect(queued.pending.isEmpty)
+        #expect(queued.pendingNoteIDs == [record.noteID])
+        #expect(monitor.willDeferDecision(waiting))
+        #expect(monitor.agentQuestionContext().cards.first { $0.url == request.webURL }?.businessQuestions == nil)
+        let heldBoard = RemoteBoardAdapter.board(monitor: monitor, session: UUID(), account: "author@\(host)")
+        let held = try #require(heldBoard.lanes.flatMap(\.cards).first { $0.url == request.webURL })
+        #expect(held.presentation?.status == String(localized: .BusinessDecisions.decisionSaved))
+        #expect(!held.actions.contains { $0.kind == .prepare || $0.kind == .merge || $0.kind == .enqueueMerge })
+        #expect(!String(decoding: try JSONEncoder().encode(held), as: UTF8.self).contains(business.options[0].outcome))
+        if let directory {
+            try render(BusinessDecisionSheet(record: record, selection: selection, deferCheck: true) { _, _ in },
+                name: "busy", size: .init(width: 816, height: 770), language: language, directory: directory, dark: true)
+            try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
+                       name: "waiting", size: .init(width: 438, height: 440), language: language, directory: directory)
+            waiting.deferredCheck?.requiresRetry = true
+            try #require(settings.agentContexts.saveDecisions([waiting], for: record.key))
+            try render(CommandCenterMRDetail(item: item, monitor: monitor),
+                       name: "paused", size: .init(width: 820, height: 780), language: language, directory: directory)
+        }
         try #require(settings.agentContexts.saveDecisions([chosen], for: chosen.key))
         let saved = BusinessDecisionPresentation(row: row, monitor: monitor)
         #expect(saved.primary?.cardMessage == business.options.first?.outcome)
@@ -189,10 +213,11 @@ struct BusinessDecisionPresentationTests {
 
     /// Drive the same sheet the owner opened. A refreshed comparison must submit the new
     /// question, with an explicit choice, even though the panel originally held a written question.
-    private func checkRequestOptions(from written: BusinessDecisionRecord, to comparison: BusinessDecisionRecord) async throws {
+    private func checkRequestOptions(from written: BusinessDecisionRecord, to comparison: BusinessDecisionRecord,
+                                     deferCheck: Bool) async throws {
         var requests = 0
         var submitted: BusinessDecisionRecord?
-        let sheet = BusinessDecisionSheet(record: written, requestOptions: {
+        let sheet = BusinessDecisionSheet(record: written, deferCheck: deferCheck, requestOptions: {
             requests += 1
             return comparison
         }) { question, selection in
@@ -227,11 +252,12 @@ struct BusinessDecisionPresentationTests {
             return nil
         }
         let custom = String(localized: .BusinessDecisions.decisionCustom)
-        let save = String(localized: .BusinessDecisions.decisionSubmit)
+        let save = String(localized: deferCheck ? .BusinessDecisions.decisionSave : .BusinessDecisions.decisionSubmit)
         let ask = String(localized: .BusinessDecisions.decisionRequestOptions)
         #expect(requests == 0)
         #expect(button(custom) == nil)
         #expect(button(save)?.isAccessibilityEnabled?() == false)
+        if deferCheck { #expect(button(String(localized: .BusinessDecisions.decisionSubmit)) == nil) }
         try #require(button(ask)?.accessibilityPerformPress?() == true)
         let deadline = ContinuousClock.now + .seconds(20)
         while button(custom) == nil, ContinuousClock.now < deadline { await Task.yield() }

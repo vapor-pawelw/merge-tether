@@ -443,7 +443,7 @@ import MergeTetherRemote
                         card.actions.append(claim)
                     }
                     projectBoardActions(&card, model: presentation)
-                    if let decision = decisions.pending.first {
+                    if let decision = decisions.primary, decision.holdsWork {
                         projectBusinessDecision(&card, decision: decision)
                     }
                     projectPolicyHolds(&card, model: presentation, monitor: monitor)
@@ -507,10 +507,22 @@ import MergeTetherRemote
     }
 
     private static func projectBusinessDecision(_ card: inout RemoteCard, decision: BusinessDecisionRecord) {
-        card.needsAttention = true
-        card.boardTraits?.needsAttention = true
+        if decision.isPending || decision.deferredCheck?.requiresRetry == true {
+            card.needsAttention = true
+            card.boardTraits?.needsAttention = true
+        }
         card.removeActions { $0.kind == .merge || $0.kind == .enqueueMerge }
         guard card.presentation?.working != true, card.presentation?.statusContext?.refreshFailureHelp == nil else { return }
+        if let check = decision.deferredCheck {
+            // Show the hold on the companion without copying the owner's private answer.
+            card.presentation?.status = String(localized: .BusinessDecisions.decisionSaved)
+            card.presentation?.statusSymbol = check.requiresRetry ? "exclamationmark.triangle" : "clock"
+            card.presentation?.statusPeopleMessage = nil
+            card.presentation?.nextStep = String(localized: check.requiresRetry
+                ? .BusinessDecisions.decisionRetryOnMac : .BusinessDecisions.decisionWaiting)
+            card.presentation?.nextStepExplainsStatus = true
+            return
+        }
         card.presentation?.status = String(localized: .BusinessDecisions.decisionRequired)
         card.presentation?.statusPeopleMessage = nil
         card.presentation?.statusSymbol = "arrow.triangle.branch"

@@ -379,6 +379,48 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Pytanie pozostanie otwarte do czasu potwierdzenia aktualnej decyzji." } }
       }
     },
+    "decision.save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save decision" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz decyzję" } }
+      }
+    },
+    "decision.deferHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will save your decision now. Read-only checks can restart with your answer. Any follow-up will wait for the current work to finish." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether zapisze decyzję od razu. Analizy, które tylko odczytują dane, mogą ruszyć ponownie z Twoją odpowiedzią. Dalsze zmiany poczekają na zakończenie bieżącej pracy." } }
+      }
+    },
+    "decision.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will check this comment when the current work finishes." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Po zakończeniu bieżącej pracy MergeTether ponownie sprawdzi tę uwagę." } }
+      }
+    },
+    "decision.paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether couldn’t verify the decision or start the work. Retry with your current settings." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się potwierdzić decyzji lub wznowić pracy. Spróbuj ponownie z bieżącymi ustawieniami." } }
+      }
+    },
+    "decision.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Check and resume" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdź i wznów" } }
+      }
+    },
+    "decision.retryOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Open the decision on your Mac to check it again and resume work." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Otwórz decyzję na Macu, żeby ponowić sprawdzanie i wznowić pracę." } }
+      }
+    },
     "decision.defer": {
       "extractionState": "manual",
       "localizations": {
@@ -445,8 +487,8 @@
     "decision.busy": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Another action is in progress for this MR. Try again when it finishes." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Trwa inna operacja dla tego MR. Spróbuj ponownie po jej zakończeniu." } }
+        "en": { "stringUnit": { "state": "translated", "value": "A decision check is already in progress. Try again when it finishes." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Trwa już sprawdzanie decyzji. Spróbuj ponownie po jego zakończeniu." } }
       }
     },
     "decision.unavailable": {

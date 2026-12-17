@@ -31,13 +31,13 @@ extension SettingsManager {
         return agentContexts.decisions(for: key)
     }
 
-    /// Only open questions and their verified answers can block or authorize work on a note.
+    /// Resolved threads supply context only. Open threads can hold or authorize work.
     func businessDecisions(for target: MRAutomationScope.Target) -> [BusinessDecisionRecord] {
         storedBusinessDecisions(for: target).filter { !$0.isContextOnly }
     }
 
     func pendingBusinessNotes(for target: MRAutomationScope.Target) -> Set<Int> {
-        Set(businessDecisions(for: target).filter(\.isPending).map(\.noteID))
+        Set(businessDecisions(for: target).filter(\.holdsWork).map(\.noteID))
     }
 
     func comparisonNoteIDs(for target: MRAutomationScope.Target) -> [Int] {
@@ -48,7 +48,7 @@ extension SettingsManager {
     func businessReplyRevision(for target: MRAutomationScope.Target, discussionID: String?) -> String? {
         guard let discussionID else { return "" }
         let records = businessDecisions(for: target).filter { $0.evidence.discussionID == discussionID }
-        guard !records.contains(where: \.isPending) else { return nil }
+        guard !records.contains(where: \.holdsWork) else { return nil }
         return records.map { "|decision:" + $0.id.uuidString }.joined()
     }
 
@@ -58,14 +58,14 @@ extension SettingsManager {
         let records = businessDecisions(for: target)
         return ids.allSatisfy { noteID, id in
             guard let record = records.first(where: { $0.id == id && $0.noteID == noteID }),
-                  !record.isPending, record.evidence.canVerify else { return false }
+                  !record.holdsWork, record.evidence.canVerify else { return false }
             return record.evidence == decisionEvidence(for: target, request: request, discussions: discussions, noteID: noteID)
         }
     }
 
     func businessDecisionIDs(for target: MRAutomationScope.Target, noteIDs: Set<Int>) -> [Int: UUID] {
         Dictionary(uniqueKeysWithValues: businessDecisions(for: target).filter {
-            !$0.isPending && noteIDs.contains($0.noteID)
+            !$0.holdsWork && noteIDs.contains($0.noteID)
         }.map { ($0.noteID, $0.id) })
     }
 
@@ -77,7 +77,7 @@ extension SettingsManager {
         let instructions = automation.feedbackTemplateDigest.map { "|author-template:" + $0 } ?? ""
         let records = storedBusinessDecisions(for: target)
         guard !records.isEmpty else { return instructions }
-        let ids = records.map { $0.id.uuidString }.joined(separator: ",")
+        let ids = records.map { $0.id.uuidString + ($0.deferredCheck == nil ? "" : ":held") }.joined(separator: ",")
         // Refresh unanswered comparisons that may assume a new rule is already required.
         // Cache the result even when the baseline or a second outcome cannot be established.
         let comparison = records.contains(where: \.needsScopeReview) ? "|compare-product-scope-v1" : ""
@@ -113,6 +113,7 @@ extension SettingsManager {
             guard !record.isPending else { return nil }
             var saved = record
             saved.sourceResolved = true
+            saved.deferredCheck = nil
             return saved
         }
     }
@@ -139,6 +140,13 @@ extension SettingsManager {
         var held: Set<Int> = []
         func reconcile(_ note: ReReviewAssessment.Note) throws -> ReReviewAssessment.Note {
             let previous = records[note.noteID]
+            // A concurrent assessment may have started before the user answered.
+            // Only the check that owns the deferred answer can consume it.
+            if let previous, previous.deferredCheck != nil {
+                held.insert(note.noteID)
+                return .init(noteID: note.noteID, state: .uncertain, reason: note.reason,
+                             summary: note.summary, manualDecision: previous.question)
+            }
             let fresh = note.manualDecision.flatMap { $0.business != nil && $0.isValid ? $0.redacted : nil }
             guard previous?.isContextOnly == false || fresh != nil else { return note }
             guard let evidence = decisionEvidence(for: target, request: request, discussions: discussions, noteID: note.noteID)

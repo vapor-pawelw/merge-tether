@@ -77,7 +77,7 @@ final class MRFeedbackLaunchCoordinator {
     private struct Operation { let attempt: Attempt; var phase: Phase }
     private var operations: [Key: Operation] = [:]
     private var exhausted: [Key: Context] = [:]
-    private var submitting: Set<MRAgentContextStore.Key> = []
+    private var submitting: [MRAgentContextStore.Key: UUID] = [:]
     private let settings: SettingsManager
     private let glab: GlabService
     private let automation: TodoAutomationService
@@ -242,7 +242,7 @@ final class MRFeedbackLaunchCoordinator {
             projectID: request.projectID, iid: request.iid)
         let noteIDs = noteIDs.subtracting(settings.pendingBusinessNotes(for: target))
         guard !noteIDs.isEmpty else { return nil }
-        if let key = settings.agentContextKey(for: target), submitting.contains(key), submissionIsCurrent == nil { return nil }
+        if let key = settings.agentContextKey(for: target), submitting[key] != nil, submissionIsCurrent == nil { return nil }
         let configuration = settings.automation, rule = configuration.authorFeedback
         let workflow = configuration.workflowRules[.newDiscussion]
         guard rule.runner == .assistant, rule.isConfigured, rule.includes(project: request.webURL.gitLabProjectPath),
@@ -250,7 +250,7 @@ final class MRFeedbackLaunchCoordinator {
                   && configuration.scope.permits(request, host: account.host, username: account.username)
                   && (rule.isEnabled || (workflow.mode == .assistant && workflow.includes(request)))) else { return nil }
         let id = Item.ID(projectID: request.projectID, iid: request.iid)
-        guard !AssistantAutomationRunner.isWorking(on: work(account, id)) else { return nil }
+        guard !automation.hasAssistantWork(on: work(account, id)) else { return nil }
         let context = Context(request: request, noteIDs: noteIDs.sorted(), fingerprint: fingerprint, configuration: configuration,
             decisionRevision: decisionRevision(account: account, id: id))
         guard let attempt = begin(account: account, id: id, context: context, manual: manual) else { return nil }
@@ -265,6 +265,9 @@ final class MRFeedbackLaunchCoordinator {
                 }
             finish(attempt, outcome: outcome)
             return outcome
+        } catch AssistantAutomationRunner.HandoffError.mergeRequestBusy where submissionIsCurrent != nil {
+            // A worker or pipeline reservation may have won the slot during the final reads.
+            return .notAdmitted(.deferredDecision)
         } catch {
             fail(attempt)
             Log.monitor.error("Could not handle verified author feedback: \(String(describing: error), privacy: .private)")
@@ -272,21 +275,36 @@ final class MRFeedbackLaunchCoordinator {
         }
     }
 
-    private func beginDecisionCheck(_ record: BusinessDecisionRecord) throws -> BusinessDecisionSubmission {
-        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
-        let work = AssistantAutomationRunner.MergeRequestWork(host: record.key.host,
-            projectID: record.key.request.projectID, iid: record.key.request.iid)
-        guard !AssistantAutomationRunner.isWorking(on: work),
-              !settings.assistantHandoffs.contains(where: {
-                  $0.key.work == work && $0.key.username == submission.target.username && $0.operationalExecution?.state.isActive == true
-              }), submitting.insert(record.key).inserted else { throw BusinessDecisionSubmission.Error.busy }
-        return submission
+    func willDefer(_ submission: BusinessDecisionSubmission) -> Bool {
+        let record = submission.record
+        return record.deferredCheck != nil || submitting[record.key] != nil || hasOtherWork(submission)
+    }
+
+    func isChecking(_ record: BusinessDecisionRecord) -> Bool {
+        submitting[record.key] == record.id
+    }
+
+    func isPreparing(_ key: MRAgentContextStore.Key) -> Bool {
+        if submitting[key] != nil { return true }
+        guard let account, case .preparing = operations[Key(account: account, id: key.request)]?.phase else { return false }
+        return true
+    }
+
+    private func hasOtherWork(_ submission: BusinessDecisionSubmission) -> Bool {
+        guard let account else { return true }
+        let id = submission.record.key.request
+        let work = work(account, id)
+        if case .preparing = operations[Key(account: account, id: id)]?.phase { return true }
+        return automation.hasAssistantWork(on: work) || automation.hasActiveAction(for: submission.target)
+            || settings.assistantHandoffs.contains {
+                $0.key.work == work && settings.handoffMatchesAccount($0, host: account.host, username: account.username)
+                    && ($0.operationalExecution?.state.isActive == true || $0.execution?.pendingWorkerAudit?.blocksManualWorker == true)
+            }
     }
 
     func removeDecision(_ record: BusinessDecisionRecord) throws {
         guard !record.isPending else { throw BusinessDecisionSubmission.Error.incomplete }
-        let submission = try beginDecisionCheck(record)
-        defer { submitting.remove(record.key) }
+        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
         // Removing the answer must not silently clear an unresolved product question.
         let pending = record.isContextOnly ? nil : BusinessDecisionRecord(key: record.key,
             question: record.question, evidence: record.evidence)
@@ -295,31 +313,91 @@ final class MRFeedbackLaunchCoordinator {
 
     func requestOptions(for record: BusinessDecisionRecord,
                         verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> BusinessDecisionRecord {
-        let submission = try beginDecisionCheck(record)
-        defer { submitting.remove(record.key) }
+        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
+        guard submitting[record.key] == nil else { throw BusinessDecisionSubmission.Error.busy }
+        submitting[record.key] = record.id
+        defer { submitting[record.key] = nil }
         return try await submission.requestOptions(verify: verify)
     }
 
     @discardableResult
     func submit(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
+                deferCheck: Bool = false,
                 verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> Outcome {
         guard let candidate = record.answering(selection) else { throw BusinessDecisionSubmission.Error.incomplete }
-        let submission = try beginDecisionCheck(record)
-        defer { submitting.remove(record.key) }
+        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
         if record.isContextOnly {
             try submission.replace(record, with: candidate)
             return .notAdmitted(.noActionableFeedback)
         }
+        if submitting[record.key] == record.id && record.deferredCheck == nil { throw BusinessDecisionSubmission.Error.busy }
+        if deferCheck || willDefer(submission) {
+            return try enqueue(candidate, replacing: record, submission: submission)
+        }
+        return try await checkAndResume(submission, candidate: candidate, verify: verify)
+    }
+
+    private func enqueue(_ candidate: BusinessDecisionRecord, replacing previous: BusinessDecisionRecord,
+                         submission: BusinessDecisionSubmission) throws -> Outcome {
+        var saved = candidate
+        saved.deferredCheck = submission.deferredCheck
+        try submission.replace(previous, with: saved)
+        return .notAdmitted(.deferredDecision)
+    }
+
+    func retryDeferredDecision(_ record: BusinessDecisionRecord) throws {
+        guard !record.isPending, !record.isContextOnly, record.deferredCheck?.requiresRetry == true else {
+            throw BusinessDecisionSubmission.Error.stale
+        }
+        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
+        _ = try enqueue(record, replacing: record, submission: submission)
+    }
+
+    /// The saved answer owns its outstanding check. No second queue or prompt contains the choice.
+    func resumeDeferredDecisions(verify: @escaping ReReviewCoordinator.Verify,
+                                 whenReady: (BusinessDecisionSubmission) -> Bool = { _ in true }) async {
+        guard let account, let userID = settings.authenticatedAccountID(host: account.host, username: account.username) else { return }
+        let waiting = settings.agentContexts.deferredDecisions(provider: glab.provider, host: account.host, userID: userID)
+        for record in waiting {
+            guard !Task.isCancelled, self.account == account else { return }
+            guard glab.boardFilter.includes(record.evidence.request.url),
+                  let submission = try? BusinessDecisionSubmission(record, settings: settings, glab: glab),
+                  whenReady(submission), submitting[record.key] == nil, !hasOtherWork(submission) else { continue }
+            do {
+                _ = try await checkAndResume(submission, candidate: record, verify: verify)
+            } catch {
+                // A close, edit or conflicting assessment may already have superseded this exact answer.
+                guard !Task.isCancelled, self.account == account, submission.isCurrent(record),
+                      !hasOtherWork(submission) else { continue }
+                var paused = record
+                paused.deferredCheck?.requiresRetry = true
+                try? submission.replace(record, with: paused)
+            }
+        }
+    }
+
+    private func checkAndResume(_ submission: BusinessDecisionSubmission, candidate: BusinessDecisionRecord,
+                                verify: @escaping ReReviewCoordinator.Verify) async throws -> Outcome {
+        let record = submission.record
+        submitting[record.key] = record.id
+        defer { submitting[record.key] = nil }
         let verified = try await submission.check(candidate, verify: verify)
         guard submission.isCurrent(record) else { throw BusinessDecisionSubmission.Error.stale }
-        try submission.replace(record, with: candidate)
+        let confirmed = verified.decision
+        if verified.needsWork && hasOtherWork(submission) {
+            return try enqueue(confirmed, replacing: record, submission: submission)
+        }
+        try submission.replace(record, with: confirmed)
         guard verified.needsWork else { return .notAdmitted(.noActionableFeedback) }
         let result = await prepareVerified(request: verified.request, noteIDs: [record.noteID],
-            fingerprint: record.evidence.fingerprint,
-            residual: .init(notes: [], semanticContextFingerprint: record.evidence.semanticContext),
-            manual: true, submissionIsCurrent: { submission.isCurrent(candidate) })
+            fingerprint: confirmed.evidence.fingerprint,
+            residual: .init(notes: [], semanticContextFingerprint: confirmed.evidence.semanticContext),
+            manual: true, submissionIsCurrent: { submission.isCurrent(confirmed) })
         guard let result, case .admitted = result else {
-            try submission.replace(candidate, with: record)
+            if submission.isCurrent(confirmed), result == .notAdmitted(.deferredDecision) || hasOtherWork(submission) {
+                return try enqueue(confirmed, replacing: confirmed, submission: submission)
+            }
+            try submission.replace(confirmed, with: record)
             if result == .notAdmitted(.contextChanged) { throw BusinessDecisionSubmission.Error.stale }
             throw BusinessDecisionSubmission.Error.unavailable
         }
