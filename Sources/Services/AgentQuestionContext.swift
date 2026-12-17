@@ -618,7 +618,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         let questions = lane == "Own" ? settings.businessDecisions(for: target).filter {
             $0.isPending && $0.evidence.request.url == url
         }.prefix(3).map { record in
-            AgentQuestionContext.Card.BusinessQuestion(noteID: record.noteID, question: record.question.question,
+            AgentQuestionContext.Card.BusinessQuestion(noteID: record.noteID, question: record.currentQuestion.question,
                 consequence: record.cardMessage, options: record.question.business?.availableOptions ?? [],
                 whereToChoose: String(localized: .BusinessDecisions.decisionOnMac))
         } : []

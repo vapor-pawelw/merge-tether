@@ -55,12 +55,14 @@ import MergeTetherRemote
         let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
         for record in decisions.pending {
             let noteURL = request.webURL.reviewNoteURL(record.noteID)
-            let question = record.question.question
+            let question = record.currentQuestion.question
             let summary = [question, record.cardMessage == question ? nil : record.cardMessage,
                            String(localized: .BusinessDecisions.decisionOnMac)].compactMap { $0 }
             details.feedback.append(.init(label: String(localized: .BusinessDecisions.decisionRequired),
                 value: summary.joined(separator: "\n\n"), url: noteURL))
-            appendDecision(record.question, to: &details, url: noteURL, includeQuestion: false)
+            if !record.hasPreviousQuestionOnly {
+                appendDecision(record.question, to: &details, url: noteURL, includeQuestion: false)
+            }
         }
         if let feedback = item.authorFeedbackStatus, feedback.head == request.sha,
            feedback.semanticContextFingerprint == request.semanticContextFingerprint,

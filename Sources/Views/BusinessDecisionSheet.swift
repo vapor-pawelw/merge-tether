@@ -24,7 +24,7 @@ struct BusinessDecisionSheet: View {
         _record = State(initialValue: record)
         _selection = State(initialValue: selection ?? record.savedSelection)
         _step = State(initialValue: step)
-        _expanded = State(initialValue: expanded || record.question.business?.availableOptions.isEmpty == true)
+        _expanded = State(initialValue: expanded || record.needsComparison && !record.hasPreviousQuestionOnly)
     }
 
     var body: some View {
@@ -74,11 +74,11 @@ struct BusinessDecisionSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 11) {
             heading
-            Text(verbatim: record.question.question)
+            Text(verbatim: record.currentQuestion.question)
                 .font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text(verbatim: record.question.context)
+            Text(verbatim: record.currentQuestion.context)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let change = record.change {
                 VStack(alignment: .leading, spacing: 6) {
@@ -153,7 +153,7 @@ struct BusinessDecisionSheet: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-        } else {
+        } else if !record.hasPreviousQuestionOnly {
             Text(.BusinessDecisions.decisionIncomplete).foregroundStyle(.secondary)
         }
         if comparing {
@@ -259,6 +259,10 @@ struct BusinessDecisionSheet: View {
                     }
                 }
                 Text(verbatim: record.evidence.excerpt)
+                if record.hasPreviousQuestionOnly {
+                    fact(.BusinessDecisions.decisionPrevious, record.question.question)
+                    Text(verbatim: record.question.context)
+                }
                 fact(.BusinessDecisions.decisionCriterion, record.question.business?.requirement ?? "")
                 fact(.BusinessDecisions.decisionBeforeMR, record.question.business?.baselineOutcome ?? "")
                 fact(.BusinessDecisions.decisionRuleAuthority, record.question.business?.ruleAuthority ?? "")
@@ -280,7 +284,10 @@ struct BusinessDecisionSheet: View {
             .textSelection(.enabled)
             .padding(.top, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-        } label: { Text(.BusinessDecisions.decisionEvidence).fontWeight(.medium) }
+        } label: {
+            Text(record.hasPreviousQuestionOnly ? .BusinessDecisions.decisionPriorEvidence : .BusinessDecisions.decisionEvidence)
+                .fontWeight(.medium)
+        }
     }
 
     @ViewBuilder private func fact(_ label: LocalizedStringResource, _ text: String) -> some View {
