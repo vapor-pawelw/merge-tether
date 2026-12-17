@@ -3270,6 +3270,7 @@ final class MergeRequestAttentionMonitor {
         let originRevision = commentOriginRevision
         let needsPreparedDraft = requiresPreparedDraft
             || policy.requiresPreparedReviewFinding(draft, request: request, host: account.host, userID: user.id)
+        guard let decision = settings.businessReplyRevision(for: target, discussionID: draft.discussionID) else { return nil }
         guard await permitsAssistantAutomation(for: account),
               let basis = await automaticPublicationBasis(draft, id: id, account: account,
                 appReceipt: authorReply?.appReceipt, requiresPreparedDraft: needsPreparedDraft),
@@ -3287,6 +3288,7 @@ final class MergeRequestAttentionMonitor {
                 && self.isCurrent(account) && self.permitsAutomaticPublication(of: request, account: account)
                 && settings.automation == configuration
                 && settings.publicationPolicy(for: target) == policy
+                && settings.businessReplyRevision(for: target, discussionID: draft.discussionID) == decision
                 && self.openItems.first(where: { $0.id == id })?.observedEvidenceContext
                     .binds(to: request.evidenceContext(), policy: .requestText) == true
                 && ReviewVerdictStore.verdict(host: account.host, projectID: id.projectID, iid: id.iid, user: user, in: self.verdictDirectory) == proofVerdict

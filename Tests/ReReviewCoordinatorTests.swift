@@ -4,6 +4,55 @@ import Testing
 
 @MainActor
 struct ReReviewCoordinatorTests {
+    @Test(arguments: ["fresh", "held", "answered"])
+    func standaloneReviewChecksTheSameProductDecisionAsAuthorFeedback(_ scenario: String) async throws {
+        // given
+        let f = try Fixture()
+        defer { f.close() }
+        f.settings.automation.autoVerifyReReview = true
+        let target = f.context.target
+        try #require(f.settings.bindAuthenticatedAccount(.init(host: target.host, username: "me", userID: 3)))
+        let head = String(repeating: "a", count: 40)
+        let base = String(repeating: "b", count: 40)
+        f.gitlab.write("request", Fixture.requestJSON.replacingOccurrences(of: #""sha":"head""#, with:
+            #""sha":"\#(head)","diff_refs":{"head_sha":"\#(head)","base_sha":"\#(base)"}"#))
+        let request = try f.request()
+        let threads = try f.discussions()
+        let question = ReReviewAssessment(notes: [try BusinessDecisionFixture.note(40)])
+        var decisionID: UUID?
+        if scenario != "fresh" {
+            _ = try f.settings.reconcileBusinessDecisions(question, for: target, request: request, discussions: threads)
+            if scenario == "answered" {
+                let record = try #require(f.settings.businessDecisions(for: target).first)
+                var selection = BusinessDecision.Selection()
+                selection.choice = .option(0)
+                let answered = try #require(record.answering(selection))
+                try #require(f.settings.agentContexts.saveDecisions([answered], for: record.key))
+                decisionID = answered.id
+            }
+        }
+        var checks = 0
+        let coordinator = f.coordinator(verify: { input, _, _ in
+            checks += 1
+            #expect(input.businessDecisions.first?.id == decisionID)
+            if scenario == "fresh" { return question }
+            return .init(notes: [.init(noteID: 40, state: .addressed, reason: "Verified correction and public reply.",
+                appliedBusinessDecisionID: input.businessDecisions.first?.id)])
+        })
+        defer { coordinator.reset() }
+        // when
+        await coordinator.refresh(for: request, feedback: try f.feedback(), draftCount: 0,
+            context: f.context, user: f.user, discussions: threads)
+        let deadline = ContinuousClock.now + .seconds(3)
+        while coordinator.isVerifying && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // then
+        #expect(checks == 1)
+        #expect(f.settings.pendingBusinessNotes(for: target) == (scenario == "answered" ? [] : [40]))
+        #expect(f.gitlab.text("requested").isEmpty == (scenario != "answered"))
+    }
+
     @Test(arguments: [true, false])
     func reReviewWaitsForMatchingAuthorAssessmentAndOnlyFallsBackWithoutAResult(_ authorSucceeds: Bool) async throws {
         let fixture = try Fixture()

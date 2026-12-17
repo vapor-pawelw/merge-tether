@@ -1,0 +1,294 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "decision.required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Business decision needed" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Potrzebna decyzja biznesowa" } }
+      }
+    },
+    "decision.compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Compare options" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Porównaj warianty" } }
+      }
+    },
+    "decision.saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Business decision saved" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisano decyzję biznesową" } }
+      }
+    },
+    "decision.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Change decision" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zmień decyzję" } }
+      }
+    },
+    "decision.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "All decisions" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wszystkie decyzje" } }
+      }
+    },
+    "decision.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose one option" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wybierz jeden wariant" } }
+      }
+    },
+    "decision.customer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Effect on users" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Skutek dla użytkowników" } }
+      }
+    },
+    "decision.tradeOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cost or limitation" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Koszt lub ograniczenie" } }
+      }
+    },
+    "decision.scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Scope" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zakres" } }
+      }
+    },
+    "decision.recommended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Recommended" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Rekomendacja" } }
+      }
+    },
+    "decision.selected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Selected" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wybrano" } }
+      }
+    },
+    "decision.custom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Specify another outcome" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz inne rozstrzygnięcie" } }
+      }
+    },
+    "decision.customPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Describe the intended behavior and who it affects." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Opisz oczekiwane zachowanie i kogo ma dotyczyć." } }
+      }
+    },
+    "decision.followUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "One more decision is needed" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Potrzebne jest jeszcze jedno ustalenie" } }
+      }
+    },
+    "decision.inputPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Enter the missing rule" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Podaj brakującą regułę" } }
+      }
+    },
+    "decision.next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "What happens next" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Co stanie się dalej" } }
+      }
+    },
+    "decision.verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will recheck the current MR and resume only this work with the existing permissions." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether ponownie sprawdzi MR i wznowi tylko tę część pracy zgodnie z bieżącymi uprawnieniami." } }
+      }
+    },
+    "decision.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your choice stays private. Saving it does not publish a reply, resolve a thread, edit an issue, change permissions or merge the MR." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wybór jest prywatny. Sam zapis nie publikuje odpowiedzi, nie zamyka dyskusji, nie zmienia zadania ani uprawnień i nie scala MR." } }
+      }
+    },
+    "decision.evidence": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Facts, unknowns and sources" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Fakty, niewiadome i źródła" } }
+      }
+    },
+    "decision.source": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Original comment" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Uwaga źródłowa" } }
+      }
+    },
+    "decision.criterion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Acceptance criterion" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kryterium akceptacji" } }
+      }
+    },
+    "decision.facts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Verified facts" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Potwierdzone fakty" } }
+      }
+    },
+    "decision.unknowns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "What remains unknown" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Czego jeszcze nie wiemy" } }
+      }
+    },
+    "decision.impact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Effect on merge" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpływ na scalenie" } }
+      }
+    },
+    "decision.sources": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sources" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Źródła" } }
+      }
+    },
+    "decision.defer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Decide later" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zdecyduję później" } }
+      }
+    },
+    "decision.submit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save decision and resume" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz decyzję i wznów" } }
+      }
+    },
+    "decision.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking the decision and the current MR…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdzam decyzję i aktualny stan MR…" } }
+      }
+    },
+    "decision.incomplete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The comparison is incomplete. Check the facts below and specify your decision in your own words." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Brakuje danych do porównania wariantów. Sprawdź poniższe fakty i wpisz własne rozstrzygnięcie." } }
+      }
+    },
+    "decision.noBase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The current comparison base is unavailable. Refresh the MR before saving." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Brakuje aktualnej podstawy porównania. Odśwież MR przed zapisem." } }
+      }
+    },
+    "decision.savedChoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Saved choice" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisany wybór" } }
+      }
+    },
+    "decision.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "What changed" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Co się zmieniło" } }
+      }
+    },
+    "decision.previous": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Previously" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Poprzednio" } }
+      }
+    },
+    "decision.stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The MR, discussion or instructions changed. Reopen the current question before deciding." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zmienił się MR, dyskusja lub instrukcje. Przed podjęciem decyzji otwórz aktualne pytanie." } }
+      }
+    },
+    "decision.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Another action is in progress for this MR. Try again when it finishes." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Trwa inna operacja dla tego MR. Spróbuj ponownie po jej zakończeniu." } }
+      }
+    },
+    "decision.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Could not verify or resume this work. Check the connection, assistant and permissions, then try again." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się sprawdzić decyzji lub wznowić pracy. Sprawdź połączenie, asystenta i uprawnienia, a potem spróbuj ponownie." } }
+      }
+    },
+    "decision.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The answer needs clarification. Specify the rule for everyone affected." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Doprecyzuj odpowiedź. Określ regułę dla wszystkich, których dotyczy zmiana." } }
+      }
+    },
+    "decision.onMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Choose Compare options on the MR card or in its details on your Mac." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Na Macu wybierz „Porównaj warianty” na karcie MR lub w szczegółach." } }
+      }
+    },
+    "decision.limit.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Use at most %lld characters." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz maksymalnie %lld znaków." } }
+      }
+    },
+    "decision.count.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "variations": { "plural": {
+          "one": { "stringUnit": { "state": "translated", "value": "%lld pending decision" } },
+          "other": { "stringUnit": { "state": "translated", "value": "%lld pending decisions" } }
+        } } },
+        "pl": { "variations": { "plural": {
+          "one": { "stringUnit": { "state": "translated", "value": "%lld decyzja czeka" } },
+          "few": { "stringUnit": { "state": "translated", "value": "%lld decyzje czekają" } },
+          "many": { "stringUnit": { "state": "translated", "value": "%lld decyzji czeka" } },
+          "other": { "stringUnit": { "state": "translated", "value": "%lld decyzji czeka" } }
+        } } }
+      }
+    }
+  },
+  "version": "1.0"
+}

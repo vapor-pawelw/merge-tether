@@ -1,0 +1,88 @@
+import Foundation
+
+/// A sheet is an immutable snapshot. The owner submits one answer for one note and one account.
+@MainActor
+struct BusinessDecisionSubmission {
+    enum Error: Swift.Error, Equatable {
+        case incomplete, busy, stale, unavailable, conflict(String)
+    }
+
+    struct Verified {
+        let request: GitLabMergeRequest
+        let needsWork: Bool
+    }
+
+    let target: MRAutomationScope.Target
+    let record: BusinessDecisionRecord
+    let candidate: BusinessDecisionRecord
+    let settings: SettingsManager
+    let glab: GlabService
+    private let revision: UInt64
+    private let configuration: AutomationSettings
+    private let ignoredRevision: String
+
+    init(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
+         settings: SettingsManager, glab: GlabService) throws {
+        guard let candidate = record.answering(selection) else { throw Error.incomplete }
+        guard let username = glab.currentUsername else { throw Error.stale }
+        target = .mergeRequest(host: record.key.host, username: username, projectID: record.key.request.projectID,
+                               iid: record.key.request.iid)
+        self.record = record
+        self.candidate = candidate
+        self.settings = settings
+        self.glab = glab
+        revision = glab.accountRevision
+        configuration = settings.automation
+        ignoredRevision = settings.feedbackSuggestionDecisions.revision(for: target)
+        guard isCurrent(record) else { throw Error.stale }
+    }
+
+    func isCurrent(_ expected: BusinessDecisionRecord) -> Bool {
+        !Task.isCancelled && glab.accountRevision == revision && glab.resolvedHost == target.host
+            && glab.currentUsername == target.username && glab.provider == expected.key.provider
+            && settings.agentContextKey(for: target) == expected.key && settings.accountReadyForWrites(target)
+            && settings.automaticActionsAllowed && settings.automation == configuration
+            && settings.agentContextRevision(for: target) == record.evidence.agentContextRevision
+            && settings.feedbackSuggestionDecisions.revision(for: target) == ignoredRevision
+            && !settings.ignoredMergeRequests.contains(target) && !settings.mrLifecycleLedger.isSuppressed(target)
+            && settings.businessDecisions(for: target).contains(expected)
+    }
+
+    private func read() async throws -> (GitLabAuthenticatedUser, GitLabMergeRequest, [GitLabMergeRequestDiscussion]) {
+        guard isCurrent(record) else { throw Error.stale }
+        let source = record.key.request
+        let user = try await glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username,
+                                                          expectedUserID: record.key.userID)
+        let request = try await glab.fetchMergeRequest(projectID: source.projectID, iid: source.iid, host: target.host)
+        let discussions = try await glab.fetchMergeRequestDiscussions(projectID: source.projectID, iid: source.iid, host: target.host)
+        guard isCurrent(record), settings.owns(request, userID: user.id),
+              settings.decisionEvidence(for: target, request: request, discussions: discussions, noteID: record.noteID) == record.evidence
+        else { throw Error.stale }
+        return (user, request, discussions)
+    }
+
+    func check(verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
+        let (user, request, discussions) = try await read()
+        let result = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
+            user: user, host: target.host, settings: settings, glab: glab, candidate: candidate, verify: verify)
+        let (_, live, _) = try await read()
+        guard let verdict = result.assessment.assessedNotes.first(where: { $0.noteID == record.noteID }),
+              result.assessment.assessedNotes.filter({ $0.noteID == record.noteID }).count == 1 else { throw Error.stale }
+        guard verdict.applies(candidate) else {
+            guard verdict.manualDecision?.business != nil else { throw Error.incomplete }
+            throw Error.conflict(String(GlabService.redactWorkflowEvidence(verdict.reason).prefix(600)))
+        }
+        let owed = result.assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: user.id,
+            excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: target.host, username: user.username))
+        return .init(request: live, needsWork: result.assessment.automaticWorkNoteIDs.contains(record.noteID)
+            || owed.contains(record.noteID))
+    }
+
+    func replace(_ previous: BusinessDecisionRecord, with updated: BusinessDecisionRecord) throws {
+        let store = settings.agentContexts
+        var entries = store.decisions(for: previous.key)
+        guard let index = entries.firstIndex(of: previous) else { throw Error.stale }
+        entries[index] = updated
+        guard store.saveDecisions(entries, for: previous.key) else { throw Error.unavailable }
+    }
+}

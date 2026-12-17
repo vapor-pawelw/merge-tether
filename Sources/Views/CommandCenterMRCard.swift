@@ -63,6 +63,7 @@ private struct CommandCenterMRCardContent: View {
     let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
     private var humanAction: MRHumanAction? { presentation.humanAction }
+    private var decisions: BusinessDecisionPresentation { .init(row: row, monitor: monitor) }
 
     private var contentOpacity: Double { isDraft ? 0.5 : 1 }
     private var showsInlineHide: Bool { isNewReview && row.waitsForReviewStart && reviewingContext.nextStep == .runReview }
@@ -99,7 +100,9 @@ private struct CommandCenterMRCardContent: View {
                     if let pendingPrimary {
                         primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
                     } else {
-                        primaryAction
+                        if !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
+                            primaryAction
+                        }
                         if presentation.showsManualApprovalShortcut,
                            let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
                            approval.change == .approve {
@@ -213,6 +216,7 @@ private struct CommandCenterMRCardContent: View {
                     .labelStyle(BoardCardStatusLabelStyle())
                     .font(.subheadline)
                 }
+                BusinessDecisionPanel(presentation: decisions, monitor: monitor)
                 attentionAndDrafts
                 if let retryError {
                     Label { Text(verbatim: retryError) } icon: {
@@ -284,7 +288,7 @@ private struct CommandCenterMRCardContent: View {
         if !item.drafts.isEmpty && !monitor.attention.draftWorkerIDs(for: item.id).isEmpty {
             DraftPreparationWarning()
         }
-        if humanAction != nil {
+        if humanAction != nil && !decisions.replaces(humanAction) {
             MergeRequestAttentionCallout(message: presentation.message)
                 .font(.callout.weight(.medium))
                 .lineLimit(3)

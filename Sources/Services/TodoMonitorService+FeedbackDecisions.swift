@@ -37,13 +37,17 @@ extension TodoMonitorService {
                                                  concernSummary: String, concernReason: String,
                                                  for target: MRAutomationScope.Target) async throws {
         try validateFeedbackDecisionTarget(target)
+        if let noteID, settings.pendingBusinessNotes(for: target).contains(noteID) {
+            throw FeedbackSuggestionDecisionError.invalidConcern
+        }
         guard !concernSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !concernReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw FeedbackSuggestionDecisionError.invalidConcern
         }
         let (user, discussions, revision) = try await readFeedbackDecisionEvidence(for: target, confirmation: confirmation)
         let sources = discussions.flatMap(\.notes).filter { $0.id == noteID }
-        guard noteID != nil, sources.count == 1, let source = sources.first,
+        guard let noteID, !settings.pendingBusinessNotes(for: target).contains(noteID),
+              sources.count == 1, let source = sources.first,
               source.system == false, source.author?.id != user.id,
               IgnoredFeedbackSuggestion.revision(of: source) != nil else {
             throw FeedbackSuggestionDecisionError.sourceChanged

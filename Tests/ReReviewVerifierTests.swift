@@ -4,6 +4,54 @@ import Testing
 
 @Suite("Headless re-review verification")
 struct ReReviewVerifierTests {
+    @Test(arguments: AutomationAssistant.allCases, [true, false])
+    func verifierCanOnlyApplyTheSuppliedAnswerToItsOwnNote(_ assistant: AutomationAssistant, correct: Bool) async throws {
+        // given
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appending(path: "cli")
+        let id = UUID()
+        try Data("""
+            #!/usr/bin/python3
+            import json,pathlib,sys
+            args=sys.argv[1:]
+            prompt=sys.stdin.read()
+            pathlib.Path(__file__+'.prompt').write_text(prompt)
+            result={'notes':[{'noteID':10,'state':'blocking','reason':'The exemption still needs a regression test.',
+                     'appliedBusinessDecisionID':'\(correct ? id.uuidString : UUID().uuidString)'}]}
+            if args[0]=='exec': json.dump(result,open(args[args.index('-o')+1],'w'))
+            elif args[0]=='run': \(OpenCodeCLITests.emitResult)
+            else: print(json.dumps({'is_error':False,'structured_output':result}))
+            """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(
+            #"[{"id":"receipt","notes":[{"id":10,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Consider adding accounts."}]}]"#.utf8))
+        let question = try #require(try BusinessDecisionFixture.note().manualDecision)
+        let business = try #require(question.business)
+        var input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
+            title: "Library receipts", diff: "Add receipts.", discussions: discussions,
+            target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
+                url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me"))
+        input.businessDecisions = [.init(id: id, noteID: 10, requirement: business.requirement, question: question.question,
+            answer: .init(option: business.options.first, detail: nil), originalHead: input.headSHA,
+            originalBase: String(repeating: "b", count: 40), rechecking: false)]
+        // when + then
+        if correct {
+            let result = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
+            #expect(result.notes.first?.appliedBusinessDecisionID == id)
+            #expect(result.automaticWorkNoteIDs == [10])
+            let prompt = try String(contentsOf: URL(fileURLWithPath: script.path + ".prompt"), encoding: .utf8)
+            #expect(prompt.contains(id.uuidString))
+            #expect(prompt.contains(business.options[0].scope))
+            #expect(!prompt.contains(business.options[1].scope))
+        } else {
+            await #expect(throws: ReReviewVerifier.VerificationError.self) {
+                try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
+            }
+        }
+    }
+
     @Test func verifierSchemaRequiresAStandaloneExplanationForManualDecisions() throws {
         let document = try #require(JSONSerialization.jsonObject(with: Data(ReReviewVerifier.schema.utf8)) as? [String: Any])
         let properties = try #require(document["properties"] as? [String: Any])
@@ -11,17 +59,17 @@ struct ReReviewVerifierTests {
         let item = try #require(notes["items"] as? [String: Any])
         let fields = try #require(item["properties"] as? [String: Any])
         let decision = try #require(fields["manualDecision"] as? [String: Any])
-        #expect(Set(decision["required"] as? [String] ?? []) == Set(FeedbackManualDecisionFixture.context.keys))
+        #expect(Set(decision["required"] as? [String] ?? []) == Set(FeedbackManualDecisionFixture.context.keys).union(["business"]))
     }
 
-    @Test(arguments: AutomationAssistant.allCases)
-    func manualDecisionsSurviveProviderDecodingWithoutBecomingCodingWork(_ assistant: AutomationAssistant) async throws {
+    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    func manualDecisionsSurviveProviderDecodingWithoutBecomingCodingWork(_ assistant: AutomationAssistant, business: Bool) async throws {
         // given
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = folder.appending(path: "cli")
-        let expected = ReReviewAssessment(notes: [try FeedbackManualDecisionFixture.note(),
+        let expected = ReReviewAssessment(notes: [try business ? BusinessDecisionFixture.note() : FeedbackManualDecisionFixture.note(),
             .init(noteID: 20, state: .blocking, reason: "Correct the independent retry")])
         try JSONEncoder().encode(expected).write(to: folder.appending(path: "result.json"))
         try Data("""
@@ -51,6 +99,9 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains("A conditional request to preserve"))
         #expect(prompt.contains("A reviewer may explicitly allow documenting a provider limitation as an alternative"))
         #expect(prompt.contains("other independent corrections must continue"))
+        #expect(prompt.contains("A conditional"))
+        #expect(prompt.contains("waives an explicit acceptance criterion"))
+        #expect(prompt.contains("For business decisions, write this note's reason and summary in \(BusinessDecisionInstructions.language)"))
     }
 
     @Test func verifierOutputCanRepresentRejectedSeparatelyFromCorrectedAndIgnoredFeedback() throws {

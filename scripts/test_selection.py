@@ -31,6 +31,7 @@ GROUPS = {
                      "RemoteHostDetailTests", "MRSettingsRecordTests", "StalePipelineJobTests"],
     "feedback": ["AuthorFeedbackPolicyTests", "AuthorFeedbackCoordinatorTests", "AuthorFeedbackMergeTests",
                  "ReReviewAssessmentTests", "ReReviewVerifierTests", "VerifiedAuthorFeedbackTests",
+                 "BusinessDecisionTests", "BusinessDecisionPresentationTests", "MRFeedbackLaunchCoordinatorTests",
                  "ConfirmationQueueTests", "MergeRequestTodoRoutingTests", "MRAutomationHistoryTests", "DraftProofRecoveryTests",
                  "MRCatalogStalenessTests", "NewReviewIntakeTests", "MRProgressPresentationTests",
                  "FollowUpPushPermissionTests", "MRHumanActionTests", "RemoteBoardAdapterTests",

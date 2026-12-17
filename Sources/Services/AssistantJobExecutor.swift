@@ -55,6 +55,7 @@ enum AssistantJobExecutor {
     static func execute(_ handoff: AssistantAutomationRunner.Handoff, settings: SettingsManager,
                         glab injectedGlab: GlabService? = nil, pipelineWorkDetector: ExistingPipelineWorkDetector = .init(),
                         followUpDirectory: URL = FollowUpVerificationStore.directory,
+                        verifyFeedback: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier,
                         detectCLI: @MainActor (AutomationAssistant) async -> AssistantDependencyStatus) async throws -> AssistantJobCoordinator.Outcome {
         let workerTimeout = workerExecutionTimeout(for: handoff)
         try validatePersistence(settings)
@@ -104,13 +105,15 @@ enum AssistantJobExecutor {
         if handoff.followUpPushAllowed == true {
             guard settings.automation.permitsFollowUpPush(manual: handoff.manual == true), settings.owns(request, userID: user.id) else { throw ExecutionError.disabledPermission }
         }
+        var repairSnapshot: DraftProofRecoveryCoordinator.Snapshot?
         if let repair = handoff.draftRepair {
             guard handoff.workflow == .followUp, handoff.followUpPushAllowed == true,
                   repair.assistant == handoff.key.assistant,
                   repair.matchesCodingPolicy(settings.automation) else { throw ExecutionError.disabledPermission }
             let snapshot = DraftProofRecoveryCoordinator.Snapshot(request: request, discussions: [], drafts: [],
                 user: user, host: handoff.key.work.host, branchHead: request.sha ?? "")
-            try await DraftReplyRepair.validate(repair, snapshot: snapshot, settings: settings, glab: glab, directory: followUpDirectory, excludingRunID: handoff.id)
+            repairSnapshot = try await DraftReplyRepair.validate(repair, snapshot: snapshot, settings: settings, glab: glab,
+                                                                 directory: followUpDirectory, excludingRunID: handoff.id)
         }
         if let reservation = handoff.pipelineReservation {
             guard settings.owns(request, userID: user.id), request.headPipeline?.id == reservation.pipelineID,
@@ -119,6 +122,10 @@ enum AssistantJobExecutor {
             _ = try await glab.verifiedFailedPipeline(for: request, host: handoff.key.work.host, expectedUser: user)
         }
         let ignoredFeedback = try await IgnoredFeedbackWorkerInstructions.load(for: handoff, settings: settings, glab: glab)
+        let plan = try await AuthorFeedbackWorkerPlan.prepare(handoff, request: request, user: user, settings: settings,
+                                                             glab: glab, repair: repairSnapshot, verify: verifyFeedback)
+        if let stopped = plan.stopped { return stopped }
+        let resultSchema = try AssistantJobResult.schema(for: plan.selected)
         try validateConfiguration(handoff, automation: settings.automation)
         try validateIgnoredTarget(handoff, ignored: settings.ignoredMergeRequests)
         let project = request.webURL.gitLabProjectPath
@@ -176,7 +183,7 @@ enum AssistantJobExecutor {
             iid: request.iid, host: handoff.key.work.host, userID: user.id) : nil
         if let repair = handoff.draftRepair {
             try DraftReplyRepair.validateReservedDraft(repair, drafts: generationBaseline, request: request,
-                user: user, host: handoff.key.work.host)
+                user: user, host: handoff.key.work.host, settings: settings)
         }
         let requiresOwnership = handoff.requiresAuthorOwnership || settings.owns(request, userID: user.id)
         if requiresOwnership, !settings.owns(request, userID: user.id) { throw ExecutionError.disabledPermission }
@@ -407,6 +414,7 @@ enum AssistantJobExecutor {
             \(AssistantJobRecovery.checkstyleEligibilityInstructions)
             Preview the command \(AssistantJobRecovery.checkstyleCommand),
             explain the hook risk, and return a blocked result so MergeTether can ask the user to confirm.
+            \(plan.instructions)
             """ + ignoredFeedback.instructions + ignoredReviewFindings + approvedRevisionInstructions
                 + settings.reviewParticipationPreferences.workerInstructions(host: handoff.key.work.host, username: handoff.key.username)
                 + (isReview ? """
@@ -419,7 +427,7 @@ enum AssistantJobExecutor {
         try AssistantJobJournal.prepare(handoff.id)
         // Keep private context out of the reusable run file and send only the current revision over stdin.
         let contextBlock = try MRAgentContextPrompt.block(agentContext?.text)
-        let input = Data((instructions + contextBlock).utf8)
+        let input = try Data((instructions + plan.privateBlock() + contextBlock).utf8)
         let instructionsURL = folder.appending(path: "instructions.txt")
         try Data(instructions.utf8).write(to: instructionsURL, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: instructionsURL.path)
@@ -437,7 +445,7 @@ enum AssistantJobExecutor {
             }
             // Unattended runs need comparable evidence afterwards; without a baseline they do not start.
             if handoff.manual != true, authorization.auditBaseline?.isComplete != true { throw ExecutionError.auditUnavailable }
-            if requiresLiveWorkflowRule(handoff) || handoff.draftRepair != nil || handoff.pipelineReservation != nil
+            if requiresLiveWorkflowRule(handoff) || handoff.draftRepair != nil || handoff.pipelineReservation != nil || !plan.selected.isEmpty
                 || requiresOwnership && settings.treatAssignedMergeRequestsAsOwn {
                 let latest = try await glab.fetchMergeRequest(projectID: handoff.key.work.projectID,
                     iid: handoff.key.work.iid, host: handoff.key.work.host)
@@ -466,10 +474,11 @@ enum AssistantJobExecutor {
                 let drafts = try? await glab.fetchOwnDraftNotes(projectID: latest.projectID, iid: latest.iid,
                     host: handoff.key.work.host, userID: user.id)
                 try DraftReplyRepair.validateReservedDraft(repair, drafts: drafts, request: latest,
-                    user: user, host: handoff.key.work.host)
+                    user: user, host: handoff.key.work.host, settings: settings)
             }
             try validateWorkerAdmission(handoff, settings: settings, request: latest, detector: pipelineWorkDetector)
             try await stopIfFeedbackResolved(latest)
+            try await plan.checkBeforeLaunch(latest, target: feedbackTarget, settings: settings, glab: glab)
             _ = try await glab.fetchAuthenticatedUser(host: handoff.key.work.host, expectedUsername: user.username,
                                                       expectedUserID: user.id)
             if isReview, try await glab.hasCurrentApproval(projectID: latest.projectID, iid: latest.iid,
@@ -480,6 +489,7 @@ enum AssistantJobExecutor {
                 guard glab.accountRevision == accountRevision, glab.resolvedHost == handoff.key.work.host,
                       glab.currentUsername == handoff.key.username else { throw ExecutionError.wrongAccount }
                 try validateWorkerAdmission(handoff, settings: settings, request: authorization.request, detector: pipelineWorkDetector)
+                guard plan.matches(feedbackTarget, settings: settings) else { throw ExecutionError.contextUnavailable }
                 if requiresOwnership {
                     guard settings.owns(authorization.request, userID: user.id) else { throw ExecutionError.disabledPermission }
                 }
@@ -510,13 +520,14 @@ enum AssistantJobExecutor {
             workerEnvironment = access.environment(endpoint: endpoint)
         }
         let childEnvironment = invocation.childEnvironment(workerEnvironment)
+        let reportedResult: AssistantJobResult
         if handoff.key.assistant == .opencode {
             let model = handoff.configurationSnapshot?.openCodeModel ?? settings.automation.openCodeModel
             output = try await AssistantUsageRunner.run(executable,
                 arguments: OpenCodeCLI.arguments(model: model, access: .tools),
                 environment: OpenCodeCLI.environment(childEnvironment, access: .tools),
                 currentDirectory: folder, timeout: workerTimeout.seconds,
-                input: OpenCodeCLI.prompt(input, schema: AssistantJobResult.schema),
+                input: OpenCodeCLI.prompt(input, schema: resultSchema),
                 outputDirectory: folder.appendingPathComponent("cli-output"),
                 requiredWorkerDirectories: [invocation.temporaryDirectory],
                 usage: .init(role: .codingAgent, assistant: .opencode, model: model, mergeRequest: usageMergeRequest),
@@ -524,9 +535,9 @@ enum AssistantJobExecutor {
                 onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
             capturedOutput = output
             try OpenCodeCLI.checkExit(output)
-            result = try AssistantJobResult.codex(OpenCodeCLI.response(output.stdout, access: .tools))
+            reportedResult = try AssistantJobResult.codex(OpenCodeCLI.response(output.stdout, access: .tools))
         } else if handoff.key.assistant == .codex {
-            try Data(AssistantJobResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
+            try Data(resultSchema.utf8).write(to: invocation.schemaURL, options: .atomic)
             let arguments = invocation.codexArguments(model: handoff.codingModel ?? handoff.reviewModel,
                 thinking: handoff.codingThinking ?? handoff.reviewThinking)
             output = try await AssistantUsageRunner.run(executable, arguments: arguments, environment: childEnvironment,
@@ -544,9 +555,10 @@ enum AssistantJobExecutor {
             guard let data = try? Data(contentsOf: invocation.resultURL) else {
                 throw ProcessRunner.WorkerInterruption(reason: .resultUnavailable, output: output)
             }
-            result = try AssistantJobResult.codex(data)
+            reportedResult = try AssistantJobResult.codex(data)
         } else {
-            let arguments = invocation.claudeArguments(model: handoff.claudeCodingModel, thinking: handoff.codingThinking)
+            let arguments = invocation.claudeArguments(model: handoff.claudeCodingModel, thinking: handoff.codingThinking,
+                                                       schema: resultSchema)
             output = try await AssistantUsageRunner.run(executable, arguments: arguments, environment: childEnvironment,
                                                   currentDirectory: folder, timeout: workerTimeout.seconds, input: input,
                                                   outputDirectory: folder.appendingPathComponent("cli-output"),
@@ -558,11 +570,12 @@ enum AssistantJobExecutor {
                                                   onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
-            result = try AssistantJobResult.claude(output.stdout)
+            reportedResult = try AssistantJobResult.claude(output.stdout)
         }
-        guard allowsDrafts || result.generatedDrafts?.isEmpty != false else {
+        guard allowsDrafts || reportedResult.generatedDrafts?.isEmpty != false else {
             throw AssistantJobResult.Error.invalidResult
         }
+        result = try plan.capture(reportedResult, target: feedbackTarget, settings: settings)
         } catch let interruption as ProcessRunner.WorkerInterruption {
             _ = await auditRemoteEffects(requireReconciliation: true)
             throw interruptionError(interruption)

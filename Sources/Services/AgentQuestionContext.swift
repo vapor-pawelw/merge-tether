@@ -19,6 +19,13 @@ struct AgentQuestionContext: Encodable, Sendable {
     }
 
     struct Card: Encodable, Sendable {
+        struct BusinessQuestion: Encodable, Sendable {
+            let noteID: Int
+            let question: String
+            let consequence: String
+            let options: [BusinessDecision.Option]
+            let whereToChoose: String
+        }
         struct Freshness: Encodable, Sendable {
             let boardCurrent: Bool
             let matchesCatalog: Bool
@@ -69,6 +76,7 @@ struct AgentQuestionContext: Encodable, Sendable {
         let evidenceCurrent: Bool
         let freshness: Freshness
         let stoppedRun: StoppedRun?
+        var businessQuestions: [BusinessQuestion]? = nil
         var activeAgentStartedAt: Date? = nil
     }
 
@@ -607,6 +615,13 @@ struct AgentQuestionContext: Encodable, Sendable {
             submission: status?.displayedSubmissionState ?? (request?.hasQueuedMerge == true ? .queued : .none),
             cliHold: MREffectivePolicyPresentation.cliHold(for: row, monitor: self))
         let approval = current ? row.item.approvalProgress : nil
+        let questions = lane == "Own" ? settings.businessDecisions(for: target).filter {
+            $0.isPending && $0.evidence.request.url == url
+        }.prefix(3).map { record in
+            AgentQuestionContext.Card.BusinessQuestion(noteID: record.noteID, question: record.question.question,
+                consequence: record.cardMessage, options: record.question.business?.availableOptions ?? [],
+                whereToChoose: String(localized: .BusinessDecisions.decisionOnMac))
+        } : []
         let blockers = status.map { status in
             var blockers = status.blockers.map { String(describing: $0) }
             if let observed = row.item.manualMergeBlocker(using: status) {
@@ -630,6 +645,7 @@ struct AgentQuestionContext: Encodable, Sendable {
             gitLabMergeStatus: request?.detailedMergeStatus?.rawValue, gitLabHasConflicts: request?.hasConflicts,
             evidenceCurrent: current, freshness: freshness,
             stoppedRun: lane == "Own" ? agentQuestionStoppedRun(for: row, target: target) : nil,
+            businessQuestions: questions.isEmpty ? nil : questions,
             activeAgentStartedAt: row.latestJob?.progressStartedAt(processStarts: settings.assistantProcessStarts))
     }
 
@@ -638,7 +654,9 @@ struct AgentQuestionContext: Encodable, Sendable {
         guard row.stoppedJobNeedsAttention, let job = row.latestJob, let execution = job.operationalExecution,
               job.key.automationTarget == target, job.mergeRequestURL == row.displayURL else { return nil }
         let presentation = MRCardPresentation(row: row, monitor: self, allowsRemoval: false)
-        let action = presentation.boardPrimary == .workflow ? presentation.humanAction : nil
+        let decisions = BusinessDecisionPresentation(row: row, monitor: self)
+        let action = presentation.boardPrimary == .workflow && !decisions.replaces(presentation.humanAction)
+            ? presentation.humanAction : nil
         let recovery = action?.retryJob.flatMap(recoverySuggestion(for:))
         let instructions = recovery.flatMap {
             $0.action == .manualSteps ? AssistantRecoveryInstructions(recovery: $0, job: job) : nil

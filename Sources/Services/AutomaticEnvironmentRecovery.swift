@@ -78,7 +78,7 @@ final class AutomaticEnvironmentRecovery {
               !settings.ignoredMergeRequests.contains(target), original.workflow == .followUp,
               !original.allowsPush, original.pipelineReservation == nil, original.foreignPipelineDiagnosis == nil,
               original.taskIntent != .pipelineDiagnosis, original.taskIntent != .conflictResolution, original.draftRepair == nil,
-              original.followUpPushAllowed == true, original.execution?.state == .blocked,
+              original.followUpPushAllowed == true, original.execution?.state == .blocked, !original.pausedForBusinessDecision,
               original.execution?.cancellationOrigin != .user,
               original.environmentRecoveryAttempted != true, original.environmentRecoveryOf == nil,
               !settings.assistantHandoffs.contains(where: {

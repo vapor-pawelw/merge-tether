@@ -191,6 +191,7 @@ private struct CommandCenterMRDetailContent: View {
         let discussions = discussionSnapshot
         let row = presentationRow
         let humanAction = presentation.humanAction
+        let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
         let feedbackRecheck = activeFeedbackRecheck
         let showsDecisions = initialSection.showsNextStep(for: presentation, isRecheckingFeedback: feedbackRecheck != nil)
         let failedFollowUp = showsDecisions ? humanAction?.failedFollowUp(in: row, jobs: jobs) : nil
@@ -199,6 +200,7 @@ private struct CommandCenterMRDetailContent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header(presentation, showsDecisions: showsDecisions, showsFeedbackRecheck: failedFollowUp == nil && feedbackRecheck == nil,
                         isRecheckingFeedback: feedbackRecheck != nil).id(Anchor.overview)
+                    BusinessDecisionPanel(presentation: decisions, monitor: monitor)
                     if row.waitsForAssignmentClaim, let request = row.displayRequest {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(.Board.boardAssignmentAwaitingClaim)
@@ -208,7 +210,7 @@ private struct CommandCenterMRDetailContent: View {
                         BoardStatusChip(title: confirmation.title, symbol: confirmation.symbol)
                     }
                     // The decision the user has to make leads; merge state and automation rules support it.
-                    if showsDecisions {
+                    if showsDecisions && !decisions.replaces(humanAction) {
                         nextStep(proxy: proxy, citationContext: citationContext, discussions: discussions,
                             humanAction: humanAction, failedFollowUp: failedFollowUp, feedbackRecheck: feedbackRecheck).id(Anchor.drafts)
                     }

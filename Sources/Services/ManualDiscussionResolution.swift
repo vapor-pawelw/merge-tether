@@ -176,11 +176,15 @@ enum ManualDiscussionResolution {
         var resolved = 0
         var checked = prepared.plan
         let request = prepared.request
+        let target = MRAutomationScope.Target.mergeRequest(host: prepared.host, username: prepared.user.username,
+            projectID: request.projectID, iid: request.iid)
         for id in prepared.plan.eligibleIDs {
+            guard let decision = settings.businessReplyRevision(for: target, discussionID: id) else { continue }
             do {
                 let checkSession: @MainActor @Sendable () throws -> Void = {
                     guard glab.accountRevision == prepared.revision, glab.resolvedHost == prepared.host,
                           glab.currentUsername == prepared.user.username, prepared.hasCurrentAgentContext(in: settings),
+                          settings.businessReplyRevision(for: target, discussionID: id) == decision,
                           settings.reviewParticipationPreferences.revision(host: prepared.host, username: prepared.user.username) == prepared.reviewParticipationRevision,
                           try MergeSubmissionFingerprint.configuration(settings) == prepared.configuration else { throw CancellationError() }
                     let work = AssistantAutomationRunner.MergeRequestWork(host: prepared.host, projectID: request.projectID, iid: request.iid)

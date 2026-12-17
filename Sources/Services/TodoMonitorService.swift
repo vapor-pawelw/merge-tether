@@ -1835,6 +1835,22 @@ final class TodoMonitorService {
             fingerprint: fingerprint, residual: residual, manual: manual)
     }
 
+    func submitBusinessDecision(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
+        let revision = glab.accountRevision
+        do {
+            try await feedbackLaunches.submit(record, selection: selection)
+        } catch BusinessDecisionSubmission.Error.stale {
+            if glab.accountRevision == revision, let username = glab.currentUsername {
+                let target = MRAutomationScope.Target.mergeRequest(host: record.key.host, username: username,
+                    projectID: record.key.request.projectID, iid: record.key.request.iid)
+                if settings.agentContextKey(for: target) == record.key, settings.businessDecisions(for: target).contains(record) {
+                    await refreshFeedbackDecisions(for: target, revision: revision)
+                }
+            }
+            throw BusinessDecisionSubmission.Error.stale
+        }
+    }
+
     private func acknowledgeHandledTodos(host: String, username: String) async {
         guard settings.automaticWritesAllowed else { return }
         let revision = glab.accountRevision

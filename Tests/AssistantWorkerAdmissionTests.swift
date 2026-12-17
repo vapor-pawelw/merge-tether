@@ -4,6 +4,179 @@ import Testing
 
 @MainActor
 struct AssistantWorkerAdmissionTests {
+    @Test func aMixedAssessmentResumesOnlyTheChosenWorkThroughTheRealQueue() async throws {
+        // given
+        let f = try Fixture(assistant: .codex, scenario: "follow-up-product-flow-mixed")
+        defer {
+            for job in f.settings.assistantHandoffs {
+                try? FileManager.default.removeItem(at: InstallationStorage.current.runs.appending(path: job.id.uuidString))
+            }
+            f.clean()
+        }
+        let settings = f.settings
+        let account = GitLabAccountIdentity(host: f.host, username: "me", userID: 1)
+        let target = f.handoff.key.automationTarget
+        settings.assistantHandoffs = []
+        settings.resolvedHost = f.host
+        settings.automation.allowFollowUpPush = false
+        settings.automation.authorFeedback.promptTemplate = "Check the actual receipt journey."
+        try #require(settings.bindAuthenticatedAccount(account))
+        try #require(settings.save())
+        let request = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: f.host)
+        let threads = try await f.glab.fetchMergeRequestDiscussions(projectID: 7, iid: 11, host: f.host)
+        let fingerprint = try #require(ReviewVerdict.fingerprint(threads))
+        let queue = AssistantJobCoordinator(execute: { job, current in
+            try await AssistantJobExecutor.execute(job, settings: current, glab: f.glab, pipelineWorkDetector: f.claims,
+                verifyFeedback: { _, _, _ in
+                    Issue.record("The unchanged plan was already verified before admission.")
+                    throw CancellationError()
+                }, detectCLI: { _ in .ready(f.cli) })
+        })
+        let service = TodoAutomationService(canAutomate: { _ in true }, jobCoordinator: queue, followUpDirectory: f.root)
+        let monitor = TodoMonitorService(settings: settings, glab: f.glab,
+            notifications: NotificationService(authorization: { .denied }, post: { _ in }), automation: service)
+        defer { monitor.stopTimer() }
+        let launches = MRFeedbackLaunchCoordinator(settings: settings, glab: f.glab, automation: service,
+            inbox: InboxTodoStore(settings: settings, glab: f.glab),
+            providers: AssistantDependencyMonitor(probe: { _ in .ready(f.cli) }),
+            health: AssistantCLIHealthStore(defaults: f.defaults, persists: false))
+        let label = ReReviewAssessment.Note(noteID: 2, state: .blocking, reason: "Fix the unrelated label.")
+        let verifier = AuthorFeedbackCoordinator(settings: settings, glab: f.glab, canAutomate: { _ in true },
+            verify: { input, _, _ in
+                #expect(input.businessDecisions.isEmpty)
+                #expect(input.authorScope?.baseSHA == f.base)
+                #expect(input.authorScope?.configuredInstructions == "Check the actual receipt journey.")
+                return .init(notes: [try BusinessDecisionFixture.note(1), label])
+            })
+        defer { verifier.cancel() }
+        verifier.onNeedsWork = { mr, ids, fingerprint, residual in
+            #expect(ids == [2])
+            await launches.runVerifiedAuthorFeedback(request: mr, noteIDs: ids, fingerprint: fingerprint,
+                residual: residual, manual: false)
+        }
+        // when
+        verifier.refresh(request: request, discussions: threads, drafts: 0, host: f.host, user: .init(id: 1, username: "me"))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while verifier.isChecking(for: request, fingerprint: fingerprint), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await queue.waitForTermination()
+        let status = try #require(verifier.status(projectID: 7, iid: 11))
+        try #require(status.phase == .complete)
+        let independent = try #require(settings.assistantHandoffs.first)
+        #expect(independent.feedbackNoteIDs == [2])
+        #expect(independent.execution?.state == .succeeded)
+        let first = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".stdin"), encoding: .utf8)
+        #expect(first.contains("Authorized feedback IDs: [2]"))
+        #expect(first.contains("Check the actual receipt journey."))
+        #expect(!first.contains("Keep guest renewals"))
+        var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 7, iid: 11), title: request.title, url: request.webURL)
+        item.mergeRequest = request
+        item.isAuthored = true
+        item.observedDiscussionFingerprint = fingerprint
+        item.feedback = threads.flatMap(\.notes)
+        item.authorFeedbackStatus = status
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: independent, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true, verifiesFeedback: false))
+        let view = BusinessDecisionPresentation(row: row, monitor: monitor)
+        let question = try #require(view.primary)
+        #expect(view.pending.count == 1 && question.noteID == 1)
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(0)
+        let result = try await launches.submit(question, selection: selection) { input, _, _ in
+            let rule = try #require(input.businessDecisions.first)
+            #expect(rule.answer.option?.title == "Keep guest renewals")
+            return .init(notes: [.init(noteID: 1, state: .blocking, reason: "Check the exception and regression.",
+                                       appliedBusinessDecisionID: rule.id), label])
+        }
+        await queue.waitForTermination()
+        // then
+        let resumed = try #require(settings.assistantHandoffs.first { $0.id != independent.id })
+        #expect(result == .admitted(resumed.id))
+        #expect(resumed.feedbackNoteIDs == [1])
+        #expect(resumed.execution?.state == .succeeded)
+        #expect(resumed.followUpPushAllowed != true)
+        let last = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".stdin"), encoding: .utf8)
+        #expect(last.contains("Authorized feedback IDs: [1]"))
+        #expect(last.contains("Keep guest renewals"))
+        #expect(!last.contains("Require an account"))
+        #expect(BusinessDecisionPresentation(row: row, monitor: monitor).pending.isEmpty)
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.bindAuthenticatedAccount(account))
+        #expect(restored.assistantHandoffs.count == 2)
+        #expect(restored.businessDecisions(for: target).first?.answer?.option?.title == "Keep guest renewals")
+        #expect(restored.feedbackSuggestionDecisions.entries(for: target).isEmpty)
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: AutomationAssistant.allCases, ["before", "mixed", "late", "selected", "differentBase", "oldVerification"])
+    func authorWorkersCheckThePlanAndReportALateBusinessRule(_ assistant: AutomationAssistant, _ scenario: String) async throws {
+        // given
+        let f = try Fixture(assistant: assistant, scenario: "follow-up-product-\(scenario)")
+        defer { f.clean() }
+        var job = f.handoff
+        let target = job.key.automationTarget
+        let account = GitLabAccountIdentity(host: f.host, username: "me", userID: 1)
+        try #require(f.settings.bindAuthenticatedAccount(account))
+        try #require(f.settings.save())
+        let note = try BusinessDecisionFixture.note(1)
+        if scenario == "oldVerification" {
+            let threads = try await f.glab.fetchMergeRequestDiscussions(projectID: 7, iid: 11, host: f.host)
+            let source = try #require(threads.first?.notes.first)
+            job.verifiedFeedbackNotes = [1: try #require(IgnoredFeedbackSuggestion.revision(of: source))]
+            try #require(f.settings.saveAgentContext("Keep the guest journey available.", for: target))
+        }
+        if scenario == "late" {
+            try JSONSerialization.data(withJSONObject: [["noteID": 1, "decision": BusinessDecisionFixture.question]])
+                .write(to: URL(fileURLWithPath: f.cli.path + ".late"))
+        }
+        let authorized = ["selected", "differentBase"].contains(scenario)
+        if authorized {
+            let request = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: f.host)
+            let threads = try await f.glab.fetchMergeRequestDiscussions(projectID: 7, iid: 11, host: f.host)
+            _ = try f.settings.reconcileBusinessDecisions(.init(notes: [note]), for: target, request: request, discussions: threads)
+            let record = try #require(f.settings.businessDecisions(for: target).first)
+            var selection = BusinessDecision.Selection()
+            selection.choice = .option(1)
+            selection.text = "Provide a staffed desk for guests."
+            let selected = try #require(record.answering(selection))
+            try #require(f.settings.agentContexts.saveDecisions([selected], for: selected.key))
+            job.businessDecisionIDs = [1: selected.id]
+            job.verifiedFeedbackNotes = [1: selected.evidence.noteRevision]
+            if scenario == "differentBase" { f.base = String(repeating: "d", count: 40) }
+        }
+        f.settings.assistantHandoffs = [job]
+        let verify: ReReviewCoordinator.Verify = { input, _, _ in
+            #expect(!authorized || scenario == "differentBase")
+            if scenario == "mixed" { return .init(notes: [note, .init(noteID: 2, state: .blocking, reason: "Label")]) }
+            if scenario == "late" { return .init(notes: [.init(noteID: 1, state: .blocking, reason: "Receipt")]) }
+            return .init(notes: [note])
+        }
+        // when
+        let outcome = try await AssistantJobExecutor.execute(job, settings: f.settings, glab: f.glab,
+            pipelineWorkDetector: f.claims, verifyFeedback: verify, detectCLI: { _ in .ready(f.cli) })
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.bindAuthenticatedAccount(account))
+        // then
+        #expect(outcome.result.status == .blocked)
+        #expect(restored.pendingBusinessNotes(for: target) == (scenario == "selected" ? [] : [1]))
+        #expect((outcome.result.businessDecisions ?? []).map(\.noteID) == (scenario == "selected" ? [] : [1]))
+        let invoked = FileManager.default.fileExists(atPath: f.cli.path + ".started")
+        #expect(invoked == ["late", "mixed", "selected"].contains(scenario))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+        if invoked {
+            let prompt = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".stdin"), encoding: .utf8)
+            #expect(prompt.contains("before changing behavior"))
+            #expect(prompt.contains(scenario == "mixed" ? "Authorized feedback IDs: [2]" : "Authorized feedback IDs: [1]"))
+            #expect(prompt.contains("Provide a staffed desk for guests.") == (scenario == "selected"))
+            let file = InstallationStorage.current.runs.appending(path: job.id.uuidString).appending(path: "instructions.txt")
+            let reusable = try String(contentsOf: file, encoding: .utf8)
+            #expect(!reusable.contains("Provide a staffed desk for guests."))
+            let schema = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".schema"), encoding: .utf8)
+            #expect(schema.contains("businessDecisions"))
+        }
+    }
+
     @Test(arguments: ["current", "unassigned", "late-unassigned", "different-user", "held", "disabled"])
     func assignmentOnlyReviewChecksMembershipBeforeSpawning(_ change: String) async throws {
         let f = try Fixture(assistant: .codex, scenario: "current")
@@ -356,6 +529,7 @@ struct AssistantWorkerAdmissionTests {
         let handoff: AssistantAutomationRunner.Handoff
         let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
         let head = String(repeating: "a", count: 40)
+        var base = String(repeating: "b", count: 40)
         let scenario: String
         var baselineReads = 0
         var auditReadRecovered = false
@@ -400,9 +574,17 @@ struct AssistantWorkerAdmissionTests {
             prompt=sys.stdin.read()
             if "\(scenario)".startswith("comments-disabled-"):
                 pathlib.Path(__file__+'.stdin').write_text(prompt)
+            if "\(scenario)".startswith("follow-up-product-"):
+                pathlib.Path(__file__+'.stdin').write_text(prompt)
+                schema=pathlib.Path(args[args.index('--output-schema')+1]).read_text() if args[0]=='exec' else prompt if args[0]=='run' else args[args.index('--json-schema')+1]
+                pathlib.Path(__file__+'.schema').write_text(schema)
             if \(scenario == "audit-failed" ? "True" : "False"):
                 sys.exit(12)
             result={'status':'blocked','summary':'Synthetic task; no external effects.','blocker':'Fixture finished.','generatedDrafts':[]}
+            if "\(scenario)" in ["follow-up-product-mixed", "follow-up-product-flow-mixed"]:
+                result={'status':'succeeded','summary':'Finished the selected local check.','generatedDrafts':[],'businessDecisions':[]}
+            if pathlib.Path(__file__+'.late').exists():
+                result['businessDecisions']=json.loads(pathlib.Path(__file__+'.late').read_text())
             if \(scenario == "reply-assessment" ? "True" : "False"):
                 result['generatedDrafts']=[{'id':72,'bodySHA256':hashlib.sha256(b'Fixed').hexdigest()}]
                 result['sourceAssessments']=[{'noteID':40,'bodySHA256':hashlib.sha256(b'AI finding').hexdigest(),
@@ -444,7 +626,7 @@ struct AssistantWorkerAdmissionTests {
             handoff = .init(id: id, key: .init(assistant: assistant,
                 work: .init(host: host, projectID: 7, iid: 11), username: "me", workspace: "", access: .gitLabRead),
                 title: "Current worker", prompt: "Inspect only the assigned MR.", createdAt: .now, allowsPush: false,
-                pipelineReservation: reservation, feedbackNoteIDs: feedbackFollowUp ? (scenario == "follow-up-mixed" ? [1, 2] : [1]) : nil,
+                pipelineReservation: reservation, feedbackNoteIDs: feedbackFollowUp ? (scenario.hasSuffix("-mixed") ? [1, 2] : [1]) : nil,
                 followUpPushAllowed: allowedPush ? true : nil,
                 execution: .init(state: .running), taskPrompt: "Inspect current evidence",
                 mergeRequestURL: URL(string: "https://\(host)/team/repo/-/merge_requests/11"), workflow: pipeline ? nil : (scenario.hasPrefix("new-discussion") || allowedPush || feedbackFollowUp ? .followUp : .review),
@@ -476,6 +658,12 @@ struct AssistantWorkerAdmissionTests {
                 if call.endpoint == "/user" {
                     return try InMemoryGitLab.json(["id": workerRan && scenario == "audit-changed-account" ? 9 : 1, "username": "me"])
                 }
+                if call.endpoint.hasSuffix("/raw_diffs") { return InMemoryGitLab.output("diff --git a/Receipt b/Receipt") }
+                if scenario == "follow-up-product-flow-mixed" {
+                    if call.endpoint == "/users/2" { return InMemoryGitLab.output(#"{"id":2,"username":"reviewer","bot":false,"state":"active"}"#) }
+                    if call.endpoint == "/projects/7" { return InMemoryGitLab.output(#"{"default_branch":"main"}"#) }
+                    if call.endpoint.hasPrefix("/projects/7/merge_requests?") { return InMemoryGitLab.output("[]") }
+                }
                 if call.endpoint == "/projects/7/merge_requests/11" {
                     if scenario.hasSuffix("baseline-unavailable"), baselineReads > 0, !workerRan { throw GlabError.timedOut }
                     if workerRan, sourceHeadChanged, pushedAt == nil {
@@ -488,6 +676,9 @@ struct AssistantWorkerAdmissionTests {
                         "title":"Fixture","web_url":"https://\(host)/team/repo/-/merge_requests/11","state":"opened",
                         "draft":false,"sha":workerRan && sourceHeadChanged ? newHead : head,
                         "source_branch":"feature","target_branch":targetBranch,"labels":labels]
+                    if scenario.hasPrefix("follow-up-product-") {
+                        payload["diff_refs"] = ["head_sha": head, "base_sha": base]
+                    }
                     if sharedAssignment {
                         payload["assignees"] = [
                             ["id": 2, "username": "other", "name": "Other"],
@@ -562,11 +753,11 @@ struct AssistantWorkerAdmissionTests {
                     if scenario == "follow-up-unavailable" { throw GlabError.timedOut }
                     if feedbackFollowUp && scenario != "follow-up-missing" {
                         var discussions: [[String: Any]] = [["id":"thread", "notes":[
-                            ["id":1, "author":["id":2], "system":false, "resolvable":true, "resolved":threadResolved]
+                            ["id":1, "author":["id":2], "system":false, "body":"Check receipt access.", "resolvable":true, "resolved":threadResolved]
                         ]]]
-                        if scenario == "follow-up-mixed" {
+                        if scenario.hasSuffix("-mixed") {
                             discussions.append(["id":"other", "notes":[
-                                ["id":2, "author":["id":2], "system":false, "resolvable":true, "resolved":false]
+                                ["id":2, "author":["id":2], "system":false, "body":"Fix a label.", "resolvable":true, "resolved":false]
                             ]])
                         }
                         return try InMemoryGitLab.json(discussions)

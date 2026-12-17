@@ -330,9 +330,11 @@ import MergeTetherRemote
                     }
                     let reviewing = result.lanes[lane].id == .reviewed
                     let presentation = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: reviewing)
-                    let humanAction = presentation.humanAction
+                    let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
+                    let humanAction = decisions.replaces(presentation.humanAction) ? nil : presentation.humanAction
                     let followUp = failedFollowUp(in: row, monitor: monitor, presentation: presentation)
-                    let feedbackIDs = item.authorFeedbackStatus?.followUpNoteIDs.sorted().map(String.init) ?? []
+                    let feedbackIDs = item.authorFeedbackStatus?.followUpNoteIDs
+                        .subtracting(decisions.pendingNoteIDs).sorted().map(String.init) ?? []
                     if humanAction?.action == .handleFeedback, !feedbackIDs.isEmpty { extras.append(.prepare) }
                     let context = handoffs.map(\.id).sorted() + [(try? RemoteDigest.token(monitor.settings.automation)) ?? "",
                         item.authorFeedbackStatus?.fingerprint ?? ""] + feedbackIDs
@@ -393,7 +395,7 @@ import MergeTetherRemote
                         let eligibleIntents = row.attentionIntents.filter { intent in
                             let canRetry = intent.state == .failed && !row.isReconciling(intent)
                             let canStart = intent.state == .pending && !intent.isDeferredReview
-                            return (canRetry || canStart) && intent.id != workerRetryIntentID
+                            return (canRetry || canStart) && intent.id != workerRetryIntentID && !decisions.holds(intent)
                                 && (intent.kind != .followUp || !followUpInProgress)
                         }
                         let pendingReview = presentation.reviewingContext.nextStep == .runReview
@@ -412,7 +414,7 @@ import MergeTetherRemote
                                     configuration: configuration, failedFollowUp: followUp)
                             }
                         }
-                        if let job = humanAction?.retryJob ?? row.latestJob, row.stoppedJobNeedsAttention,
+                        if let job = humanAction?.retryJob ?? row.latestJob, row.stoppedJobNeedsAttention, !decisions.holds(job),
                            !followUpInProgress || job.selectedFollowUpNotes.isEmpty,
                            job.taskPrompt != nil, job.mergeRequestURL != nil,
                            let token = try? jobRetryToken(job, item: item, account: account,
@@ -441,6 +443,9 @@ import MergeTetherRemote
                         card.actions.append(claim)
                     }
                     projectBoardActions(&card, model: presentation)
+                    if let decision = decisions.pending.first {
+                        projectBusinessDecision(&card, decision: decision)
+                    }
                     projectPolicyHolds(&card, model: presentation, monitor: monitor)
                     if card.boardTraits?.isNew == true, let action = reviewAssignmentAction(for: row, monitor: monitor, account: account) {
                         card.actions.append(action)
@@ -501,6 +506,21 @@ import MergeTetherRemote
         card.presentation?.statusContext = state.isEmpty ? nil : state
     }
 
+    private static func projectBusinessDecision(_ card: inout RemoteCard, decision: BusinessDecisionRecord) {
+        card.needsAttention = true
+        card.boardTraits?.needsAttention = true
+        card.removeActions { $0.kind == .merge || $0.kind == .enqueueMerge }
+        guard card.presentation?.working != true, card.presentation?.statusContext?.refreshFailureHelp == nil else { return }
+        card.presentation?.status = String(localized: .BusinessDecisions.decisionRequired)
+        card.presentation?.statusPeopleMessage = nil
+        card.presentation?.statusSymbol = "arrow.triangle.branch"
+        card.presentation?.nextStep = decision.cardMessage
+        card.presentation?.nextStepExplainsStatus = true
+        if card.primaryCTA?.actionID == nil {
+            card.primaryCTA = .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
+        }
+    }
+
     private static func projectPolicyHolds(_ card: inout RemoteCard, model: MRCardPresentation, monitor: TodoMonitorService) {
         let row = model.row
         var state = card.presentation?.statusContext ?? .init()
@@ -541,6 +561,7 @@ import MergeTetherRemote
     static func failedFollowUp(in row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService,
                                presentation: MRCardPresentation) -> MRHumanAction.FailedFollowUp? {
         guard !presentation.actionsBlocked,
+              !BusinessDecisionPresentation(row: row, monitor: monitor).replaces(presentation.humanAction),
               let recovery = presentation.humanAction?.failedFollowUp(in: row, jobs: monitor.assistantHandoffs),
               recovery.intent.target.host == monitor.glab.resolvedHost,
               recovery.intent.target.username == monitor.glab.currentUsername else { return nil }
@@ -890,7 +911,7 @@ import MergeTetherRemote
               status.semanticContextFingerprint == request.semanticContextFingerprint,
               status.fingerprint == item.observedDiscussionFingerprint else { return [] }
         return status.displayFindings.compactMap { finding in
-            guard let noteID = finding.sourceNoteID,
+            guard finding.manualDecision?.business == nil, let noteID = finding.sourceNoteID,
                   let reason = finding.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty,
                   finding.state == .needsChanges || finding.state == .needsVerification
                     || status.followUpNoteIDs.contains(noteID) || status.replyNoteIDs.contains(noteID) else { return nil }

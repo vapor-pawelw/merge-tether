@@ -71,6 +71,8 @@ struct AssistantJobExecution: Codable, Equatable, Sendable {
     var sourceHeadChange: SourceHeadChange? = nil
     var diskAdmissionIssue: DiskAdmissionIssue? = nil
     var recovery: AssistantJobRecovery? = nil
+    /// Marks a run that paused for the owner, even when it also finished independent work.
+    var businessDecisionNoteIDs: [Int]? = nil
 
     var prelaunchDiskFailure: DiskAdmissionIssue? {
         state == .failed && startedAt == nil ? diskAdmissionIssue : nil
@@ -341,6 +343,11 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
     enum Status: String, Codable, Sendable { case succeeded, blocked }
     enum Error: Swift.Error { case invalidResult, assistantFailed }
 
+    struct DecisionRequest: Codable, Equatable, Sendable {
+        let noteID: Int
+        let decision: ReReviewAssessment.Note.ManualDecision
+    }
+
     struct GeneratedDraft: Codable, Equatable, Sendable {
         let id: Int
         let bodySHA256: String
@@ -365,8 +372,25 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
     var generatedDrafts: [GeneratedDraft]? = nil
     var sourceAssessments: [SourceAssessment]? = nil
     var recovery: AssistantJobRecovery? = nil
+    var businessDecisions: [DecisionRequest]? = nil
+
+    private func validated() throws -> Self {
+        guard !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Error.invalidResult }
+        guard let questions = businessDecisions, !questions.isEmpty else { return self }
+        guard status == .blocked, recovery == nil, questions.count <= 12,
+              Set(questions.map(\.noteID)).count == questions.count,
+              questions.allSatisfy({ $0.noteID > 0 && $0.decision.isValid && $0.decision.business != nil })
+        else { throw Error.invalidResult }
+        var result = self
+        result.businessDecisions = questions.map { .init(noteID: $0.noteID, decision: $0.decision.redacted) }
+        return result
+    }
 
     var blockedRecovery: AssistantJobRecovery? { status == .blocked ? recovery?.sanitized : nil }
+    var blockedBusinessNotes: [Int]? {
+        guard status == .blocked, let businessDecisions, !businessDecisions.isEmpty else { return nil }
+        return businessDecisions.map(\.noteID).sorted()
+    }
 
     static let schema = #"{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["succeeded","blocked"]},"summary":{"type":"string"},"blocker":{"type":["string","null"],"maxLength":240},"generatedDrafts":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"extraContext":{"type":["string","null"],"maxLength":4000},"proposedSolution":{"type":"boolean"}},"required":["id","bodySHA256","extraContext","proposedSolution"]}},"sourceAssessments":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer","minimum":1},"bodySHA256":{"type":"string","pattern":"^[0-9a-f]{64}$"},"classification":{"type":"string","enum":["ai_assisted","manual_likely","uncertain"]},"confidence":{"type":"string","enum":["very_high","high","uncertain"]},"evidence":{"type":"string","maxLength":600},"addressesUser":{"type":"boolean"},"addressReason":{"type":["string","null"],"maxLength":200}},"required":["noteID","bodySHA256","classification","confidence","evidence","addressesUser","addressReason"]}},"recovery":{"type":["object","null"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["retryWithPlan","manualSteps","skipCheckstyleOnce"]},"title":{"type":"string","maxLength":36},"plan":{"type":"string","maxLength":600},"risk":{"type":["string","null"],"maxLength":300}},"required":["kind","title","plan","risk"]}},"required":["status","summary","blocker","generatedDrafts","sourceAssessments","recovery"]}"#
 
@@ -387,9 +411,8 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
         """
 
     static func codex(_ data: Data) throws -> Self {
-        guard let result = try? JSONDecoder().decode(Self.self, from: data),
-              !result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Error.invalidResult }
-        return result
+        guard let result = try? JSONDecoder().decode(Self.self, from: data) else { throw Error.invalidResult }
+        return try result.validated()
     }
 
     static func validateCodexEvents(_ data: Data) throws {
@@ -416,8 +439,7 @@ struct AssistantJobResult: Codable, Equatable, Sendable {
               envelope.permission_denials?.isEmpty != false else {
             throw Error.assistantFailed
         }
-        guard let result = envelope.structured_output,
-              !result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Error.invalidResult }
-        return result
+        guard let result = envelope.structured_output else { throw Error.invalidResult }
+        return try result.validated()
     }
 }

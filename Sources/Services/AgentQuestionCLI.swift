@@ -81,6 +81,10 @@ struct AgentQuestionCLI {
         Board merge blockers and visibleReason describe the app's earlier observation. If it disagrees with the live service,
         explain both observations and use the live status for the current merge blocker. Distinguish configured automation, present eligibility and a
         submission already queued by the service. Eligibility can change and is never a guarantee of merging.
+        For an Own card with businessQuestions, explain the pending product question first, who would be
+        affected by each option, trade-offs and any missing follow-up. Point to whereToChoose. Opening
+        the comparison saves nothing. Only a complete, verified choice can resume that specific work
+        under the current permissions. A recommendation, retry or manualSteps confirmation is not a choice.
         For an Own card, stoppedRun describes the saved worker result and the action visible on that card,
         if one is shown. Answer what the button does from this runtime observation when available.
         Explain primaryAction.label and onClick first, then the effect of confirming and

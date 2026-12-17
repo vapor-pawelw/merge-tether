@@ -4,6 +4,30 @@ import Testing
 
 @MainActor
 struct AuthorFeedbackMergeTests {
+    @Test func aLateDecisionSupersedesOtherwiseValidMergeEvidence() async throws {
+        // given
+        var state: SettingsManager?
+        try await withFixture(configure: { state = $0 }) { monitor, gitlab, _ in
+            let settings = try #require(state)
+            let host = "gitlab.example.org"
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
+            let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
+            monitor.authorFeedbackAllowsMerge = { request, threads, _ in
+                gitlab.beforeCommand = { _ in
+                    gitlab.beforeCommand = nil
+                    _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note()]),
+                        for: target, request: request, discussions: threads)
+                }
+                return true
+            }
+            // when
+            try await refresh(monitor)
+            // then
+            #expect(settings.pendingBusinessNotes(for: target) == [10])
+            #expect(!gitlab.has("merged") && !gitlab.has("queued"))
+        }
+    }
+
     @Test(arguments: ["covered", "independentRequest", "missingOriginalReply", "legacy"])
     func aCoveredSummaryDoesNotBlockMergeButItsOriginalAndIndependentObligationsStillDo(_ scenario: String) async throws {
         try await withFixture { monitor, gitlab, _ in

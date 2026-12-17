@@ -555,6 +555,35 @@ import Testing
         #expect(!conflict.usesAgentContext)
     }
 
+    @Test func aMixedJobWaitingForAnOwnerCannotBeRerunThroughGenericRetryAfterRestart() async throws {
+        // given
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        var original = job(state: .running)
+        original.workflow = .followUp
+        original.taskPrompt = "Check comments"
+        original.mergeRequestURL = URL(string: "https://gitlab.example.org/g/p/-/merge_requests/2")
+        original.feedbackNoteIDs = [10, 20]
+        let question = try #require(try BusinessDecisionFixture.note().manualDecision)
+        let result = AssistantJobResult(status: .blocked, summary: "Checked the independent label.",
+            businessDecisions: [.init(noteID: 10, decision: question)])
+        try await AssistantJobJournal.save(.init(result: result, output: ""), for: original)
+        original.execution = try #require(AssistantJobJournal.recover(original))
+        settings.assistantHandoffs = [original]
+        try #require(settings.save())
+        let restored = SettingsManager(defaults: defaults)
+        let queue = AssistantJobCoordinator(execute: { _, _ in
+            Issue.record("A product choice must resume through its own checked note.")
+            throw CancellationError()
+        })
+        // when + then
+        await #expect(throws: AssistantJobExecutor.ExecutionError.disabledPermission) {
+            try await AssistantAutomationRunner.retry(original.id, settings: restored, jobCoordinator: queue)
+        }
+        await queue.waitForTermination()
+        #expect(restored.assistantHandoffs.count == 1)
+    }
+
     @Test func authenticatedBlockedCompletionRestoresTheRecoverySuggestion() async throws {
         let original = job(state: .running)
         let suggestion = AssistantJobRecovery(kind: "manualSteps", title: "Restore Docker",

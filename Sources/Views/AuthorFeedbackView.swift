@@ -153,7 +153,8 @@ struct AuthorFeedbackView: View {
                                 source: MRCommentCitation?) -> some View {
         if let source {
             MRCommentCitationView(citation: source, relation: .FeedbackSuggestions.feedbackSuggestionsSourceAssessment)
-            if !finding.isOwnReviewFinding, let onIgnoreSuggestion, let reason = finding.reason,
+            if !finding.isOwnReviewFinding, finding.manualDecision?.business == nil,
+               let onIgnoreSuggestion, let reason = finding.reason,
                !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                finding.state == .needsChanges || finding.state == .needsVerification
                 || status.followUpNoteIDs.contains(source.id) || status.replyNoteIDs.contains(source.id) {
@@ -183,6 +184,7 @@ struct AuthorFeedbackView: View {
     }
 
     private func message(_ finding: AuthorFeedbackPolicy.Finding) -> LocalizedStringResource {
+        if finding.manualDecision?.business != nil { return .BusinessDecisions.decisionRequired }
         if finding.manualDecision != nil { return .AuthorFeedback.authorFeedbackManualDecision }
         return switch finding.state {
         case .waitingAcceptance: .AuthorFeedback.authorFeedbackWaitingAcceptance

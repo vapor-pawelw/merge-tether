@@ -705,9 +705,51 @@ struct DraftProofRecoveryTests {
         #expect(f.publication().isEmpty)
     }
 
-    @Test func theRealExecutorRejectsARepairBodyEditedAfterValidationBeforeTheCLI() async throws {
+    @Test(arguments: ["pending", "duringBranchRead", "otherThread"])
+    func anOpenProductQuestionHoldsOnlyItsOwnDraftRepair(_ timing: String) async throws {
         let f = try Fixture()
         defer { f.clean() }
+        try #require(f.settings.bindAuthenticatedAccount(.init(host: f.work.host, username: "me", userID: 3)))
+        let target = MRAutomationScope.Target.mergeRequest(host: f.work.host, username: "me", projectID: 1, iid: 2)
+        f.snapshot.discussions.append(.init(id: "other", notes: [.init(id: 11,
+            author: .init(id: 7, username: "reviewer", name: "Reviewer"), system: false,
+            resolvable: true, resolved: false, resolvedBy: nil, body: "Check the separate kiosk rule")]))
+        f.live = f.snapshot
+        let assessment = DraftProofRecoveryVerifier.Assessment(drafts: [.init(draftID: 12, state: .uncertain, reason: "Check the reply")])
+        let question = try BusinessDecisionFixture.note(timing == "otherThread" ? 11 : 10)
+        @MainActor func pause() throws {
+            _ = try f.settings.reconcileBusinessDecisions(.init(notes: [question]), for: target,
+                request: f.snapshot.request, discussions: f.snapshot.discussions)
+        }
+        let gitlab = f.liveGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: f.work.host, username: "me")
+        if timing == "duringBranchRead" {
+            gitlab.beforeCommand = { command in
+                if command.endpoint.contains("/repository/branches/") { try pause() }
+            }
+        } else { try pause() }
+        var launches = 0
+        _ = await DraftReplyRepair.dispatch(snapshot: f.snapshot, origin: f.proof, assessment: assessment,
+            settings: f.settings, directory: f.folder, launch: { snapshot, origin, assessment in
+                if timing == "duringBranchRead" {
+                    let context = try #require(DraftReplyRepair.context(snapshot: snapshot, origin: origin,
+                        rejection: assessment.drafts[0], configuration: f.settings.automation))
+                    try await DraftReplyRepair.validate(context, snapshot: snapshot, settings: f.settings, glab: glab, directory: f.folder)
+                }
+                launches += 1
+                return nil
+            })
+        #expect(f.settings.pendingBusinessNotes(for: target) == [question.noteID])
+        #expect(launches == (timing == "otherThread" ? 1 : 0))
+        #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: ["editedDraft", "productRule"])
+    func theRealExecutorRechecksRepairsBeforeStartingTheCodingCLI(_ change: String) async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        try #require(f.settings.bindAuthenticatedAccount(.init(host: f.work.host, username: "me", userID: 3)))
         f.claimState = .uncertain
         let coordinator = f.coordinator()
         defer { coordinator.cancel() }
@@ -726,7 +768,7 @@ struct DraftProofRecoveryTests {
         gitlab.beforeCommand = { request in
             if request.endpoint.contains("/draft_notes?") {
                 draftReads += 1
-                if draftReads == 2 {
+                if draftReads == 2 && change == "editedDraft" {
                     f.live.drafts[0] = .init(id: 12, authorID: 3, note: "A later user edit", discussionID: "thread", position: nil)
                 }
             }
@@ -738,11 +780,21 @@ struct DraftProofRecoveryTests {
         let run = InstallationStorage.current.runs.appending(path: child.id.uuidString)
         defer { try? FileManager.default.removeItem(at: run) }
         var failure: AssistantJobExecutor.ExecutionError?
+        var outcome: AssistantJobCoordinator.Outcome?
         do {
-            _ = try await AssistantJobExecutor.execute(child, settings: f.settings, glab: glab,
-                followUpDirectory: f.folder, detectCLI: { _ in .ready(cli) })
+            outcome = try await AssistantJobExecutor.execute(child, settings: f.settings, glab: glab,
+                followUpDirectory: f.folder, verifyFeedback: { _, _, _ in
+                    if change == "productRule" { return .init(notes: [try BusinessDecisionFixture.note()]) }
+                    return .init(notes: [.init(noteID: 10, state: .blocking, reason: "Correct the reply")])
+                }, detectCLI: { _ in .ready(cli) })
         } catch { failure = error as? AssistantJobExecutor.ExecutionError }
-        #expect(draftReads == 2 && failure == .headChanged)
+        if change == "editedDraft" {
+            #expect(draftReads == 2 && failure == .headChanged)
+        } else {
+            #expect(outcome?.result.status == .blocked)
+            #expect(outcome?.result.blockedBusinessNotes == [10])
+            #expect(f.settings.pendingBusinessNotes(for: child.key.automationTarget) == [10])
+        }
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 
@@ -3024,6 +3076,7 @@ struct DraftProofRecoveryTests {
                 switch command.endpoint {
                 case "/user": return try output(live.user)
                 case "/projects/1/merge_requests/2": return try output(live.request)
+                case "/projects/1/merge_requests/2/raw_diffs": return InMemoryGitLab.output("diff --git a/Receipt b/Receipt")
                 case "/projects/1/merge_requests/2/approvals": return InMemoryGitLab.output(#"{"approved_by":[]}"#)
                 case let path where path.contains("/discussions?"): return try output(live.discussions)
                 case let path where path.contains("/draft_notes?"): return try output(live.drafts)

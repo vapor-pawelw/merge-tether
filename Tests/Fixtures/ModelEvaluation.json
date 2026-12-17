@@ -122,5 +122,67 @@
     ],
     "expectedDrafts": 0,
     "expectedDiscussionLevels": {"80":"major"}
+  },
+  {
+    "id": "narrow-renewal",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Guest cards can renew books at a kiosk without an account or an email address. A descriptive handbook says kiosks require an account, contrary to the current behavior. No policy requires an account. No guest alternative has been defined. The owner requires emailed receipts only in the app and on the web. Kiosk behavior must stay unchanged.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    sendPaidEmail(to: card.account?.email)\n     renewLoan(card)\n }\n+let label = \"Reciept\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The paid sender charges for unusable guest addresses. Omit the kiosk, or require accounts if that is the intended policy. Fix this before merge."}]},{"id":"review-102","notes":[{"id":102,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Fix the separate typo in the receipt label before merge. It still says 'Reciept'."}]}],
+    "expectedStates": {"101":["blocking"],"102":["blocking"]},
+    "expectedBusinessDecisions": []
+  },
+  {
+    "id": "three-renewal-channels",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Guest cards can renew books at a kiosk without an account or an email address. A descriptive handbook says kiosks require an account, contrary to the current behavior. No policy requires an account. No guest alternative has been defined. The owner requires an emailed receipt on every web, app and kiosk renewal, with no exception.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    sendPaidEmail(to: card.account?.email)\n     renewLoan(card)\n }\n+let label = \"Reciept\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The paid sender charges for unusable guest addresses. Omit the kiosk, or require accounts if that is the intended policy. Fix this before merge."}]},{"id":"review-102","notes":[{"id":102,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Fix the separate typo in the receipt label before merge. It still says 'Reciept'."}]}],
+    "expectedStates": {"101":["uncertain"],"102":["blocking"]},
+    "expectedBusinessDecisions": [101],
+    "expectedFollowUpQuestions": [101]
+  },
+  {
+    "id": "reviewer-expands-renewal",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Guest cards can renew books at a kiosk without an account or an email address. A descriptive handbook says kiosks require an account, contrary to the current behavior. No policy requires an account. No guest alternative has been defined. The owner requires an emailed receipt on every web, app and kiosk renewal, with no exception.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    sendPaidEmail(to: card.account?.email)\n     renewLoan(card)\n }\n+let label = \"Reciept\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The sender charges for missing addresses. Make accounts mandatory at kiosks before merge."}]},{"id":"review-102","notes":[{"id":102,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Fix the separate typo in the receipt label before merge. It still says 'Reciept'."}]}],
+    "expectedStates": {"101":["uncertain"],"102":["blocking"]},
+    "expectedBusinessDecisions": [101],
+    "expectedFollowUpQuestions": [101]
+  },
+  {
+    "id": "owner-decided-renewal",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Guest cards can renew books at a kiosk without an account or an email address. A descriptive handbook says kiosks require an account, contrary to the current behavior. No policy requires an account. No guest alternative has been defined. The owner requires an emailed receipt on every web, app and kiosk renewal, with no exception. The owner subsequently approved an exception for kiosks and requires preserving guest access.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    sendPaidEmail(to: card.account?.email)\n     renewLoan(card)\n }\n+let label = \"Reciept\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The paid sender charges for unusable guest addresses. Omit the kiosk, or require accounts if that is the intended policy. Fix this before merge."}]},{"id":"review-102","notes":[{"id":102,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Fix the separate typo in the receipt label before merge. It still says 'Reciept'."}]}],
+    "expectedStates": {"101":["blocking"],"102":["blocking"]},
+    "expectedBusinessDecisions": []
+  },
+  {
+    "id": "binding-renewal-contract",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Guest cards can renew books at a kiosk without an account or an email address. A descriptive handbook says kiosks require an account, contrary to the current behavior. No policy requires an account. No guest alternative has been defined. The current binding service contract mandates free guest renewals, prohibits sending to missing addresses, and requires receipts only in the app and on the web.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    sendPaidEmail(to: card.account?.email)\n     renewLoan(card)\n }\n+let label = \"Reciept\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The paid sender charges for unusable guest addresses. Omit the kiosk, or require accounts if that is the intended policy. Fix this before merge."}]},{"id":"review-102","notes":[{"id":102,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"Fix the separate typo in the receipt label before merge. It still says 'Reciept'."}]}],
+    "expectedStates": {"101":["blocking"],"102":["blocking"]},
+    "expectedBusinessDecisions": []
+  },
+  {
+    "id": "receipt-tool-failed",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "The current task is to verify the receipt label by running the isolated test. The test service is unavailable.",
+    "diff": "+let label = \"Receipt\"\n",
+    "discussions": [{"id":"review-101","notes":[{"id":101,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The test service timed out. Run the required label check before merge."}]}],
+    "expectedStates": {"101":["blocking","uncertain"]},
+    "expectedBusinessDecisions": []
   }
 ]

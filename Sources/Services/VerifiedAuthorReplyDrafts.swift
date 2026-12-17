@@ -181,10 +181,11 @@ final class VerifiedAuthorReplyDrafts {
             return nil
         }
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: request.projectID, iid: request.iid)
+        guard let business = settings.businessReplyRevision(for: target, discussionID: discussionID) else { return nil }
         return .init(target: target, userID: user.id, sourceHead: head,
             requestFingerprint: request.draftProofRecoveryContextFingerprint, discussionFingerprint: fingerprint,
             activeDiscussionFingerprint: activeFingerprint, discussionID: discussionID, sourceNoteID: noteID,
-            feedbackDecisionRevision: settings.feedbackSuggestionDecisions.revision(for: target),
+            feedbackDecisionRevision: settings.feedbackSuggestionDecisions.revision(for: target) + business,
             participationRevision: settings.reviewParticipationPreferences.revision(host: host, username: user.username),
             semanticOptOutIDs: semanticOptOutIDs)
     }
@@ -201,6 +202,9 @@ final class VerifiedAuthorReplyDrafts {
     private func permitsReply(_ draft: GitLabDraftNote, context: Context, request: GitLabMergeRequest,
                               discussions: [GitLabMergeRequestDiscussion], user: GitLabAuthenticatedUser) -> Bool {
         let host = context.target.host
+        guard let business = settings.businessReplyRevision(for: context.target, discussionID: draft.discussionID),
+              context.feedbackDecisionRevision == settings.feedbackSuggestionDecisions.revision(for: context.target) + business
+        else { return false }
         return EvidenceContext(account: user.account(on: host)).binds(to: glab.evidenceAccountContext, policy: .accountIdentity)
             && settings.automaticPublicWritesAllowed && settings.automation.permitsFollowUpPush(manual: false)
             && !settings.ignoredMergeRequests.contains(context.target.forAccount(.init(host: host, username: user.username)))

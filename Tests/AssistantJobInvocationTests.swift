@@ -42,6 +42,13 @@ struct AssistantJobInvocationTests {
         let instructions = AssistantAutomationRunner.MRWorkflow.followUp.instructions(
             allowFollowUpPush: push, autoResolveOwnReviewThreads: false)
 
+        let productCheck = "Pause only the dependent change before altering a product rule"
+        #expect(instructions.contains(productCheck))
+        #expect(!AssistantAutomationRunner.MRWorkflow.review.instructions(
+            allowFollowUpPush: push, autoResolveOwnReviewThreads: false).contains(productCheck))
+        #expect(!AssistantAutomationRunner.MRWorkflow.followUp.instructions(
+            allowFollowUpPush: push, autoResolveOwnReviewThreads: false, diagnosesPipeline: true).contains(productCheck))
+        #expect(!AssistantAutomationRunner.requestScopeInstructions.contains(productCheck))
         #expect(instructions.contains("each actionable feedback thread whose correction or explanation still needs a response"))
         #expect(instructions.contains("Immediately before drafting, check live replies from any participant and the current code"))
         #expect(instructions.contains("Skip a duplicate reply or a resolved request"))

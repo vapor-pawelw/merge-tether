@@ -52,6 +52,16 @@ import MergeTetherRemote
         details.policy = policy.clauses.map { String(localized: $0.message) }
         details.rules = policy.routineClauses.map { String(localized: $0.message) }
         details.automation = automationStatus(settings: monitor.settings, target: target, request: request)
+        let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
+        for record in decisions.pending {
+            let noteURL = request.webURL.reviewNoteURL(record.noteID)
+            let question = record.question.question
+            let summary = [question, record.cardMessage == question ? nil : record.cardMessage,
+                           String(localized: .BusinessDecisions.decisionOnMac)].compactMap { $0 }
+            details.feedback.append(.init(label: String(localized: .BusinessDecisions.decisionRequired),
+                value: summary.joined(separator: "\n\n"), url: noteURL))
+            appendDecision(record.question, to: &details, url: noteURL, includeQuestion: false)
+        }
         if let feedback = item.authorFeedbackStatus, feedback.head == request.sha,
            feedback.semanticContextFingerprint == request.semanticContextFingerprint,
            feedback.fingerprint == details.discussionFingerprint {
@@ -63,6 +73,8 @@ import MergeTetherRemote
             }
             details.feedback.append(.init(label: String(localized: .AuthorFeedback.authorFeedbackTitle), value: String(localized: phase)))
             for finding in feedback.displayFindings {
+                if finding.manualDecision?.business != nil,
+                   decisions.records.contains(where: { $0.noteID == (finding.sourceNoteID ?? finding.id) }) { continue }
                 let fallback: LocalizedStringResource = switch finding.state {
                 case .waitingAcceptance: .AuthorFeedback.authorFeedbackWaitingAcceptance
                 case .needsChanges: .AuthorFeedback.authorFeedbackNeedsChanges
@@ -79,7 +91,8 @@ import MergeTetherRemote
                         (clean ? finding.resolutionWaitPeopleMessage(people: people) : nil)
                             ?? (finding.state == .waitingAcceptance ? finding.waitingAcceptancePeopleMessage(people: people) : nil)
                     }
-                let state: LocalizedStringResource = finding.manualDecision != nil ? .AuthorFeedback.authorFeedbackManualDecision
+                let state: LocalizedStringResource = finding.manualDecision?.business != nil ? .BusinessDecisions.decisionRequired
+                    : finding.manualDecision != nil ? .AuthorFeedback.authorFeedbackManualDecision
                     : peopleMessage?.resource ?? fallback
                 let noteURL = request.webURL.reviewNoteURL(finding.sourceNoteID ?? finding.id)
                 let reviewer = people.person(username: finding.reviewerUsername)
@@ -92,15 +105,7 @@ import MergeTetherRemote
                     person: reviewer.remotePerson, peopleMessage: peopleMessage,
                     supportingText: peopleMessage != nil && !supportingText.isEmpty ? supportingText : nil))
                 if let decision = finding.manualDecision {
-                    let sections: [(LocalizedStringResource, String)] = [
-                        (.AuthorFeedback.authorFeedbackDecisionContext, decision.context),
-                        (.AuthorFeedback.authorFeedbackDecisionVerified, decision.verifiedFacts),
-                        (.AuthorFeedback.authorFeedbackDecisionMissing, decision.missingEvidence),
-                        (.AuthorFeedback.authorFeedbackDecisionQuestion, decision.question),
-                        (.AuthorFeedback.authorFeedbackDecisionImpact, decision.mergeImpact)
-                    ]
-                    details.feedback += sections.map { .init(label: String(localized: $0.0),
-                        value: GlabService.redactWorkflowEvidence($0.1), url: noteURL) }
+                    appendDecision(decision, to: &details, url: noteURL, includeQuestion: true)
                 }
             }
             for question in feedback.codeReviewRequests {
@@ -139,6 +144,19 @@ import MergeTetherRemote
             return roles + agents + [.init(label: String(localized: .AssistantUsage.assistantUsageMRLifetimeCost),
                 value: amount(overall) + "\n\n" + String(localized: .AssistantUsage.assistantUsageMRHistoryHelp))]
         }
+    }
+
+    private static func appendDecision(_ decision: ReReviewAssessment.Note.ManualDecision, to details: inout RemoteMRDetails,
+                                       url: URL?, includeQuestion: Bool) {
+        var sections: [(LocalizedStringResource, String)] = [
+            (.AuthorFeedback.authorFeedbackDecisionContext, decision.context),
+            (.AuthorFeedback.authorFeedbackDecisionVerified, decision.verifiedFacts),
+            (.AuthorFeedback.authorFeedbackDecisionMissing, decision.missingEvidence)
+        ]
+        if includeQuestion { sections.append((.AuthorFeedback.authorFeedbackDecisionQuestion, decision.question)) }
+        sections.append((.AuthorFeedback.authorFeedbackDecisionImpact, decision.mergeImpact))
+        details.feedback += sections.map { .init(label: String(localized: $0.0),
+            value: GlabService.redactWorkflowEvidence($0.1), url: url) }
     }
 
     private static func appendActivity(to details: inout RemoteMRDetails, target: MRAutomationScope.Target,

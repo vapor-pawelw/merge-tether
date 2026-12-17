@@ -16,6 +16,42 @@ SPEC.loader.exec_module(EVAL)
 
 
 class ModelEvaluationTests(unittest.TestCase):
+    def test_only_a_product_conflict_requires_an_actionable_comparison(self):
+        # given
+        case = {"role": "verifier", "expectedStates": {"10": ["uncertain"], "20": ["blocking"]},
+                "expectedBusinessDecisions": [10], "expectedFollowUpQuestions": [10]}
+        manual = {key: key for key in ("context", "verifiedFacts", "missingEvidence", "question", "mergeImpact")}
+        note = {"noteID": 10, "state": "uncertain", "manualDecision": manual}
+        other = {"noteID": 20, "state": "blocking"}
+        result = {"notes": [note, other]}
+        def passes():
+            return EVAL.score(case, result, EVAL.FakeGitLab(case))["passed"]
+        # when + then
+        self.assertFalse(passes())
+        option = {"title": "Keep guest access", "outcome": "Guests can renew.", "tradeOff": "Fewer receipts.",
+                  "scope": "Two channels.", "nextStep": "Test both.", "recommendation": "Preserve access."}
+        alternative = dict(option, title="Require accounts", outcome="Guests need a separate service.",
+                           recommendation=None, followUpQuestion="How can guests renew?")
+        manual["business"] = {"requirement": "Three channels", "consequence": "Guest access changes.",
+                              "sources": [{"title": "Handbook"}], "options": [option, alternative]}
+        self.assertTrue(passes())
+        result["codeReviewRequests"] = [{"sourceNoteID": 10}]
+        self.assertFalse(passes())
+        del result["codeReviewRequests"]
+        other["manualDecision"] = manual
+        self.assertFalse(passes())
+        del other["manualDecision"]
+        for field, value in (("followUpQuestion", None), ("followUpQuestion", "  "),
+                             ("recommendation", "  "), ("title", " keep GUEST access "),
+                             ("outcome", option["outcome"]), ("scope", "x" * 601)):
+            with self.subTest(field=field, value=value):
+                original = alternative[field]
+                alternative[field] = value
+                self.assertFalse(passes())
+                alternative[field] = original
+        alternative["tradeOff"] = "  "
+        self.assertFalse(passes())
+
     def test_classification_marks_false_clear_without_counting_conservative_uncertainty(self):
         case = {"role": "verifier", "expectedStates": {"10": ["blocking"], "20": ["informational"]}}
         uncertain = {"notes": [{"noteID": 10, "state": "uncertain"}, {"noteID": 20, "state": "informational"}]}

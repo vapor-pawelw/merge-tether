@@ -4,6 +4,27 @@ import Testing
 
 @MainActor
 struct VerifiedAuthorReplyDraftsTests {
+    @Test(arguments: [true, false])
+    func aNewProductQuestionPreventsPreparationAndInvalidatesEarlierReplyProof(_ alreadyPrepared: Bool) async throws {
+        // given
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let settings = fixture.settings
+        try #require(settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 3)))
+        let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+        if alreadyPrepared { try #require(await fixture.prepare() == [10]) }
+        // when
+        _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note()]),
+            for: target, request: fixture.request, discussions: fixture.discussions)
+        // then
+        #expect(await fixture.prepare().isEmpty)
+        #expect(fixture.draftPosts.count == (alreadyPrepared ? 1 : 0))
+        if alreadyPrepared {
+            let draft = try #require(try fixture.remoteDrafts().first)
+            #expect(fixture.receipt(for: draft, using: fixture.service()) == nil)
+        }
+    }
+
     @Test func aVerifiedFindingGetsOneAppDraftWithExactDurableProof() async throws {
         let fixture = try Fixture()
         defer { fixture.clean() }

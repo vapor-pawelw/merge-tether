@@ -445,6 +445,9 @@ final class AuthoredMergeRequestMonitor {
     private func hasUnfinishedAssistantWork(on work: AssistantAutomationRunner.MergeRequestWork, username: String,
                                           currentRequest: GitLabMergeRequest,
                                           discussions: [GitLabMergeRequestDiscussion]? = nil) -> Bool {
+        let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username,
+            projectID: work.projectID, iid: work.iid)
+        if !settings.pendingBusinessNotes(for: target).isEmpty { return true }
         let feedback = authorFeedbackStatus?(currentRequest)
         // Admission may use the last bound snapshot; final merge permission must
         // match the discussions just read and GitLab rechecks them before writing.
@@ -571,10 +574,12 @@ final class AuthoredMergeRequestMonitor {
         }
         let promptPolicy = currentPromptPolicy()
         let configurationID = configurationFingerprint()
+        let decisions = settings.businessDecisions(for: target)
         let participationRevision = settings.reviewParticipationPreferences.revision(host: account.host, username: account.username)
         let canPrepare: @MainActor @Sendable () -> Bool = {
             self.isCurrent(account, revision: revision) && self.settings.automation == configuration
                 && self.configurationFingerprint() == configurationID
+                && self.settings.businessDecisions(for: target) == decisions
                 && self.settings.reviewParticipationPreferences.revision(host: account.host, username: account.username) == participationRevision
                 && !self.settings.ignoredMergeRequests.contains(target)
                 && (!automatic || self.permitsAutomaticMerge(request, account: account, userID: user.id))
