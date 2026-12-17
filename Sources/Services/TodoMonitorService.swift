@@ -1835,6 +1835,10 @@ final class TodoMonitorService {
             fingerprint: fingerprint, residual: residual, manual: manual)
     }
 
+    func requestBusinessOptions(for record: BusinessDecisionRecord) async throws -> BusinessDecisionRecord {
+        try await feedbackLaunches.requestOptions(for: record)
+    }
+
     func submitBusinessDecision(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
         let revision = glab.accountRevision
         do {

@@ -84,7 +84,7 @@ struct AuthorFeedbackWorkerPlan {
         var manual: [Int: ReReviewAssessment.Note.ManualDecision] = [:]
         if !verified {
             let checked = try await ManualFeedbackVerification.assess(request: request, discussions: discussions, user: user,
-                host: target.host, settings: settings, glab: glab, workerPreflight: true, verify: verify)
+                host: target.host, settings: settings, glab: glab, purpose: .workerPreflight, verify: verify)
             guard scope.isSubset(of: checked.assessment.assessedNotes.map(\.noteID)) else { throw Failure.contextUnavailable }
             let latest = try await glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: target.host)
             let threads = try await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: target.host)

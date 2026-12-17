@@ -32,6 +32,48 @@ struct AuthorFeedbackCoordinatorTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aStoredQuestionWithoutAlternativesGetsOneFreshComparison(_ canCompare: Bool) async throws {
+        // given
+        try await withFixture { f in
+            let settings = f.settings
+            settings.automation.applyPreset(.full, for: .codex)
+            try #require(settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 3)))
+            try #require(settings.save())
+            let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+            let base = String(repeating: "b", count: 40)
+            let json = Fixture.request.replacingOccurrences(of: #""target_branch":"main""#, with:
+                #""target_project_id":1,"target_branch":"main","diff_refs":{"head_sha":"\#(Fixture.sha)","base_sha":"\#(base)"}"#)
+            try f.write("request.json", json)
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
+            let written = try BusinessDecisionFixture.writtenNote()
+            _ = try settings.reconcileBusinessDecisions(.init(notes: [written]), for: target,
+                request: request, discussions: f.discussions())
+            let old = try #require(settings.businessDecisions(for: target).first)
+            let legacyKey = "|business:\(old.id.uuidString):\(Fixture.sha):main:\(base)"
+            #expect(settings.businessAssessmentKey(for: target, request: request) != legacyKey)
+            let directory = f.directory.appending(path: "assessments")
+            let result = try canCompare ? BusinessDecisionFixture.note() : written
+            let coordinator = f.coordinator(assessment: .init(notes: [result]), assessmentDirectory: directory)
+            // when
+            try await f.run(coordinator, requestJSON: json)
+            coordinator.cancel()
+            let restored = f.coordinator(assessmentDirectory: directory)
+            defer { restored.cancel() }
+            try await f.run(restored, requestJSON: json)
+            // then
+            #expect(f.inputs.count == 1)
+            #expect(f.inputs.first?.businessDecisions.isEmpty == true)
+            #expect(f.inputs.first?.comparisonNoteIDs == [10])
+            let current = try #require(settings.businessDecisions(for: target).first)
+            #expect(current.question.business?.availableOptions.count == (canCompare ? 2 : 0))
+            #expect(current.isPending && current.answer == nil && current.change == nil)
+            #expect(settings.pendingBusinessNotes(for: target) == [10])
+            #expect(settings.assistantHandoffs.isEmpty)
+            #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+        }
+    }
+
     @Test func aRecheckCannotExposeAnUnconfirmedVerdictToOtherCallers() async throws {
         // given
         try await withFixture { fixture in

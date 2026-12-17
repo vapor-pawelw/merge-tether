@@ -15,6 +15,41 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Porównaj warianty" } }
       }
     },
+    "decision.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Review question" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zobacz pytanie" } }
+      }
+    },
+    "decision.written": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your decision" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoja decyzja" } }
+      }
+    },
+    "decision.requestOptions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Ask the agent for options" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Poproś agenta o warianty" } }
+      }
+    },
+    "decision.comparing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking the MR and comparing options…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdzam MR i porównuję warianty…" } }
+      }
+    },
+    "decision.noOptions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The agent could not verify two options. You can still enter your decision in your own words." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Agent nie potwierdził dwóch możliwych wariantów. Możesz wpisać decyzję własnymi słowami." } }
+      }
+    },
     "decision.saved": {
       "extractionState": "manual",
       "localizations": {
@@ -64,11 +99,11 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Zakres" } }
       }
     },
-    "decision.recommended": {
+    "decision.recommended.%@": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Recommended" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Rekomendacja" } }
+        "en": { "stringUnit": { "state": "translated", "value": "%@ (Recommended)" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "%@ (Rekomendowany)" } }
       }
     },
     "decision.selected": {
@@ -200,8 +235,8 @@
     "decision.incomplete": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "The comparison is incomplete. Check the facts below and specify your decision in your own words." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Brakuje danych do porównania wariantów. Sprawdź poniższe fakty i wpisz własne rozstrzygnięcie." } }
+        "en": { "stringUnit": { "state": "translated", "value": "There are no verified alternatives to compare yet." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Brakuje potwierdzonych wariantów do porównania." } }
       }
     },
     "decision.noBase": {
@@ -263,8 +298,8 @@
     "decision.onMac": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Choose Compare options on the MR card or in its details on your Mac." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Na Macu wybierz „Porównaj warianty” na karcie MR lub w szczegółach." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Open the business decision on the MR card or in its details on your Mac." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Na Macu otwórz decyzję biznesową na karcie MR lub w szczegółach." } }
       }
     },
     "decision.limit.%lld": {

@@ -68,7 +68,9 @@ struct BusinessDecisionPanel: View {
                     .strokeBorder((first.isPending ? Color.orange : Color.secondary).opacity(0.3))
             }
             .sheet(item: $displayed) { record in
-                BusinessDecisionSheet(record: record) { selection in
+                BusinessDecisionSheet(record: record, requestOptions: {
+                    try await monitor.requestBusinessOptions(for: record)
+                }) { record, selection in
                     try await monitor.submitBusinessDecision(record, selection: selection)
                 }
             }
@@ -80,7 +82,7 @@ struct BusinessDecisionPanel: View {
         Button {
             displayed = first
         } label: {
-            Text(first.isPending ? .BusinessDecisions.decisionCompare : .BusinessDecisions.decisionEdit)
+            Text(first.actionLabel)
         }
         .buttonStyle(.bordered)
         .accessibilityHint(Text(verbatim: first.question.question))
@@ -120,6 +122,11 @@ struct BusinessDecisionHeading: View {
 }
 
 extension BusinessDecisionRecord {
+    var actionLabel: LocalizedStringResource {
+        guard isPending else { return .BusinessDecisions.decisionEdit }
+        return needsComparison ? .BusinessDecisions.decisionReview : .BusinessDecisions.decisionCompare
+    }
+
     var cardMessage: String {
         if !isPending, let answer { return answer.option?.outcome ?? answer.detail ?? question.question }
         guard let text = question.business?.consequence, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

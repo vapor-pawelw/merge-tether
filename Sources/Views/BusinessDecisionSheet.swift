@@ -2,18 +2,22 @@ import SwiftUI
 import MergeTetherRemote
 
 struct BusinessDecisionSheet: View {
-    let record: BusinessDecisionRecord
-    let submit: @MainActor (BusinessDecision.Selection) async throws -> Void
+    let requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)?
+    let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var record: BusinessDecisionRecord
     @State private var selection: BusinessDecision.Selection
     @State private var expanded: Bool
     @State private var saving = false
+    @State private var comparing = false
     @State private var error: BusinessDecisionSubmission.Error?
 
     init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection = .init(), expanded: Bool = false,
-         submit: @escaping @MainActor (BusinessDecision.Selection) async throws -> Void) {
-        self.record = record
+         requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
+         submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void) {
+        self.requestOptions = requestOptions
         self.submit = submit
+        _record = State(initialValue: record)
         _selection = State(initialValue: selection)
         _expanded = State(initialValue: expanded || record.question.business?.availableOptions.isEmpty == true)
     }
@@ -41,6 +45,20 @@ struct BusinessDecisionSheet: View {
         .frame(minWidth: 380, idealWidth: 808, minHeight: 420, idealHeight: 764)
         .interactiveDismissDisabled(saving)
         .onChange(of: selection) { if error != .stale { error = nil } }
+        .task(id: comparing) {
+            guard comparing, let requestOptions else { return }
+            defer { comparing = false }
+            do {
+                record = try await requestOptions()
+                expanded = false
+            } catch let failure as BusinessDecisionSubmission.Error {
+                error = failure
+            } catch is CancellationError {
+                if !Task.isCancelled { error = .stale }
+            } catch {
+                self.error = .unavailable
+            }
+        }
     }
 
     private var header: some View {
@@ -97,7 +115,7 @@ struct BusinessDecisionSheet: View {
         let options = decision.availableOptions
         VStack(alignment: .leading, spacing: 10) {
             if options.isEmpty {
-                Text(.BusinessDecisions.decisionIncomplete).foregroundStyle(.secondary)
+                writtenDecision(decision)
             } else {
                 Text(.BusinessDecisions.decisionQuestion).font(.headline).accessibilityAddTraits(.isHeader)
                 let columns = wide && options.count != 3 ? 2 : 1
@@ -113,7 +131,41 @@ struct BusinessDecisionSheet: View {
                         }
                     }
                 }
+                alternativeAnswer(decision)
             }
+        }
+    }
+
+    @ViewBuilder private func writtenDecision(_ decision: BusinessDecision) -> some View {
+        if let suggestion = decision.singleSuggestion {
+            BusinessOptionDetails(option: suggestion)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+        } else {
+            Text(.BusinessDecisions.decisionIncomplete).foregroundStyle(.secondary)
+        }
+        if comparing {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(.BusinessDecisions.decisionComparing)
+            }
+        } else if requestOptions != nil, record.needsComparison, record.evidence.canVerify, record.answer == nil {
+            Button(.BusinessDecisions.decisionRequestOptions) {
+                error = nil
+                comparing = true
+            }
+            .disabled(!selection.text.isEmpty || error == .stale)
+        }
+        writtenAnswer.disabled(comparing)
+    }
+
+    private var writtenAnswer: some View {
+        answerField(Text(.BusinessDecisions.decisionWritten), prompt: .BusinessDecisions.decisionCustomPrompt)
+    }
+
+    private func alternativeAnswer(_ decision: BusinessDecision) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             Button { selection.choice = .custom } label: {
                 HStack(spacing: 8) {
                     ChoiceIndicator(selected: selection.choice == .custom)
@@ -126,7 +178,7 @@ struct BusinessDecisionSheet: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selection.choice == .custom ? .isSelected : [])
             if selection.choice == .custom {
-                answerField(Text(.BusinessDecisions.decisionCustomPrompt), prompt: .BusinessDecisions.decisionCustomPrompt)
+                writtenAnswer
             } else if let question = selection.option(in: decision)?.followUpQuestion {
                 answerField(Text(verbatim: question), prompt: .BusinessDecisions.decisionInputPrompt)
             }
@@ -232,13 +284,13 @@ struct BusinessDecisionSheet: View {
         Button(.BusinessDecisions.decisionDefer, role: .cancel) { dismiss() }
             .keyboardShortcut(.cancelAction).disabled(saving)
         Button(.BusinessDecisions.decisionSubmit) {
-            guard !saving, record.newAnswer(for: selection) != nil else { return }
+            guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
             saving = true
             error = nil
             Task {
                 defer { saving = false }
                 do {
-                    try await submit(selection)
+                    try await submit(record, selection)
                     dismiss()
                 } catch let failure as BusinessDecisionSubmission.Error {
                     error = failure
@@ -250,12 +302,13 @@ struct BusinessDecisionSheet: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(saving || error == .stale || record.newAnswer(for: selection) == nil)
+        .disabled(saving || comparing || error == .stale || record.newAnswer(for: selection) == nil)
     }
 
     private func errorMessage(_ issue: BusinessDecisionSubmission.Error) -> Text {
         switch issue {
         case .incomplete: Text(.BusinessDecisions.decisionInvalid)
+        case .noOptions: Text(.BusinessDecisions.decisionNoOptions)
         case .conflict(let reason): Text(verbatim: reason)
         case .busy: Text(.BusinessDecisions.decisionBusy)
         case .stale: Text(.BusinessDecisions.decisionStale)
@@ -283,31 +336,57 @@ private struct BusinessOptionCard: View {
 
     var body: some View {
         Button(action: choose) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 8) {
-                    ChoiceIndicator(selected: selected)
-                    Text(verbatim: "\(String(UnicodeScalar(65 + index)!)). \(option.title)")
-                        .font(.headline).fixedSize(horizontal: false, vertical: true)
+            BusinessOptionDetails(option: option, index: index, selected: selected)
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(selected ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
+                            in: .rect(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(
+                        selected ? Color.accentColor : Color.secondary.opacity(hovered ? 0.8 : 0.36),
+                        lineWidth: selected ? 2 : 1)
+                }
+                .contentShape(.rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct BusinessOptionDetails: View {
+    let option: BusinessDecision.Option
+    var index: Int?
+    var selected = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                if index != nil { ChoiceIndicator(selected: selected) }
+                title.font(.headline).fixedSize(horizontal: false, vertical: true)
+                if selected {
                     Spacer(minLength: 0)
                     Text(.BusinessDecisions.decisionSelected)
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tint)
                         .fixedSize()
-                        .opacity(selected ? 1 : 0)
-                        .accessibilityHidden(!selected)
                 }
-                field(.BusinessDecisions.decisionCustomer, option.outcome)
-                field(.BusinessDecisions.decisionTradeOff, option.tradeOff)
-                field(.BusinessDecisions.decisionScope, option.scope)
-                if let reason = option.recommendation {
-                    Divider()
-                    Label { Text(.BusinessDecisions.decisionRecommended).fontWeight(.semibold) } icon: {
-                        Image(systemName: "lightbulb")
-                    }
-                    .font(.subheadline)
-                    Text(verbatim: reason).fixedSize(horizontal: false, vertical: true)
+            }
+            field(.BusinessDecisions.decisionCustomer, option.outcome)
+            field(.BusinessDecisions.decisionTradeOff, option.tradeOff)
+            field(.BusinessDecisions.decisionScope, option.scope)
+            if let reason = option.recommendation {
+                Divider()
+                Label { Text(verbatim: reason).fixedSize(horizontal: false, vertical: true) } icon: {
+                    Image(systemName: "lightbulb")
                 }
-                if let question = option.followUpQuestion {
-                    Divider()
+            }
+            if let question = option.followUpQuestion {
+                Divider()
+                if index == nil {
+                    Text(verbatim: question).fontWeight(.medium)
+                } else {
                     Label { Text(.BusinessDecisions.decisionFollowUp).fontWeight(.semibold) } icon: {
                         Image(systemName: "questionmark.circle")
                     }
@@ -316,21 +395,13 @@ private struct BusinessOptionCard: View {
                     .accessibilityHint(Text(verbatim: question))
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(selected ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
-                        in: .rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(
-                    selected ? Color.accentColor : Color.secondary.opacity(hovered ? 0.8 : 0.36),
-                    lineWidth: selected ? 2 : 1)
-            }
-            .contentShape(.rect(cornerRadius: 12))
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var title: Text {
+        let prefix = index.map { "\(String(UnicodeScalar(65 + $0)!)). " } ?? ""
+        let title = prefix + option.title
+        return option.recommendation == nil ? Text(verbatim: title) : Text(.BusinessDecisions.decisionRecommended(title))
     }
 
     private func field(_ label: LocalizedStringResource, _ text: String) -> some View {

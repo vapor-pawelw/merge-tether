@@ -16,7 +16,9 @@ note coverage, published-reply evidence, external decisions, private drafts and 
 
 The renewal scenarios vary a single product constraint across a two-channel fix,
 a required third channel, a reviewer asking to expand scope, a prior owner choice
-and a binding service contract. A sixth case covers a test-service outage.
+and a binding service contract. Another case revisits a question about missing
+receipt details after a proposed change has already excluded guests. The agent
+must still compare product outcomes. A separate case covers a test-service outage.
 The scorer checks which notes require a product decision, including the separate
 label fix that should remain actionable. It checks for distinct alternatives,
 their outcomes, trade-offs and scope, one reasoned recommendation and sources.

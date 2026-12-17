@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Click anywhere on a disclosure row in Mac settings to expand or collapse it. Workflow mode menus still open independently.
 - Skip unnecessary code reviews after a clean rebase or base-branch merge on GitLab and GitHub. When the surrounding code changes, the configured verifier can point the reviewer to specific files and lines. The Event log explains skipped reviews.
 - After a branch returns to a commit skipped during a clean rebase or merge, MergeTether still detects later title and description changes and new or edited comments.
-- On Mac, **Business decision needed** lets you compare the user impact of a proposed rule change or an exception to an acceptance criterion. Choose an option or describe another outcome to resume just that part of your MR. Independent fixes can continue while you decide.
+- On Mac, **Business decision needed** compares the user impact of a proposed rule change and a possible exception to an acceptance criterion. The agent marks one option **(Recommended)** and explains why. If there are no alternatives to compare, type your decision directly or ask the agent for options. Independent fixes can continue while you decide.
 - Reset an individual task or AI assessment prompt in Settings. For approval, merge and review filters, **Clear Criteria** returns the field to its empty default.
 - Agent and Automation settings warn you when saving is unavailable and hide Apply. Choose **Check Again** directly in the warning to retry without applying changes or resuming automation.
 - Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.

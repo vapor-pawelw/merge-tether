@@ -47,6 +47,12 @@ struct ModelEvaluationTests {
             let prompt = try #require(capture["prompt"] as? String)
             #expect(!prompt.contains(MRAgentContextPrompt.instructions))
             #expect(prompt.contains(role == "verifier" ? "Required external note IDs:" : "This is review-only work"))
+            if let comparisons = scenario["comparisonNoteIDs"] as? [Int] {
+                let rawEvidence = try #require(capture["evidence"] as? String)
+                let evidence = try #require(JSONSerialization.jsonObject(with: Data(rawEvidence.utf8)) as? [String: Any])
+                #expect(evidence["comparisonNoteIDs"] as? [Int] == comparisons)
+                #expect(prompt.contains("(Recommended)"))
+            }
             if role == "review" {
                 #expect(prompt.contains("Classify an informally resolved thread as `none`"))
                 #expect(prompt.contains("A verified prerequisite for a later rollout is separate from approval of this MR"))
@@ -79,7 +85,7 @@ struct ModelEvaluationTests {
         let model = assistant == .codex ? defaults.codexVerificationModel.rawValue : defaults.claudeVerificationModel.rawValue
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40), title: title,
             description: scenario["description"] as? String, diff: diff, discussions: discussions,
-            thinking: defaults.verificationThinking)
+            thinking: defaults.verificationThinking, comparisonNoteIDs: scenario["comparisonNoteIDs"] as? [Int] ?? [])
         let captured = try await ReReviewVerifier.runSingleAttempt(input, assistant: assistant, model: model, executable: cli)
         let expected = try #require(scenario["expectedStates"] as? [String: [String]])
         #expect(Set(captured.notes.map { String($0.noteID) }) == Set(expected.keys))

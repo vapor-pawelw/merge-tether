@@ -60,6 +60,10 @@ struct ReReviewVerifierTests {
         let fields = try #require(item["properties"] as? [String: Any])
         let decision = try #require(fields["manualDecision"] as? [String: Any])
         #expect(Set(decision["required"] as? [String] ?? []) == Set(FeedbackManualDecisionFixture.context.keys).union(["business"]))
+        let fieldsByName = try #require(decision["properties"] as? [String: [String: Any]])
+        let business = try #require(fieldsByName["business"]?["properties"] as? [String: [String: Any]])
+        #expect(business["options"]?["minItems"] as? Int == 2)
+        #expect(business["sources"]?["minItems"] as? Int == 1)
     }
 
     @Test(arguments: AutomationAssistant.allCases, [false, true])
@@ -88,7 +92,8 @@ struct ReReviewVerifierTests {
         let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(
             #"[{"id":"contract","notes":[{"id":10,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Clarify the provider contract"}]},{"id":"retry","notes":[{"id":20,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Correct the retry"}]}]"#.utf8))
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
-            title: "Read transaction details", diff: "Scoped adapter change", discussions: discussions)
+            title: "Read transaction details", diff: "Scoped adapter change", discussions: discussions,
+            comparisonNoteIDs: business ? [10, 99] : [])
         // when
         let result = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
         // then
@@ -101,6 +106,10 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains("other independent corrections must continue"))
         #expect(prompt.contains("A conditional"))
         #expect(prompt.contains("waives an explicit acceptance criterion"))
+        #expect(prompt.contains("(Recommended)"))
+        #expect(prompt.contains(#""comparisonNoteIDs":[10]"#) == business)
+        #expect(!prompt.contains(#""comparisonNoteIDs":[10,99]"#))
+        #expect(prompt.contains("compare outcomes even when an implementation detail is unknown"))
         #expect(prompt.contains("For business decisions, write this note's reason and summary in \(BusinessDecisionInstructions.language)"))
     }
 
