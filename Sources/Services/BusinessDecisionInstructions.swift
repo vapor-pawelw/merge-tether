@@ -70,6 +70,11 @@ enum BusinessDecisionInstructions {
         You only assess. For a product choice return uncertain and manualDecision with business populated.
         For comparisonNoteIDs, rederive the question from the original task and the pre-MR behavior.
         An earlier assessment may have taken a proposed rule for granted. No owner answer was supplied.
+        Check the scope even if the latest code has restored access or a reply explains the fix.
+        Restoring the previous behavior can still omit an explicitly named path. If that path needs
+        an unapproved exception, return the product comparison even when the reported symptom is fixed.
+        A reply explaining an implementation is not owner approval for changing the acceptance criteria.
+        Ask just one question per step. Put a conditional question only on the option that needs it.
         For business decisions, write this note's reason and summary in \(language) even when other notes use
         English. Describe any changed requirement or conflicting rule in language the owner can understand.
         The source note must not also generate a codeReviewRequest. For other essential external evidence

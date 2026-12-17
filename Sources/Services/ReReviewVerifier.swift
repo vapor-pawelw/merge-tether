@@ -145,6 +145,8 @@ enum ReReviewVerifier {
         var userBusinessDecisions: [UserBusinessDecision] = []
         /// Sent only with the relevant batch. A request to compare outcomes never supplies an answer.
         var comparisonNoteIDs: [Int] = []
+        /// Explicitly requesting options from the sheet cannot produce a general feedback verdict.
+        var comparisonOnly = false
         var authorScope: AuthorScope? = nil
         var usagePurpose: AssistantUsagePurpose? = nil
         var usageCorrelationID: UUID? = nil
@@ -281,6 +283,11 @@ enum ReReviewVerifier {
               Set(choices.map(\.noteID)).isSubset(of: noteIDs),
               Set(choices.map(\.noteID)).count == choices.count, Set(choices.map(\.id)).count == choices.count
         else { throw VerificationError.incompleteEvidence }
+        if input.comparisonOnly {
+            guard input.target != nil, input.usagePurpose == .manualFeedback, choices.isEmpty,
+                  input.blockedFollowUps.isEmpty, input.comparisonNoteIDs.count == 1,
+                  let id = input.comparisonNoteIDs.first, noteIDs.contains(id) else { throw VerificationError.incompleteEvidence }
+        }
         guard !noteIDs.isEmpty else { return .init(notes: []) }
         func redactedDiscussions(_ discussions: [GitLabMergeRequestDiscussion]) -> [GitLabMergeRequestDiscussion] {
             discussions.compactMap { discussion in
@@ -333,7 +340,7 @@ enum ReReviewVerifier {
         var omitted: [String] = []
         var verificationBudgetSeconds: Int { omitted.contains { $0 != "diff" } ? 600 : 180 }
         payload["requiredExternalNoteIDs"] = externalIDs
-        payload["assessmentNoteIDs"] = noteIDs
+        payload["assessmentNoteIDs"] = input.comparisonOnly ? input.comparisonNoteIDs : noteIDs
         func omitInlineField(_ key: String) {
             guard payload.removeValue(forKey: key) != nil else { return }
             omitted.append(key)
@@ -601,6 +608,7 @@ enum ReReviewVerifier {
             other independent corrections must continue. Do not request credentials or invent evidence.
             For external evidence use complete plain English. Do not use a short blocker or summary as context.
             \(BusinessDecisionInstructions.verifier)
+            \(input.comparisonOnly ? "The owner asked for options for this question only. All other comments provide context. Return only the requested note with the current comparison if a business decision is still needed." : "")
             \(choices.isEmpty ? "" : BusinessDecisionInstructions.validateAnswer)
             manualDecision is null for all other notes, recoverable read failures, checks the configured
             assistant can still perform, and notes with remaining implementable fixes or private code questions.
@@ -711,9 +719,12 @@ enum ReReviewVerifier {
             """
         let batchSize = 3
         // A stopped attempt can require a single verdict about several notes and an earlier remote action.
-        let batches = input.target != nil && input.blockedFollowUps.isEmpty
-            ? stride(from: 0, to: noteIDs.count, by: batchSize).map { Array(noteIDs[$0..<min($0 + batchSize, noteIDs.count)]) }
-            : [noteIDs]
+        let batches: [[Int]]
+        if input.comparisonOnly {
+            batches = [input.comparisonNoteIDs]
+        } else if input.target != nil && input.blockedFollowUps.isEmpty {
+            batches = stride(from: 0, to: noteIDs.count, by: batchSize).map { Array(noteIDs[$0..<min($0 + batchSize, noteIDs.count)]) }
+        } else { batches = [noteIDs] }
         let replyNoteIDs = Set(input.discussionsWithReplyEvidence.flatMap(\.notes)
             .filter { ReReviewAssessment.isAuthorReply($0, after: 0, authorID: input.authorID) }.compactMap(\.id)).sorted()
         let requests = try batches.map { ids in
@@ -732,33 +743,45 @@ enum ReReviewVerifier {
                 input.comparisonNoteIDs.contains(id) && !localChoices.contains { $0.noteID == id }
             }
             if !comparisons.isEmpty { evidence["comparisonNoteIDs"] = comparisons }
+            // Comparing the original issue, pre-MR behavior and the current change needs live reads.
+            // Leave the normal limit on any unrelated batches running alongside this comparison.
+            let budget = input.target != nil && !comparisons.isEmpty ? 600 : verificationBudgetSeconds
+            evidence["verificationBudgetSeconds"] = budget
             if localChoices.count != choices.count {
                 evidence["businessDecisions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(localChoices))
             }
-            return ProviderRequest(noteIDs: ids,
+            return ProviderRequest(noteIDs: ids, timeout: TimeInterval(budget),
                 schema: try outputSchema(noteIDs: ids, externalNoteIDs: externalIDs, replyNoteIDs: replyNoteIDs,
                     blockedRunIDs: input.blockedFollowUps.map(\.runID), decisionIDs: input.ignoredSuggestions.map(\.id),
                     businessIDs: localChoices.map(\.id)),
                 evidence: try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]))
         }
         let suppliedDiff = omitted.contains("diff") ? sanitized.diff : nil
-        let budget = TimeInterval(verificationBudgetSeconds)
         let partials = try await withThrowingTaskGroup(of: ReReviewAssessment.self) { group in
             var pending = requests.makeIterator()
             for _ in 0..<min(2, requests.count) {
                 guard let request = pending.next() else { break }
                 group.addTask { try await assess(request, input: input, assistant: assistant, model: model,
-                    executable: executable, prompt: prompt, diff: suppliedDiff, timeout: budget) }
+                    executable: executable, prompt: prompt, diff: suppliedDiff) }
             }
             var results: [ReReviewAssessment] = []
             while let assessment = try await group.next() {
                 results.append(assessment)
                 if let request = pending.next() {
                     group.addTask { try await assess(request, input: input, assistant: assistant, model: model,
-                        executable: executable, prompt: prompt, diff: suppliedDiff, timeout: budget) }
+                        executable: executable, prompt: prompt, diff: suppliedDiff) }
                 }
             }
             return results
+        }
+        if input.comparisonOnly {
+            // This partial read is exclusively for the options sheet. Drop every other signal,
+            // including work requests, acceptance, reply and approval evidence.
+            guard let note = partials.first?.assessedNotes.first, note.state == .uncertain,
+                  note.appliedBusinessDecisionID == nil, let question = note.manualDecision,
+                  question.business != nil, question.isValid else { return .init(notes: []) }
+            return redactingReasons(in: .init(notes: [.init(noteID: note.noteID, state: .uncertain,
+                reason: note.reason, summary: note.summary, manualDecision: question)]))
         }
         if partials.count == 1, let assessment = partials.first {
             return try validatedAssessment(assessment, input: input)
@@ -771,12 +794,14 @@ enum ReReviewVerifier {
 
     private struct ProviderRequest: Sendable {
         let noteIDs: [Int]
+        let timeout: TimeInterval
         let schema: String
         let evidence: Data
     }
 
     private static func assess(_ request: ProviderRequest, input: Input, assistant: AutomationAssistant, model: String,
-                               executable: URL, prompt: String, diff: String?, timeout: TimeInterval) async throws -> ReReviewAssessment {
+                               executable: URL, prompt: String, diff: String?) async throws -> ReReviewAssessment {
+        let timeout = request.timeout
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: folder) }
