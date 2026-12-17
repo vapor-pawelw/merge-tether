@@ -158,8 +158,8 @@
     "decision.privacy": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Your choice stays private. Saving it does not publish a reply, resolve a thread, edit an issue, change permissions or merge the MR." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Wybór jest prywatny. Sam zapis nie publikuje odpowiedzi, nie zamyka dyskusji, nie zmienia zadania ani uprawnień i nie scala MR." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Future agents working on this MR receive your decision privately. Saving it does not publish a reply, resolve a thread, edit an issue, change permissions or merge the MR." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kolejni agenci pracujący nad tym MR otrzymają Twoją decyzję jako prywatny kontekst. Sam zapis nie publikuje odpowiedzi, nie zamyka dyskusji, nie zmienia zadania ani uprawnień i nie scala MR." } }
       }
     },
     "decision.evidence": {
@@ -258,6 +258,97 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Enter your answer to save this decision." } },
         "pl": { "stringUnit": { "state": "translated", "value": "Wpisz odpowiedź, aby zapisać decyzję." } }
+      }
+    },
+    "decision.history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Saved business decisions" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisane decyzje biznesowe" } }
+      }
+    },
+    "decision.historyHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Agents working on this MR receive these decisions privately." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Agenci pracujący nad tym MR otrzymują te decyzje jako prywatny kontekst." } }
+      }
+    },
+    "decision.resolved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Discussion resolved" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Dyskusja zakończona" } }
+      }
+    },
+    "decision.historyEdit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This updates the private context for future agents. The discussion stays closed and no work starts." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zmienisz prywatny kontekst dla kolejnych agentów. Dyskusja pozostanie zamknięta i nie rozpocznie się żadna praca." } }
+      }
+    },
+    "decision.saveChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save changes" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz zmiany" } }
+      }
+    },
+    "decision.saving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Saving decision…" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisywanie decyzji…" } }
+      }
+    },
+    "decision.unchanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This decision is already saved. Change the answer to save again." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ta decyzja jest już zapisana. Zmień odpowiedź, aby zapisać ją ponownie." } }
+      }
+    },
+    "decision.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Cancel" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Anuluj" } }
+      }
+    },
+    "decision.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Delete decision" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Usuń decyzję" } }
+      }
+    },
+    "decision.removeTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Delete this business decision?" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Usunąć tę decyzję biznesową?" } }
+      }
+    },
+    "decision.removeOpen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Future agents will no longer receive this answer. The question will reopen without starting work." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kolejni agenci nie otrzymają tej odpowiedzi. Pytanie wróci na listę oczekujących bez uruchamiania pracy." } }
+      }
+    },
+    "decision.removeClosed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Future agents will no longer receive this answer. The discussion will stay closed." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kolejni agenci nie otrzymają tej odpowiedzi. Dyskusja pozostanie zamknięta." } }
+      }
+    },
+    "decision.storeFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Could not save your changes. The previous decision is still saved." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się zapisać zmian. Poprzednia decyzja jest nadal zapisana." } }
       }
     },
     "decision.defer": {

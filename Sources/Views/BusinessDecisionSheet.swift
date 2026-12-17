@@ -16,13 +16,13 @@ struct BusinessDecisionSheet: View {
     @State private var comparing = false
     @State private var error: BusinessDecisionSubmission.Error?
 
-    init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection = .init(), step: Step = .choice, expanded: Bool = false,
+    init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection? = nil, step: Step = .choice, expanded: Bool = false,
          requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
          submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void) {
         self.requestOptions = requestOptions
         self.submit = submit
         _record = State(initialValue: record)
-        _selection = State(initialValue: selection)
+        _selection = State(initialValue: selection ?? record.savedSelection)
         _step = State(initialValue: step)
         _expanded = State(initialValue: expanded || record.question.business?.availableOptions.isEmpty == true)
     }
@@ -234,11 +234,15 @@ struct BusinessDecisionSheet: View {
             Text(.BusinessDecisions.decisionNext).font(.headline).accessibilityAddTraits(.isHeader)
             if needsAnswerStep {
                 Text(.BusinessDecisions.decisionNextHint)
-            } else if let option = selection.option(in: decision) {
+            } else if !record.isContextOnly, let option = selection.option(in: decision) {
                 Text(verbatim: option.nextStep)
             }
-            Text(.BusinessDecisions.decisionVerify)
-            Text(.BusinessDecisions.decisionPrivacy).font(.subheadline).foregroundStyle(.secondary)
+            if record.isContextOnly {
+                Text(.BusinessDecisions.decisionHistoryEdit)
+            } else {
+                Text(.BusinessDecisions.decisionVerify)
+                Text(.BusinessDecisions.decisionPrivacy).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(12)
@@ -297,11 +301,14 @@ struct BusinessDecisionSheet: View {
                 Text(.BusinessDecisions.decisionNoBase).foregroundStyle(.secondary)
             } else if step == .answer, selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(.BusinessDecisions.decisionAnswerRequired).foregroundStyle(.secondary)
+            } else if !needsAnswerStep, let answer = record.answer, let business = record.question.business,
+                      selection.answer(for: business) == answer {
+                Text(.BusinessDecisions.decisionUnchanged).foregroundStyle(.secondary)
             }
             if saving {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(.BusinessDecisions.decisionChecking)
+                    Text(record.isContextOnly ? .BusinessDecisions.decisionSaving : .BusinessDecisions.decisionChecking)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -329,7 +336,8 @@ struct BusinessDecisionSheet: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button(.BusinessDecisions.decisionDefer, role: .cancel) { dismiss() }
+        Button(record.isPending ? .BusinessDecisions.decisionDefer : .BusinessDecisions.decisionCancel,
+               role: .cancel) { dismiss() }
             .keyboardShortcut(.cancelAction).disabled(saving)
         if needsAnswerStep {
             Button(.BusinessDecisions.decisionContinue) {
@@ -343,7 +351,7 @@ struct BusinessDecisionSheet: View {
     }
 
     private var saveButton: some View {
-        Button(.BusinessDecisions.decisionSubmit) {
+        Button(record.isContextOnly ? .BusinessDecisions.decisionSaveChanges : .BusinessDecisions.decisionSubmit) {
             guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
             saving = true
             error = nil
@@ -372,7 +380,7 @@ struct BusinessDecisionSheet: View {
         case .conflict(let reason): Text(verbatim: reason)
         case .busy: Text(.BusinessDecisions.decisionBusy)
         case .stale: Text(.BusinessDecisions.decisionStale)
-        case .unavailable: Text(.BusinessDecisions.decisionUnavailable)
+        case .unavailable: Text(record.isContextOnly ? .BusinessDecisions.decisionStoreFailed : .BusinessDecisions.decisionUnavailable)
         }
     }
 }

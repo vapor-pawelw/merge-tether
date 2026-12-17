@@ -120,6 +120,19 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         self.change = change
     }
 
+    /// Only a complete user answer may prefill the editor. Recommendations never select a choice.
+    var savedSelection: BusinessDecision.Selection {
+        var selection = BusinessDecision.Selection()
+        guard !isPending, let answer, let business = question.business else { return selection }
+        if let option = answer.option, let index = business.availableOptions.firstIndex(of: option) {
+            selection.choice = .option(index)
+        } else if !business.availableOptions.isEmpty {
+            selection.choice = .custom
+        }
+        if let detail = answer.detail { selection.text = detail }
+        return selection
+    }
+
     func newAnswer(for selection: BusinessDecision.Selection) -> BusinessDecision.Answer? {
         guard evidence.canVerify, question.isValid, let business = question.business, let answer = selection.answer(for: business),
               answer != self.answer else { return nil }

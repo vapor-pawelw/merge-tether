@@ -283,6 +283,16 @@ final class MRFeedbackLaunchCoordinator {
         return submission
     }
 
+    func removeDecision(_ record: BusinessDecisionRecord) throws {
+        guard !record.isPending else { throw BusinessDecisionSubmission.Error.incomplete }
+        let submission = try beginDecisionCheck(record)
+        defer { submitting.remove(record.key) }
+        // Removing the answer must not silently clear an unresolved product question.
+        let pending = record.isContextOnly ? nil : BusinessDecisionRecord(key: record.key,
+            question: record.question, evidence: record.evidence)
+        try submission.replace(record, with: pending)
+    }
+
     func requestOptions(for record: BusinessDecisionRecord,
                         verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> BusinessDecisionRecord {
         let submission = try beginDecisionCheck(record)
@@ -296,6 +306,10 @@ final class MRFeedbackLaunchCoordinator {
         guard let candidate = record.answering(selection) else { throw BusinessDecisionSubmission.Error.incomplete }
         let submission = try beginDecisionCheck(record)
         defer { submitting.remove(record.key) }
+        if record.isContextOnly {
+            try submission.replace(record, with: candidate)
+            return .notAdmitted(.noActionableFeedback)
+        }
         let verified = try await submission.check(candidate, verify: verify)
         guard submission.isCurrent(record) else { throw BusinessDecisionSubmission.Error.stale }
         try submission.replace(record, with: candidate)
