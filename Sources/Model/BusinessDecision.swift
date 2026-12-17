@@ -42,6 +42,8 @@ struct BusinessDecision: Codable, Equatable, Sendable {
     let consequence: String
     let options: [Option]
     let sources: [Source]
+    var baselineOutcome: String?
+    var ruleAuthority: String?
 
     private static func valid(_ text: String, _ limit: Int) -> Bool {
         text.count <= limit && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -68,6 +70,8 @@ struct BusinessDecision: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         requirement.count <= 1_000 && consequence.count <= 300 && options.count <= 4 && sources.count <= 6
+            && (baselineOutcome.map { Self.valid($0, 600) } ?? true)
+            && (ruleAuthority.map { Self.valid($0, 600) } ?? true)
             && sources.allSatisfy { Self.valid($0.title, 300) && ($0.url?.utf8.count ?? 0) <= 2_048 }
             && options.allSatisfy { option in
                 option.title.count <= 120 && option.outcome.count <= 600 && option.tradeOff.count <= 600
@@ -79,7 +83,8 @@ struct BusinessDecision: Codable, Equatable, Sendable {
     var redacted: Self {
         let clean = GlabService.redactWorkflowEvidence
         return .init(requirement: clean(requirement), consequence: clean(consequence), options: options.map(\.redacted),
-            sources: sources.map { .init(title: clean($0.title), url: $0.link.map { clean($0.absoluteString) }) })
+            sources: sources.map { .init(title: clean($0.title), url: $0.link.map { clean($0.absoluteString) }) },
+            baselineOutcome: baselineOutcome.map(clean), ruleAuthority: ruleAuthority.map(clean))
     }
 }
 
@@ -96,6 +101,8 @@ extension BusinessDecision {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         requirement = try data.decodeIfPresent(String.self, forKey: .requirement) ?? ""
         consequence = try data.decodeIfPresent(String.self, forKey: .consequence) ?? ""
+        baselineOutcome = try data.decodeIfPresent(String.self, forKey: .baselineOutcome)
+        ruleAuthority = try data.decodeIfPresent(String.self, forKey: .ruleAuthority)
         // A malformed option could hide a necessary follow-up. Disable the entire comparison.
         options = (try? data.decode([Option].self, forKey: .options)) ?? []
         sources = (try? data.decode([Source].self, forKey: .sources)) ?? []

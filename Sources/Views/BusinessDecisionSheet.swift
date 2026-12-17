@@ -228,6 +228,8 @@ struct BusinessDecisionSheet: View {
                 }
                 Text(verbatim: record.evidence.excerpt)
                 fact(.BusinessDecisions.decisionCriterion, record.question.business?.requirement ?? "")
+                fact(.BusinessDecisions.decisionBeforeMR, record.question.business?.baselineOutcome ?? "")
+                fact(.BusinessDecisions.decisionRuleAuthority, record.question.business?.ruleAuthority ?? "")
                 fact(.BusinessDecisions.decisionFacts, record.question.verifiedFacts)
                 fact(.BusinessDecisions.decisionUnknowns, record.question.missingEvidence)
                 fact(.BusinessDecisions.decisionImpact, record.question.mergeImpact)

@@ -83,6 +83,7 @@ struct MRFeedbackLaunchCoordinatorTests {
         // then
         #expect(result == .notAdmitted(.noActionableFeedback))
         #expect(f.settings.businessDecisions(for: Fixture.target).first?.answer?.option?.title == "Keep guest renewals")
+        #expect(f.settings.comparisonNoteIDs(for: Fixture.target).isEmpty)
         #expect(f.settings.assistantHandoffs.isEmpty)
         #expect(f.settings.feedbackSuggestionDecisions.entries(for: Fixture.target).isEmpty)
         #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })

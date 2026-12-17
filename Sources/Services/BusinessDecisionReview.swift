@@ -36,7 +36,7 @@ extension SettingsManager {
     }
 
     func comparisonNoteIDs(for target: MRAutomationScope.Target) -> [Int] {
-        businessDecisions(for: target).filter(\.needsComparison).map(\.noteID)
+        businessDecisions(for: target).filter(\.needsScopeReview).map(\.noteID)
     }
 
     /// An unanswered question blocks its thread. A replacement answer invalidates older reply proofs.
@@ -73,9 +73,9 @@ extension SettingsManager {
         let records = businessDecisions(for: target)
         guard !records.isEmpty else { return instructions }
         let ids = records.map { $0.id.uuidString }.joined(separator: ",")
-        // Reassess legacy questions with no usable alternatives once. Cache even a genuine
-        // written-only outcome under the new key so regular polls do not keep asking.
-        let comparison = records.contains(where: \.needsComparison) ? "|compare-outcomes-v2" : ""
+        // Refresh unanswered comparisons that may assume a new rule is already required.
+        // Cache the result even when the baseline or a second outcome cannot be established.
+        let comparison = records.contains(where: \.needsScopeReview) ? "|compare-product-scope-v1" : ""
         return "\(instructions)|business:\(ids):\(request.sha ?? ""):\(request.targetBranch):\(request.evidenceTarget?.base ?? "")\(comparison)"
     }
 
@@ -142,7 +142,7 @@ extension SettingsManager {
                                               options: [], sources: business.sources)
                 }
                 let difference = previous.flatMap { old in
-                    if old.needsComparison, old.answer == nil, old.evidence == evidence,
+                    if old.needsScopeReview, old.evidence == evidence,
                        question.business?.availableOptions.isEmpty == false { return old.change }
                     return old.isPending && old.evidence.sameConcern(as: evidence) && old.question == question
                         ? old.change : old.changed(reason: note.reason)

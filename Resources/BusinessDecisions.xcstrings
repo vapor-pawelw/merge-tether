@@ -183,6 +183,20 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Kryterium akceptacji" } }
       }
     },
+    "decision.beforeMR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Before this MR" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Przed tym MR" } }
+      }
+    },
+    "decision.ruleAuthority": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "What requires this change" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Z czego wynika obowiązek zmiany" } }
+      }
+    },
     "decision.facts": {
       "extractionState": "manual",
       "localizations": {

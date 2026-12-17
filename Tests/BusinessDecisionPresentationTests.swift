@@ -131,7 +131,7 @@ struct BusinessDecisionPresentationTests {
                        name: "card", size: .init(width: 438, height: 358), language: language, directory: directory)
             try render(view, name: "open", size: .init(width: 816, height: 718), language: language, directory: directory)
             try render(BusinessDecisionSheet(record: record, expanded: true) { _, _ in },
-                name: "evidence", size: .init(width: 816, height: 1110), language: language, directory: directory)
+                name: "evidence", size: .init(width: 816, height: 1010), language: language, directory: directory)
             try render(CommandCenterMRDetail(item: item, monitor: monitor),
                 name: "details", size: .init(width: 820, height: 700), language: language, directory: directory)
             var conditional = BusinessDecision.Selection()
@@ -264,10 +264,10 @@ struct BusinessDecisionPresentationTests {
     }
 
     private func question(in language: String) throws -> BusinessDecisionRecord.Question {
-        let english = try #require(try BusinessDecisionFixture.note().manualDecision)
+        let english = try #require(try BusinessDecisionFixture.comparedNote().manualDecision)
         guard language == "pl" else { return english }
         return .init(context: "Instrukcja zakłada, że w kiosku trzeba mieć konto biblioteczne. Dziś goście mogą tam przedłużać wypożyczenia samą kartą.",
-            verifiedFacts: "W serwisie i aplikacji trzeba mieć konto. W kiosku wystarcza karta gościa.",
+            verifiedFacts: "W serwisie i aplikacji trzeba mieć konto. Nowy warunek w kiosku wyklucza gości.",
             missingEvidence: "Nie znamy liczby gości korzystających z kiosku.",
             question: "Czy przedłużenie wypożyczenia w kiosku ma wymagać konta w bibliotece?",
             mergeImpact: "Przed scaleniem trzeba uzgodnić regułę dla kiosku.",
@@ -283,6 +283,7 @@ struct BusinessDecisionPresentationTests {
                           nextStep: "Przed zmianą dostępu sprawdzę uzgodnioną alternatywę dla gości.",
                           followUpQuestion: "Jak goście mają przedłużyć wypożyczenie?")
                 ], sources: [.init(title: "Kryteria wysyłki", url: "https://gitlab.example.test/library/reading-room/-/issues/42"),
-                             .init(title: "Instrukcja biblioteki, rozdział 2")]))
+                             .init(title: "Instrukcja biblioteki, rozdział 2")],
+                baselineOutcome: "Goście mogli przedłużać wypożyczenia w kiosku samą kartą."))
     }
 }

@@ -95,6 +95,11 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         isPending && question.business?.availableOptions.isEmpty == true
     }
 
+    var needsScopeReview: Bool {
+        guard answer == nil, let business = question.business else { return false }
+        return business.baselineOutcome == nil || business.availableOptions.isEmpty
+    }
+
     var isPending: Bool {
         guard let answer, let business = question.business else { return true }
         return !question.isValid || !answer.isComplete(for: business) || !evidence.canVerify
