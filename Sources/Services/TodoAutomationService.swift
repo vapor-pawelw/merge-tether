@@ -31,8 +31,10 @@ final class TodoAutomationService {
         running.values.contains(target)
     }
 
+    var assistantJobs: AssistantJobCoordinator { jobCoordinator ?? AssistantAutomationRunner.coordinator }
+
     func hasAssistantWork(on work: AssistantAutomationRunner.MergeRequestWork) -> Bool {
-        jobCoordinator?.isWorking(on: work) ?? AssistantAutomationRunner.isWorking(on: work)
+        assistantJobs.isWorking(on: work)
     }
 
     func cancelActions(for targets: Set<MRAutomationScope.Target>) {
