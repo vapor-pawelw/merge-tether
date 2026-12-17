@@ -150,6 +150,11 @@ struct AssistantJobRow: View {
                         }
                     } else if PipelineJobReconciliation.isObsolete(handoff, request: monitor.currentRequest(for: handoff)) {
                         Text(.MRFreshness.mrFreshnessHistoricalRun).font(.caption).foregroundStyle(.secondary)
+                    } else if handoff.pausedForBusinessDecision {
+                        let pending = monitor.settings.pendingBusinessNotes(for: handoff.key.automationTarget)
+                        let historical = pending.isDisjoint(with: execution.businessDecisionNoteIDs ?? [])
+                        Text(historical ? .MRFreshness.mrFreshnessHistoricalRun : .BusinessDecisions.decisionOnMac)
+                            .font(.caption).foregroundStyle(.secondary)
                     } else if !finished, execution.state != .succeeded, execution.state != .feedbackResolved, !handoff.isObsoleteReminder {
                         let recovery = monitor.recoverySuggestion(for: handoff)
                         let cta: MRActionCTA = recovery == nil ? .retryRun : .viewRunRecovery

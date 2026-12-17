@@ -251,8 +251,16 @@ enum DraftReplyRepair {
                          launch: DraftProofRecoveryCoordinator.Repair) async -> Status {
         guard settings.automaticActionsAllowed else { return .blocked(persistenceReason) }
         var blocked = assessment.drafts.first(where: { $0.state != .valid })?.reason ?? "The reply still lacks verified evidence."
+        let target = MRAutomationScope.Target.mergeRequest(host: snapshot.host, username: snapshot.user.username,
+            projectID: snapshot.request.projectID, iid: snapshot.request.iid)
         var exhausted = false
         for rejection in assessment.drafts.filter({ $0.state != .valid }).sorted(by: { $0.draftID < $1.draftID }) {
+            // Waiting for the owner must not consume a repair attempt or stop a different discussion.
+            if let draft = snapshot.drafts.first(where: { $0.id == rejection.draftID }),
+               settings.businessReplyRevision(for: target, discussionID: draft.discussionID) == nil {
+                blocked = String(localized: .BusinessDecisions.decisionRequired)
+                continue
+            }
             var retrySnapshot = snapshot
             retrySnapshot.automaticRepairRecoveryOf = nil
             guard let initial = context(snapshot: retrySnapshot, origin: origin, rejection: rejection, configuration: settings.automation) else { continue }
@@ -366,8 +374,11 @@ enum DraftReplyRepair {
         let configuration = settings.automation
         let target = MRAutomationScope.Target.mergeRequest(host: snapshot.host, username: snapshot.user.username,
             projectID: snapshot.request.projectID, iid: snapshot.request.iid)
+        let discussionID = snapshot.drafts.first { $0.id == context.draftID }?.discussionID
+        guard let decision = settings.businessReplyRevision(for: target, discussionID: discussionID) else { return nil }
         func policyIsCurrent() -> Bool {
             configuration.preservingScope(from: settings.automation) == settings.automation
+                && settings.businessReplyRevision(for: target, discussionID: discussionID) == decision
                 && settings.automation.assistant == context.assistant
                 && context.matchesCodingPolicy(settings.automation)
                 && context.workRevisionMatches(settings)
@@ -467,18 +478,35 @@ enum DraftReplyRepair {
     }
 
     static func validateReservedDraft(_ context: Context, drafts: [GitLabDraftNote]?, request: GitLabMergeRequest,
-                                      user: GitLabAuthenticatedUser, host: String) throws {
+                                      user: GitLabAuthenticatedUser, host: String, settings: SettingsManager) throws {
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username,
+            projectID: request.projectID, iid: request.iid)
         guard let drafts, request.sha == context.headSHA,
               drafts.filter({ $0.id == context.draftID }).count == 1,
               let draft = drafts.first(where: { $0.id == context.draftID }),
+              settings.businessReplyRevision(for: target, discussionID: draft.discussionID) != nil,
               AICommentAssessmentStore.digest(draft.note ?? "") == context.bodySHA256,
               context.origin.owns(draft, request: request, host: host, user: user) else {
             throw AssistantJobExecutor.ExecutionError.headChanged
         }
     }
 
+    /// Finish all four child tasks before validation can suspend again for the branch head.
+    private static func readDraftContext(_ snapshot: DraftProofRecoveryCoordinator.Snapshot, glab: GlabService) async throws
+        -> (GitLabAuthenticatedUser, GitLabMergeRequest, [GitLabMergeRequestDiscussion], [GitLabDraftNote]) {
+        let host = snapshot.host, projectID = snapshot.request.projectID, iid = snapshot.request.iid
+        let username = snapshot.user.username, userID = snapshot.user.id
+        async let user = glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
+        async let request = glab.fetchMergeRequest(projectID: projectID, iid: iid, host: host)
+        async let threads = glab.fetchMergeRequestDiscussions(projectID: projectID, iid: iid, host: host)
+        async let drafts = glab.fetchOwnDraftNotes(projectID: projectID, iid: iid, host: host, userID: userID)
+        return try await (user, request, threads, drafts)
+    }
+
+    @discardableResult
     static func validate(_ context: Context, snapshot: DraftProofRecoveryCoordinator.Snapshot, settings: SettingsManager,
-                         glab: GlabService, directory: URL = FollowUpVerificationStore.directory, excludingRunID: UUID? = nil) async throws {
+                         glab: GlabService, directory: URL = FollowUpVerificationStore.directory, excludingRunID: UUID? = nil)
+        async throws -> DraftProofRecoveryCoordinator.Snapshot {
         let explicitRetry = settings.assistantHandoffs.first { $0.id == excludingRunID }?.manual == true
         guard explicitRetry || context.workRevisionMatches(settings) else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         let isAutomaticRecovery = context.automaticRecoveryOf != nil && excludingRunID != nil
@@ -496,19 +524,22 @@ enum DraftReplyRepair {
                   excludingPredecessorID: predecessor).contains(context.origin) else {
             throw AssistantJobExecutor.ExecutionError.disabledPermission
         }
-        async let user = glab.fetchAuthenticatedUser(host: snapshot.host, expectedUsername: snapshot.user.username)
-        async let request = glab.fetchMergeRequest(projectID: snapshot.request.projectID, iid: snapshot.request.iid, host: snapshot.host)
-        async let threads = glab.fetchMergeRequestDiscussions(projectID: snapshot.request.projectID, iid: snapshot.request.iid, host: snapshot.host)
-        async let drafts = glab.fetchOwnDraftNotes(projectID: snapshot.request.projectID, iid: snapshot.request.iid, host: snapshot.host, userID: snapshot.user.id)
-        let (liveUser, liveRequest, liveThreads, liveDrafts) = try await (user, request, threads, drafts)
+        let (liveUser, liveRequest, liveThreads, liveDrafts) = try await readDraftContext(snapshot, glab: glab)
         guard settings.owns(liveRequest, userID: liveUser.id), let source = liveRequest.sourceProjectID else { throw AssistantJobExecutor.ExecutionError.inactiveMergeRequest }
         let branch = try await glab.fetchBranchHeadSHA(projectID: source, branch: liveRequest.sourceBranch, host: snapshot.host)
+        let target = MRAutomationScope.Target.mergeRequest(host: snapshot.host, username: snapshot.user.username,
+            projectID: snapshot.request.projectID, iid: snapshot.request.iid)
+        if let draft = liveDrafts.first(where: { $0.id == context.draftID }),
+           settings.businessReplyRevision(for: target, discussionID: draft.discussionID) == nil {
+            throw AssistantJobExecutor.ExecutionError.disabledPermission
+        }
         let live = DraftProofRecoveryCoordinator.Snapshot(request: liveRequest, discussions: liveThreads, drafts: liveDrafts,
             user: liveUser, host: snapshot.host, branchHead: branch)
         if !settings.automation.scope.permits(live.request, host: snapshot.host, username: snapshot.user.username)
             || !preparationAllowed(live.request, configuration: settings.automation) {
             // A live Draft pause is known policy, but edited bodies or unrelated context changes remain uncertain.
-            try validateReservedDraft(context, drafts: live.drafts, request: live.request, user: live.user, host: live.host)
+            try validateReservedDraft(context, drafts: live.drafts, request: live.request, user: live.user, host: live.host,
+                                      settings: settings)
             guard live.user == snapshot.user, live.branchHead == context.headSHA,
                   live.request.webURL == snapshot.request.webURL, live.request.author == snapshot.request.author,
                   sameMeaningAcrossDraftPause(snapshot.request, live.request),
@@ -529,6 +560,7 @@ enum DraftReplyRepair {
         if isAutomaticRecovery {
             _ = try automaticRecoveryPredecessor(context, runID: excludingRunID, snapshot: live, settings: settings, directory: directory)
         }
+        return live
     }
 
     private static func automaticRecoveryPredecessor(_ context: Context, runID: UUID?,

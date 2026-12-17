@@ -4,6 +4,60 @@ import Testing
 
 @MainActor
 @Suite struct MergeRequestTodoRoutingTests {
+    @Test(arguments: ["held", "mixed", "paused"])
+    func aRoutedFollowUpKeepsTheQuestionOutOfItsWorkerAndReceipts(_ scenario: String) async throws {
+        // given
+        let f = try fixture(owned: true); defer { f.cleanup() }
+        try #require(f.settings.bindAuthenticatedAccount(.init(host: target.host, username: "me", userID: 1)))
+        try completedFollowUp(f, withReply: false)
+        let request = try #require(f.settings.mrActionIntents.first?.request)
+        let extra = #",{"id":"label","notes":[{"id":44,"author":{"id":2,"username":"other"},"system":false,"resolvable":true,"resolved":false,"body":"Fix a label."}]}]"#
+        try (String(f.gitlab.text("discussions").dropLast()) + extra).store(in: f.gitlab, as: "discussions")
+        let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: f.gitlab.data("discussions"))
+        _ = try f.settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note(42)]),
+            for: target, request: request, discussions: threads)
+        let held = todo(1, action: .mentioned, linked: true)
+        let independent = todo(2, action: .mentioned, suffix: "#note_44")
+        var intent = try #require(f.settings.mrActionIntents.first)
+        intent.state = .pending
+        intent.sourceTodo = held
+        intent.sourceEvents = [held.feedbackIdentity]
+        if scenario != "held" {
+            intent.noteIDs.insert(44)
+            intent.sourceEvents.append(independent.feedbackIdentity)
+        }
+        intent.todoIDs = Set(intent.sourceEvents.map(\.id))
+        if scenario == "paused" {
+            f.settings.assistantHandoffs[0].execution = .init(state: .blocked, businessDecisionNoteIDs: [42])
+            f.settings.assistantHandoffs[0].feedbackNoteIDs = [42, 44]
+            intent.state = .failed
+        } else {
+            intent.jobID = nil
+            f.settings.assistantHandoffs = []
+        }
+        f.settings.mrActionIntents = [intent]
+        var launches: [MRTodoIntent] = []
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true }, launcher: { scoped, _ in
+            launches.append(scoped)
+            return UUID()
+        })
+        // when
+        await router.run(intent.id, manual: true)
+        // then
+        if scenario == "mixed" {
+            let scoped = try #require(launches.first)
+            #expect(scoped.noteIDs == [44])
+            #expect(scoped.sourceEvents == [independent.feedbackIdentity])
+            #expect(scoped.todoIDs == [2])
+            #expect(scoped.sourceTodo == nil)
+        } else {
+            #expect(launches.isEmpty)
+        }
+        #expect(f.settings.mrActionIntents.first?.state != .completed)
+        #expect(f.settings.pendingBusinessNotes(for: target) == [42])
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func reviewStartConfirmationHoldsAutomaticDeliveryUntilManualStart() async throws {
         let f = try fixture(); defer { f.cleanup() }
         f.settings.automation.applyPreset(.trusted, for: .codex)

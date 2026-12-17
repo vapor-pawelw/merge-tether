@@ -77,6 +77,7 @@ final class MRFeedbackLaunchCoordinator {
     private struct Operation { let attempt: Attempt; var phase: Phase }
     private var operations: [Key: Operation] = [:]
     private var exhausted: [Key: Context] = [:]
+    private var submitting: Set<MRAgentContextStore.Key> = []
     private let settings: SettingsManager
     private let glab: GlabService
     private let automation: TodoAutomationService
@@ -228,20 +229,31 @@ final class MRFeedbackLaunchCoordinator {
 
     func runVerifiedAuthorFeedback(request: GitLabMergeRequest, noteIDs: Set<Int>, fingerprint: String,
                                   residual: AuthorFeedbackResidual? = nil, manual: Bool = true) async {
+        _ = await prepareVerified(request: request, noteIDs: noteIDs, fingerprint: fingerprint, residual: residual, manual: manual)
+    }
+
+    private func prepareVerified(request: GitLabMergeRequest, noteIDs: Set<Int>, fingerprint: String,
+                                 residual: AuthorFeedbackResidual?, manual: Bool,
+                                 submission: BusinessDecisionSubmission? = nil) async -> Outcome? {
         guard manual || settings.automaticWritesAllowed, let account,
               settings.owns(request, username: account.username), !noteIDs.isEmpty,
-              request.webURL.isGitLabMergeRequest(host: account.host, iid: request.iid) else { return }
+              request.webURL.isGitLabMergeRequest(host: account.host, iid: request.iid) else { return nil }
+        let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: account.username,
+            projectID: request.projectID, iid: request.iid)
+        let noteIDs = noteIDs.subtracting(settings.pendingBusinessNotes(for: target))
+        guard !noteIDs.isEmpty else { return nil }
+        if let key = settings.agentContextKey(for: target), submitting.contains(key), submission == nil { return nil }
         let configuration = settings.automation, rule = configuration.authorFeedback
         let workflow = configuration.workflowRules[.newDiscussion]
         guard rule.runner == .assistant, rule.isConfigured, rule.includes(project: request.webURL.gitLabProjectPath),
               manual || (configuration.hasAutomaticActionConsent
                   && configuration.scope.permits(request, host: account.host, username: account.username)
-                  && (rule.isEnabled || (workflow.mode == .assistant && workflow.includes(request)))) else { return }
+                  && (rule.isEnabled || (workflow.mode == .assistant && workflow.includes(request)))) else { return nil }
         let id = Item.ID(projectID: request.projectID, iid: request.iid)
-        guard !AssistantAutomationRunner.isWorking(on: work(account, id)) else { return }
+        guard !AssistantAutomationRunner.isWorking(on: work(account, id)) else { return nil }
         let context = Context(request: request, noteIDs: noteIDs.sorted(), fingerprint: fingerprint, configuration: configuration,
             decisionRevision: decisionRevision(account: account, id: id))
-        guard let attempt = begin(account: account, id: id, context: context, manual: manual) else { return }
+        guard let attempt = begin(account: account, id: id, context: context, manual: manual) else { return nil }
         defer { discardPreparing(attempt) }
         do {
             let outcome = try await automation.prepareFeedback(work: work(account, id), noteIDs: noteIDs.sorted(),
@@ -249,11 +261,41 @@ final class MRFeedbackLaunchCoordinator {
                 expectedHeadSHA: request.sha, verifiedResidual: residual ?? residualLookup(request, fingerprint)) {
                     self.owns(attempt) && self.settings.automation == configuration
                         && (manual || self.settings.automaticWritesAllowed)
+                        && (submission.map { $0.isCurrent($0.candidate) } ?? true)
                 }
             finish(attempt, outcome: outcome)
+            return outcome
         } catch {
             fail(attempt)
             Log.monitor.error("Could not handle verified author feedback: \(String(describing: error), privacy: .private)")
+            return nil
         }
+    }
+
+    @discardableResult
+    func submit(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
+                verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> Outcome {
+        let submission = try BusinessDecisionSubmission(record, selection: selection, settings: settings, glab: glab)
+        let work = AssistantAutomationRunner.MergeRequestWork(host: record.key.host,
+            projectID: record.key.request.projectID, iid: record.key.request.iid)
+        guard !AssistantAutomationRunner.isWorking(on: work),
+              !settings.assistantHandoffs.contains(where: {
+                  $0.key.work == work && $0.key.username == submission.target.username && $0.operationalExecution?.state.isActive == true
+              }), submitting.insert(record.key).inserted else { throw BusinessDecisionSubmission.Error.busy }
+        defer { submitting.remove(record.key) }
+        let verified = try await submission.check(verify: verify)
+        guard submission.isCurrent(record) else { throw BusinessDecisionSubmission.Error.stale }
+        try submission.replace(record, with: submission.candidate)
+        guard verified.needsWork else { return .notAdmitted(.noActionableFeedback) }
+        let result = await prepareVerified(request: verified.request, noteIDs: [record.noteID],
+            fingerprint: record.evidence.fingerprint,
+            residual: .init(notes: [], semanticContextFingerprint: record.evidence.semanticContext),
+            manual: true, submission: submission)
+        guard let result, case .admitted = result else {
+            try submission.replace(submission.candidate, with: record)
+            if result == .notAdmitted(.contextChanged) { throw BusinessDecisionSubmission.Error.stale }
+            throw BusinessDecisionSubmission.Error.unavailable
+        }
+        return result
     }
 }

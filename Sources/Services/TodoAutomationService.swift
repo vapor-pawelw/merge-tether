@@ -250,6 +250,11 @@ final class TodoAutomationService {
         shouldProceed: @MainActor () -> Bool
     ) async throws -> FeedbackPreparationOutcome {
         let configuration = settings.automation
+        let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
+        let held = settings.pendingBusinessNotes(for: target)
+        let noteIDs = noteIDs.filter { !held.contains($0) }
+        guard !noteIDs.isEmpty else { return .notAdmitted(.noActionableFeedback) }
+        let decisions = settings.businessDecisionIDs(for: target, noteIDs: Set(noteIDs))
         let decisionContext = AssistantAutomationRunner.feedbackDecisionRevision(work: work, username: username, settings: settings)
         let rule = configuration.authorFeedback
         guard rule.runner == .assistant, rule.isConfigured, shouldProceed() else { return .notAdmitted(.policyChanged) }
@@ -258,6 +263,8 @@ final class TodoAutomationService {
         guard request.isOpen, let ownerID = settings.ownerID(of: request, username: username),
               request.webURL.isGitLabMergeRequest(host: work.host, iid: work.iid), rule.includes(project: project) else { return .notAdmitted(.inactiveRequest) }
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
+        guard settings.decisionsAreCurrent(decisions, for: target, request: request, discussions: discussions)
+        else { return .notAdmitted(.contextChanged) }
         if let verifiedFingerprint {
             guard request.sha == expectedHeadSHA, ReviewVerdict.fingerprint(discussions) == verifiedFingerprint else { return .notAdmitted(.contextChanged) }
         }
@@ -337,12 +344,15 @@ final class TodoAutomationService {
             let latestDiscussions = try await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
             let activeIDs = Set(GitLabMergeRequestDiscussion.activeForReview(latestDiscussions).flatMap(\.notes).compactMap(\.id))
             guard latest.sha == expectedHeadSHA, latest.isOpen, latest.author == request.author,
+                  settings.decisionsAreCurrent(decisions, for: target, request: latest, discussions: latestDiscussions),
                   settings.ownerID(of: latest, username: username) == ownerID,
                   manual || configuration.scope.permits(latest, host: work.host, username: username),
                   ReviewVerdict.fingerprint(latestDiscussions) == verifiedFingerprint, Set(ids).isSubset(of: activeIDs) else { return .notAdmitted(.contextChanged) }
             if let verifiedResidual, verifiedResidual.semanticContextFingerprint != latest.semanticContextFingerprint { return .notAdmitted(.contextChanged) }
         }
         guard shouldProceed(), settings.automation == configuration,
+              settings.pendingBusinessNotes(for: target).isDisjoint(with: ids),
+              settings.businessDecisionIDs(for: target, noteIDs: Set(noteIDs)) == decisions,
               AssistantAutomationRunner.feedbackDecisionRevision(work: work, username: username, settings: settings) == decisionContext,
               (verifiedFingerprint != nil || AssistantAutomationRunner.unhandledFeedback(ids, work: work, username: username, settings: settings) == ids.sorted())
         else { return .notAdmitted(.contextChanged) }
@@ -357,7 +367,8 @@ final class TodoAutomationService {
             invocation: invocation,
             work: work, stackPosition: stackPosition, evidence: evidence, username: username, settings: settings, manual: manual,
             feedbackNoteIDs: ids, verifiedFeedbackMarker: marker, expectedHeadSHA: expectedHeadSHA,
-            verifiedFeedbackNotes: verifiedNotes, feedbackRecovery: recovery,
+            verifiedFeedbackNotes: verifiedNotes, verifiedFeedbackDigests: verifiedResidual?.verifiedFeedbackDigests,
+            feedbackRecovery: recovery,
             ownReviewFindingIDs: Set(ids).intersection(ownFindings.compactMap(\.id)).sorted(),
             codeReviewRequests: verifiedResidual?.codeReviewRequests.filter { ids.contains($0.sourceNoteID) } ?? [],
             codeReviewNotes: verifiedResidual?.notes.filter { ids.contains($0.noteID) } ?? []
@@ -431,7 +442,7 @@ final class TodoAutomationService {
         let owed = ReReviewAssessment(notes: residual.notes).missingPublishedReplyNoteIDs(in: discussions,
             authorID: ownerID, excludedReplyAuthorIDs: excluded)
         let outstanding = Dictionary(residual.notes.filter {
-            selectedIDs.contains($0.noteID) && ($0.state == .blocking || $0.state == .uncertain
+            selectedIDs.contains($0.noteID) && $0.manualDecision == nil && ($0.state == .blocking || $0.state == .uncertain
                 || owed.contains($0.noteID) || questionIDs.contains($0.noteID))
                 && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
@@ -543,6 +554,7 @@ final class TodoAutomationService {
         reviewScope: String = "",
         verifiedFeedbackMarker: String? = nil, expectedHeadSHA: String? = nil,
         verifiedFeedbackNotes: [Int: String]? = nil,
+        verifiedFeedbackDigests: [Int: String]? = nil,
         feedbackRecovery: FeedbackRecovery? = nil,
         ownReviewFindingIDs: [Int] = [],
         codeReviewRequests: [ReReviewAssessment.CodeReviewRequest] = [],
@@ -588,7 +600,8 @@ final class TodoAutomationService {
                 workspace: invocation.workspace,
                 access: invocation.access,
                 work: work, username: username, settings: settings,
-                feedbackNoteIDs: feedbackNoteIDs, verifiedFeedbackNotes: verifiedFeedbackNotes, feedbackTodo: feedbackTodo,
+                feedbackNoteIDs: feedbackNoteIDs, verifiedFeedbackNotes: verifiedFeedbackNotes,
+                verifiedFeedbackDigests: verifiedFeedbackDigests, feedbackTodo: feedbackTodo,
                 isReview: context.event == .reviewRequested,
                 mrWorkflow: context.event == .authorFeedback ? .followUp : .review,
                 manual: manual, expectedHeadSHA: expectedHeadSHA, jobCoordinator: jobCoordinator,

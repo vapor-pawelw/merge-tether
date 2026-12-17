@@ -21,6 +21,7 @@ enum AssistantJobJournal {
         var reviewLaunchTarget: ReviewTargetBinding? = nil
         var awaitingWorkerAudit: Bool? = nil
         var agentContextRevision: UUID? = nil
+        var businessDecisionNoteIDs: [Int]? = nil
     }
     private struct Sealed: Codable { let payload: Data; let signature: Data }
     private static let testing = EvidenceSeal.testing
@@ -75,7 +76,8 @@ enum AssistantJobJournal {
             reviewTarget: reviewVerdict == nil ? nil : reviewTarget,
             reviewLaunchTarget: reviewVerdict == nil ? nil : reviewLaunchTarget,
             awaitingWorkerAudit: awaitingWorkerAudit ? true : nil,
-            agentContextRevision: reviewVerdict == nil ? nil : agentContextRevision)
+            agentContextRevision: reviewVerdict == nil ? nil : agentContextRevision,
+            businessDecisionNoteIDs: outcome.result.blockedBusinessNotes)
         try write(checkpoint, key: bytes)
     }
 
@@ -175,6 +177,7 @@ enum AssistantJobJournal {
             execution.summary = checkpoint.result.summary
             execution.blocker = checkpoint.result.blocker
             execution.recovery = checkpoint.result.blockedRecovery
+            execution.businessDecisionNoteIDs = checkpoint.businessDecisionNoteIDs
             execution.output = checkpoint.output
             execution.finishedAt = checkpoint.finishedAt
             execution.error = nil

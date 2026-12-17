@@ -32,8 +32,10 @@ extension AutomationAssistant {
 
     static func assess(request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion],
                        user: GitLabAuthenticatedUser, host: String, settings: SettingsManager,
-                       glab: GlabService, verify: @escaping ReReviewCoordinator.Verify = verifier) async throws -> Verified {
+                       glab: GlabService, candidate: BusinessDecisionRecord? = nil, workerPreflight: Bool = false,
+                       verify: @escaping ReReviewCoordinator.Verify = verifier) async throws -> Verified {
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: request.projectID, iid: request.iid)
+        let allDiscussions = discussions
         let discussions = GitLabMergeRequestDiscussion.activeForReview(discussions)
         let own = GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id).compactMap(\.id).sorted()
         guard !own.isEmpty || discussions.flatMap(\.notes).contains(where: { $0.system != true && $0.author?.id != user.id }) else {
@@ -45,13 +47,17 @@ extension AutomationAssistant {
         let session = EvidenceContext(account: user.account(on: host), accountRevision: glab.accountRevision)
         return try await settings.agentContextVerifications.run(for: target) { id in
             let revision = settings.agentContextRevision(for: target)
+            let businessChange = settings.businessChange(for: target)
             @MainActor func current() -> Bool {
                 !Task.isCancelled && session.binds(to: glab.evidenceAccountContext, policy: .accountSession)
                     && settings.automation == configuration && settings.agentContextRevision(for: target) == revision
+                    && settings.businessChange(for: target) == businessChange
             }
             guard current() else { throw CancellationError() }
             let diff = try await glab.api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
             guard current() else { throw CancellationError() }
+            let choices = settings.decisionProposals(for: target, request: request, discussions: allDiscussions, replacing: candidate)
+            if let candidate, !choices.contains(where: { $0.id == candidate.id }) { throw CancellationError() }
             let input = ReReviewVerifier.Input(authorID: user.id, headSHA: request.sha ?? "", title: request.title,
                 description: request.description, agentContext: settings.agentContextText(for: target),
                 diff: String(decoding: diff, as: UTF8.self), discussions: discussions,
@@ -60,10 +66,17 @@ extension AutomationAssistant {
                 ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
                 excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: user.username).sorted(),
                 ownReviewFindingIDs: own.isEmpty ? nil : own,
+                businessDecisions: choices, authorScope: .init(request, configuration: configuration),
                 usagePurpose: .manualFeedback, usageCorrelationID: id)
             let assessment = try await verify(input, assistant, model)
             guard current() else { throw CancellationError() }
-            return Verified(assessment: assessment, agentContextRevision: revision)
+            // A submission or worker owns a narrower scope and performs its own final read.
+            if candidate != nil || workerPreflight {
+                return Verified(assessment: assessment, agentContextRevision: revision)
+            }
+            let confirmed = try await settings.confirmBusinessAssessment(assessment, for: target, request: request,
+                discussions: allDiscussions, user: user, glab: glab, isCurrent: current)
+            return Verified(assessment: confirmed, agentContextRevision: revision)
         }
     }
 }

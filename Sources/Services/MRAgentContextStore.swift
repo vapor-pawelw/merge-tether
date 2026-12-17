@@ -27,15 +27,35 @@ final class MRAgentContextStore {
     }
 
     private static let storageKey = "mrAgentContexts"
+    private static let decisionsKey = "mrBusinessDecisions"
     private let persistence: DurableSettingsStore
     private var entries: [Key: Entry]
+    private var decisions: [Key: [BusinessDecisionRecord]]
+    private(set) var externalChanges: [Key: UUID] = [:]
 
     init(persistence: DurableSettingsStore) {
         self.persistence = persistence
         entries = persistence.load(Self.storageKey, fallback: [:])
+        decisions = persistence.load(Self.decisionsKey, fallback: [:])
     }
 
     subscript(key: Key) -> Entry? { entries[key] }
+
+    func decisions(for key: Key) -> [BusinessDecisionRecord] {
+        (decisions[key] ?? []).filter { $0.key == key }
+    }
+
+    @discardableResult
+    func saveDecisions(_ values: [BusinessDecisionRecord], for key: Key, fromAssessment: Bool = false) -> Bool {
+        guard values.allSatisfy({ $0.key == key }), Set(values.map(\.noteID)).count == values.count else { return false }
+        let sorted = values.sorted { $0.noteID < $1.noteID }
+        guard sorted != decisions(for: key) else { return true }
+        var updated = decisions
+        updated[key] = sorted.isEmpty ? nil : sorted
+        guard persist(updated, replacing: &decisions, forKey: Self.decisionsKey) else { return false }
+        if !fromAssessment { externalChanges[key] = UUID() }
+        return true
+    }
 
     func save(_ text: String, for key: Key) -> Bool {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -43,34 +63,38 @@ final class MRAgentContextStore {
         guard normalized != (entries[key]?.text ?? "") else { return true }
         var updated = entries
         updated[key] = normalized.isEmpty ? nil : Entry(text: normalized, revision: UUID())
-        return persist(updated)
+        return persist(updated, replacing: &entries, forKey: Self.storageKey)
     }
 
     /// Only a persisted terminal removal retires context. A partial list or temporarily hidden
     /// review can return without a new lifecycle event.
     func retireFinished(in ledger: MergeRequestLifecycleLedger, accounts: [CodeHost: CodeHostAccount]) {
-        guard !entries.isEmpty else { return }
-        let retired = entries.keys.filter { key in
+        let retired = Set(entries.keys).union(decisions.keys).filter { key in
             guard let account = accounts[key.provider], account.host == key.host, account.userID == key.userID else { return false }
             let target = MRAutomationScope.Target.mergeRequest(host: key.host, username: account.username,
                 projectID: key.request.projectID, iid: key.request.iid)
             return ledger.isSuppressed(target) && ledger.request(for: target)?.webURL.requestProvider == key.provider
         }
         guard !retired.isEmpty else { return }
-        var updated = entries
-        for key in retired { updated[key] = nil }
-        _ = persist(updated)
+        if !retired.isDisjoint(with: entries.keys) {
+            let updated = entries.filter { !retired.contains($0.key) }
+            _ = persist(updated, replacing: &entries, forKey: Self.storageKey)
+        }
+        if !retired.isDisjoint(with: decisions.keys) {
+            let updated = decisions.filter { !retired.contains($0.key) }
+            _ = persist(updated, replacing: &decisions, forKey: Self.decisionsKey)
+        }
     }
 
-    private func persist(_ updated: [Key: Entry]) -> Bool {
+    private func persist<Value: Codable>(_ updated: Value, replacing current: inout Value, forKey key: String) -> Bool {
         persistence.preserveCorruptValues()
-        guard persistence.save(updated, forKey: Self.storageKey) else { return false }
+        guard persistence.save(updated, forKey: key) else { return false }
         guard persistence.synchronize() else {
-            persistence.save(entries, forKey: Self.storageKey)
+            persistence.save(current, forKey: key)
             _ = persistence.synchronize()
             return false
         }
-        entries = updated
+        current = updated
         return true
     }
 }

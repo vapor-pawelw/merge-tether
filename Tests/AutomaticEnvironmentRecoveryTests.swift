@@ -180,6 +180,18 @@ struct AutomaticEnvironmentRecoveryTests {
         #expect(f.settings.assistantHandoffs[0].environmentRecoveryAttempted != true)
     }
 
+    @Test func diagnosticTextInAMixedProductQuestionCannotAuthorizeAnEnvironmentRetry() async throws {
+        // given
+        let f = try Fixture()
+        defer { f.cleanUp() }
+        f.settings.assistantHandoffs[0].execution?.businessDecisionNoteIDs = [10]
+        // when
+        await f.coordinator().recover(host: "gitlab.example.test", username: "me")
+        // then
+        #expect(f.fetched == 0 && f.launched == 0)
+        #expect(f.settings.assistantHandoffs[0].environmentRecoveryAttempted != true)
+    }
+
     @Test func aCodeTestFailureDoesNotBecomeAnEnvironmentRetry() async throws {
         let f = try Fixture()
         defer { f.cleanUp() }

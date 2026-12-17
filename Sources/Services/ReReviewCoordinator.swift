@@ -43,7 +43,7 @@ final class ReReviewCoordinator {
     }
 
     private struct ReReviewCheck {
-        let key: ReReviewKey
+        var key: ReReviewKey
         let fingerprint: String
         var state: ReReviewReadiness
         var assessment: ReReviewAssessment?
@@ -218,6 +218,7 @@ final class ReReviewCoordinator {
             configuration.verificationModel(for: configuration.assistant),
             configuration.verificationThinking.rawValue,
             settings.agentContextRevision(for: context.target)?.uuidString ?? "",
+            settings.businessAssessmentKey(for: context.target, request: request),
             settings.feedbackSuggestionDecisions.revision(for: context.target),
             settings.reviewParticipationPreferences.revision(host: context.host, username: context.username)])
     }
@@ -598,14 +599,22 @@ final class ReReviewCoordinator {
                                                           thinking: thinking, ignoredSuggestions: activeIgnored,
                                                           excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username).sorted(),
                                                           ownReviewFindingIDs: ownFindingIDs.isEmpty ? nil : ownFindingIDs,
+                                                          businessDecisions: settings.decisionProposals(for: target, request: request,
+                                                              discussions: discussions),
+                                                          authorScope: .init(request, configuration: settings.automation),
                                                           usageCorrelationID: verificationID)
                         let result = try await verifyReReview(input.activeEvidence, assistant, model)
                         let assessment = try result.separatingOwnReviewFindings(Set(ownFindingIDs))
                         _ = try assessment.reviewers(in: discussions, authorID: user.id, ignoredSuggestions: activeIgnored,
                             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username))
                         guard isCurrentVerification() else { return }
-                        reReviewChecks[context]?.assessment = assessment
-                        discussionAssessments[context] = (key, user.id, assessment)
+                        let confirmed = try await settings.confirmBusinessAssessment(assessment, for: target, request: request,
+                            discussions: discussions, user: user, glab: glab, isCurrent: isCurrentVerification)
+                        let confirmedKey = reReviewKey(request, fingerprint: fingerprint,
+                            activeFingerprint: activeFingerprint, context: context)
+                        reReviewChecks[context]?.key = confirmedKey
+                        reReviewChecks[context]?.assessment = confirmed
+                        discussionAssessments[context] = (confirmedKey, user.id, confirmed)
                     } catch {
                         guard isCurrentVerification(), !(error is CancellationError) else { return }
                         recordReadFailure(error)

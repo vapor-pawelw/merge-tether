@@ -497,6 +497,10 @@ final class MergeRequestTodoRouter {
                     update(id, origin: origin) { $0.request = request; $0.headSHA = head; $0.state = .completed; $0.error = nil }
                     return
                 }
+                if originalJob?.pausedForBusinessDecision == true || !original.noteIDs.isEmpty
+                    && original.noteIDs.isSubset(of: settings.pendingBusinessNotes(for: original.target)) {
+                    return
+                }
                 guard await assistantReady(), !Task.isCancelled, matchesCompletionSnapshot(original, job: originalJob),
                       !settings.ignoredMergeRequests.contains(original.target),
                       invocationConfiguration.preservingScope(from: settings.automation) == settings.automation,
@@ -524,6 +528,16 @@ final class MergeRequestTodoRouter {
             var current = original
             current.request = request
             current.headSHA = head
+            if current.kind == .followUp {
+                let held = settings.pendingBusinessNotes(for: current.target)
+                if !held.isEmpty {
+                    current.noteIDs.subtract(held)
+                    guard !current.noteIDs.isEmpty else { return }
+                    current.sourceEvents.removeAll { $0.linkedNoteID.map(current.noteIDs.contains) != true }
+                    current.todoIDs = Set(current.sourceEvents.map(\.id))
+                    if let source = current.sourceTodo, !current.todoIDs.contains(source.id) { current.sourceTodo = nil }
+                }
+            }
             if !manual, current.reviewAssignment != nil {
                 guard await needsInitialReview(current, request: request), !Task.isCancelled, isCurrentRun(),
                       invocationConfiguration.preservingScope(from: settings.automation) == settings.automation,
@@ -906,8 +920,10 @@ final class MergeRequestTodoRouter {
             if original.kind == .review, let job, job.execution?.state == .succeeded {
                 sameReviewedHead = await reviewMatches(job, request: request)
             }
+            let held = settings.pendingBusinessNotes(for: original.target)
+            if original.kind == .followUp, !original.noteIDs.isDisjoint(with: held) { continue }
             var provedFollowUp = original.kind == .followUp && job?.execution?.state == .succeeded
-                && job.map { followUpMatches($0, request: request) } == true
+                && job.map { original.noteIDs.isSubset(of: $0.selectedFollowUpNotes) && followUpMatches($0, request: request) } == true
             var followUpCompletion: FollowUpCompletion = .unverified
             // An earlier unbound routing failure is not a worker result. Current
             // independent evidence can finish it without replaying that attempt.

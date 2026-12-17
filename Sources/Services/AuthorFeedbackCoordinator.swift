@@ -173,6 +173,7 @@ final class AuthorFeedbackCoordinator {
         let noteRevisions: [Int: String]
         let diffDigest: String
         let agentContextRevision: UUID?
+        let feedbackTemplateDigest: String?
     }
     @ObservationIgnored private var priorPasses: [MRAutomationScope.Target: PriorPass] = [:]
     /// Retried snapshots must run the verifier again instead of reusing a stored result.
@@ -199,6 +200,7 @@ final class AuthorFeedbackCoordinator {
         let completedFollowUpJobID: UUID?
         let agentContextRevision: UUID?
         let decisionRevision: String
+        let businessChange: UUID?
         let ignoredSuggestions: [IgnoredFeedbackSuggestion]
         let reviewParticipationRevision: String
         let approvalRevision: String?
@@ -251,7 +253,9 @@ final class AuthorFeedbackCoordinator {
     func status(projectID: Int, iid: Int) -> AuthorFeedbackStatus? {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return nil }
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: projectID, iid: iid)
-        guard statusOwners[target]?.agentContextRevision == settings.agentContextRevision(for: target) else { return nil }
+        guard statusOwners[target]?.configuration.authorFeedback.promptTemplate == settings.automation.authorFeedback.promptTemplate,
+              statusOwners[target]?.agentContextRevision == settings.agentContextRevision(for: target),
+              statusOwners[target]?.businessChange == settings.businessChange(for: target) else { return nil }
         return statuses[target]
     }
 
@@ -265,6 +269,12 @@ final class AuthorFeedbackCoordinator {
         guard state.feedbackDecisionRevision == settings.feedbackSuggestionDecisions.revision(for: target),
               state.reviewParticipationRevision == settings.reviewParticipationPreferences.revision(host: host, username: username) else { return nil }
         guard let stored = cache[target], stored.input.completedFollowUpJobID == completedFollowUpJob(for: request, target: target)?.id else { return nil }
+        if !settings.businessDecisions(for: target).isEmpty {
+            guard stored.input.businessChange == settings.businessChange(for: target),
+                  settings.businessDecisions(for: target).allSatisfy({
+                      $0.evidence.request == .init(request) && $0.evidence.base == request.evidenceTarget?.base
+                  }) else { return nil }
+        }
         return stored.assessment
     }
 
@@ -342,6 +352,9 @@ final class AuthorFeedbackCoordinator {
                  host: String, user: GitLabAuthenticatedUser, approvalRevision: String? = nil, scopedRefresh: Bool = false) {
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: request.projectID, iid: request.iid)
         let configuration = settings.automation
+        if settings.agentContextKey(for: target)?.userID == user.id {
+            settings.retireClosedDecisions(for: target, discussions: discussions)
+        }
         guard settings.owns(request, userID: user.id), request.isOpen, request.draft != nil,
               Self.permitsBackgroundCheck(for: request, configuration: configuration, host: host, username: user.username,
                   mergeOptedIn: settings.autoMergePreference(for: target) == .on),
@@ -360,7 +373,10 @@ final class AuthorFeedbackCoordinator {
         let agentContextRevision = settings.agentContextRevision(for: target)
         let decisionRevision = settings.feedbackSuggestionDecisions.revision(for: target)
         let participationRevision = settings.reviewParticipationPreferences.revision(host: host, username: user.username)
+        let businessChange = settings.businessChange(for: target)
         if let status = statuses[target], statusOwners[target]?.agentContextRevision == agentContextRevision,
+           statusOwners[target]?.configuration.authorFeedback.promptTemplate == configuration.authorFeedback.promptTemplate,
+           statusOwners[target]?.businessChange == businessChange,
            status.evidenceContext.binds(to: request.evidenceContext(discussionContent: .init(fingerprint)), policy: .verifiedFeedback),
            status.feedbackDecisionRevision == decisionRevision,
            status.reviewParticipationRevision == participationRevision,
@@ -378,7 +394,7 @@ final class AuthorFeedbackCoordinator {
                           configuration: settings.automation, fingerprint: fingerprint, activeFingerprint: activeFingerprint, drafts: drafts,
                           accountRevision: glab.accountRevision,
                           completedFollowUpJobID: completedJobID, agentContextRevision: agentContextRevision,
-                          decisionRevision: decisionRevision,
+                          decisionRevision: decisionRevision, businessChange: businessChange,
                           ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: activeDiscussions, for: target),
                           reviewParticipationRevision: participationRevision, approvalRevision: approvalRevision,
                           handoffRevision: handoffRevision(target), writesAllowed: settings.automaticWritesAllowed,
@@ -472,13 +488,15 @@ final class AuthorFeedbackCoordinator {
 
     private func priorPass(for input: Input) -> PriorPass? {
         guard !fullReassessment.contains(input.target) else { return nil }
+        let template = input.configuration.feedbackTemplateDigest
         if let prior = priorPasses[input.target] {
-            return prior.agentContextRevision == input.agentContextRevision ? prior : nil
+            return prior.agentContextRevision == input.agentContextRevision && prior.feedbackTemplateDigest == template ? prior : nil
         }
         guard let record = storedAssessment(for: input.target), record.agentContextRevision == input.agentContextRevision,
+              record.feedbackTemplateDigest == template,
               let revisions = record.noteRevisions, let digest = record.diffDigest else { return nil }
         return .init(assessment: record.assessment, noteRevisions: revisions, diffDigest: digest,
-            agentContextRevision: record.agentContextRevision)
+            agentContextRevision: record.agentContextRevision, feedbackTemplateDigest: template)
     }
 
     /// Earlier notes whose text is unchanged count as assessed; the verifier may cite them but not reopen them.
@@ -572,6 +590,7 @@ final class AuthorFeedbackCoordinator {
     private func liveContextMatches(_ input: Input) -> Bool {
         input.accountContext.binds(to: glab.evidenceAccountContext, policy: .accountSession)
             && settings.agentContextRevision(for: input.target) == input.agentContextRevision
+            && settings.businessChange(for: input.target) == input.businessChange
             && settings.feedbackSuggestionDecisions.revision(for: input.target) == input.decisionRevision
             && settings.reviewParticipationPreferences.revision(host: input.target.host, username: input.user.username) == input.reviewParticipationRevision
             && settings.automation == input.configuration
@@ -592,6 +611,8 @@ final class AuthorFeedbackCoordinator {
             && previous.drafts == input.drafts
             && previous.completedFollowUpJobID == input.completedFollowUpJobID
             && previous.agentContextRevision == input.agentContextRevision
+            && previous.businessChange == input.businessChange
+            && previous.request.evidenceTarget == input.request.evidenceTarget
             && previous.decisionRevision == input.decisionRevision
             && previous.reviewParticipationRevision == input.reviewParticipationRevision
     }
@@ -695,9 +716,15 @@ final class AuthorFeedbackCoordinator {
                 && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         guard !outstanding.isEmpty else { return nil }
+        let digests = outstanding.reduce(into: [Int: String]()) { values, note in
+            guard note.manualDecision == nil else { return }
+            values[note.noteID] = settings.decisionEvidence(for: input.target, request: input.request,
+                discussions: input.discussions, noteID: note.noteID)?.digest
+        }
         return .init(assessedRunID: runID, notes: outstanding,
             semanticContextFingerprint: input.request.semanticContextFingerprint, codeReviewRequests: requests,
-            assessedStoppedRunIDs: Set(stoppedFollowUps.filter { $0.execution?.state != .blocked }.map(\.id)))
+            assessedStoppedRunIDs: Set(stoppedFollowUps.filter { $0.execution?.state != .blocked }.map(\.id)),
+            verifiedFeedbackDigests: digests.isEmpty ? nil : digests)
     }
 
     func reviewContext(for request: GitLabMergeRequest, fingerprint: String) -> AuthorFeedbackResidual? {
@@ -736,8 +763,18 @@ final class AuthorFeedbackCoordinator {
         let activeNoteIDs = Set(activeDiscussions.flatMap(\.notes).compactMap(\.id))
         guard input.configuration.selectedAssistant != nil, await canAutomate(input.configuration.assistant) else { throw ReReviewVerifier.VerificationError.unavailable }
         guard isCurrent(input) else { throw CancellationError() }
-        let request = input.request
         let host = input.target.host
+        let snapshot = input.request
+        let request: GitLabMergeRequest
+        if snapshot.evidenceTarget == nil, !settings.businessDecisions(for: input.target).isEmpty {
+            let detail = try await glab.fetchMergeRequest(projectID: snapshot.projectID, iid: snapshot.iid, host: host)
+            guard isCurrent(input), detail.isOpen, detail.author == snapshot.author, detail.webURL == snapshot.webURL,
+                  detail.targetBranch == snapshot.targetBranch, input.matchesFeedback(in: detail, discussions: input.discussions)
+            else { throw CancellationError() }
+            request = detail
+        } else {
+            request = snapshot
+        }
         let diff: Data = try await glab.api.rawDiff(projectID: request.projectID, iid: request.iid, host: host)
         guard isCurrent(input) else { throw CancellationError() }
         let encoder = JSONEncoder()
@@ -765,6 +802,9 @@ final class AuthorFeedbackCoordinator {
             excludedReplyAuthorIDs: excludedReplyAuthors(input).sorted(),
             ownReviewFindingIDs: input.ownReviewFindingIDs.isEmpty ? nil : input.ownReviewFindingIDs, usagePurpose: .authorFeedback,
             usageCorrelationID: input.id).activeEvidence
+        verificationInput.businessDecisions = settings.decisionProposals(for: input.target, request: request,
+            discussions: input.discussions)
+        verificationInput.authorScope = .init(request, configuration: input.configuration)
         let blockedContexts = verificationInput.blockedFollowUps
         let blockedHead = blockedContexts.isEmpty ? "" : verificationInput.headSHA
         let replyFingerprint = ReviewVerdict.fingerprint(verificationInput.resolvedOverviewReplyEvidence ?? []) ?? ""
@@ -779,18 +819,24 @@ final class AuthorFeedbackCoordinator {
             + (input.ownReviewFindingIDs.isEmpty ? "" : "|own-findings:\(input.ownReviewFindingIDs)")
             + (stoppedRevision.isEmpty ? "" : "|stopped:" + UserAttentionSnapshot.digest(stoppedRevision))
         // Content-bound rather than commit-bound: a rebase that keeps the MR's changes reuses the assessment.
-        let key = ReReviewVerifier.policyVersion + "|" + input.activeFingerprint + "|" + contextKey + "|" + replyFingerprint + "|" + policyKey
-        let evidenceKey = contextKey + "|" + policyKey
+        func assessmentKeys(for request: GitLabMergeRequest) -> (String, String) {
+            let context = contextKey + settings.businessAssessmentKey(for: input.target, request: request)
+            let key = ReReviewVerifier.policyVersion + "|" + input.activeFingerprint + "|" + context + "|" + replyFingerprint + "|" + policyKey
+            return (key, context + "|" + policyKey)
+        }
+        let (key, evidenceKey) = assessmentKeys(for: request)
         let assessment: ReReviewAssessment
         let verifiedInProcess: Bool
         let keyDigest = UserAttentionSnapshot.digest(key)
         let revisions = MergeRequestDiffDigest.noteRevisions(activeDiscussions)
+        var freshAssessment = false
         let bypass = bypassStoredAssessment.contains(input.target) || fullReassessment.contains(input.target)
         if !bypass, let stored = cache[input.target], stored.key == key {
             assessment = stored.assessment
             verifiedInProcess = stored.verifiedInProcess
                 && stored.input.request.draftRecoveryEvidence.binds(to: request.draftRecoveryEvidence, policy: .draftRecovery)
                 && Self.samePublicationDiscussions(stored.input.discussions, input.discussions)
+            freshAssessment = verifiedInProcess && stored.input.id == input.id
         }
         else if !bypass, let record = storedAssessment(for: input.target), record.keyDigest == keyDigest,
                 record.completedFollowUpJobID == input.completedFollowUpJobID,
@@ -800,13 +846,15 @@ final class AuthorFeedbackCoordinator {
             // The cache key already binds the title and description, so a restored status can use the current MR text.
             assessment = record.assessment
             verifiedInProcess = false
-            cache[input.target] = .init(key: key, evidenceKey: evidenceKey, assessment: assessment, input: input, verifiedInProcess: false)
         } else {
             if !bypass, let updated = assessmentAfterPublication(input, evidenceKey: evidenceKey) {
                 assessment = updated
             } else {
                 let model = input.configuration.verificationModel(for: input.configuration.assistant)
-                let prior = Self.priorInput(priorPass(for: input), revisions: revisions, diffDigest: diffDigest)
+                // A new product answer can settle an old note even when neither its text nor the code changed.
+                let reconsider = Set(settings.businessDecisions(for: input.target).map(\.noteID))
+                let prior = Self.priorInput(priorPass(for: input), revisions: revisions.filter { !reconsider.contains($0.key) },
+                    diffDigest: diffDigest)
                 verificationInput.priorAssessment = prior
                 verificationIDs[input.target] = input.id
                 defer { verificationIDs.removeValue(forKey: input.target) }
@@ -817,29 +865,19 @@ final class AuthorFeedbackCoordinator {
                 excludedReplyAuthorIDs: excludedReplyAuthors(input))
             guard isCurrent(input) else { throw CancellationError() }
             verifiedInProcess = true
-            cache[input.target] = .init(key: key, evidenceKey: evidenceKey, assessment: assessment, input: input, verifiedInProcess: true)
-            publishedReplies.removeValue(forKey: input.target)
-            priorPasses[input.target] = .init(assessment: assessment, noteRevisions: revisions, diffDigest: diffDigest,
-                agentContextRevision: input.agentContextRevision)
-            bypassStoredAssessment.remove(input.target)
-            fullReassessment.remove(input.target)
-            if let assessmentDirectory {
-                do {
-                    try AuthorFeedbackAssessmentStore.saveWithLegacyMirror(.init(
-                        version: AuthorFeedbackAssessmentStore.version, target: assessmentTarget(for: input.target),
-                        keyDigest: keyDigest, completedFollowUpJobID: input.completedFollowUpJobID, assessment: assessment,
-                        noteRevisions: revisions, diffDigest: diffDigest, agentContextRevision: input.agentContextRevision),
-                        in: assessmentDirectory)
-                } catch {
-                    Log.monitor.error("Could not persist author feedback assessment: \(String(describing: error), privacy: .private)")
-                }
-            }
+            freshAssessment = true
+            // A transient failure on the final reads retries only those reads. Callers cannot
+            // consume this provisional result while the status is still checking.
+            cache[input.target] = .init(key: key, evidenceKey: evidenceKey, assessment: assessment,
+                input: input, verifiedInProcess: true)
         }
         guard isCurrent(input) else { throw CancellationError() }
         async let liveMR = glab.fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
         async let liveThreads = glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid, host: host)
         let (current, threads) = try await (liveMR, liveThreads)
         guard isCurrent(input), input.matchesFeedback(in: current, discussions: threads),
+              request.evidenceTarget == nil || current.evidenceTarget == request.evidenceTarget,
+              current.targetBranch == request.targetBranch,
               ReviewVerdict.fingerprint(GitLabMergeRequestDiscussion.activeForReview(threads)) == input.activeFingerprint,
               current.state == .opened, current.draft == request.draft, settings.owns(current, userID: input.user.id),
               current.webURL == request.webURL else { throw CancellationError() }
@@ -855,7 +893,34 @@ final class AuthorFeedbackCoordinator {
             projectID: request.projectID, iid: request.iid, host: host)
         guard isCurrent(input) else { throw CancellationError() }
         let accountKinds = try await participantAccountKinds(in: threads, input: input)
-        return Preparation(assessment: assessment,
+        guard isCurrent(input) else { throw CancellationError() }
+        let reconciled = try settings.reconcileBusinessDecisions(assessment, for: input.target,
+            request: current, discussions: threads, fromAssessment: true)
+        // A newly discovered hold changes the cache key. All callers and the on-disk mirror must
+        // see the reconciled assessment, even if a later verifier omitted an existing question.
+        let (storedKey, storedEvidenceKey) = assessmentKeys(for: current)
+        cache[input.target] = .init(key: storedKey, evidenceKey: storedEvidenceKey, assessment: reconciled,
+            input: input, verifiedInProcess: verifiedInProcess)
+        if freshAssessment {
+            publishedReplies.removeValue(forKey: input.target)
+            priorPasses[input.target] = .init(assessment: reconciled, noteRevisions: revisions, diffDigest: diffDigest,
+                agentContextRevision: input.agentContextRevision, feedbackTemplateDigest: input.configuration.feedbackTemplateDigest)
+            bypassStoredAssessment.remove(input.target)
+            fullReassessment.remove(input.target)
+            if let assessmentDirectory {
+                do {
+                    try AuthorFeedbackAssessmentStore.saveWithLegacyMirror(.init(
+                        version: AuthorFeedbackAssessmentStore.version, target: assessmentTarget(for: input.target),
+                        keyDigest: UserAttentionSnapshot.digest(storedKey), completedFollowUpJobID: input.completedFollowUpJobID, assessment: reconciled,
+                        noteRevisions: revisions, diffDigest: diffDigest, agentContextRevision: input.agentContextRevision,
+                        feedbackTemplateDigest: input.configuration.feedbackTemplateDigest),
+                        in: assessmentDirectory)
+                } catch {
+                    Log.monitor.error("Could not persist author feedback assessment: \(String(describing: error), privacy: .private)")
+                }
+            }
+        }
+        return Preparation(assessment: reconciled,
             verifiedInProcess: verifiedInProcess && Self.samePublicationDiscussions(input.discussions, threads),
             threads: threads, drafts: drafts, approvals: approvals, accountKinds: accountKinds,
             stoppedFollowUps: stoppedFollowUps, blockedContexts: blockedContexts)

@@ -57,9 +57,16 @@ enum AssistantAutomationRunner {
                 Get my explicit approval before publishing comments, approving, requesting changes, merging, or resolving someone else's discussion. Discussion ownership and the configured resolution permission below constrain any installed skill.
                 """
             if self == .followUp {
+                let decisionRule = diagnosesPipeline ? "" : """
+                    For author feedback, compare the actual user journey before this MR, now and after the
+                    proposed fix. Preserve established behavior when a narrow correction meets every requirement.
+                    Pause only the dependent change before altering a product rule or waiving a criterion
+                    without an explicit owner decision. Keep working on independent feedback.
+                    """
                 let scope = """
                     Stay within the assigned task: the indicated incoming reviewer feedback or the separately assigned failed-pipeline diagnosis and fix. Verify only the related corrections and replies in active discussions. Skip resolved threads and never reopen, reply to, or re-verify them. Do not perform a fresh general code review of my own MR or create unrelated findings. Do not create merge requests. Purely informational notes and feedback already answered in this same thread require no new change or reply. Check existing published replies and private drafts for duplicates before drafting. Preserve unrelated and user-created drafts; an uncertain draft must not stop independent incoming feedback.
                     \(AssistantAutomationRunner.authorRepairReportingInstructions)
+                    \(decisionRule)
                     Reply privately in each actionable feedback thread whose correction or explanation still needs a response, including general comments. Immediately before drafting, check live replies from any participant and the current code. Skip a duplicate reply or a resolved request, including a complete answer from another assignee. If an answer needs a specific addition, explain just that addition and give credit for the earlier fix. A fix or reply in another thread may be linked from an unanswered actionable thread. Preserve existing manual replies and user-created drafts. Follow applicable user skills and workflow instructions for reply wording. Purely informational summaries without a distinct request need no courtesy reply. Existing push, remote-content proof, draft ownership and publication permissions still apply.
                     Separate the observed defect from the reviewer's proposed remedy and its rationale. Research accessible authoritative contracts, relevant callers and tests before asking for an external decision. Rejecting an unsupported remedy does not address an independently supported defect. Verify whether the MR introduces the defect or newly exposes inherited behavior through a changed caller or route. For each observed defect, either implement and verify a warranted correction that preserves the established contract, disprove it with evidence, or explain with evidence why it is outside this MR's scope. Do not invent an undocumented business meaning or status mapping. An unknown meaning need not prevent a safe correction using the established failure behavior. If an external decision genuinely prevents the remaining work, identify the exact missing external fact, the evidence checked and why it prevents the remaining work; return blocked with that concrete question. Do not hand research or code work to the user while accessible evidence or an in-scope correction can settle it.
                     Distinguish the assigned MR correction or explanation from approval for a later lifecycle step. Do not return blocked solely because approval for a later deployment or organizational step is absent. Return succeeded when the assigned correction or explanation is complete and any required reply is already published. Mention a documented future prerequisite without inventing its acceptance or creating a duplicate reply. An explicit reviewer/user condition before merge, an independently unresolved defect, or a decision actually needed to perform the current assigned work remains blocking; preserve it and explain the exact stopped step.
@@ -219,10 +226,15 @@ enum AssistantAutomationRunner {
         // The persisted draftReply role was used only for the removed review-waiting reminders.
         var isObsoleteReminder: Bool { workflow == .draftReply }
         var operationalExecution: AssistantJobExecution? { isObsoleteReminder ? nil : execution }
+        var isAuthorFeedback: Bool {
+            workflow == .followUp && draftRepair == nil && pipelineReservation == nil
+                && taskIntent != .pipelineDiagnosis && workflowEventKind != .pipelineFailure
+        }
         var selectedFollowUpNotes: Set<Int> {
-            guard workflow == .followUp, draftRepair == nil, pipelineReservation == nil,
-                  taskIntent != .pipelineDiagnosis, workflowEventKind != .pipelineFailure else { return [] }
-            return Set(feedbackNoteIDs ?? [])
+            isAuthorFeedback ? Set(feedbackNoteIDs ?? []) : []
+        }
+        var pausedForBusinessDecision: Bool {
+            (isAuthorFeedback || draftRepair != nil) && execution?.state == .blocked && execution?.businessDecisionNoteIDs?.isEmpty == false
         }
         var resolvesOwnThreads: Bool?
         var manual: Bool?
@@ -236,6 +248,9 @@ enum AssistantAutomationRunner {
         /// Durable lineage for the single automatic reconciliation of a reviewer revision.
         var feedbackRecoveryRootID: UUID? = nil
         var feedbackDecisionRevision: String? = nil
+        /// Identifiers only. Never persist private answers in a queued job or reusable prompt.
+        var businessDecisionIDs: [Int: UUID]? = nil
+        var verifiedFeedbackDigests: [Int: String]? = nil
         /// Legacy full-review intent, retained when decoding older runs.
         var reviewFromScratch: Bool? = nil
         var taskIntent: TaskIntent? = nil
@@ -383,7 +398,8 @@ enum AssistantAutomationRunner {
                 && $0.execution?.state != .feedbackResolved
         }
             .flatMap { $0.feedbackNoteIDs ?? [] })
-        return Array(Set(ids).subtracting(handled)).sorted()
+        let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
+        return Set(ids).subtracting(handled).subtracting(settings.pendingBusinessNotes(for: target)).sorted()
     }
 
     static func feedbackDecisionRevision(work: MergeRequestWork, username: String, settings: SettingsManager) -> String? {
@@ -394,6 +410,10 @@ enum AssistantAutomationRunner {
 
     static func attachFeedbackTodo(_ todo: Todo.FeedbackIdentity?, noteIDs: [Int], work: MergeRequestWork,
                                    username: String, settings: SettingsManager) -> Bool {
+        let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
+        let held = settings.pendingBusinessNotes(for: target)
+        guard held.isDisjoint(with: noteIDs), held.isEmpty || todo == nil || todo?.linkedNoteID.map(noteIDs.contains) == true
+        else { return false }
         guard let index = settings.assistantHandoffs.firstIndex(where: {
             $0.key.work == work && settings.handoffMatchesAccount($0, host: work.host, username: username)
                 && $0.execution?.state != .feedbackResolved
@@ -430,6 +450,7 @@ enum AssistantAutomationRunner {
         allowsPush: Bool = false,
         pipelineReservation: ExistingPipelineWorkDetector.Key? = nil,
         feedbackNoteIDs: [Int] = [], verifiedFeedbackNotes: [Int: String]? = nil,
+        verifiedFeedbackDigests: [Int: String]? = nil,
         feedbackTodo: Todo.FeedbackIdentity? = nil,
         feedbackTodos: [Todo.FeedbackIdentity] = [],
         isReview: Bool = false,
@@ -467,8 +488,21 @@ enum AssistantAutomationRunner {
         let pipelineClaims = ExistingPipelineWorkDetector()
         let target = MRAutomationScope.Target.mergeRequest(host: work.host, username: username, projectID: work.projectID, iid: work.iid)
         let id = preparedWorkflowReview?.jobID ?? UUID()
+        let authorFeedback = mrWorkflow == .followUp && draftRepair == nil && pipelineReservation == nil && taskIntent != .pipelineDiagnosis
+            && workflowEventKind != .pipelineFailure
+        let held = authorFeedback ? settings.pendingBusinessNotes(for: target) : []
+        let selected = feedbackNoteIDs.filter { !held.contains($0) }
+        guard !authorFeedback || held.isEmpty || !selected.isEmpty else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
+        let feedbackNoteIDs = selected
+        let verifiedFeedbackNotes = verifiedFeedbackNotes?.filter { selected.contains($0.key) }
+        let businessIDs = authorFeedback ? settings.businessDecisionIDs(for: target, noteIDs: Set(selected)) : [:]
         func validateLaunchPolicy() throws {
             try AssistantJobExecutor.validatePersistence(settings)
+            if authorFeedback {
+                guard settings.pendingBusinessNotes(for: target).isDisjoint(with: selected),
+                      businessIDs == settings.businessDecisionIDs(for: target, noteIDs: Set(selected))
+                else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
+            }
             if let agentContextRestart {
                 guard let retryOf, let parent = settings.assistantHandoffs.first(where: { $0.id == retryOf }),
                       parent.key.work == work, parent.key.username == username, parent.usesAgentContext,
@@ -677,6 +711,8 @@ enum AssistantAutomationRunner {
         } ?? ""
         let boundedPrompt = refreshedTaskPrompt(taskPrompt, expectedHeadSHA: headSHA) + pipelineScope
         let acknowledgements = (feedbackTodos + (feedbackTodo.map { [$0] } ?? [])).reduce(into: [Todo.FeedbackIdentity]()) {
+            // A mixed launch can acknowledge only the events accounted for by its remaining notes.
+            guard held.isEmpty || $1.linkedNoteID.map(selected.contains) == true else { return }
             if !$0.contains($1) { $0.append($1) }
         }
         let configured = (workspace.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
@@ -802,6 +838,8 @@ enum AssistantAutomationRunner {
             manual: manual, expectedHeadSHA: headSHA, configurationSnapshot: manual ? settings.automation : automaticConfiguration,
             retryOf: retryOf, retryRecovery: retryRecovery, automaticRetryIdentity: automaticRetryIdentity,
             feedbackRecoveryRootID: feedbackRecoveryRootID, feedbackDecisionRevision: decisionContext,
+            businessDecisionIDs: businessIDs.isEmpty ? nil : businessIDs,
+            verifiedFeedbackDigests: verifiedFeedbackDigests?.filter { selected.contains($0.key) },
             taskIntent: intent, foreignPipelineDiagnosis: pipelineDiagnosis,
             workflowEventKind: workflowEventKind, workflowOriginKnown: true,
             reviewLaunchReasons: launchReasons, reviewAssignment: reviewAssignment,
@@ -876,7 +914,7 @@ enum AssistantAutomationRunner {
                       manual: Bool = true, automaticRetryIdentity: AssistantAutomaticRetryIdentity? = nil,
                       recovery: AssistantJobRecovery? = nil, agentContextRestart: UUID? = nil) async throws -> Handoff {
         guard let handoff = settings.assistantHandoffs.first(where: { $0.id == id }) else { throw HandoffError.jobUnavailable }
-        guard !handoff.isObsoleteReminder else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
+        guard !handoff.isObsoleteReminder, !handoff.pausedForBusinessDecision else { throw AssistantJobExecutor.ExecutionError.disabledPermission }
         guard let execution = handoff.execution, !execution.state.isActive, execution.state != .feedbackResolved,
               let taskPrompt = handoff.taskPrompt, let url = handoff.mergeRequestURL else { throw HandoffError.jobUnavailable }
         if let recovery {

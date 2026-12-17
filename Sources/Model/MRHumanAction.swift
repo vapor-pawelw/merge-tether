@@ -436,7 +436,9 @@ struct MRHumanAction {
     }
 
     private static func feedbackSummary(_ item: MergeRequestAttentionMonitor.ItemPresentation) -> String? {
-        if let finding = feedbackFinding(item) { return finding.summary }
+        if let finding = feedbackFinding(item) {
+            return finding.manualDecision?.business?.consequence ?? finding.summary
+        }
         if item.authorFeedbackStatus?.replyNoteIDs.isEmpty == false { return nil }
         return item.authorFeedbackStatus?.codeReviewRequests.first?.summary ?? reReviewBlockers(item.evidence).first?.summary
     }
@@ -454,6 +456,7 @@ struct MRHumanAction {
 
     private static func feedbackMessage(_ item: MergeRequestAttentionMonitor.ItemPresentation) -> LocalizedStringResource {
         if let finding = feedbackFinding(item) {
+            if finding.manualDecision?.business != nil { return .BusinessDecisions.decisionRequired }
             if finding.manualDecision != nil { return .AuthorFeedback.authorFeedbackManualDecision }
             if finding.state == .needsChanges { return .MRHumanAction.mrHumanActionFeedback }
             if finding.state == .needsVerification { return .MRHumanAction.mrHumanActionFeedbackUnverified }

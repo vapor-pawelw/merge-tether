@@ -18,6 +18,8 @@ struct AuthorFeedbackResidual: Sendable {
     var codeReviewRequests: [ReReviewAssessment.CodeReviewRequest] = []
     /// App-observed terminal attempts present before this assessment's remote reads.
     var assessedStoppedRunIDs: Set<UUID> = []
+    /// Proof of what the read-only verifier assessed, captured before queue admission.
+    var verifiedFeedbackDigests: [Int: String]? = nil
 }
 
 /// Decides which external threads on the user's own MR may be resolved. A thread is ready only when

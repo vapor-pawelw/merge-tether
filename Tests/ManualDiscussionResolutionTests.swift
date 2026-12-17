@@ -31,7 +31,7 @@ struct ManualDiscussionResolutionTests {
         #expect(!initial.matches(changed))
     }
 
-    @MainActor @Test(arguments: ["success", "resolutionTimestamp", "partial", "newThread", "editedThread", "head", "target", "account", "draft", "settings", "agentContext"])
+    @MainActor @Test(arguments: ["success", "resolutionTimestamp", "partial", "newThread", "editedThread", "head", "target", "account", "draft", "settings", "agentContext", "productChoice"])
     func resolutionWritesOnlyTheConfirmedIDsAndReportsPartialResults(_ scenario: String) async throws {
         let gitlab = InMemoryGitLab()
         let suite = "ManualDiscussionResolutionTests.\(UUID())"
@@ -50,12 +50,16 @@ struct ManualDiscussionResolutionTests {
             .init(noteID: 20, state: .addressed, reason: "Verified", publishedReplyNoteID: 21)])
         let plan = ManualDiscussionResolution.plan(discussions: threads, assessment: assessment, authorID: 3, pendingDraftCount: 0)
         let glab = gitlab.service(host: host, username: "me")
-        if scenario == "agentContext" {
+        if scenario == "agentContext" || scenario == "productChoice" {
             try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "me", userID: 3)))
         }
         let prepared = ManualDiscussionResolution.Prepared(request: request, user: .init(id: 3, username: "me"), host: host,
             revision: glab.accountRevision, configuration: try MergeSubmissionFingerprint.configuration(settings), plan: plan)
         if scenario == "settings" { settings.automation.autoMergeEnabled = true }
+        if scenario == "productChoice" {
+            _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note()]),
+                for: .mergeRequest(host: host, username: "me", projectID: 1, iid: 2), request: request, discussions: threads)
+        }
         if scenario == "agentContext" {
             try #require(settings.saveAgentContext("Review the original contract",
                 for: .mergeRequest(host: host, username: "me", projectID: 1, iid: 2)))
@@ -97,6 +101,10 @@ struct ManualDiscussionResolutionTests {
         let writes = gitlab.requests.filter { $0.method != "GET" }
         if scenario == "success" || scenario == "resolutionTimestamp" { #expect(result.isComplete && result.resolved == 2) }
         else if scenario == "partial" { #expect(!result.isComplete && result.resolved == 1) }
+        else if scenario == "productChoice" {
+            #expect(!result.isComplete && result.resolved == 1)
+            #expect(writes.count == 1 && writes[0].endpoint.hasSuffix("/second"))
+        }
         else if scenario == "newThread" { #expect(!result.isComplete && result.resolved == 1 && writes.count == 1) }
         else if scenario == "editedThread" { #expect(!result.isComplete && writes.count == 1) }
         else { #expect(result.resolved == 0 && writes.isEmpty) }

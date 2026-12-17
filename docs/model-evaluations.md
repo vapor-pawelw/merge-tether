@@ -14,6 +14,17 @@ for the current MR and that an unanswered objection stays major even after the
 original reviewer accepts their part of the discussion. The cases check the expected
 note coverage, published-reply evidence, external decisions, private drafts and verdicts.
 
+The renewal scenarios vary a single product constraint across a two-channel fix,
+a required third channel, a reviewer asking to expand scope, a prior owner choice
+and a binding service contract. A sixth case covers a test-service outage.
+The scorer checks which notes require a product decision, including the separate
+label fix that should remain actionable. It checks for distinct alternatives,
+their outcomes, trade-offs and scope, one reasoned recommendation and sources.
+It also checks that the missing rule for guests is requested and a held note
+cannot simultaneously request automatic work.
+Offline capture verifies the requests and schemas. Only a live evaluation measures
+how a particular model classifies the cases.
+
 ## Capture and check locally
 
 After generating the Xcode project, run the offline test against both provider

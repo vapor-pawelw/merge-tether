@@ -5,6 +5,93 @@ import MergeTetherRemote
 
 @MainActor
 struct AuthorFeedbackCoordinatorTests {
+    @Test func aRecheckCannotExposeAnUnconfirmedVerdictToOtherCallers() async throws {
+        // given
+        try await withFixture { fixture in
+            let settings = fixture.settings
+            settings.automation.applyPreset(.full, for: .codex)
+            try #require(settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 3)))
+            try #require(settings.save())
+            let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+            let json = Fixture.request.replacingOccurrences(of: #""target_branch":"main""#, with:
+                #""target_project_id":1,"target_branch":"main","diff_refs":{"head_sha":"\#(Fixture.sha)","base_sha":"\#(String(repeating: "b", count: 40))"}"#)
+            try fixture.write("request.json", json)
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
+            let threads = try fixture.discussions()
+            let fingerprint = try #require(ReviewVerdict.fingerprint(threads))
+            _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note()]),
+                for: target, request: request, discussions: threads)
+            let coordinator = fixture.coordinator(assessment: .init(notes: [
+                .init(noteID: 10, state: .blocking, reason: "An earlier check missed the required exception.")
+            ]))
+            defer { coordinator.cancel() }
+            // when
+            try await fixture.run(coordinator, requestJSON: json)
+            let assessment = try #require(coordinator.assessment(for: request, fingerprint: fingerprint))
+            // then
+            #expect(assessment.automaticWorkNoteIDs.isEmpty)
+            #expect(assessment.notes.first?.manualDecision?.business != nil)
+            let question = try #require(settings.businessDecisions(for: target).first)
+            var selection = BusinessDecision.Selection()
+            selection.choice = .option(0)
+            let answered = try #require(question.answering(selection))
+            try #require(settings.agentContexts.saveDecisions([answered], for: question.key))
+            #expect(coordinator.status(projectID: 1, iid: 2) == nil)
+            #expect(coordinator.assessment(for: request, fingerprint: fingerprint) == nil)
+            #expect(!fixture.resolved)
+        }
+    }
+
+    @Test func aFreshProductHoldAlsoFencesDirectAndRepeatedLaunchesAfterRestart() async throws {
+        // given
+        try await withFixture { fixture in
+            let settings = fixture.settings
+            settings.automation.applyPreset(.full, for: .codex)
+            let account = GitLabAccountIdentity(host: Fixture.host, username: "me", userID: 3)
+            try #require(settings.bindAuthenticatedAccount(account))
+            try #require(settings.save())
+            let request = Fixture.request.replacingOccurrences(of: #""target_branch":"main""#, with:
+                #""target_project_id":1,"target_branch":"main","diff_refs":{"head_sha":"\#(Fixture.sha)","base_sha":"\#(String(repeating: "b", count: 40))"}"#)
+            try fixture.write("request.json", request)
+            let coordinator = fixture.coordinator(assessment: .init(notes: [try BusinessDecisionFixture.note()]))
+            defer { coordinator.cancel() }
+            let work = AssistantAutomationRunner.MergeRequestWork(host: Fixture.host, projectID: 1, iid: 2)
+            let jobs = AssistantJobCoordinator(execute: { _, _ in
+                .init(result: .init(status: .succeeded, summary: "Unexpected execution"), output: "")
+            })
+            // when
+            try await fixture.run(coordinator, requestJSON: request)
+            let restored = SettingsManager(defaults: fixture.defaults)
+            try #require(restored.bindAuthenticatedAccount(account))
+            let remaining = AssistantAutomationRunner.unhandledFeedback([10, 20], work: work, username: "me", settings: restored)
+            let mr = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(request.utf8))
+            let attempt = try? await AssistantAutomationRunner.launch(.codex, title: "Handle", mergeRequestURL: mr.webURL,
+                prompt: "Follow up", workspace: "", work: work, username: "me", settings: restored,
+                feedbackNoteIDs: [10], mrWorkflow: .followUp, manual: true, expectedHeadSHA: mr.sha, jobCoordinator: jobs)
+            await jobs.waitForTermination()
+            // then
+            #expect(coordinator.status(projectID: 1, iid: 2)?.findings.first?.manualDecision?.business != nil)
+            #expect(remaining == [20])
+            #expect(attempt == nil)
+            #expect(restored.assistantHandoffs.isEmpty)
+            let events = try [10, 20].map { id in
+                Todo.FeedbackIdentity(id: id + 100, targetURL: try #require(URL(string: "\(mr.webURL)#note_\(id)")),
+                    actorID: 7, action: .mentioned, createdAt: .now, updatedAt: nil)
+            }
+            let mixed = try await AssistantAutomationRunner.launch(.codex, title: "Handle", mergeRequestURL: mr.webURL,
+                prompt: "Follow up", workspace: "", work: work, username: "me", settings: restored,
+                feedbackNoteIDs: [10, 20], feedbackTodos: events, mrWorkflow: .followUp, manual: true,
+                expectedHeadSHA: mr.sha, jobCoordinator: jobs)
+            await jobs.waitForTermination()
+            let finished = try #require(restored.assistantHandoffs.first { $0.id == mixed.id })
+            #expect(mixed.feedbackNoteIDs == [20])
+            #expect(finished.execution?.state == .succeeded)
+            #expect(finished.deliveredFeedbackTodos == [events[1]])
+            #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
+        }
+    }
+
+
     @Test(arguments: [false, true], [ReReviewAssessment.Note.State.blocking, .uncertain])
     func manualDecisionLeavesIndependentCorrectionsInTheAutomaticWorkQueue(_ resolvesAccepted: Bool, _ state: ReReviewAssessment.Note.State) async throws {
         // given
@@ -2272,6 +2359,33 @@ struct AuthorFeedbackCoordinatorTests {
             #expect(coordinator.status(projectID: 1, iid: 2)?.head == String(repeating: "b", count: 40))
             #expect(coordinator.status(projectID: 1, iid: 2)?.phase == .complete)
             #expect(f.inputs.count == 1)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func aNewAcceptanceCriterionInTheAuthorTemplateInvalidatesThePriorPlan(_ restart: Bool) async throws {
+        try await withFixture { f in
+            // given
+            try f.write("approvals.json", #"{"approved_by":[]}"#)
+            let directory = f.directory.appending(path: "assessments")
+            let coordinator = f.coordinator(assessmentDirectory: directory)
+            defer { coordinator.cancel() }
+            try await f.run(coordinator)
+            try #require(f.inputs.count == 1)
+            try #require(!f.resolved)
+            // when
+            let instruction = "All three channels must send receipts, including the guest kiosk."
+            f.settings.automation.authorFeedback.promptTemplate = instruction
+            #expect(coordinator.status(projectID: 1, iid: 2) == nil)
+            let next = restart ? f.coordinator(assessmentDirectory: directory) : coordinator
+            defer { if restart { next.cancel() } }
+            try await f.run(next)
+            // then
+            #expect(f.inputs.count == 2)
+            #expect(f.inputs.last?.authorScope?.configuredInstructions == instruction)
+            #expect(f.inputs.last?.priorAssessment == nil)
+            try await f.run(next)
+            #expect(f.inputs.count == 2)
         }
     }
 

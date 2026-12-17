@@ -5,6 +5,31 @@ import Testing
 
 @MainActor
 struct MRHumanActionTests {
+    @Test func businessQuestionNamesTheImpactInsteadOfOfferingARetryOrIgnore() throws {
+        // given
+        var item = item()
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(#"{"project_id":1,"iid":2,"author":{"id":3,"username":"me","name":"Me"},"title":"Renewals","web_url":"https://gitlab.example.test/group/repo/-/merge_requests/2","state":"opened","draft":false,"sha":"head","source_branch":"feature","target_branch":"main","labels":[]}"#.utf8))
+        item.mergeRequest = request
+        item.isAuthored = true
+        item.observedDiscussionFingerprint = "comments"
+        let assessment = try BusinessDecisionFixture.note()
+        let business = try #require(assessment.manualDecision?.business)
+        item.manualMergeAvailable = true
+        item.authorFeedbackStatus = .init(head: "head", fingerprint: "comments", semanticContextFingerprint: request.semanticContextFingerprint, phase: .complete,
+            findings: [.init(id: 10, discussionID: "thread", reviewerID: 7, reviewerUsername: "reviewer",
+                state: .needsVerification, reason: assessment.reason, waitingForReviewers: [],
+                summary: "Internal implementation details", sourceNoteID: 10, manualDecision: assessment.manualDecision)])
+        // when
+        let action = try #require(MRHumanAction(row: row(item), assistantReady: false))
+        // then
+        #expect(action.action == .reviewFeedback)
+        #expect(action.sourceNoteID == 10)
+        #expect(action.message == .BusinessDecisions.decisionRequired)
+        #expect(action.explanation == business.consequence)
+        #expect(action.retryJob == nil)
+        #expect(RemoteBoardAdapter.ignorableSuggestions(item).isEmpty)
+    }
+
     @Test func onlyTheManualCompletionChoiceCarriesTheRecoveryPlan() {
         let recovery = AssistantJobRecovery(kind: "manualSteps", title: "Merge now",
             plan: "Save the release note in GitLab and check that it appears in the MR description.", risk: nil)

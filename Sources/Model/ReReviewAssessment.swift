@@ -30,9 +30,10 @@ struct ReReviewAssessment: Codable, Sendable {
             let missingEvidence: String
             let question: String
             let mergeImpact: String
+            var business: BusinessDecision? = nil
 
             var isValid: Bool {
-                [(context, 2_000), (verifiedFacts, 2_000), (missingEvidence, 2_000),
+                business?.isValid != false && [(context, 2_000), (verifiedFacts, 2_000), (missingEvidence, 2_000),
                  (question, 1_000), (mergeImpact, 1_000)].allSatisfy {
                     !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.0.count <= $0.1
                 }
@@ -66,6 +67,8 @@ struct ReReviewAssessment: Codable, Sendable {
         var reviewSummaryCoverage: ReviewSummaryCoverage? = nil
         var reviewerOptOut: ReviewerOptOut? = nil
         var manualDecision: ManualDecision? = nil
+        /// A read-only check can confirm an existing local answer. It can never create one.
+        var appliedBusinessDecisionID: UUID? = nil
         /// The verified correction fully answers this finding; only a standard acknowledgement is owed.
         var addressedReplyAcknowledgementSafe: Bool? = nil
 

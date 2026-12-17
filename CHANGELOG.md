@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On Mac, **Business decision needed** lets you compare the user impact of a proposed rule change or an exception to an acceptance criterion. Choose an option or describe another outcome to resume just that part of your MR. Independent fixes can continue while you decide.
 - Reset an individual task or AI assessment prompt in Settings. For approval, merge and review filters, **Clear Criteria** returns the field to its empty default.
 - Agent and Automation settings warn you when saving is unavailable and hide Apply. Choose **Check Again** directly in the warning to retry without applying changes or resuming automation.
 - Returning to Custom after trying another automation profile restores the saved choices for publishing comments independently and merging with other assignees.

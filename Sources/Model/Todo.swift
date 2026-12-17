@@ -145,14 +145,7 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
         target.title ?? body
     }
 
-    var linkedNoteID: Int? {
-        if targetURL.gitHubPullRequest != nil, let fragment = targetURL.fragment {
-            return GitHubCommentKind.noteID(fragment: fragment)
-        }
-        guard let fragment = targetURL.fragment, fragment.hasPrefix("note_"),
-              let id = Int(fragment.dropFirst("note_".count)), id > 0 else { return nil }
-        return id
-    }
+    var linkedNoteID: Int? { feedbackIdentity.linkedNoteID }
 
     struct FeedbackIdentity: Codable, Hashable, Sendable {
         let id: Int
@@ -161,6 +154,15 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
         let action: ActionName
         let createdAt: Date
         let updatedAt: Date?
+
+        var linkedNoteID: Int? {
+            if targetURL.gitHubPullRequest != nil, let fragment = targetURL.fragment {
+                return GitHubCommentKind.noteID(fragment: fragment)
+            }
+            guard let fragment = targetURL.fragment, fragment.hasPrefix("note_"),
+                  let id = Int(fragment.dropFirst("note_".count)), id > 0 else { return nil }
+            return id
+        }
     }
 
     var feedbackIdentity: FeedbackIdentity {

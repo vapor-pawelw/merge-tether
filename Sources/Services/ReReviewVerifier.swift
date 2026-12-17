@@ -5,12 +5,12 @@ import Foundation
 enum ReReviewVerifier {
     typealias ExecutableResolver = @MainActor (AutomationAssistant) async -> URL?
     enum VerificationError: Error, Equatable { case unavailable, failed, incompleteEvidence }
-    static let policyVersion = "feedback-disposition-16"
+    static let policyVersion = "feedback-disposition-17"
 
-    static let schema = #"{"type":"object","additionalProperties":false,"properties":{"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer"},"state":{"type":"string","enum":["addressed","rejected","informational","blocking","uncertain"]},"reason":{"type":"string"},"summary":{"type":"string","minLength":1,"maxLength":200},"acceptanceNoteID":{"type":["integer","null"]},"publishedReplyNoteID":{"type":["integer","null"]},"informationalAcknowledgementSafe":{"type":"boolean"},"informationalPurpose":{"type":"string","enum":["concreteCodeReviewFeedback","reviewSummary","automatedReviewReport","other"]},"manualDecision":{"type":["object","null"],"additionalProperties":false,"properties":{"context":{"type":"string","minLength":1,"maxLength":2000},"verifiedFacts":{"type":"string","minLength":1,"maxLength":2000},"missingEvidence":{"type":"string","minLength":1,"maxLength":2000},"question":{"type":"string","minLength":1,"maxLength":1000},"mergeImpact":{"type":"string","minLength":1,"maxLength":1000}},"required":["context","verifiedFacts","missingEvidence","question","mergeImpact"]}},"required":["noteID","state","reason","summary","acceptanceNoteID","publishedReplyNoteID","informationalAcknowledgementSafe","informationalPurpose","manualDecision"]}}},"required":["notes"]}"#
+    static let schema = #"{"type":"object","additionalProperties":false,"properties":{"notes":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer"},"state":{"type":"string","enum":["addressed","rejected","informational","blocking","uncertain"]},"reason":{"type":"string"},"summary":{"type":"string","minLength":1,"maxLength":200},"acceptanceNoteID":{"type":["integer","null"]},"publishedReplyNoteID":{"type":["integer","null"]},"informationalAcknowledgementSafe":{"type":"boolean"},"informationalPurpose":{"type":"string","enum":["concreteCodeReviewFeedback","reviewSummary","automatedReviewReport","other"]},"manualDecision":\#(ReReviewAssessment.Note.ManualDecision.schema)},"required":["noteID","state","reason","summary","acceptanceNoteID","publishedReplyNoteID","informationalAcknowledgementSafe","informationalPurpose","manualDecision"]}}},"required":["notes"]}"#
 
     private static func outputSchema(noteIDs: [Int], externalNoteIDs: [Int], replyNoteIDs: [Int],
-                                     blockedRunIDs: [UUID], decisionIDs: [UUID]) throws -> String {
+                                     blockedRunIDs: [UUID], decisionIDs: [UUID], businessIDs: [UUID]) throws -> String {
         guard var document = try JSONSerialization.jsonObject(with: Data(schema.utf8)) as? [String: Any],
               var properties = document["properties"] as? [String: Any],
               var notes = properties["notes"] as? [String: Any],
@@ -38,6 +38,11 @@ enum ReReviewVerifier {
         fields["reviewerOptOut"] = ["type": ["object", "null"], "additionalProperties": false,
             "properties": ["sourceQuote": ["type": "string", "minLength": 1, "maxLength": 500]], "required": ["sourceQuote"]]
         fields["addressedReplyAcknowledgementSafe"] = ["type": "boolean"]
+        if !businessIDs.isEmpty {
+            fields["appliedBusinessDecisionID"] = ["type": ["string", "null"],
+                "enum": businessIDs.map { $0.uuidString as Any } + [NSNull()]]
+            item["required"] = (item["required"] as? [String] ?? []) + ["appliedBusinessDecisionID"]
+        }
         item["required"] = (item["required"] as? [String] ?? []) + [
             "ignoredDecisionIDs", "reviewSummaryCoverage", "reviewerOptOut", "addressedReplyAcknowledgementSafe"
         ]
@@ -78,6 +83,18 @@ enum ReReviewVerifier {
     }
 
     struct Input: Encodable, Sendable {
+        struct AuthorScope: Encodable, Sendable {
+            let targetBranch: String
+            let baseSHA: String?
+            let configuredInstructions: String?
+
+            init(_ request: GitLabMergeRequest, configuration: AutomationSettings) {
+                targetBranch = GlabService.redactWorkflowEvidence(request.targetBranch)
+                baseSHA = request.evidenceTarget?.base
+                configuredInstructions = configuration.customFeedbackTemplate.map(GlabService.redactWorkflowEvidence)
+            }
+        }
+
         struct CompletedFollowUp: Encodable, Sendable {
             let runID: UUID
             let selectedFeedbackIDs: [Int]
@@ -124,13 +141,15 @@ enum ReReviewVerifier {
         var priorAssessment: PriorAssessment? = nil
         var resolvedOverviewReplyEvidence: [GitLabMergeRequestDiscussion]? = nil
         var ownReviewFindingIDs: [Int]? = nil
+        var businessDecisions: [BusinessDecisionRecord.Proposal] = []
+        var authorScope: AuthorScope? = nil
         var usagePurpose: AssistantUsagePurpose? = nil
         var usageCorrelationID: UUID? = nil
 
         private enum CodingKeys: String, CodingKey {
             case authorID, headSHA, title, description, agentContext, diff, discussions, target, semanticContextFingerprint
             case thinking, blockedFollowUps, ignoredSuggestions, completedFollowUp, excludedReplyAuthorIDs
-            case priorAssessment, resolvedOverviewReplyEvidence, ownReviewFindingIDs
+            case priorAssessment, resolvedOverviewReplyEvidence, ownReviewFindingIDs, businessDecisions, authorScope
         }
 
         var discussionsWithReplyEvidence: [GitLabMergeRequestDiscussion] {
@@ -146,6 +165,7 @@ enum ReReviewVerifier {
             let closedIDs = Set(allDiscussions.filter(\.isResolvedForReview).flatMap(\.notes).compactMap(\.id))
             let activeIDs = Set(input.discussions.flatMap(\.notes).filter { $0.system != true && $0.author?.id != authorID }.compactMap(\.id))
             input.ignoredSuggestions = ignoredSuggestions.filter { !closedIDs.contains($0.sourceNoteID) }
+            input.businessDecisions = businessDecisions.filter { !closedIDs.contains($0.noteID) }
             input.blockedFollowUps = blockedFollowUps.filter {
                 Set($0.selectedFeedbackIDs).isSubset(of: activeIDs.union($0.resolvedFeedbackIDs(in: allDiscussions, authorID: authorID)))
             }
@@ -253,6 +273,11 @@ enum ReReviewVerifier {
                       && decision.sourceAuthorID != input.authorID && !decision.concernSummary.isEmpty && !decision.concernReason.isEmpty
                       && external.contains(where: decision.matches)
               }) else { throw VerificationError.incompleteEvidence }
+        let choices = input.businessDecisions
+        guard choices.isEmpty || input.target != nil,
+              Set(choices.map(\.noteID)).isSubset(of: noteIDs),
+              Set(choices.map(\.noteID)).count == choices.count, Set(choices.map(\.id)).count == choices.count
+        else { throw VerificationError.incompleteEvidence }
         guard !noteIDs.isEmpty else { return .init(notes: []) }
         func redactedDiscussions(_ discussions: [GitLabMergeRequestDiscussion]) -> [GitLabMergeRequestDiscussion] {
             discussions.compactMap { discussion in
@@ -291,7 +316,8 @@ enum ReReviewVerifier {
                                           reason: String(GlabService.redactWorkflowEvidence($0.reason).prefix(600))) },
                                       codeReviewRequests: prior.codeReviewRequests, codeChangedSincePrior: prior.codeChangedSincePrior)
                               }, resolvedOverviewReplyEvidence: input.resolvedOverviewReplyEvidence.map(redactedDiscussions),
-                              ownReviewFindingIDs: input.ownReviewFindingIDs)
+                              ownReviewFindingIDs: input.ownReviewFindingIDs, businessDecisions: choices,
+                              authorScope: input.authorScope)
         guard var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sanitized)) as? [String: Any] else {
             throw VerificationError.incompleteEvidence
         }
@@ -430,7 +456,8 @@ enum ReReviewVerifier {
             Classify each note in assessmentNoteIDs, including general comments and earlier findings.
             Use all supplied conversations for related findings, replies and acceptance. The app combines the
             results for this MR. Return verdicts and code questions only for assessmentNoteIDs.
-            Return its exact noteID, state and a concise English reason (at most 600 characters).
+            Return its exact noteID, state and a concise reason (at most 600 characters).
+            Use English for the reason except where a business decision specifies the owner's language.
             First determine whether the note contains an actionable expectation after reading its complete
             thread: a requested change, question, expected answer or outstanding condition. An actionable
             expectation can be prose, a question or a condition; it need not be a bullet point or an explicit bug.
@@ -557,7 +584,9 @@ enum ReReviewVerifier {
             and sources already checked. question asks for the specific human decision/evidence needed.
             mergeImpact explains why this concern remains open and whether it holds automatic merge;
             other independent corrections must continue. Do not request credentials or invent evidence.
-            Every field must be complete plain English; do not use a short blocker or summary as context.
+            For external evidence use complete plain English. Do not use a short blocker or summary as context.
+            \(BusinessDecisionInstructions.verifier)
+            \(choices.isEmpty ? "" : BusinessDecisionInstructions.validateAnswer)
             manualDecision is null for all other notes, recoverable read failures, checks the configured
             assistant can still perform, and notes with remaining implementable fixes or private code questions.
             A manual decision is source-bound: it neither waives the concern, requests publication nor
@@ -675,9 +704,14 @@ enum ReReviewVerifier {
         let requests = try batches.map { ids in
             var evidence = payload
             evidence["assessmentNoteIDs"] = ids
+            let localChoices = choices.filter { ids.contains($0.noteID) }
+            if localChoices.count != choices.count {
+                evidence["businessDecisions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(localChoices))
+            }
             return ProviderRequest(noteIDs: ids,
                 schema: try outputSchema(noteIDs: ids, externalNoteIDs: externalIDs, replyNoteIDs: replyNoteIDs,
-                    blockedRunIDs: input.blockedFollowUps.map(\.runID), decisionIDs: input.ignoredSuggestions.map(\.id)),
+                    blockedRunIDs: input.blockedFollowUps.map(\.runID), decisionIDs: input.ignoredSuggestions.map(\.id),
+                    businessIDs: localChoices.map(\.id)),
                 evidence: try JSONSerialization.data(withJSONObject: evidence, options: [.sortedKeys]))
         }
         let suppliedDiff = omitted.contains("diff") ? sanitized.diff : nil
@@ -778,6 +812,12 @@ enum ReReviewVerifier {
     }
 
     private static func validatedAssessment(_ assessment: ReReviewAssessment, input: Input) throws -> ReReviewAssessment {
+        for note in assessment.assessedNotes {
+            guard let id = note.appliedBusinessDecisionID else { continue }
+            guard input.businessDecisions.contains(where: { $0.id == id && $0.noteID == note.noteID }),
+                  note.state != .ignoredByUser, note.state != .uncertain, note.manualDecision == nil
+            else { throw VerificationError.incompleteEvidence }
+        }
         let contextIDs = Set((input.resolvedOverviewReplyEvidence ?? []).flatMap(\.notes).compactMap(\.id))
         guard contextIDs.isDisjoint(with: assessment.notes.map(\.noteID)),
               contextIDs.isDisjoint(with: assessment.reviewRequests.map(\.sourceNoteID)) else {
@@ -816,13 +856,9 @@ enum ReReviewVerifier {
                 informationalAcknowledgementSafe: note.informationalAcknowledgementSafe,
                 informationalPurpose: note.informationalPurpose, ignoredDecisionIDs: note.ignoredDecisionIDs,
                 publishedReplyNoteID: note.publishedReplyNoteID, reviewSummaryCoverage: note.reviewSummaryCoverage,
-                reviewerOptOut: note.reviewerOptOut, manualDecision: note.manualDecision.map {
-                    .init(context: GlabService.redactWorkflowEvidence($0.context),
-                        verifiedFacts: GlabService.redactWorkflowEvidence($0.verifiedFacts),
-                        missingEvidence: GlabService.redactWorkflowEvidence($0.missingEvidence),
-                        question: GlabService.redactWorkflowEvidence($0.question),
-                        mergeImpact: GlabService.redactWorkflowEvidence($0.mergeImpact))
-                }, addressedReplyAcknowledgementSafe: note.addressedReplyAcknowledgementSafe)
+                reviewerOptOut: note.reviewerOptOut, manualDecision: note.manualDecision?.redacted,
+                appliedBusinessDecisionID: note.appliedBusinessDecisionID,
+                addressedReplyAcknowledgementSafe: note.addressedReplyAcknowledgementSafe)
         }
         return .init(notes: assessment.notes.map(redacted), completedBlockedRunIDs: assessment.completedBlockedRunIDs,
            codeReviewRequests: assessment.codeReviewRequests.map { requests in requests.map { request in

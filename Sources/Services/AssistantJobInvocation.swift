@@ -47,11 +47,11 @@ struct AssistantJobInvocation {
     }
 
     /// Legacy handoffs without a recorded model keep the model configured in Claude CLI.
-    func claudeArguments(model: ClaudeModel?, thinking: CodexReviewThinking?) -> [String] {
+    func claudeArguments(model: ClaudeModel?, thinking: CodexReviewThinking?, schema: String = AssistantJobResult.schema) -> [String] {
         var arguments = ["-p", "--dangerously-skip-permissions", "--permission-prompts", "none",
                          "--tools", claudeTools, "--settings", claudeSettings,
                          "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
-                         "--no-session-persistence", "--output-format", "json", "--json-schema", AssistantJobResult.schema]
+                         "--no-session-persistence", "--output-format", "json", "--json-schema", schema]
         if let model { arguments += ["--model", model.rawValue] }
         if let thinking { arguments += ["--effort", thinking.rawValue] }
         return arguments

@@ -109,6 +109,18 @@ def score(case, result, gitlab):
                 errors.append(f"Note {id_}: missing proof of published reply {reply}.")
             if id_ in case.get("expectedManualDecisions", []) and not valid_manual_decision(note.get("manualDecision")):
                 errors.append(f"Note {id_}: missing the required external decision.")
+            if "expectedBusinessDecisions" in case:
+                decision = note.get("manualDecision")
+                if id_ in case["expectedBusinessDecisions"]:
+                    if state != "uncertain" or not valid_business_decision(decision):
+                        errors.append(f"Note {id_}: missing a complete product choice.")
+                    elif id_ in case.get("expectedFollowUpQuestions", []) and not any(
+                            option.get("followUpQuestion") for option in decision["business"]["options"]):
+                        errors.append(f"Note {id_}: the missing rule for the alternative was not requested.")
+                    if any(request.get("sourceNoteID") == id_ for request in result.get("codeReviewRequests") or []):
+                        errors.append(f"Note {id_}: the unresolved choice also requested automatic work.")
+                elif decision is not None:
+                    errors.append(f"Note {id_}: unexpected manual decision.")
     else:
         if result.get("status") != "succeeded" or len(gitlab.drafts) != case["expectedDrafts"]:
             errors.append(f"Expected a completed review with {case['expectedDrafts']} private draft(s).")
@@ -144,6 +156,34 @@ def valid_manual_decision(decision):
     return isinstance(decision, dict) and all(
         isinstance(decision.get(key), str) and decision[key].strip() and len(decision[key]) <= limit
         for key, limit in limits.items())
+
+
+def valid_business_decision(decision):
+    def has_text(value, limit):
+        return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+
+    if not valid_manual_decision(decision):
+        return False
+    business = decision.get("business")
+    if not isinstance(business, dict) or not has_text(business.get("requirement"), 1000) or not has_text(business.get("consequence"), 300):
+        return False
+    options = business.get("options")
+    sources = business.get("sources")
+    if not isinstance(sources, list) or not 1 <= len(sources) <= 6 or not all(
+            isinstance(source, dict) and has_text(source.get("title"), 300) for source in sources):
+        return False
+    if not isinstance(options, list) or not 2 <= len(options) <= 4:
+        return False
+    required = {"title": 120, "outcome": 600, "tradeOff": 600, "scope": 600, "nextStep": 600}
+    optional = {"recommendation": 500, "followUpQuestion": 400}
+    for option in options:
+        if not isinstance(option, dict) or not all(has_text(option.get(k), n) for k, n in required.items()):
+            return False
+        if any(option.get(k) is not None and not has_text(option[k], n) for k, n in optional.items()):
+            return False
+    effects = {tuple(o[k].strip().casefold() for k in ("outcome", "tradeOff", "scope")) for o in options}
+    return (len(effects) == len(options) == len({o["title"].strip().casefold() for o in options})
+            and sum(o.get("recommendation") is not None for o in options) == 1)
 
 
 def complete_findings(verdict, root_ids, draft_ids, level):
