@@ -2,23 +2,28 @@ import SwiftUI
 import MergeTetherRemote
 
 struct BusinessDecisionSheet: View {
+    enum Step { case choice, answer }
+
     let requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)?
     let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var record: BusinessDecisionRecord
     @State private var selection: BusinessDecision.Selection
+    @State private var step: Step
+    @FocusState private var writing: Bool
     @State private var expanded: Bool
     @State private var saving = false
     @State private var comparing = false
     @State private var error: BusinessDecisionSubmission.Error?
 
-    init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection = .init(), expanded: Bool = false,
+    init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection = .init(), step: Step = .choice, expanded: Bool = false,
          requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
          submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void) {
         self.requestOptions = requestOptions
         self.submit = submit
         _record = State(initialValue: record)
         _selection = State(initialValue: selection)
+        _step = State(initialValue: step)
         _expanded = State(initialValue: expanded || record.question.business?.availableOptions.isEmpty == true)
     }
 
@@ -27,17 +32,22 @@ struct BusinessDecisionSheet: View {
             GeometryReader { geometry in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
-                        header
                         if let business = record.question.business {
-                            comparison(business, wide: geometry.size.width >= 680)
+                            if step == .answer {
+                                answerStep(business)
+                            } else {
+                                header
+                                comparison(business, wide: geometry.size.width >= 680)
+                            }
                             nextSteps(business)
-                        }
+                        } else { header }
                         evidence
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(22)
                     .disabled(saving)
                 }
+                .id(step)
             }
             Divider()
             footer
@@ -63,10 +73,7 @@ struct BusinessDecisionSheet: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 11) {
-            ViewThatFits(in: .horizontal) {
-                HStack { heading; Spacer(); requestLink }
-                VStack(alignment: .leading, spacing: 6) { heading; requestLink }
-            }
+            heading
             Text(verbatim: record.question.question)
                 .font(.title.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
@@ -97,7 +104,11 @@ struct BusinessDecisionSheet: View {
     }
 
     private var heading: some View {
-        BusinessDecisionHeading(pending: record.isPending)
+        let label = BusinessDecisionHeading(pending: record.isPending)
+        return ViewThatFits(in: .horizontal) {
+            HStack { label; Spacer(); requestLink }
+            VStack(alignment: .leading, spacing: 6) { label; requestLink }
+        }
     }
 
     private var requestLink: some View {
@@ -131,7 +142,7 @@ struct BusinessDecisionSheet: View {
                         }
                     }
                 }
-                alternativeAnswer(decision)
+                alternativeAnswer
             }
         }
     }
@@ -164,23 +175,34 @@ struct BusinessDecisionSheet: View {
         answerField(Text(.BusinessDecisions.decisionWritten), prompt: .BusinessDecisions.decisionCustomPrompt)
     }
 
-    private func alternativeAnswer(_ decision: BusinessDecision) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { selection.choice = .custom } label: {
-                HStack(spacing: 8) {
-                    ChoiceIndicator(selected: selection.choice == .custom)
-                    Text(.BusinessDecisions.decisionCustom).fontWeight(.medium)
-                    if selection.choice == .custom { selectionLabel }
-                }
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+    private var alternativeAnswer: some View {
+        Button { selection.choice = .custom } label: {
+            HStack(spacing: 8) {
+                ChoiceIndicator(selected: selection.choice == .custom)
+                Text(.BusinessDecisions.decisionCustom).fontWeight(.medium)
+                if selection.choice == .custom { selectionLabel }
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selection.choice == .custom ? .isSelected : [])
-            if selection.choice == .custom {
-                writtenAnswer
-            } else if let question = selection.option(in: decision)?.followUpQuestion {
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selection.choice == .custom ? .isSelected : [])
+    }
+
+    private var needsAnswerStep: Bool {
+        guard step == .choice, let business = record.question.business, !business.availableOptions.isEmpty else { return false }
+        return selection.choice == .custom || selection.option(in: business)?.followUpQuestion != nil
+    }
+
+    private func answerStep(_ decision: BusinessDecision) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            heading
+            if let option = selection.option(in: decision), let question = option.followUpQuestion {
                 answerField(Text(verbatim: question), prompt: .BusinessDecisions.decisionInputPrompt)
+                fact(.BusinessDecisions.decisionYourChoice, option.title)
+                Text(verbatim: option.outcome)
+            } else {
+                answerField(Text(verbatim: record.question.question), prompt: .BusinessDecisions.decisionCustomPrompt)
             }
         }
     }
@@ -191,11 +213,15 @@ struct BusinessDecisionSheet: View {
 
     private func answerField(_ label: Text, prompt: LocalizedStringResource) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            label.fontWeight(.semibold)
+            label.font(step == .answer ? .title2 : .body).fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
             TextField(text: $selection.text, prompt: Text(prompt), axis: .vertical) { label }
                 .labelsHidden().textFieldStyle(.roundedBorder)
-                .lineLimit(2...5)
+                .lineLimit(step == .answer ? 3...8 : 2...5)
                 .accessibilityLabel(label)
+                .focused($writing)
+                .onAppear { if step == .answer { writing = true } }
             if selection.text.count > BusinessDecision.Selection.maximumLength {
                 Text(.BusinessDecisions.decisionLimit(BusinessDecision.Selection.maximumLength))
                     .foregroundStyle(.red)
@@ -206,7 +232,9 @@ struct BusinessDecisionSheet: View {
     private func nextSteps(_ decision: BusinessDecision) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(.BusinessDecisions.decisionNext).font(.headline).accessibilityAddTraits(.isHeader)
-            if let option = selection.option(in: decision) {
+            if needsAnswerStep {
+                Text(.BusinessDecisions.decisionNextHint)
+            } else if let option = selection.option(in: decision) {
                 Text(verbatim: option.nextStep)
             }
             Text(.BusinessDecisions.decisionVerify)
@@ -267,6 +295,8 @@ struct BusinessDecisionSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else if !record.evidence.canVerify {
                 Text(.BusinessDecisions.decisionNoBase).foregroundStyle(.secondary)
+            } else if step == .answer, selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(.BusinessDecisions.decisionAnswerRequired).foregroundStyle(.secondary)
             }
             if saving {
                 HStack {
@@ -275,16 +305,44 @@ struct BusinessDecisionSheet: View {
                 }
             }
             ViewThatFits(in: .horizontal) {
-                HStack { Spacer(); buttons }
-                VStack(alignment: .trailing) { buttons }.frame(maxWidth: .infinity, alignment: .trailing)
+                HStack { backButton; Spacer(); buttons }
+                HStack {
+                    backButton
+                    Spacer()
+                    VStack(alignment: .trailing) { buttons }
+                }
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
     }
 
+    @ViewBuilder private var backButton: some View {
+        if step == .answer {
+            Button(.BusinessDecisions.decisionBack) {
+                writing = false
+                if error != .stale { error = nil }
+                step = .choice
+            }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled(saving)
+        }
+    }
+
     @ViewBuilder private var buttons: some View {
         Button(.BusinessDecisions.decisionDefer, role: .cancel) { dismiss() }
             .keyboardShortcut(.cancelAction).disabled(saving)
+        if needsAnswerStep {
+            Button(.BusinessDecisions.decisionContinue) {
+                step = .answer
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(saving || comparing || error == .stale)
+        } else {
+            saveButton
+        }
+    }
+
+    private var saveButton: some View {
         Button(.BusinessDecisions.decisionSubmit) {
             guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
             saving = true
