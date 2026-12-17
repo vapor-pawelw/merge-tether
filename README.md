@@ -55,7 +55,7 @@ The board works without a coding agent. To run agent actions or automation, sele
 
 - **When you’re reviewing**, the agent can review the diff, save findings as private review drafts, and revisit them when new commits or replies arrive. Open the drafts alongside the original discussion and publish the comments you choose.
 - **When it’s your MR**, the agent can implement and test a fix in an isolated Git worktree. If push is enabled, it checks that the expected code is on the remote branch before drafting a reply that says the fix is in. Failed pipelines and merge conflicts can also become agent tasks.
-- **When a fix needs a product decision**, choose **Compare options** on the Mac card or in Details. You can save your answer while an agent works on the same MR. MergeTether checks what still needs doing before starting a follow-up. [How business decisions work](docs/automation.md#business-decisions).
+- **When a fix needs a product decision**, choose **Compare options** on the Mac card or in Details. Save your answer immediately. If an agent is already working on that MR, choose whether to restart it with your decision or let it finish. MergeTether queues verification and any necessary follow-up in the background. [How business decisions work](docs/automation.md#business-decisions).
 
 Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. The profile and permissions apply to both services. Only selected board sources trigger new automation and notifications. The service filter in the toolbar changes the view without pausing background work. With automation off you can still start reviews and take actions manually.
 

@@ -151,8 +151,8 @@
     "decision.verify": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will recheck the current MR and resume only this work with the existing permissions." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether ponownie sprawdzi MR i wznowi tylko tę część pracy zgodnie z bieżącymi uprawnieniami." } }
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether saves your decision now and queues verification on this MR. Any follow-up runs in the background with the current permissions." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether od razu zapisze decyzję i doda jej weryfikację do kolejki tego MR. Dalsze prace wykona w tle z obecnymi uprawnieniami." } }
       }
     },
     "decision.privacy": {
@@ -295,13 +295,6 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Zapisz zmiany" } }
       }
     },
-    "decision.saving": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Saving decision…" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zapisywanie decyzji…" } }
-      }
-    },
     "decision.unchanged": {
       "extractionState": "manual",
       "localizations": {
@@ -347,8 +340,8 @@
     "decision.storeFailed": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Could not save your changes. The previous decision is still saved." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się zapisać zmian. Poprzednia decyzja jest nadal zapisana." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t save your decision. Try again." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się zapisać decyzji. Spróbuj ponownie." } }
       }
     },
     "decision.currentQuestion": {
@@ -386,18 +379,53 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Zapisz decyzję" } }
       }
     },
-    "decision.deferHint": {
+    "decision.restartTitle": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will save your decision now. Read-only checks can restart with your answer. Any follow-up will wait for the current work to finish." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether zapisze decyzję od razu. Analizy, które tylko odczytują dane, mogą ruszyć ponownie z Twoją odpowiedzią. Dalsze zmiany poczekają na zakończenie bieżącej pracy." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Restart the agent with this decision?" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Uruchomić agenta ponownie z tą decyzją?" } }
+      }
+    },
+    "decision.restartHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The agent working on this MR hasn’t seen your new decision. You can let it finish or stop the task and start it again with all your saved decisions." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Agent pracuje nad tym MR i nie zna jeszcze Twojej decyzji. Możesz pozwolić mu dokończyć zadanie lub zatrzymać je i uruchomić od nowa ze wszystkimi zapisanymi decyzjami." } }
+      }
+    },
+    "decision.restartEffects": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Restarting discards unfinished work. MergeTether checks for changes already made on GitLab before repeating the task." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Po restarcie niezapisana praca przepadnie. Przed powtórzeniem zadania MergeTether sprawdzi, czy agent zdążył wprowadzić zmiany w GitLabie." } }
+      }
+    },
+    "decision.saveOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save without restarting" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz bez restartu" } }
+      }
+    },
+    "decision.saveRestart": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Save and restart" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz i uruchom ponownie" } }
+      }
+    },
+    "decision.restartFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your decision is saved. MergeTether couldn’t restart the previous task. Check its status in MR details." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Decyzja została zapisana. Nie udało się wznowić poprzedniego zadania. Sprawdź jego stan w szczegółach MR." } }
       }
     },
     "decision.waiting": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "MergeTether will check this comment when the current work finishes." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Po zakończeniu bieżącej pracy MergeTether ponownie sprawdzi tę uwagę." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Decision saved. Verification is queued for this MR." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Decyzja zapisana. Weryfikacja czeka w kolejce tego MR." } }
       }
     },
     "decision.paused": {
@@ -426,13 +454,6 @@
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Decide later" } },
         "pl": { "stringUnit": { "state": "translated", "value": "Zdecyduję później" } }
-      }
-    },
-    "decision.submit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Save decision and resume" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zapisz decyzję i wznów" } }
       }
     },
     "decision.checking": {
@@ -494,8 +515,8 @@
     "decision.unavailable": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Could not verify or resume this work. Check the connection, assistant and permissions, then try again." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się sprawdzić decyzji lub wznowić pracy. Sprawdź połączenie, asystenta i uprawnienia, a potem spróbuj ponownie." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Couldn’t compare the options. Try again or write your own decision." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się porównać wariantów. Spróbuj ponownie lub wpisz własną decyzję." } }
       }
     },
     "decision.invalid": {

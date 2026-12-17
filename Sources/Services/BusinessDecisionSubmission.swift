@@ -4,10 +4,19 @@ import Foundation
 @MainActor
 struct BusinessDecisionSubmission {
     enum Error: Swift.Error, Equatable {
-        case incomplete, busy, stale, unavailable, noOptions, conflict(String)
+        case incomplete, busy, stale, unavailable, noOptions, comparisonUnavailable
     }
 
-    struct Verified {
+    struct Activity: Swift.Error, Equatable, Identifiable {
+        let id: String
+    }
+
+    struct Confirmation {
+        let activity: Activity
+        let restart: Bool
+    }
+
+    struct Verified: Sendable {
         let request: GitLabMergeRequest
         let decision: BusinessDecisionRecord
         let needsWork: Bool
@@ -118,23 +127,22 @@ struct BusinessDecisionSubmission {
         return updated
     }
 
-    func check(_ candidate: BusinessDecisionRecord, verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
-        let resuming = record.deferredCheck != nil && candidate.id == record.id
-        if resuming, record.deferredCheck != deferredCheck { throw Error.stale }
-        let before = try await read(matching: resuming ? nil : record.evidence)
+    func check(verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
+        guard record.deferredCheck == deferredCheck else { throw Error.stale }
+        let before = try await read(matching: nil)
         let result = try await ManualFeedbackVerification.assess(request: before.request, discussions: before.discussions,
-            user: before.user, host: target.host, settings: settings, glab: glab, purpose: .validate(candidate), verify: verify)
+            user: before.user, host: target.host, settings: settings, glab: glab, purpose: .validate(record), verify: verify)
         let live = try await read(matching: before.evidence)
         guard let verdict = result.assessment.assessedNotes.first(where: { $0.noteID == record.noteID }),
               result.assessment.assessedNotes.filter({ $0.noteID == record.noteID }).count == 1 else { throw Error.stale }
-        guard verdict.applies(candidate) else {
+        guard verdict.applies(record) else {
             guard let question = verdict.manualDecision?.redacted, question.business != nil, question.isValid else {
                 throw Error.incomplete
             }
-            if resuming { try reopen(at: live.evidence, reason: verdict.reason, question: question) }
-            throw Error.conflict(String(GlabService.redactWorkflowEvidence(verdict.reason).prefix(600)))
+            try reopen(at: live.evidence, reason: verdict.reason, question: question)
+            throw Error.stale
         }
-        var confirmed = candidate
+        var confirmed = record
         confirmed.evidence = live.evidence
         confirmed.deferredCheck = nil
         let owed = result.assessment.missingPublishedReplyNoteIDs(in: live.discussions, authorID: live.user.id,

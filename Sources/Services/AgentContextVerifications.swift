@@ -12,6 +12,19 @@ final class AgentContextVerifications {
     }
 
     private var attempts: [UUID: Attempt] = [:]
+    // Reserve the entire check, including the live reads on both sides of the
+    // verifier. A board refresh must not launch a second assessment in that gap.
+    private(set) var decisions: [MRAgentContextStore.Key: UUID] = [:]
+
+    func reserveDecision(_ record: BusinessDecisionRecord) -> Bool {
+        guard decisions[record.key] == nil else { return false }
+        decisions[record.key] = record.id
+        return true
+    }
+
+    func releaseDecision(_ record: BusinessDecisionRecord) {
+        if decisions[record.key] == record.id { decisions[record.key] = nil }
+    }
 
     /// Cancelled attempts still own their read until they have drained.
     func isRunning(for target: MRAutomationScope.Target) -> Bool {

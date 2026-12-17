@@ -131,7 +131,8 @@ struct AssistantWorkerAdmissionTests {
         #expect(view.pending.count == 1 && question.noteID == 1)
         var selection = BusinessDecision.Selection()
         selection.choice = .option(0)
-        let result = try await launches.submit(question, selection: selection) { input, _, _ in
+        try launches.saveDecision(question, selection: selection)
+        await launches.resumeDeferredDecisions { input, _, _ in
             let rule = try #require(input.businessDecisions.first)
             #expect(rule.answer.option?.title == "Keep guest renewals")
             return .init(notes: [.init(noteID: 1, state: .blocking, reason: "Check the exception and regression.",
@@ -140,7 +141,7 @@ struct AssistantWorkerAdmissionTests {
         await queue.waitForTermination()
         // then
         let resumed = try #require(settings.assistantHandoffs.first { $0.id != independent.id })
-        #expect(result == .admitted(resumed.id))
+        #expect(resumed.businessDecisionIDs?[1] == settings.businessDecisions(for: target).first?.id)
         #expect(resumed.feedbackNoteIDs == [1])
         #expect(resumed.execution?.state == .succeeded)
         #expect(resumed.followUpPushAllowed != true)

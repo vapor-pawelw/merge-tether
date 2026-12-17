@@ -41,6 +41,15 @@ struct ReReviewCoordinatorTests {
         })
         defer { coordinator.reset() }
         // when
+        if scenario == "held" {
+            let record = try #require(f.settings.businessDecisions(for: target).first)
+            try #require(f.settings.agentContextVerifications.reserveDecision(record))
+            await coordinator.refresh(for: request, feedback: try f.feedback(), draftCount: 0,
+                context: f.context, user: f.user, discussions: threads)
+            #expect(!coordinator.isVerifying)
+            #expect(checks == 0)
+            f.settings.agentContextVerifications.releaseDecision(record)
+        }
         await coordinator.refresh(for: request, feedback: try f.feedback(), draftCount: 0,
             context: f.context, user: f.user, discussions: threads)
         let deadline = ContinuousClock.now + .seconds(3)

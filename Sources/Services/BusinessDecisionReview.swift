@@ -31,6 +31,11 @@ extension SettingsManager {
         return agentContexts.decisions(for: key)
     }
 
+    func hasDecisionCheck(for target: MRAutomationScope.Target) -> Bool {
+        guard let key = agentContextKey(for: target) else { return false }
+        return agentContextVerifications.decisions[key] != nil
+    }
+
     /// Resolved threads supply context only. Open threads can hold or authorize work.
     func businessDecisions(for target: MRAutomationScope.Target) -> [BusinessDecisionRecord] {
         storedBusinessDecisions(for: target).filter { !$0.isContextOnly }
