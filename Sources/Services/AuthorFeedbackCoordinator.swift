@@ -810,6 +810,7 @@ final class AuthorFeedbackCoordinator {
             usageCorrelationID: input.id).activeEvidence
         verificationInput.businessDecisions = settings.decisionProposals(for: input.target, request: request,
             discussions: input.discussions)
+        verificationInput.userBusinessDecisions = settings.userBusinessDecisions(for: input.target, request: request)
         verificationInput.comparisonNoteIDs = settings.comparisonNoteIDs(for: input.target)
         verificationInput.authorScope = .init(request, configuration: input.configuration)
         let blockedContexts = verificationInput.blockedFollowUps

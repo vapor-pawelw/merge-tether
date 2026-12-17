@@ -610,6 +610,7 @@ final class ReReviewCoordinator {
                                                           ownReviewFindingIDs: ownFindingIDs.isEmpty ? nil : ownFindingIDs,
                                                           businessDecisions: settings.decisionProposals(for: target, request: request,
                                                               discussions: discussions),
+                                                          userBusinessDecisions: settings.userBusinessDecisions(for: target, request: request),
                                                           comparisonNoteIDs: settings.comparisonNoteIDs(for: target),
                                                           authorScope: .init(request, configuration: settings.automation),
                                                           usageCorrelationID: verificationID)

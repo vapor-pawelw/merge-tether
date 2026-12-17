@@ -64,11 +64,14 @@ extension AutomationAssistant {
             guard current() else { throw CancellationError() }
             let choices: [BusinessDecisionRecord.Proposal]
             let comparisons: [Int]
+            var decisions = settings.userBusinessDecisions(for: target, request: request)
             switch purpose {
             case .compare(let noteID):
                 choices = []
                 comparisons = [noteID]
             case .validate(let candidate):
+                // Never let an earlier answer argue against its replacement.
+                decisions.removeAll { $0.sourceNoteID == candidate.noteID }
                 choices = settings.decisionProposals(for: target, request: request, discussions: allDiscussions, replacing: candidate)
                 guard choices.contains(where: { $0.id == candidate.id }) else { throw CancellationError() }
                 comparisons = []
@@ -84,7 +87,8 @@ extension AutomationAssistant {
                 ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
                 excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: user.username).sorted(),
                 ownReviewFindingIDs: own.isEmpty ? nil : own,
-                businessDecisions: choices, comparisonNoteIDs: comparisons, authorScope: .init(request, configuration: configuration),
+                businessDecisions: choices, userBusinessDecisions: decisions, comparisonNoteIDs: comparisons,
+                authorScope: .init(request, configuration: configuration),
                 usagePurpose: .manualFeedback, usageCorrelationID: id)
             let assessment = try await verify(input, assistant, model)
             guard current() else { throw CancellationError() }

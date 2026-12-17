@@ -2787,6 +2787,7 @@ struct DraftProofRecoveryTests {
             sha256: AICommentAssessmentStore.digest("new committed source and tests"))]
         var input = DraftProofRecoveryVerifier.Input(snapshot: f.snapshot, origin: f.proof, currentFiles: currentFiles)
         input.agentContext = "Check regression coverage"
+        input.userBusinessDecisions = [BusinessDecisionFixture.userDecision]
         #expect(input.thinking == .high)
         input.thinking = thinking
         let result = try await DraftProofRecoveryVerifier.run(input,
@@ -2804,6 +2805,9 @@ struct DraftProofRecoveryTests {
         let payload = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: script.path + ".capture"))) as? [String: Any])
         let target = try #require(payload["target"] as? [String: Any])
         #expect(payload["agentContext"] as? String == input.agentContext)
+        let decisions = try #require(payload["userBusinessDecisions"] as? [[String: Any]])
+        #expect(decisions.first?["userAnswer"] as? String == "Keep the west door open.")
+        #expect(!arguments.joined().contains("Keep the west door open."))
         #expect(target["headSHA"] as? String == f.snapshot.request.sha)
         let files = try #require(payload["files"] as? [[String: String]])
         #expect(files == [["path": currentFiles[0].path, "sha256": currentFiles[0].sha256]])

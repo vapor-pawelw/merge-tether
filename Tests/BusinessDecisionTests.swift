@@ -197,6 +197,10 @@ struct BusinessDecisionTests {
 }
 
 enum BusinessDecisionFixture {
+    static let userDecision = UserBusinessDecision(sourceNoteID: 88, question: "Which door should guests use?",
+        requirement: "Keep guest access.", chosenOption: nil, outcome: nil, scope: nil,
+        followUpQuestion: nil, userAnswer: "Keep the west door open.")
+
     static func comparedNote(_ id: Int = 10) throws -> ReReviewAssessment.Note {
         var note = try note(id)
         note.manualDecision?.business?.baselineOutcome = "Guests could renew with a card and no account at the kiosk."

@@ -90,6 +90,9 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     var evidence: Evidence
     var answer: BusinessDecision.Answer?
     var change: Change?
+    // Resolved threads keep the owner's decision as private context only. Older records were active.
+    var sourceResolved: Bool?
+    var isContextOnly: Bool { sourceResolved == true }
     var noteID: Int { evidence.noteID }
     var needsComparison: Bool {
         isPending && question.business?.availableOptions.isEmpty == true
@@ -125,11 +128,13 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
 
     func answering(_ selection: BusinessDecision.Selection) -> Self? {
         guard let answer = newAnswer(for: selection) else { return nil }
-        return .init(key: key, question: question, evidence: evidence, answer: answer)
+        var updated = Self(key: key, question: question, evidence: evidence, answer: answer)
+        updated.sourceResolved = sourceResolved
+        return updated
     }
 
     func proposal(for current: Evidence) -> Proposal? {
-        guard !isPending, current.canVerify, original.sameConcern(as: current),
+        guard !isContextOnly, !isPending, current.canVerify, original.sameConcern(as: current),
               let business = question.business, let answer else { return nil }
         return .init(id: id, noteID: noteID, requirement: business.requirement, question: question.question,
                      answer: answer.redacted, originalHead: original.request.head, originalBase: original.base,

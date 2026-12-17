@@ -4,6 +4,61 @@ import Testing
 
 @MainActor
 struct MRFeedbackLaunchCoordinatorTests {
+    @Test(arguments: [false, true])
+    func closingAThreadKeepsTheUsersAnswerWithoutKeepingWorkOpen(_ duringAssessment: Bool) throws {
+        // given
+        let f = try Fixture(); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        let settings = f.settings
+        let target = Fixture.target
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+        let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: f.gitlab.data("discussions"))
+        _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note(21)]), for: target,
+            request: request, discussions: threads)
+        let other = try #require(settings.businessDecisions(for: target).first { $0.noteID == 21 })
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(1)
+        selection.text = "Offer guest service at the desk."
+        let saved = try #require(question.answering(selection))
+        try #require(settings.agentContexts.saveDecisions([saved, other], for: question.key))
+        let closed = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(
+            f.gitlab.text("discussions").replacingOccurrences(of: #""resolvable":false"#, with: #""resolvable":true,"resolved":true"#)
+                .replacingOccurrences(of: #""resolved":false"#, with: #""resolved":true"#).utf8))
+        // when
+        if duringAssessment {
+            _ = try settings.reconcileBusinessDecisions(.init(notes: []), for: target, request: request, discussions: closed)
+        } else {
+            settings.retireClosedDecisions(for: target, discussions: closed)
+        }
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.bindAuthenticatedAccount(Fixture.account))
+        // then
+        #expect(restored.businessDecisions(for: target).isEmpty)
+        #expect(restored.pendingBusinessNotes(for: target).isEmpty)
+        #expect(restored.decisionProposals(for: target, request: request, discussions: threads).isEmpty)
+        let retained = restored.agentContexts.decisions(for: question.key)
+        #expect(retained.count == 1)
+        #expect(retained.first?.answer == saved.answer)
+        let context = restored.userBusinessDecisions(for: target, request: request)
+        #expect(context.count == 1)
+        #expect(context.first?.userAnswer == selection.text)
+        #expect(context.first?.chosenOption == "Require an account")
+        #expect(context.first?.followUpQuestion == saved.answer?.option?.followUpQuestion)
+        let block = try MRAgentContextPrompt.block(nil, decisions: context)
+        #expect(block.contains("business decisions made by the user"))
+        #expect(!block.contains("Keep guest renewals"))
+        #expect(!block.contains(saved.id.uuidString))
+        #expect(!block.contains("nextStep"))
+        #expect(!block.contains("recommendation"))
+        let retargeted = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(
+            f.gitlab.text("request").replacingOccurrences(of: #""target_branch":"main""#, with: #""target_branch":"release""#).utf8))
+        #expect(restored.userBusinessDecisions(for: target, request: retargeted).isEmpty)
+        #expect(restored.agentContextText(for: target) == "Never change staff renewals.")
+        #expect(restored.assistantHandoffs.isEmpty)
+        try #require(restored.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 99)))
+        #expect(restored.userBusinessDecisions(for: target, request: request).isEmpty)
+    }
+
     @Test func requestingAlternativesOnlyUpdatesTheUnansweredQuestion() async throws {
         // given
         let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
@@ -100,6 +155,7 @@ struct MRFeedbackLaunchCoordinatorTests {
             request: request, discussions: threads)
         let other = try #require(f.settings.businessDecisions(for: Fixture.target).first { $0.noteID == 21 })
         let verify: ReReviewCoordinator.Verify = { input, _, _ in
+            #expect(input.userBusinessDecisions.isEmpty)
             #expect(input.businessDecisions.map(\.noteID) == [20])
             let rule = try #require(input.businessDecisions.first)
             return .init(notes: [

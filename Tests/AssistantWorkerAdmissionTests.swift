@@ -4,6 +4,50 @@ import Testing
 
 @MainActor
 struct AssistantWorkerAdmissionTests {
+    @Test(arguments: AutomationAssistant.allCases)
+    func aLaterWorkerGetsOnlyTheChosenBusinessOutcomeAsPrivateContext(_ assistant: AutomationAssistant) async throws {
+        // given
+        let f = try Fixture(assistant: assistant, scenario: "follow-up-product-mixed")
+        defer { f.clean() }
+        var job = f.handoff
+        job.feedbackNoteIDs = [2]
+        let target = job.key.automationTarget
+        let settings = f.settings
+        try #require(settings.bindAuthenticatedAccount(.init(host: f.host, username: "me", userID: 1)))
+        try #require(settings.saveAgentContext("Keep the independent label short.", for: target))
+        settings.assistantHandoffs = [job]
+        try #require(settings.save())
+        let request = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: f.host)
+        let threads = try await f.glab.fetchMergeRequestDiscussions(projectID: 7, iid: 11, host: f.host)
+        _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note(1)]), for: target,
+            request: request, discussions: threads)
+        let record = try #require(settings.businessDecisions(for: target).first)
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(1)
+        selection.text = "Guests can renew at the staffed desk."
+        let saved = try #require(record.answering(selection))
+        try #require(settings.agentContexts.saveDecisions([saved], for: record.key))
+        // when
+        _ = try await AssistantJobExecutor.execute(job, settings: settings, glab: f.glab,
+            pipelineWorkDetector: f.claims, verifyFeedback: { input, _, _ in
+                #expect(input.userBusinessDecisions.map(\.sourceNoteID) == [1])
+                return .init(notes: [.init(noteID: 2, state: .blocking, reason: "Fix the label.")])
+            }, detectCLI: { _ in .ready(f.cli) })
+        let prompt = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".stdin"), encoding: .utf8)
+        let file = InstallationStorage.current.runs.appending(path: job.id.uuidString).appending(path: "instructions.txt")
+        let reusable = try String(contentsOf: file, encoding: .utf8)
+        // then
+        #expect(prompt.contains("Authorized feedback IDs: [2]"))
+        #expect(prompt.contains("Keep the independent label short."))
+        #expect(prompt.contains("userBusinessDecisions"))
+        #expect(prompt.contains("Require an account"))
+        #expect(prompt.contains(selection.text))
+        #expect(!prompt.contains("Keep guest renewals"))
+        #expect(!reusable.contains(selection.text))
+        #expect(!String(decoding: try JSONEncoder().encode(settings.assistantHandoffs), as: UTF8.self).contains(selection.text))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func aMixedAssessmentResumesOnlyTheChosenWorkThroughTheRealQueue() async throws {
         // given
         let f = try Fixture(assistant: .codex, scenario: "follow-up-product-flow-mixed")
