@@ -91,6 +91,10 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     var answer: BusinessDecision.Answer?
     var change: Change?
     var noteID: Int { evidence.noteID }
+    var needsComparison: Bool {
+        isPending && question.business?.availableOptions.isEmpty == true
+    }
+
     var isPending: Bool {
         guard let answer, let business = question.business else { return true }
         return !question.isValid || !answer.isComplete(for: business) || !evidence.canVerify

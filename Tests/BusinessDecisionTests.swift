@@ -4,6 +4,28 @@ import Testing
 
 @Suite("Product choices on author feedback")
 struct BusinessDecisionTests {
+    @Test(arguments: [0, 1])
+    func aWrittenDecisionNeedsNoSelectionWhenThereIsNothingToCompare(_ count: Int) throws {
+        // given
+        let template = try #require(try BusinessDecisionFixture.note().manualDecision?.business)
+        let decision = BusinessDecision(requirement: template.requirement, consequence: template.consequence,
+            options: Array(template.options.prefix(count)), sources: template.sources)
+        var selection = BusinessDecision.Selection()
+        // when + then
+        #expect(selection.choice == nil)
+        #expect(selection.answer(for: decision) == nil)
+        selection.text = "   "
+        #expect(selection.answer(for: decision) == nil)
+        selection.text = "  Preserve guest access and exempt the kiosk.  "
+        let answer = try #require(selection.answer(for: decision))
+        #expect(answer.option == nil)
+        #expect(answer.detail == "Preserve guest access and exempt the kiosk.")
+        #expect(selection.choice == nil)
+        #expect(selection.answer(for: template) == nil)
+        selection.choice = .option(0)
+        #expect(selection.answer(for: decision) == nil)
+    }
+
     @Test(arguments: ["", " ", "\n\t", "   A paper receipt at the desk.   "])
     func optionsNeverSupplyAChoiceOrAnAnswerForTheOwner(_ text: String) throws {
         // given
@@ -76,15 +98,24 @@ struct BusinessDecisionTests {
         let fields = try #require(item["properties"] as? [String: [String: Any]])
         // then
         #expect(fields["noteID"]?["enum"] as? [Int] == [12, 17])
+        let decision = try #require(fields["decision"]?["properties"] as? [String: [String: Any]])
+        let business = try #require(decision["business"]?["properties"] as? [String: [String: Any]])
+        #expect(business["options"]?["minItems"] as? Int == 2)
         #expect((json["required"] as? [String])?.contains("businessDecisions") == true)
         #expect(try AssistantJobResult.schema(for: []) == AssistantJobResult.schema)
         #expect(!AssistantJobResult.schema.contains("businessDecisions"))
     }
 
-    @Test func partialOptionsKeepKnownFactsWithoutInventingAnAnswer() throws {
+    @Test(arguments: [false, true])
+    func partialOptionsKeepKnownFactsWithoutInventingAnAnswer(_ explicitNull: Bool) throws {
         // given
         var fields = try #require(BusinessDecisionFixture.question as? [String: Any])
-        fields["business"] = ["requirement": "Three channels", "consequence": "Guests lose access."]
+        var partial: [String: Any] = ["requirement": "Three channels", "consequence": "Guests lose access."]
+        if explicitNull {
+            partial["options"] = NSNull()
+            partial["sources"] = [["title": "Current kiosk requirements"]]
+        }
+        fields["business"] = partial
         // when
         let question = try JSONDecoder().decode(ReReviewAssessment.Note.ManualDecision.self,
             from: JSONSerialization.data(withJSONObject: fields))
@@ -92,6 +123,7 @@ struct BusinessDecisionTests {
         #expect(question.isValid)
         #expect(question.verifiedFacts.contains("Guests can renew"))
         #expect(question.business?.availableOptions == [])
+        #expect(question.business?.sources.count == (explicitNull ? 1 : 0))
     }
 
     @Test func aProductChoiceKeepsBothOutcomesAndBlocksOnlyItsOwnNoteAcrossRestart() throws {
@@ -132,6 +164,17 @@ struct BusinessDecisionTests {
 }
 
 enum BusinessDecisionFixture {
+    static func writtenNote(_ id: Int = 10) throws -> ReReviewAssessment.Note {
+        var note = try note(id)
+        let detail = try #require(note.manualDecision)
+        let business = try #require(detail.business)
+        note.manualDecision = .init(context: detail.context, verifiedFacts: detail.verifiedFacts,
+            missingEvidence: detail.missingEvidence, question: "How should guests get a receipt without an account?",
+            mergeImpact: detail.mergeImpact, business: .init(requirement: business.requirement,
+                consequence: business.consequence, options: [], sources: Array(business.sources.prefix(1))))
+        return note
+    }
+
     static var question: NSDictionary {
         [
             "context": "The handbook describes an account at the library kiosk. Guest cards work there without an account.",

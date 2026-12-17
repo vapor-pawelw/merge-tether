@@ -601,6 +601,7 @@ final class ReReviewCoordinator {
                                                           ownReviewFindingIDs: ownFindingIDs.isEmpty ? nil : ownFindingIDs,
                                                           businessDecisions: settings.decisionProposals(for: target, request: request,
                                                               discussions: discussions),
+                                                          comparisonNoteIDs: settings.comparisonNoteIDs(for: target),
                                                           authorScope: .init(request, configuration: settings.automation),
                                                           usageCorrelationID: verificationID)
                         let result = try await verifyReReview(input.activeEvidence, assistant, model)

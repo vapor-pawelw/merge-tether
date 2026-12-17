@@ -19,6 +19,8 @@ struct BusinessDecisionPresentationTests {
         let host = "gitlab.example.test"
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: "author", projectID: 7, iid: 42)
         let glab = gitlab.service(host: host, username: "author")
+        glab.authStatus = .authenticated
+        settings.gitLabEnabled = true
         settings.glabPath = glab.glabPath
         settings.resolvedHost = host
         let title = language == "pl" ? "Potwierdzenia przedłużenia wypożyczeń" : "Library renewal receipts"
@@ -49,7 +51,12 @@ struct BusinessDecisionPresentationTests {
         let deadline = ContinuousClock.now + .seconds(3)
         while assistants.isChecking, ContinuousClock.now < deadline { await Task.yield() }
         try #require(!assistants.isChecking)
-        let monitor = TodoMonitorService(settings: settings, glab: glab, assistantDependencies: assistants)
+        // The sheet test drives the run loop. Keep unrelated startup account probes out of it.
+        let monitor = TodoMonitorService(settings: settings, glab: glab, assistantDependencies: assistants, managed: true)
+        try #require(glab.confirmAuthenticatedAccount(.init(host: host, username: "author", userID: 1),
+            revision: glab.accountRevision))
+        let account = try #require(glab.boardAccount)
+        settings.boardSourcesByAccount[account.id] = .all
         defer { monitor.stopTimer() }
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 7, iid: 42), title: title, url: request.webURL)
         item.mergeRequest = request
@@ -73,11 +80,12 @@ struct BusinessDecisionPresentationTests {
         let phone = try #require(board.lanes.flatMap(\.cards).first { $0.url == request.webURL })
         var details = RemoteMRDetails(checkedAt: .now)
         RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: .init())
-        let view = BusinessDecisionSheet(record: record) { _ in Issue.record("Opening a sheet submitted a choice") }
+        let view = BusinessDecisionSheet(record: record) { _, _ in Issue.record("Opening a sheet submitted a choice") }
         let hostView = NSHostingView(rootView: view.frame(width: 440, height: 610))
         // then
         #expect(hostView.fittingSize.height > 0)
         #expect(presentation.pending.count == 1)
+        #expect(record.actionLabel == .BusinessDecisions.decisionCompare)
         #expect(presentation.replaces(MRHumanAction(row: row, assistantReady: false)))
         #expect(card.businessQuestions?.first?.question == question.question)
         #expect(card.businessQuestions?.first?.options == business.options)
@@ -95,19 +103,42 @@ struct BusinessDecisionPresentationTests {
         #expect((defaults.persistentDomain(forName: domain) ?? [:]) as NSDictionary == original)
         #expect(gitlab.requests.isEmpty)
         let directory = ProcessInfo.processInfo.environment["MERGETETHER_BUSINESS_PREVIEW"].map { URL(fileURLWithPath: $0) }
+        for count in 0...1 {
+            var limited = question
+            limited.business = .init(requirement: business.requirement, consequence: business.consequence,
+                options: Array(business.options.prefix(count)), sources: business.sources)
+            let pending = BusinessDecisionRecord(key: record.key, question: limited, evidence: record.evidence)
+            if count == 0 && language == "en" {
+                try await checkRequestOptions(from: pending, to: record)
+            }
+            var written = BusinessDecision.Selection()
+            #expect(pending.newAnswer(for: written) == nil)
+            #expect(pending.question.business?.singleSuggestion == (count == 1 ? business.options.first : nil))
+            #expect(pending.actionLabel == .BusinessDecisions.decisionReview)
+            written.text = "Preserve card access at the kiosk."
+            let response = try #require(pending.newAnswer(for: written))
+            #expect(response.option == nil && response.detail == written.text)
+            try await checkKeyboard(pending, selection: written)
+            if let directory {
+                try render(BusinessDecisionSheet(record: pending, requestOptions: { pending }) { _, _ in },
+                    name: count == 0 ? "written" : "single", size: .init(width: 600, height: 876),
+                    language: language, directory: directory, dark: true)
+            }
+        }
+
         if let directory {
             try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
                        name: "card", size: .init(width: 438, height: 358), language: language, directory: directory)
             try render(view, name: "open", size: .init(width: 816, height: 718), language: language, directory: directory)
-            try render(BusinessDecisionSheet(record: record, expanded: true) { _ in },
+            try render(BusinessDecisionSheet(record: record, expanded: true) { _, _ in },
                 name: "evidence", size: .init(width: 816, height: 1110), language: language, directory: directory)
             try render(CommandCenterMRDetail(item: item, monitor: monitor),
                 name: "details", size: .init(width: 820, height: 700), language: language, directory: directory)
             var conditional = BusinessDecision.Selection()
             conditional.choice = .option(1)
-            try render(BusinessDecisionSheet(record: record, selection: conditional) { _ in },
+            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
                 name: "conditional", size: .init(width: 816, height: 814), language: language, directory: directory, dark: true)
-            try render(BusinessDecisionSheet(record: record, selection: conditional) { _ in },
+            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
                 name: "narrow", size: .init(width: 454, height: 1050), language: language, directory: directory)
         }
         var selection = BusinessDecision.Selection()
@@ -117,7 +148,7 @@ struct BusinessDecisionPresentationTests {
         #expect(settings.businessDecisions(for: target) == [record])
         #expect(gitlab.requests.isEmpty)
         if let directory {
-            try render(BusinessDecisionSheet(record: record, selection: selection) { _ in },
+            try render(BusinessDecisionSheet(record: record, selection: selection) { _, _ in },
                 name: "selected", size: .init(width: 816, height: 718), language: language, directory: directory)
         }
         try #require(settings.agentContexts.saveDecisions([chosen], for: chosen.key))
@@ -128,15 +159,70 @@ struct BusinessDecisionPresentationTests {
         if let directory {
             try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
                        name: "saved", size: .init(width: 438, height: 358), language: language, directory: directory)
-            try render(BusinessDecisionSheet(record: chosen) { _ in },
+            try render(BusinessDecisionSheet(record: chosen) { _, _ in },
                 name: "edit", size: .init(width: 816, height: 760), language: language, directory: directory)
         }
         #expect(gitlab.requests.isEmpty)
     }
 
+    /// Drive the same sheet the owner opened. A refreshed comparison must submit the new
+    /// question, with an explicit choice, even though the panel originally held a written question.
+    private func checkRequestOptions(from written: BusinessDecisionRecord, to comparison: BusinessDecisionRecord) async throws {
+        var requests = 0
+        var submitted: BusinessDecisionRecord?
+        let sheet = BusinessDecisionSheet(record: written, requestOptions: {
+            requests += 1
+            return comparison
+        }) { question, selection in
+            submitted = question.answering(selection)
+        }
+        let host = NSHostingView(rootView: sheet.frame(width: 816, height: 830).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 816, height: 830),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        // Offscreen scroll views omit their children from the AppKit array. Query the rendered
+        // accessibility elements by label instead of relying on a particular card or button position.
+        func button(_ name: String) -> AnyObject? {
+            host.layoutSubtreeIfNeeded()
+            for x in stride(from: 32, to: host.bounds.width, by: 64) {
+                for y in stride(from: 6, to: host.bounds.height, by: 12) {
+                    let point = window.convertPoint(toScreen: host.convert(.init(x: x, y: y), to: nil))
+                    guard let node = host.accessibilityHitTest(point) as AnyObject?,
+                          node.accessibilityRole?() == .button else { continue }
+                    if node.accessibilityLabel?()?.contains(name) == true { return node }
+                }
+            }
+            return nil
+        }
+        let custom = String(localized: .BusinessDecisions.decisionCustom)
+        let save = String(localized: .BusinessDecisions.decisionSubmit)
+        let ask = String(localized: .BusinessDecisions.decisionRequestOptions)
+        #expect(requests == 0)
+        #expect(button(custom) == nil)
+        #expect(button(save)?.isAccessibilityEnabled?() == false)
+        try #require(button(ask)?.accessibilityPerformPress?() == true)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while button(custom) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        let first = try #require(comparison.question.business?.availableOptions.first)
+        let title = String(localized: .BusinessDecisions.decisionRecommended("A. " + first.title))
+        #expect(requests == 1)
+        #expect(button(ask) == nil)
+        #expect(button(custom) != nil)
+        #expect(button(save)?.isAccessibilityEnabled?() == false)
+        #expect(submitted == nil)
+        try #require(button(title)?.accessibilityPerformPress?() == true)
+        while button(save)?.isAccessibilityEnabled?() != true, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(button(save)?.accessibilityPerformPress?() == true)
+        while submitted == nil, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(submitted?.question == comparison.question)
+        #expect(submitted?.answer?.option == first)
+    }
+
     /// Exercise the sheet's real key equivalents offscreen with a complete answer and Save enabled.
     private func checkKeyboard(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
-        let sheet = BusinessDecisionSheet(record: record, selection: selection) { _ in
+        let sheet = BusinessDecisionSheet(record: record, selection: selection) { _, _ in
             Issue.record("Return or Escape submitted the selection")
         }
         let host = NSHostingView(rootView: sheet.frame(width: 816, height: 718))

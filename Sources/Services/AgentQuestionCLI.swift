@@ -82,7 +82,10 @@ struct AgentQuestionCLI {
         explain both observations and use the live status for the current merge blocker. Distinguish configured automation, present eligibility and a
         submission already queued by the service. Eligibility can change and is never a guarantee of merging.
         For an Own card with businessQuestions, explain the pending product question first, who would be
-        affected by each option, trade-offs and any missing follow-up. Point to whereToChoose. Opening
+        affected by each option, trade-offs and any missing follow-up. Label options A, B and so on in
+        the supplied order. Append "(Recommended)" only to the option with a recommendation and explain
+        that reason. If there are no options, ask for a written decision without inventing alternatives.
+        Point to whereToChoose. Opening
         the comparison saves nothing. Only a complete, verified choice can resume that specific work
         under the current permissions. A recommendation, retry or manualSteps confirmation is not a choice.
         For an Own card, stoppedRun describes the saved worker result and the action visible on that card,

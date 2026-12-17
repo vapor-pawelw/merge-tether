@@ -1,10 +1,10 @@
 import Foundation
 
-/// A sheet is an immutable snapshot. The owner submits one answer for one note and one account.
+/// A comparison or answer applies only to the exact sheet, source note and account the owner saw.
 @MainActor
 struct BusinessDecisionSubmission {
     enum Error: Swift.Error, Equatable {
-        case incomplete, busy, stale, unavailable, conflict(String)
+        case incomplete, busy, stale, unavailable, noOptions, conflict(String)
     }
 
     struct Verified {
@@ -14,21 +14,17 @@ struct BusinessDecisionSubmission {
 
     let target: MRAutomationScope.Target
     let record: BusinessDecisionRecord
-    let candidate: BusinessDecisionRecord
     let settings: SettingsManager
     let glab: GlabService
     private let revision: UInt64
     private let configuration: AutomationSettings
     private let ignoredRevision: String
 
-    init(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
-         settings: SettingsManager, glab: GlabService) throws {
-        guard let candidate = record.answering(selection) else { throw Error.incomplete }
+    init(_ record: BusinessDecisionRecord, settings: SettingsManager, glab: GlabService) throws {
         guard let username = glab.currentUsername else { throw Error.stale }
         target = .mergeRequest(host: record.key.host, username: username, projectID: record.key.request.projectID,
                                iid: record.key.request.iid)
         self.record = record
-        self.candidate = candidate
         self.settings = settings
         self.glab = glab
         revision = glab.accountRevision
@@ -61,10 +57,25 @@ struct BusinessDecisionSubmission {
         return (user, request, discussions)
     }
 
-    func check(verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
+    func requestOptions(verify: @escaping ReReviewCoordinator.Verify) async throws -> BusinessDecisionRecord {
+        guard record.needsComparison, record.answer == nil, record.evidence.canVerify else { throw Error.stale }
         let (user, request, discussions) = try await read()
         let result = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
-            user: user, host: target.host, settings: settings, glab: glab, candidate: candidate, verify: verify)
+            user: user, host: target.host, settings: settings, glab: glab, purpose: .compare(record.noteID), verify: verify)
+        _ = try await read()
+        let matches = result.assessment.assessedNotes.filter { $0.noteID == record.noteID }
+        guard matches.count == 1, let verdict = matches.first, verdict.state == .uncertain,
+              verdict.appliedBusinessDecisionID == nil, let question = verdict.manualDecision?.redacted,
+              question.isValid, question.business?.availableOptions.isEmpty == false else { throw Error.noOptions }
+        let updated = BusinessDecisionRecord(key: record.key, question: question, evidence: record.evidence, change: record.change)
+        try replace(record, with: updated)
+        return updated
+    }
+
+    func check(_ candidate: BusinessDecisionRecord, verify: @escaping ReReviewCoordinator.Verify) async throws -> Verified {
+        let (user, request, discussions) = try await read()
+        let result = try await ManualFeedbackVerification.assess(request: request, discussions: discussions,
+            user: user, host: target.host, settings: settings, glab: glab, purpose: .validate(candidate), verify: verify)
         let (_, live, _) = try await read()
         guard let verdict = result.assessment.assessedNotes.first(where: { $0.noteID == record.noteID }),
               result.assessment.assessedNotes.filter({ $0.noteID == record.noteID }).count == 1 else { throw Error.stale }

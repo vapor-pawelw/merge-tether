@@ -142,6 +142,8 @@ enum ReReviewVerifier {
         var resolvedOverviewReplyEvidence: [GitLabMergeRequestDiscussion]? = nil
         var ownReviewFindingIDs: [Int]? = nil
         var businessDecisions: [BusinessDecisionRecord.Proposal] = []
+        /// Sent only with the relevant batch. A request to compare outcomes never supplies an answer.
+        var comparisonNoteIDs: [Int] = []
         var authorScope: AuthorScope? = nil
         var usagePurpose: AssistantUsagePurpose? = nil
         var usageCorrelationID: UUID? = nil
@@ -705,6 +707,10 @@ enum ReReviewVerifier {
             var evidence = payload
             evidence["assessmentNoteIDs"] = ids
             let localChoices = choices.filter { ids.contains($0.noteID) }
+            let comparisons = ids.filter { id in
+                input.comparisonNoteIDs.contains(id) && !localChoices.contains { $0.noteID == id }
+            }
+            if !comparisons.isEmpty { evidence["comparisonNoteIDs"] = comparisons }
             if localChoices.count != choices.count {
                 evidence["businessDecisions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(localChoices))
             }

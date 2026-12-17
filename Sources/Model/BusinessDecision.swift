@@ -1,6 +1,6 @@
 import Foundation
 
-/// A recommendation is evidence for the owner. Only an explicit selection can create an answer.
+/// A recommendation is advice. The owner must select an option or write an answer.
 struct BusinessDecision: Codable, Equatable, Sendable {
     struct Option: Codable, Equatable, Sendable {
         let title: String
@@ -47,14 +47,22 @@ struct BusinessDecision: Codable, Equatable, Sendable {
         text.count <= limit && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Missing comparison data keeps the question open and leaves only free-form clarification available.
+    private var hasContext: Bool {
+        isValid && !sources.isEmpty && Self.valid(requirement, 1_000) && Self.valid(consequence, 300)
+    }
+
+    /// One supported suggestion can inform a written answer, but cannot be selected on its own.
+    var singleSuggestion: Option? {
+        guard hasContext, options.count == 1, let option = options.first, option.isComplete else { return nil }
+        return option
+    }
+
     var availableOptions: [Option] {
         func normalized(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        guard isValid, (2...4).contains(options.count), options.allSatisfy(\.isComplete),
+        guard hasContext, (2...4).contains(options.count), options.allSatisfy(\.isComplete),
               Set(options.map { normalized($0.title) }).count == options.count,
               Set(options.map { [$0.outcome, $0.tradeOff, $0.scope].map(normalized) }).count == options.count,
-              options.filter({ $0.recommendation != nil }).count == 1, !sources.isEmpty,
-              Self.valid(requirement, 1_000), Self.valid(consequence, 300) else { return [] }
+              options.filter({ $0.recommendation != nil }).count == 1 else { return [] }
         return options
     }
 
@@ -122,8 +130,8 @@ extension BusinessDecision {
         init() {}
 
         var text: String {
-            get { choice.flatMap { entries[$0] } ?? "" }
-            set { if let choice { entries[choice] = newValue } }
+            get { entries[choice ?? .custom] ?? "" }
+            set { entries[choice ?? .custom] = newValue }
         }
 
         func option(in decision: BusinessDecision) -> Option? {
@@ -132,7 +140,7 @@ extension BusinessDecision {
         }
 
         func answer(for decision: BusinessDecision) -> Answer? {
-            guard let choice else { return nil }
+            guard let choice = choice ?? (decision.availableOptions.isEmpty ? .custom : nil) else { return nil }
             let option = option(in: decision)
             guard choice == .custom || option != nil else { return nil }
             let detail = choice == .custom || option?.followUpQuestion != nil

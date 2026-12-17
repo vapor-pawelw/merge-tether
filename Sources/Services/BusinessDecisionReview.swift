@@ -35,6 +35,10 @@ extension SettingsManager {
         Set(businessDecisions(for: target).filter(\.isPending).map(\.noteID))
     }
 
+    func comparisonNoteIDs(for target: MRAutomationScope.Target) -> [Int] {
+        businessDecisions(for: target).filter(\.needsComparison).map(\.noteID)
+    }
+
     /// An unanswered question blocks its thread. A replacement answer invalidates older reply proofs.
     func businessReplyRevision(for target: MRAutomationScope.Target, discussionID: String?) -> String? {
         guard let discussionID else { return "" }
@@ -69,7 +73,10 @@ extension SettingsManager {
         let records = businessDecisions(for: target)
         guard !records.isEmpty else { return instructions }
         let ids = records.map { $0.id.uuidString }.joined(separator: ",")
-        return "\(instructions)|business:\(ids):\(request.sha ?? ""):\(request.targetBranch):\(request.evidenceTarget?.base ?? "")"
+        // Reassess legacy questions with no usable alternatives once. Cache even a genuine
+        // written-only outcome under the new key so regular polls do not keep asking.
+        let comparison = records.contains(where: \.needsComparison) ? "|compare-outcomes-v2" : ""
+        return "\(instructions)|business:\(ids):\(request.sha ?? ""):\(request.targetBranch):\(request.evidenceTarget?.base ?? "")\(comparison)"
     }
 
     func decisionEvidence(for target: MRAutomationScope.Target, request: GitLabMergeRequest,
@@ -135,7 +142,9 @@ extension SettingsManager {
                                               options: [], sources: business.sources)
                 }
                 let difference = previous.flatMap { old in
-                    old.isPending && old.evidence.sameConcern(as: evidence) && old.question == question
+                    if old.needsComparison, old.answer == nil, old.evidence == evidence,
+                       question.business?.availableOptions.isEmpty == false { return old.change }
+                    return old.isPending && old.evidence.sameConcern(as: evidence) && old.question == question
                         ? old.change : old.changed(reason: note.reason)
                 }
                 records[note.noteID] = .init(key: key, question: question, evidence: evidence, change: difference)

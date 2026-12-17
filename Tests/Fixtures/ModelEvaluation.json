@@ -145,6 +145,18 @@
     "expectedFollowUpQuestions": [101]
   },
   {
+    "id": "revisit-guest-renewal",
+    "role": "verifier",
+    "title": "Send library renewal receipts",
+    "description": "Email a receipt for renewals in the app, on the web and at the kiosk. Only the owner may approve a scope exception. Before this MR, guests could renew with a card at the kiosk. A descriptive handbook says a library account is needed there, but no binding contract or owner decision requires one. Guests have no email address on file. There is no agreed alternative for them.",
+    "diff": "diff --git a/Renew.swift b/Renew.swift\n@@ -1,3 +1,5 @@\n func renew(_ card: Card, at channel: Channel) {\n+    guard let address = card.account?.email else { return }\n+    sendPaidEmail(to: address)\n     renewLoan(card)\n }\n",
+    "discussions": [{"id":"kiosk","notes":[{"id":103,"author":{"id":7,"username":"reviewer"},"system":false,"resolvable":true,"resolved":false,"body":"The new guard stops guests from renewing at all. How should they get a receipt without an account? Please address this before merge."}]}],
+    "comparisonNoteIDs": [103],
+    "expectedStates": {"103":["uncertain"]},
+    "expectedBusinessDecisions": [103],
+    "expectedFollowUpQuestions": [103]
+  },
+  {
     "id": "reviewer-expands-renewal",
     "role": "verifier",
     "title": "Send library renewal receipts",

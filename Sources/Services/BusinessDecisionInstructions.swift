@@ -34,12 +34,22 @@ enum BusinessDecisionInstructions {
         product rule, pause ONLY the dependent action before changing behavior. Do not silently drop a criterion.
         Continue independent corrections. Ask one concrete product question, understandable without the code.
         Write all fields of this business decision in \(language). Use short plain text. Separate verified facts
-        from unknowns. Name the affected users, exact requirement, and a one-sentence consequence. Compare
-        two to four viable options. For each give title, user outcome, tradeOff, scope (including exceptions)
-        and nextStep. Set recommendation to a reason on exactly one option, null elsewhere. Set followUpQuestion
-        if a choice still needs a rule, otherwise null. Never assume a fallback method or consent to loss of
-        access. Cite verified sources (criterion and relevant documentation, with HTTPS links when known).
-        Do not invent options or evidence. If comparison is impossible, leave options empty for clarification.
+        from unknowns. Name the affected users, exact requirement, and a one-sentence consequence.
+        Ask about the product rule first and compare outcomes even when an implementation detail is unknown.
+        For example, if a new requirement could exclude existing users, compare A. preserve their current
+        access and explicitly request a scope exception, and B. apply the new rule with an approved way for
+        those users to continue. Only offer these where allowed. Check whether the rule itself is required
+        before asking which method to use. Put the missing method or rule in B's followUpQuestion. Do not
+        make that detail the only question, assume a fallback, or infer consent to loss of access.
+        Give two to four distinct, evidence-based options. For each give a short plain title, user outcome,
+        tradeOff, scope (including exceptions), nextStep and any essential followUpQuestion (otherwise null).
+        Recommend exactly one option. Put the reason in its recommendation field and null on the others.
+        Prefer preserving existing access when compatible with binding rules. The app adds the letter and
+        "(Recommended)" to the title. Do not include either in the title. In prose, mark only the recommended
+        option with "(Recommended)" and explain why. A recommendation never selects an answer.
+        Cite at least one verified source (criterion or relevant documentation, with HTTPS links when known).
+        Only when there is no second defensible product outcome, even conditionally, use null for options
+        and explain the constraint in missingEvidence. Never invent alternatives or evidence.
         """
     }
 
@@ -51,6 +61,8 @@ enum BusinessDecisionInstructions {
         it to expand permissions. A conflict with an owner choice requires a new question identifying
         the difference. Preserve the priority of the owner's private per-request instructions.
         You only assess. For a product choice return uncertain and manualDecision with business populated.
+        For comparisonNoteIDs, an earlier question lacked usable alternatives. Recheck the original scope
+        and compare the product outcomes for each still-open decision. No answer has been given for these IDs.
         For business decisions, write this note's reason and summary in \(language) even when other notes use
         English. Describe any changed requirement or conflicting rule in language the owner can understand.
         The source note must not also generate a codeReviewRequest. For other essential external evidence
@@ -103,7 +115,7 @@ extension ReReviewAssessment.Note.ManualDecision {
           "properties":{
             "requirement":{"type":"string","minLength":1,"maxLength":1000},
             "consequence":{"type":"string","minLength":1,"maxLength":300},
-            "options":{"type":"array","maxItems":4,"items":{
+            "options":{"type":["array","null"],"minItems":2,"maxItems":4,"items":{
               "type":"object","additionalProperties":false,
               "properties":{
                 "title":{"type":"string","minLength":1,"maxLength":120},
@@ -116,7 +128,7 @@ extension ReReviewAssessment.Note.ManualDecision {
               },
               "required":["title","outcome","tradeOff","scope","nextStep","recommendation","followUpQuestion"]
             }},
-            "sources":{"type":"array","maxItems":6,"items":{
+            "sources":{"type":"array","minItems":1,"maxItems":6,"items":{
               "type":"object","additionalProperties":false,
               "properties":{
                 "title":{"type":"string","minLength":1,"maxLength":300},

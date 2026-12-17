@@ -234,7 +234,7 @@ final class MRFeedbackLaunchCoordinator {
 
     private func prepareVerified(request: GitLabMergeRequest, noteIDs: Set<Int>, fingerprint: String,
                                  residual: AuthorFeedbackResidual?, manual: Bool,
-                                 submission: BusinessDecisionSubmission? = nil) async -> Outcome? {
+                                 submissionIsCurrent: (@MainActor () -> Bool)? = nil) async -> Outcome? {
         guard manual || settings.automaticWritesAllowed, let account,
               settings.owns(request, username: account.username), !noteIDs.isEmpty,
               request.webURL.isGitLabMergeRequest(host: account.host, iid: request.iid) else { return nil }
@@ -242,7 +242,7 @@ final class MRFeedbackLaunchCoordinator {
             projectID: request.projectID, iid: request.iid)
         let noteIDs = noteIDs.subtracting(settings.pendingBusinessNotes(for: target))
         guard !noteIDs.isEmpty else { return nil }
-        if let key = settings.agentContextKey(for: target), submitting.contains(key), submission == nil { return nil }
+        if let key = settings.agentContextKey(for: target), submitting.contains(key), submissionIsCurrent == nil { return nil }
         let configuration = settings.automation, rule = configuration.authorFeedback
         let workflow = configuration.workflowRules[.newDiscussion]
         guard rule.runner == .assistant, rule.isConfigured, rule.includes(project: request.webURL.gitLabProjectPath),
@@ -261,7 +261,7 @@ final class MRFeedbackLaunchCoordinator {
                 expectedHeadSHA: request.sha, verifiedResidual: residual ?? residualLookup(request, fingerprint)) {
                     self.owns(attempt) && self.settings.automation == configuration
                         && (manual || self.settings.automaticWritesAllowed)
-                        && (submission.map { $0.isCurrent($0.candidate) } ?? true)
+                        && (submissionIsCurrent?() ?? true)
                 }
             finish(attempt, outcome: outcome)
             return outcome
@@ -272,27 +272,40 @@ final class MRFeedbackLaunchCoordinator {
         }
     }
 
-    @discardableResult
-    func submit(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
-                verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> Outcome {
-        let submission = try BusinessDecisionSubmission(record, selection: selection, settings: settings, glab: glab)
+    private func beginDecisionCheck(_ record: BusinessDecisionRecord) throws -> BusinessDecisionSubmission {
+        let submission = try BusinessDecisionSubmission(record, settings: settings, glab: glab)
         let work = AssistantAutomationRunner.MergeRequestWork(host: record.key.host,
             projectID: record.key.request.projectID, iid: record.key.request.iid)
         guard !AssistantAutomationRunner.isWorking(on: work),
               !settings.assistantHandoffs.contains(where: {
                   $0.key.work == work && $0.key.username == submission.target.username && $0.operationalExecution?.state.isActive == true
               }), submitting.insert(record.key).inserted else { throw BusinessDecisionSubmission.Error.busy }
+        return submission
+    }
+
+    func requestOptions(for record: BusinessDecisionRecord,
+                        verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> BusinessDecisionRecord {
+        let submission = try beginDecisionCheck(record)
         defer { submitting.remove(record.key) }
-        let verified = try await submission.check(verify: verify)
+        return try await submission.requestOptions(verify: verify)
+    }
+
+    @discardableResult
+    func submit(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
+                verify: @escaping ReReviewCoordinator.Verify = ManualFeedbackVerification.verifier) async throws -> Outcome {
+        guard let candidate = record.answering(selection) else { throw BusinessDecisionSubmission.Error.incomplete }
+        let submission = try beginDecisionCheck(record)
+        defer { submitting.remove(record.key) }
+        let verified = try await submission.check(candidate, verify: verify)
         guard submission.isCurrent(record) else { throw BusinessDecisionSubmission.Error.stale }
-        try submission.replace(record, with: submission.candidate)
+        try submission.replace(record, with: candidate)
         guard verified.needsWork else { return .notAdmitted(.noActionableFeedback) }
         let result = await prepareVerified(request: verified.request, noteIDs: [record.noteID],
             fingerprint: record.evidence.fingerprint,
             residual: .init(notes: [], semanticContextFingerprint: record.evidence.semanticContext),
-            manual: true, submission: submission)
+            manual: true, submissionIsCurrent: { submission.isCurrent(candidate) })
         guard let result, case .admitted = result else {
-            try submission.replace(submission.candidate, with: record)
+            try submission.replace(candidate, with: record)
             if result == .notAdmitted(.contextChanged) { throw BusinessDecisionSubmission.Error.stale }
             throw BusinessDecisionSubmission.Error.unavailable
         }
