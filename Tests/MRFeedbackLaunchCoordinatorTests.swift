@@ -142,6 +142,7 @@ struct MRFeedbackLaunchCoordinatorTests {
         let updated = try await f.owner.requestOptions(for: record) { input, _, _ in
             #expect(input.businessDecisions.isEmpty)
             #expect(input.comparisonNoteIDs == [20])
+            #expect(input.comparisonOnly)
             await #expect(throws: BusinessDecisionSubmission.Error.busy) {
                 try await f.owner.requestOptions(for: record) { _, _, _ in
                     Issue.record("A double click launched a second check")
@@ -227,6 +228,7 @@ struct MRFeedbackLaunchCoordinatorTests {
         let verify: ReReviewCoordinator.Verify = { input, _, _ in
             #expect(input.userBusinessDecisions.isEmpty)
             #expect(input.businessDecisions.map(\.noteID) == [20])
+            #expect(!input.comparisonOnly)
             let rule = try #require(input.businessDecisions.first)
             return .init(notes: [
                 .init(noteID: 20, state: .blocking, reason: "Test this rule.", appliedBusinessDecisionID: rule.id),

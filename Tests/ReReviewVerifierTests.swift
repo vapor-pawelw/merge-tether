@@ -126,8 +126,41 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains("compare outcomes even when an implementation detail is unknown"))
         #expect(prompt.contains("authorScope.baseSHA"))
         #expect(prompt.contains("original acceptance criteria"))
+        #expect(prompt.contains("unapproved exception"))
         #expect(prompt.contains("ruleAuthority"))
         #expect(prompt.contains("For business decisions, write this note's reason and summary in \(BusinessDecisionInstructions.language)"))
+
+        guard business else { return }
+        // A request from the sheet sees the full discussion and returns just the requested
+        // comparison. The other note has an independent correction and must not start work.
+        var comparison = input
+        comparison.target = .init(host: "gitlab.example.test", projectID: 1, iid: 2,
+            url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me")
+        comparison.comparisonNoteIDs = [10]
+        comparison.comparisonOnly = true
+        comparison.usagePurpose = .manualFeedback
+        var note = try #require(expected.notes.first)
+        note.publishedReplyNoteID = 30
+        let single = ReReviewAssessment(notes: [note])
+        try JSONEncoder().encode(single).write(to: folder.appending(path: "result.json"))
+        let options = try await ReReviewVerifier.runSingleAttempt(comparison, assistant: assistant, model: "fixture/test", executable: script)
+        let request = try String(contentsOf: URL(fileURLWithPath: script.path + ".prompt"), encoding: .utf8)
+        #expect(request.contains(#""assessmentNoteIDs":[10]"#))
+        #expect(request.contains(#""requiredExternalNoteIDs":[10,20]"#))
+        #expect(request.contains("Correct the retry"))
+        #expect(request.contains(#""verificationBudgetSeconds":600"#))
+        #expect(options.assessedNotes.map(\.noteID) == [10])
+        #expect(options.assessedNotes.first?.manualDecision == note.manualDecision)
+        #expect(options.assessedNotes.first?.publishedReplyNoteID == nil)
+        #expect(options.automaticWorkNoteIDs.isEmpty)
+        let unrelatedVerdict = ReReviewAssessment(notes: [.init(noteID: 10, state: .blocking, reason: "Implement a change.")])
+        try JSONEncoder().encode(unrelatedVerdict).write(to: folder.appending(path: "result.json"))
+        let rejected = try await ReReviewVerifier.runSingleAttempt(comparison, assistant: assistant, model: "fixture/test", executable: script)
+        #expect(rejected.assessedNotes.isEmpty)
+        comparison.usagePurpose = .authorFeedback
+        await #expect(throws: ReReviewVerifier.VerificationError.incompleteEvidence) {
+            try await ReReviewVerifier.runSingleAttempt(comparison, assistant: assistant, model: "fixture/test", executable: script)
+        }
     }
 
     @Test func verifierOutputCanRepresentRejectedSeparatelyFromCorrectedAndIgnoredFeedback() throws {
@@ -1154,7 +1187,8 @@ struct ReReviewVerifierTests {
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
             title: "Larger review", diff: "Current source", discussions: discussions,
             target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
-                url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me"))
+                url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me"),
+            comparisonNoteIDs: [15])
 
         if wrongNote {
             await #expect(throws: ReReviewAssessment.ValidationError.self) {
@@ -1174,6 +1208,8 @@ struct ReReviewVerifierTests {
             #expect((evidence["discussions"] as? [Any])?.count == threads.count)
             let scope = try #require(evidence["assessmentNoteIDs"] as? [Int])
             #expect(scope.count <= 3)
+            #expect(evidence["comparisonNoteIDs"] as? [Int] == (scope.contains(15) ? [15] : nil))
+            #expect(evidence["verificationBudgetSeconds"] as? Int == (scope.contains(15) ? 600 : 180))
             let allowed = try #require(evidence["allowedReplyIDs"] as? [Any])
             #expect(allowed.compactMap { $0 as? Int } == [50])
             #expect(allowed.contains { $0 is NSNull })
