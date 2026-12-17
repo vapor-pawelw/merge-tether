@@ -28,8 +28,10 @@ struct ReadOnlyReviewJob {
     func run() async throws -> AssistantJobCoordinator.Outcome {
         guard let helper = Bundle.main.executableURL else { throw AssistantJobExecutor.ExecutionError.cliUnavailable }
         let work = handoff.key.work, configuration = settings.automation
+        let decisions = settings.userBusinessDecisions(for: handoff.key.automationTarget, request: target)
         let current: @MainActor @Sendable () -> Bool = {
             !Task.isCancelled && glab.accountRevision == expectedAccountRevision && glab.resolvedHost == work.host
+                && settings.userBusinessDecisions(for: handoff.key.automationTarget, request: target) == decisions
                 && glab.currentUsername == user.username && settings.automation == configuration
                 && !AssistantWorkerAudit.blocksNewWorker(handoff, in: settings)
                 && settings.automaticActionsAllowed && settings.assistantHandoffs.contains {
@@ -62,7 +64,7 @@ struct ReadOnlyReviewJob {
         case .opencode: handoff.configurationSnapshot?.openCodeModel ?? configuration.openCodeModel
         }
         let ignoredFindings = try await IgnoredReviewFindings.loadForReview(for: work, userID: user.id, in: ignoredFindingsDirectory)
-        let contextBlock = try MRAgentContextPrompt.block(agentContext)
+        let contextBlock = try MRAgentContextPrompt.block(agentContext, decisions: decisions)
         let prompt = Self.instructions + "\n\nExisting private draft bodies to avoid repeating:\n"
             + String(baselineDrafts.compactMap(\.note).joined(separator: "\n").prefix(12_000))
             + (try ignoredFindings.instructions()) + approvalScope.instructions

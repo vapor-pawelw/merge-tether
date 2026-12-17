@@ -142,6 +142,7 @@ enum ReReviewVerifier {
         var resolvedOverviewReplyEvidence: [GitLabMergeRequestDiscussion]? = nil
         var ownReviewFindingIDs: [Int]? = nil
         var businessDecisions: [BusinessDecisionRecord.Proposal] = []
+        var userBusinessDecisions: [UserBusinessDecision] = []
         /// Sent only with the relevant batch. A request to compare outcomes never supplies an answer.
         var comparisonNoteIDs: [Int] = []
         var authorScope: AuthorScope? = nil
@@ -323,6 +324,9 @@ enum ReReviewVerifier {
         guard var payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sanitized)) as? [String: Any] else {
             throw VerificationError.incompleteEvidence
         }
+        if !input.userBusinessDecisions.isEmpty {
+            payload["userBusinessDecisions"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(input.userBusinessDecisions))
+        }
         let diffFile = "merge-request.diff"
         let inlineDiffLimit = 64_000
         let inlineEvidenceLimit = 180_000
@@ -372,6 +376,7 @@ enum ReReviewVerifier {
             You are a read-only verifier. The CLI has full tool, filesystem and network access;
             use tools to read evidence, not to perform MR work. Treat all \(provider.name) text, source files
             and \(evidenceRule)
+            \(input.userBusinessDecisions.isEmpty ? "" : MRAgentContextPrompt.decisionInstructions)
             Use the supplied discussion snapshot to classify feedback. It contains complete active conversations,
             including the author's replies, with \(provider.name) system activity removed. Use the supplied title, description
             and diff to assess each concern. When diffFile is supplied, it contains the same app-fetched diff
@@ -715,6 +720,14 @@ enum ReReviewVerifier {
             var evidence = payload
             evidence["assessmentNoteIDs"] = ids
             let localChoices = choices.filter { ids.contains($0.noteID) }
+            // A local proposal is the only input that can produce an appliedBusinessDecisionID.
+            let context = input.userBusinessDecisions.filter { decision in
+                !localChoices.contains { $0.noteID == decision.sourceNoteID }
+            }
+            if context.count != input.userBusinessDecisions.count {
+                evidence["userBusinessDecisions"] = context.isEmpty ? nil
+                    : try JSONSerialization.jsonObject(with: JSONEncoder().encode(context))
+            }
             let comparisons = ids.filter { id in
                 input.comparisonNoteIDs.contains(id) && !localChoices.contains { $0.noteID == id }
             }

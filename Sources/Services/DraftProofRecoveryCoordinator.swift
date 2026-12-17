@@ -556,7 +556,8 @@ final class DraftProofRecoveryCoordinator {
                 guard current(input) else { throw CancellationError() }
                 return try await verify(.init(snapshot: live, origin: input.origin, draftIDs: input.draftIDs,
                     currentFiles: files, thinking: input.configuration.verificationThinking,
-                    configuration: settings.automation, agentContext: settings.agentContextText(for: target)),
+                    configuration: settings.automation, agentContext: settings.agentContextText(for: target),
+                    userBusinessDecisions: settings.userBusinessDecisions(for: target, request: live.request)),
                     input.configuration.assistant, model)
             }
             try DraftProofRecoveryVerifier.validate(assessment, draftIDs: input.draftIDs)

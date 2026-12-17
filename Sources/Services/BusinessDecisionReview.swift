@@ -26,9 +26,14 @@ extension SettingsManager {
         return try reconcileBusinessDecisions(assessment, for: target, request: live, discussions: threads)
     }
 
-    func businessDecisions(for target: MRAutomationScope.Target) -> [BusinessDecisionRecord] {
+    func storedBusinessDecisions(for target: MRAutomationScope.Target) -> [BusinessDecisionRecord] {
         guard let key = agentContextKey(for: target) else { return [] }
         return agentContexts.decisions(for: key)
+    }
+
+    /// Only open questions and their verified answers can block or authorize work on a note.
+    func businessDecisions(for target: MRAutomationScope.Target) -> [BusinessDecisionRecord] {
+        storedBusinessDecisions(for: target).filter { !$0.isContextOnly }
     }
 
     func pendingBusinessNotes(for target: MRAutomationScope.Target) -> Set<Int> {
@@ -70,7 +75,7 @@ extension SettingsManager {
 
     func businessAssessmentKey(for target: MRAutomationScope.Target, request: GitLabMergeRequest) -> String {
         let instructions = automation.feedbackTemplateDigest.map { "|author-template:" + $0 } ?? ""
-        let records = businessDecisions(for: target)
+        let records = storedBusinessDecisions(for: target)
         guard !records.isEmpty else { return instructions }
         let ids = records.map { $0.id.uuidString }.joined(separator: ",")
         // Refresh unanswered comparisons that may assume a new rule is already required.
@@ -98,13 +103,25 @@ extension SettingsManager {
         }
     }
 
-    /// Only confirmed, active threads can keep an answer. Missing reads never call this method.
+    /// Closing a thread ends the hold and retires its work authorization. Keep a complete
+    /// user answer available for later agents on this MR until the owner removes it.
+    private func retiringClosedThreads(in records: [BusinessDecisionRecord],
+                                       discussions: [GitLabMergeRequestDiscussion]) -> [BusinessDecisionRecord] {
+        let closed = Set(discussions.filter(\.isResolvedForReview).flatMap(\.notes).compactMap(\.id))
+        return records.compactMap { record in
+            guard closed.contains(record.noteID) else { return record }
+            guard !record.isPending else { return nil }
+            var saved = record
+            saved.sourceResolved = true
+            return saved
+        }
+    }
+
     func retireClosedDecisions(for target: MRAutomationScope.Target, discussions: [GitLabMergeRequestDiscussion]) {
         guard let key = agentContextKey(for: target) else { return }
         let current = agentContexts.decisions(for: key)
         guard !current.isEmpty else { return }
-        let closed = Set(discussions.filter(\.isResolvedForReview).flatMap(\.notes).compactMap(\.id))
-        agentContexts.saveDecisions(current.filter { !closed.contains($0.noteID) }, for: key)
+        agentContexts.saveDecisions(retiringClosedThreads(in: current, discussions: discussions), for: key)
     }
 
     /// Reconcile after the live account, MR and discussions have been checked. A missing model verdict
@@ -117,13 +134,13 @@ extension SettingsManager {
         guard !current.isEmpty || assessment.assessedNotes.contains(where: { $0.manualDecision?.business != nil }) else {
             return assessment
         }
-        let closed = Set(discussions.filter(\.isResolvedForReview).flatMap(\.notes).compactMap(\.id))
-        var records = Dictionary(uniqueKeysWithValues: current.filter { !closed.contains($0.noteID) }.map { ($0.noteID, $0) })
+        let retained = retiringClosedThreads(in: current, discussions: discussions)
+        var records = Dictionary(uniqueKeysWithValues: retained.map { ($0.noteID, $0) })
         var held: Set<Int> = []
         func reconcile(_ note: ReReviewAssessment.Note) throws -> ReReviewAssessment.Note {
             let previous = records[note.noteID]
             let fresh = note.manualDecision.flatMap { $0.business != nil && $0.isValid ? $0.redacted : nil }
-            guard previous != nil || fresh != nil else { return note }
+            guard previous?.isContextOnly == false || fresh != nil else { return note }
             guard let evidence = decisionEvidence(for: target, request: request, discussions: discussions, noteID: note.noteID)
             else { throw ReReviewVerifier.VerificationError.incompleteEvidence }
             if var previous, previous.proposal(for: evidence)?.id == previous.id,

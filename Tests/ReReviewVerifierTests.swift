@@ -33,6 +33,9 @@ struct ReReviewVerifierTests {
             title: "Library receipts", diff: "Add receipts.", discussions: discussions,
             target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
                 url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, expectedUsername: "me"))
+        input.userBusinessDecisions = [BusinessDecisionFixture.userDecision,
+            .init(sourceNoteID: 10, question: question.question, requirement: business.requirement,
+                  chosenOption: nil, outcome: nil, scope: nil, followUpQuestion: nil, userAnswer: "Obsolete answer.")]
         input.businessDecisions = [.init(id: id, noteID: 10, requirement: business.requirement, question: question.question,
             answer: .init(option: business.options.first, detail: nil), originalHead: input.headSHA,
             originalBase: String(repeating: "b", count: 40), rechecking: false)]
@@ -45,6 +48,9 @@ struct ReReviewVerifierTests {
             #expect(prompt.contains(id.uuidString))
             #expect(prompt.contains(business.options[0].scope))
             #expect(!prompt.contains(business.options[1].scope))
+            #expect(prompt.contains("userBusinessDecisions"))
+            #expect(prompt.contains("Keep the west door open."))
+            #expect(!prompt.contains("Obsolete answer."))
         } else {
             await #expect(throws: ReReviewVerifier.VerificationError.self) {
                 try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
@@ -99,7 +105,7 @@ struct ReReviewVerifierTests {
             #"[{"id":"contract","notes":[{"id":10,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Clarify the provider contract"}]},{"id":"retry","notes":[{"id":20,"author":{"id":7,"username":"reviewer"},"system":false,"body":"Correct the retry"}]}]"#.utf8))
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: String(repeating: "a", count: 40),
             title: "Read transaction details", diff: "Scoped adapter change", discussions: discussions,
-            comparisonNoteIDs: business ? [10, 99] : [])
+            userBusinessDecisions: [BusinessDecisionFixture.userDecision], comparisonNoteIDs: business ? [10, 99] : [])
         // when
         let result = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture/test", executable: script, retryWait: { _ in })
         // then
@@ -112,6 +118,8 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains("other independent corrections must continue"))
         #expect(prompt.contains("A conditional"))
         #expect(prompt.contains("waives an explicit acceptance criterion"))
+        #expect(prompt.contains("private business decisions made by the user"))
+        #expect(prompt.contains("Keep the west door open."))
         #expect(prompt.contains("(Recommended)"))
         #expect(prompt.contains(#""comparisonNoteIDs":[10]"#) == business)
         #expect(!prompt.contains(#""comparisonNoteIDs":[10,99]"#))
