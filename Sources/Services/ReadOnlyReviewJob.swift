@@ -25,9 +25,45 @@ struct ReadOnlyReviewJob {
         for a general finding. Do not repeat existing issues or safe replies. Return an empty drafts array when blocked.
         """
 
+    private struct Analysis: Sendable {
+        let review: ReadOnlyReviewResult
+        let issue: String?
+        let readRequiredEvidence: Bool
+        let baselineDrafts: [GitLabDraftNote]
+        let fingerprint: String
+        let reader: ReviewReadService
+        let ignoredFindings: IgnoredReviewFindings
+    }
+
     func run() async throws -> AssistantJobCoordinator.Outcome {
+        // A restart refreshes business context under the original review policy.
+        let configuration = settings.automation
+        let analysis = try await settings.agentContextVerifications.run(for: handoff.key.automationTarget) { attempt in
+            try await analyze(attempt: attempt, configuration: configuration)
+        }
+        // The restartable part ends before the first private draft can be created.
+        guard analysis.reader.isCurrent() else { throw CancellationError() }
+        let review = analysis.review
+        var result = AssistantJobResult(status: .blocked, summary: review.summary,
+            blocker: review.blocker ?? analysis.issue ?? "The review did not confirm all required evidence.")
+        if review.status == .succeeded, analysis.readRequiredEvidence, analysis.issue == nil {
+            do {
+                let saved = try await save(review.drafts, baselineDrafts: analysis.baselineDrafts, fingerprint: analysis.fingerprint,
+                    reader: analysis.reader, ignoredFindings: analysis.ignoredFindings)
+                result = .init(status: .succeeded, summary: review.summary, generatedDrafts: saved.compactMap {
+                    guard let id = $0.id, let body = $0.note else { return nil }
+                    return .init(id: id, bodySHA256: AICommentAssessmentStore.digest(body))
+                })
+            } catch is CancellationError { throw CancellationError() }
+            catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved { throw AssistantJobExecutor.ExecutionError.reviewAlreadyApproved }
+            catch { result.blocker = GlabService.redactWorkflowEvidence(error.localizedDescription) }
+        }
+        return .init(result: result, output: GlabService.redactWorkflowEvidence(review.summary))
+    }
+
+    private func analyze(attempt: UUID, configuration: AutomationSettings) async throws -> Analysis {
         guard let helper = Bundle.main.executableURL else { throw AssistantJobExecutor.ExecutionError.cliUnavailable }
-        let work = handoff.key.work, configuration = settings.automation
+        let work = handoff.key.work
         let decisions = settings.userBusinessDecisions(for: handoff.key.automationTarget, request: target)
         let current: @MainActor @Sendable () -> Bool = {
             !Task.isCancelled && glab.accountRevision == expectedAccountRevision && glab.resolvedHost == work.host
@@ -71,8 +107,10 @@ struct ReadOnlyReviewJob {
             + (approvalScope.head == nil ? "" : "\nRead `diff --approved` to compare with the current `diff` before reporting findings.")
             + contextBlock
         try Data(ReadOnlyReviewResult.schema.utf8).write(to: invocation.schemaURL, options: .atomic)
+        // A cancelled attempt may already have written a result. Never reuse that file.
+        let resultURL = invocation.temporaryDirectory.appending(path: "review-\(attempt.uuidString).json")
         let args = try Self.arguments(for: assistant, model: model, helper: helper,
-            schema: invocation.schemaURL, result: invocation.resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)
+            schema: invocation.schemaURL, result: resultURL, thinking: handoff.reviewThinking ?? handoff.codingThinking)
         let access = OpenCodeCLI.Access.review(helper: helper)
         var environment = Self.environment(endpoint: endpoint, temporaryDirectory: invocation.temporaryDirectory)
         var input = Data(prompt.utf8)
@@ -102,7 +140,7 @@ struct ReadOnlyReviewJob {
         let data: Data
         if assistant == .codex {
             try AssistantJobResult.validateCodexEvents(output.stdout)
-            guard let result = try? Data(contentsOf: invocation.resultURL) else {
+            guard let result = try? Data(contentsOf: resultURL) else {
                 throw ProcessRunner.WorkerInterruption(reason: .resultUnavailable, output: output)
             }
             data = result
@@ -115,21 +153,8 @@ struct ReadOnlyReviewJob {
         guard !review.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AssistantJobResult.Error.invalidResult
         }
-        var result = AssistantJobResult(status: .blocked, summary: review.summary,
-            blocker: review.blocker ?? session.issue ?? "The review did not confirm all required evidence.")
-        if review.status == .succeeded, session.readRequiredEvidence, session.issue == nil {
-            do {
-                let saved = try await save(review.drafts, baselineDrafts: baselineDrafts, fingerprint: fingerprint,
-                    reader: reader, ignoredFindings: ignoredFindings)
-                result = .init(status: .succeeded, summary: review.summary, generatedDrafts: saved.compactMap {
-                    guard let id = $0.id, let body = $0.note else { return nil }
-                    return .init(id: id, bodySHA256: AICommentAssessmentStore.digest(body))
-                })
-            } catch is CancellationError { throw CancellationError() }
-            catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved { throw AssistantJobExecutor.ExecutionError.reviewAlreadyApproved }
-            catch { result.blocker = GlabService.redactWorkflowEvidence(error.localizedDescription) }
-        }
-        return .init(result: result, output: GlabService.redactWorkflowEvidence(review.summary))
+        return .init(review: review, issue: session.issue, readRequiredEvidence: session.readRequiredEvidence,
+                     baselineDrafts: baselineDrafts, fingerprint: fingerprint, reader: reader, ignoredFindings: ignoredFindings)
     }
 
     private func save(_ proposedDrafts: [ReadOnlyReviewResult.Draft], baselineDrafts: [GitLabDraftNote],

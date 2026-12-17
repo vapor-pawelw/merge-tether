@@ -4,7 +4,8 @@ import Testing
 
 @MainActor
 struct ReadOnlyReviewJobTests {
-    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login", "approved-during-review", "approval-reset"])
+    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted",
+        "reassigned-login", "approved-during-review", "approval-reset", "decision", "decision-policy-changed"])
     func reviewUsesScopedToolAndOnlyTheAppCanSaveDrafts(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let suite = "ReadOnlyReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -60,6 +61,8 @@ struct ReadOnlyReviewJobTests {
             case "/projects/3/issues/15": return InMemoryGitLab.output(#"{"title":"Expected behavior","description":"Validate the new input","state":"opened"}"#)
             case base + "/draft_notes":
                 #expect(call.method == "POST")
+                #expect(settings.agentContextVerifications.ids(for: .mergeRequest(host: host, username: "reviewer",
+                    projectID: 3, iid: 7)).isEmpty)
                 let input = try #require(call.arguments.firstIndex(of: "--input"))
                 let body = try Data(contentsOf: URL(fileURLWithPath: call.arguments[input + 1]))
                 let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -98,6 +101,12 @@ struct ReadOnlyReviewJobTests {
             pathlib.Path(\(startedValue)).touch()
             values = sys.argv[1:]
             prompt = sys.stdin.read()
+            if "\(scenario)".startswith("decision"):
+                if "userBusinessDecisions" not in prompt:
+                    import time
+                    time.sleep(5)
+                    raise AssertionError("The outdated review was not interrupted")
+                assert "Keep guest renewals" in prompt
             assert ('"agentContext":"Focus on rounding."' in prompt) == ("\(scenario)" == "inline")
             assert ("highest-priority instructions" in prompt) == ("\(scenario)" == "inline")
             assert ('"comment":"Validate the new input."' in prompt) == ("\(scenario)" == "ignored")
@@ -129,6 +138,30 @@ struct ReadOnlyReviewJobTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         let target = try await glab.fetchMergeRequest(projectID: 3, iid: 7, host: host)
         let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: "reviewer")
+        let change = Task {
+            guard scenario.hasPrefix("decision") else { return }
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: started.path) {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let scope = handoff.key.automationTarget
+            let attempts = settings.agentContextVerifications.ids(for: scope)
+            try #require(attempts.count == 1)
+            try #require(settings.bindAuthenticatedAccount(.init(host: host, username: "reviewer", userID: 4)))
+            let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(
+                #"[{"id":"receipt","notes":[{"id":20,"author":{"id":7},"system":false,"body":"Consider guests.","resolvable":true,"resolved":false}]}]"#.utf8))
+            let key = try #require(settings.agentContextKey(for: scope))
+            let evidence = try #require(settings.decisionEvidence(for: scope, request: target, discussions: threads, noteID: 20))
+            let question = try #require(try BusinessDecisionFixture.note(20).manualDecision)
+            var selection = BusinessDecision.Selection()
+            selection.choice = .option(0)
+            let saved = try #require(BusinessDecisionRecord(key: key, question: question, evidence: evidence).answering(selection))
+            try #require(settings.agentContexts.saveDecisions([saved], for: key))
+            if scenario == "decision-policy-changed" { settings.automation.allowFollowUpPush.toggle() }
+            settings.agentContextVerifications.restart(for: scope, ids: Set(attempts))
+        }
+        defer { change.cancel() }
         if scenario == "reassigned-login" { gitlab.write("replace-login") }
         let outcome: AssistantJobCoordinator.Outcome
         do {
@@ -138,6 +171,11 @@ struct ReadOnlyReviewJobTests {
                 ignoredFindingsDirectory: folder).run()
         } catch AssistantJobExecutor.ExecutionError.reviewAlreadyApproved where scenario == "approved-during-review" {
             #expect(FileManager.default.fileExists(atPath: finished.path))
+            #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+            return
+        } catch is CancellationError where scenario == "decision-policy-changed" {
+            try await change.value
+            #expect(!FileManager.default.fileExists(atPath: finished.path))
             #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
             return
         } catch is CancellationError where scenario == "reassigned-login" {
@@ -154,15 +192,18 @@ struct ReadOnlyReviewJobTests {
             #expect(!AssistantJobJournal.hasCheckpoint(handoff.id))
             return
         } catch let failure as AssistantJobFailure {
+            try await change.value
             Issue.record("Fixture CLI error: \(failure.transcript)")
             return
         }
+        try await change.value
         #expect(scenario != "tmp-deleted")
         #expect(scenario != "reassigned-login")
         #expect(scenario != "approved-during-review")
+        #expect(scenario != "decision-policy-changed")
         let writes = gitlab.requests.filter { $0.method != "GET" }
-        #expect(writes.map(\.endpoint) == (["inline", "approval-reset"].contains(scenario) ? [base + "/draft_notes"] : []))
-        #expect(outcome.result.status == (["inline", "ignored", "approval-reset"].contains(scenario) ? .succeeded : .blocked))
+        #expect(writes.map(\.endpoint) == (["inline", "approval-reset", "decision"].contains(scenario) ? [base + "/draft_notes"] : []))
+        #expect(outcome.result.status == (["inline", "ignored", "approval-reset", "decision"].contains(scenario) ? .succeeded : .blocked))
         #expect(!gitlab.requests.contains(where: { $0.endpoint.contains("other") }))
     }
 }

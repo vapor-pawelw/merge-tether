@@ -83,6 +83,16 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         let reason: String
     }
 
+    /// A saved rule is private context immediately. It cannot authorize work or a
+    /// reply until the queue checks the live MR with the original permissions.
+    struct DeferredCheck: Codable, Equatable, Sendable {
+        let assistant: AutomationAssistant?
+        let tools: Bool
+        let push: Bool
+        let ignoredRevision: String
+        var requiresRetry = false
+    }
+
     let id: UUID
     let key: MRAgentContextStore.Key
     let question: Question
@@ -90,6 +100,8 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     var evidence: Evidence
     var answer: BusinessDecision.Answer?
     var change: Change?
+    var deferredCheck: DeferredCheck?
+    var holdsWork: Bool { isPending || deferredCheck != nil }
     // Resolved threads keep the owner's decision as private context only. Older records were active.
     var sourceResolved: Bool?
     var isContextOnly: Bool { sourceResolved == true }

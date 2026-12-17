@@ -4,6 +4,353 @@ import Testing
 
 @MainActor
 struct MRFeedbackLaunchCoordinatorTests {
+    @Test func aDecisionIsSavedWhileAnIndependentFixStillOwnsTheMR() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        let active = try await f.startIndependentFix()
+        defer { f.gitlab.write("finish-label") }
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        let reads = f.mrReads
+
+        try await f.owner.submit(question, selection: choice) { _, _, _ in
+            Issue.record("The current fix may change the head. Check the decision when it finishes.")
+            throw CancellationError()
+        }
+
+        // Inspect the persisted bytes while the real owner is still writing its job history.
+        let reader = MRAgentContextStore(persistence: .init(defaults: f.defaults))
+        let saved = try #require(reader.decisions(for: question.key).first)
+        #expect(saved.savedSelection == choice)
+        #expect(f.settings.pendingBusinessNotes(for: Fixture.target) == [20])
+        #expect(f.settings.businessReplyRevision(for: Fixture.target, discussionID: "receipt") == nil)
+        #expect(f.settings.businessDecisionIDs(for: Fixture.target, noteIDs: [20]).isEmpty)
+        #expect(f.mrReads == reads)
+        #expect(f.settings.assistantHandoffs.map(\.id) == [active.id])
+        #expect(f.coordinator.isRunning(active.id))
+        #expect(f.settings.assistantHandoffs.first?.execution?.cancellationOrigin == nil)
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+
+        let restarted = SettingsManager(defaults: f.defaults)
+        try #require(restarted.bindAuthenticatedAccount(Fixture.account))
+        let persisted = try #require(restarted.storedBusinessDecisions(for: Fixture.target).first)
+        #expect(persisted == saved)
+        try #require(restarted.automaticActionsAllowed)
+        #expect(restarted.assistantHandoffs.first?.execution?.state == .succeeded)
+        let launches = MRFeedbackLaunchCoordinator(settings: restarted, glab: f.glab, automation: f.service,
+            inbox: f.inbox, providers: f.providers, health: AssistantCLIHealthStore(defaults: f.defaults, persists: false))
+        var verified = false
+        await launches.resumeDeferredDecisions { input, _, _ in
+            verified = true
+            let rule = try #require(input.businessDecisions.first)
+            #expect(rule.id == saved.id)
+            return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Apply", appliedBusinessDecisionID: rule.id)])
+        }
+        await f.coordinator.waitForTermination()
+        #expect(verified)
+        #expect(restarted.assistantHandoffs.filter { $0.businessDecisionIDs == [20: saved.id] }.count == 1)
+        #expect(restarted.pendingBusinessNotes(for: Fixture.target).isEmpty)
+    }
+
+    @Test(arguments: ["current", "newHead", "done", "closed", "changedNote", "failure", "inconclusive", "conflict", "permissions", "otherAccount"])
+    func aDeferredAnswerOnlyResumesItsOwnOutstandingWork(_ scenario: String) async throws {
+        let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        _ = try await f.startIndependentFix()
+        defer { f.gitlab.write("finish-label") }
+        // Change just the queue's inputs without starting an unrelated board reload.
+        f.settings.onAutomationChanged = nil
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        try await f.owner.submit(question, selection: choice, verify: rejectUnexpectedCheck)
+        let saved = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        let changedHead = String(repeating: "d", count: 40)
+        switch scenario {
+        case "newHead":
+            f.gitlab.write("request", f.gitlab.text("request").replacingOccurrences(of: Fixture.head, with: changedHead))
+        case "closed":
+            f.gitlab.write("discussions", f.gitlab.text("discussions").replacingOccurrences(of: #""resolved":false"#, with: #""resolved":true"#))
+        case "changedNote":
+            f.gitlab.write("discussions", f.gitlab.text("discussions").replacingOccurrences(of: "receipts", with: "shipping"))
+        case "permissions":
+            f.settings.automation.allowFollowUpPush.toggle()
+        case "otherAccount":
+            f.gitlab.write("other-account")
+            try #require(f.settings.bindAuthenticatedAccount(.init(host: Fixture.host, username: "me", userID: 76)))
+        default: break
+        }
+        await f.owner.resumeDeferredDecisions(verify: rejectUnexpectedCheck)
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+        var checks = 0
+
+        await f.owner.resumeDeferredDecisions { input, _, _ in
+            checks += 1
+            let candidate = try #require(input.businessDecisions.first)
+            #expect(candidate.id == saved.id)
+            #expect(candidate.originalHead == Fixture.head)
+            #expect(candidate.rechecking == (scenario == "newHead"))
+            #expect(input.userBusinessDecisions.isEmpty)
+            if scenario == "failure" { throw GlabError.unknown("No connection") }
+            if scenario == "conflict" {
+                return .init(notes: [try BusinessDecisionFixture.note(20), .init(noteID: 21, state: .blocking, reason: "Label")])
+            }
+            return .init(notes: [
+                .init(noteID: 20, state: scenario == "done" ? .informational : .blocking, reason: "Guest renewal.",
+                      appliedBusinessDecisionID: scenario == "inconclusive" ? nil : candidate.id),
+                .init(noteID: 21, state: .blocking, reason: "Label")
+            ])
+        }
+        await f.coordinator.waitForTermination()
+        await f.owner.resumeDeferredDecisions(verify: rejectUnexpectedCheck)
+        let resume = scenario == "current" || scenario == "newHead"
+        #expect(checks == (["closed", "changedNote", "permissions", "otherAccount"].contains(scenario) ? 0 : 1))
+        #expect(f.settings.assistantHandoffs.count == (resume ? 2 : 1))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+        if scenario == "otherAccount" {
+            #expect(f.settings.storedBusinessDecisions(for: Fixture.target).isEmpty)
+            return
+        }
+        let latest = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        if resume {
+            let job = try #require(f.settings.assistantHandoffs.first { $0.feedbackNoteIDs == [20] })
+            #expect(job.businessDecisionIDs == [20: saved.id])
+            #expect(job.manual == true)
+            #expect(job.expectedHeadSHA == (scenario == "newHead" ? changedHead : Fixture.head))
+            #expect(!job.prompt.contains("Keep guest renewals"))
+            #expect(latest.evidence.request.head == job.expectedHeadSHA)
+        }
+        if scenario == "changedNote" || scenario == "conflict" {
+            #expect(latest.isPending && latest.change?.previousChoice == "Keep guest renewals")
+        } else {
+            #expect(latest.savedSelection == choice)
+        }
+        #expect(latest.isContextOnly == (scenario == "closed"))
+        let stillHeld = !resume && scenario != "done" && scenario != "closed"
+        #expect(f.settings.pendingBusinessNotes(for: Fixture.target).contains(20) == stillHeld)
+        if ["failure", "inconclusive", "permissions"].contains(scenario) {
+            #expect(latest.deferredCheck?.requiresRetry == true)
+            try f.owner.retryDeferredDecision(latest)
+            #expect(throws: BusinessDecisionSubmission.Error.stale) { try f.owner.retryDeferredDecision(latest) }
+            await f.owner.resumeDeferredDecisions { input, _, _ in
+                let retry = try #require(input.businessDecisions.first)
+                #expect(retry.id == saved.id)
+                return .init(notes: [.init(noteID: 20, state: .informational, reason: "Done", appliedBusinessDecisionID: retry.id)])
+            }
+            #expect(f.settings.pendingBusinessNotes(for: Fixture.target).isEmpty)
+            #expect(f.settings.assistantHandoffs.count == 1)
+        }
+    }
+
+    private func rejectUnexpectedCheck(_: ReReviewVerifier.Input, _: AutomationAssistant, _: String) async throws -> ReReviewAssessment {
+        Issue.record("Unexpected verification of a busy, retired or already processed decision.")
+        throw CancellationError()
+    }
+
+    @Test(arguments: ["edit", "delete"])
+    func aLateAssessmentCannotOverwriteTheOwnersLatestAnswer(_ action: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        _ = try await f.startIndependentFix()
+        defer { f.gitlab.write("finish-label") }
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        try await f.owner.submit(question, selection: choice, verify: rejectUnexpectedCheck)
+        let saved = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+        let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: f.gitlab.data("discussions"))
+        let assessment = try f.settings.reconcileBusinessDecisions(.init(notes: [
+            .init(noteID: 20, state: .addressed, reason: "Older analysis")]),
+            for: Fixture.target, request: request, discussions: threads, fromAssessment: true)
+        #expect(assessment.notes.first?.state == .uncertain)
+        #expect(f.settings.storedBusinessDecisions(for: Fixture.target) == [saved])
+        #expect(f.settings.userBusinessDecisions(for: Fixture.target, request: request).first?.chosenOption == "Keep guest renewals")
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+
+        await f.owner.resumeDeferredDecisions { input, _, _ in
+            let rule = try #require(input.businessDecisions.first)
+            #expect(rule.id == saved.id)
+            if action == "delete" {
+                try f.owner.removeDecision(saved)
+            } else {
+                var edited = BusinessDecision.Selection()
+                edited.choice = .custom
+                edited.text = "Offer printed receipts."
+                try await f.owner.submit(saved, selection: edited, verify: rejectUnexpectedCheck)
+            }
+            return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Obsolete", appliedBusinessDecisionID: rule.id)])
+        }
+
+        let latest = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        #expect(latest.id != saved.id)
+        #expect(f.settings.assistantHandoffs.count == 1)
+        #expect(f.settings.businessReplyRevision(for: Fixture.target, discussionID: "receipt") == nil)
+        if action == "delete" {
+            #expect(latest.isPending)
+            #expect(f.settings.userBusinessDecisions(for: Fixture.target, request: request).isEmpty)
+            await f.owner.resumeDeferredDecisions(verify: rejectUnexpectedCheck)
+        } else {
+            #expect(latest.answer?.detail == "Offer printed receipts.")
+            await f.owner.resumeDeferredDecisions { input, _, _ in
+                let rule = try #require(input.businessDecisions.first)
+                #expect(rule.id == latest.id)
+                #expect(rule.answer.detail == "Offer printed receipts.")
+                return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Apply", appliedBusinessDecisionID: rule.id)])
+            }
+            await f.coordinator.waitForTermination()
+            #expect(f.settings.assistantHandoffs.filter { $0.businessDecisionIDs == [20: latest.id] }.count == 1)
+        }
+    }
+
+    @Test func theMonitorRechecksTheLatestAnswerOnceAfterTheWorkerReleasesTheMR() async throws {
+        let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        let active = try await f.startIndependentFix()
+        defer { f.gitlab.write("finish-label") }
+        f.gitlab.write("monitor-resume")
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        #expect(f.monitor.willDeferDecision(question))
+        try await f.monitor.submitBusinessDecision(question, selection: choice)
+        let original = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        choice.choice = .custom
+        choice.text = "Print receipts for guests."
+        try await f.monitor.submitBusinessDecision(original, selection: choice)
+        let saved = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        #expect(saved.id != original.id)
+        #expect(!f.gitlab.has("rule-checked"))
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+        let finished = try #require(f.settings.assistantHandoffs.first { $0.id == active.id })
+        f.monitor.jobFinished(finished)
+        f.monitor.jobFinished(finished)
+        try await f.waitFor("rule-checked")
+        let deadline = ContinuousClock.now + .seconds(5)
+        while f.monitor.isLoading || f.settings.assistantHandoffs.count == 1 {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await f.coordinator.waitForTermination()
+        #expect(f.settings.assistantHandoffs.count == 2)
+        #expect(f.settings.assistantHandoffs.contains { $0.feedbackNoteIDs == [20] && $0.businessDecisionIDs == [20: saved.id] })
+        #expect(f.settings.pendingBusinessNotes(for: Fixture.target).isEmpty)
+        let current = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        #expect(!f.monitor.willDeferDecision(current))
+    }
+
+    @Test func answeringDuringAnAnalysisRepeatsOnlyTheReadWithTheNewRule() async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let question = try f.productQuestion()
+        let job = try await f.startIndependentFix()
+        defer { f.gitlab.write("finish-label"); f.gitlab.write("finish-check") }
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+        var readings: [[UserBusinessDecision]] = []
+        let analysis = Task {
+            try await f.settings.agentContextVerifications.run(for: Fixture.target) { _ in
+                let context = f.settings.userBusinessDecisions(for: Fixture.target, request: request)
+                readings.append(context)
+                if readings.count == 1 {
+                    f.gitlab.write("check-started")
+                    try? await f.gitlab.waitFor("finish-check")
+                }
+                return context
+            }
+        }
+        try await f.waitFor("check-started")
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        try await f.monitor.submitBusinessDecision(question, selection: choice)
+        f.gitlab.write("finish-check")
+        let rules = try await analysis.value
+
+        #expect(readings.count == 2)
+        #expect(readings.first?.isEmpty == true)
+        #expect(rules.first?.chosenOption == "Keep guest renewals")
+        #expect(f.coordinator.isRunning(job.id))
+        #expect(f.settings.assistantHandoffs.count == 1)
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+    }
+
+    @Test func theFollowUpWaitsUntilTheRestartedReadHasFinished() async throws {
+        let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
+        let record = try f.productQuestion()
+        f.gitlab.write("monitor-resume")
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+        let threads = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: f.gitlab.data("discussions"))
+        let user = try await f.glab.fetchAuthenticatedUser(host: Fixture.host, expectedUsername: "me")
+        let active = Task {
+            try await ManualFeedbackVerification.assess(request: request, discussions: threads, user: user,
+                host: Fixture.host, settings: f.settings, glab: f.glab) { input, _, _ in
+                    if input.userBusinessDecisions.isEmpty {
+                        f.gitlab.write("reading")
+                        try await f.gitlab.waitFor("stop-reading")
+                        throw CancellationError()
+                    }
+                    #expect(input.userBusinessDecisions.first?.userAnswer == "Print receipts for guests.")
+                    f.gitlab.write("restarted")
+                    try await f.gitlab.waitFor("finish-analysis")
+                    return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Apply",
+                                               appliedBusinessDecisionID: input.businessDecisions.first?.id)])
+                }
+        }
+        defer { active.cancel(); f.gitlab.write("stop-reading"); f.gitlab.write("finish-analysis") }
+        try await f.waitFor("reading")
+        var choice = BusinessDecision.Selection()
+        choice.choice = .custom
+        choice.text = "Print receipts for guests."
+        try await f.monitor.submitBusinessDecision(record, selection: choice)
+        f.gitlab.write("stop-reading")
+        try await f.waitFor("restarted")
+        await f.monitor.refreshNow()
+        #expect(!f.gitlab.has("rule-checked"))
+        #expect(f.settings.assistantHandoffs.isEmpty)
+        f.gitlab.write("finish-analysis")
+        let result = try await active.value
+        #expect(result.assessment.notes.first?.state == .uncertain)
+        try await f.waitFor("rule-checked")
+        try await f.waitFor("receipt-running")
+        await f.coordinator.waitForTermination()
+        #expect(f.settings.assistantHandoffs.map(\.feedbackNoteIDs) == [[20]])
+    }
+
+    @Test(arguments: ["check", "admission"])
+    func aJobThatStartsDuringSubmissionCannotMakeTheAppForgetTheAnswer(_ phase: String) async throws {
+        let f = try Fixture(); defer { f.cleanup() }
+        let record = try f.productQuestion()
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        defer { f.gitlab.write("finish-label") }
+        func takeSlot() async throws {
+            f.gitlab.write("hold-label")
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: f.gitlab.data("request"))
+            await f.monitor.runVerifiedAuthorFeedback(request: request, noteIDs: [21], fingerprint: record.evidence.fingerprint)
+            try await f.waitFor("label-running")
+        }
+        if phase == "admission" {
+            f.gitlab.beforeCommand = { command in
+                guard command.endpoint == "/projects/1/merge_requests/2", f.mrReads == 2 else { return }
+                f.gitlab.beforeCommand = nil
+                try await takeSlot()
+            }
+        }
+        let result = try await f.owner.submit(record, selection: choice) { input, _, _ in
+            if phase == "check" { try await takeSlot() }
+            return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Apply",
+                                       appliedBusinessDecisionID: input.businessDecisions.first?.id)])
+        }
+        #expect(result == .notAdmitted(.deferredDecision))
+        let saved = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        #expect(saved.savedSelection == choice)
+        #expect(saved.holdsWork)
+        #expect(f.settings.assistantHandoffs.count == 1)
+        #expect(f.owner.failures.isEmpty)
+        f.gitlab.write("finish-label")
+        await f.coordinator.waitForTermination()
+    }
+
     @Test func aChangedMRDoesNotAskTheOwnerToConfirmAnOutdatedAssumption() async throws {
         // given
         let f = try Fixture(); defer { f.cleanup() }
@@ -797,12 +1144,26 @@ struct MRFeedbackLaunchCoordinatorTests {
             request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(Self.requestJSON.utf8))
             let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(Self.discussionJSON.utf8))
             fingerprint = try #require(ReviewVerdict.fingerprint(discussions))
-            coordinator = AssistantJobCoordinator(execute: { _, _ in
-                .init(result: .init(status: .succeeded, summary: "Synthetic execution"), output: "")
+            coordinator = AssistantJobCoordinator(execute: { [gitlab] job, _ in
+                if job.feedbackNoteIDs == [20] { gitlab.write("receipt-running") }
+                if gitlab.has("hold-label"), job.feedbackNoteIDs == [21] {
+                    gitlab.write("label-running")
+                    try await gitlab.waitFor("finish-label")
+                }
+                return .init(result: .init(status: .succeeded, summary: "Synthetic execution"), output: "")
             })
             service = TodoAutomationService(canAutomate: { _ in true }, jobCoordinator: coordinator, followUpDirectory: directory)
             monitor = TodoMonitorService(settings: settings, glab: glab,
-                notifications: NotificationService(authorization: { .denied }, post: { _ in }), automation: service)
+                notifications: NotificationService(authorization: { .denied }, post: { _ in }), automation: service,
+                businessDecisionVerifier: { [gitlab] input, _, _ in
+                    try #require(gitlab.has("monitor-resume"))
+                    #expect(!gitlab.has("rule-checked"))
+                    let rule = try #require(input.businessDecisions.first)
+                    #expect(rule.answer.detail == "Print receipts for guests.")
+                    gitlab.write("rule-checked")
+                    return .init(notes: [.init(noteID: 20, state: .blocking, reason: "Apply", appliedBusinessDecisionID: rule.id),
+                                         .init(noteID: 21, state: .addressed, reason: "Label fixed")])
+                })
             providers = AssistantDependencyMonitor(probe: { _ in .ready(URL(fileURLWithPath: "/in-memory/assistant")) })
             inbox = InboxTodoStore(settings: settings, glab: glab)
             owner = MRFeedbackLaunchCoordinator(settings: settings, glab: glab, automation: service, inbox: inbox,
@@ -813,7 +1174,13 @@ struct MRFeedbackLaunchCoordinatorTests {
                 if command.arguments.first == "config" { return InMemoryGitLab.output(Self.host) }
                 if command.arguments.first == "auth" { return InMemoryGitLab.output(error: "Logged in to \(Self.host) as me") }
                 switch command.endpoint {
-                case "/user": return InMemoryGitLab.output(#"{"id":3,"username":"me","name":"Me"}"#)
+                case "/user":
+                    let id = gitlab.has("other-account") ? 76 : 3
+                    return InMemoryGitLab.output(#"{"id":\#(id),"username":"me","name":"Me"}"#)
+                case _ where gitlab.has("monitor-resume") && command.arguments.contains(where: {
+                    $0.hasPrefix("/todos?") || $0.hasPrefix("/merge_requests?")
+                }):
+                    return InMemoryGitLab.output("[]")
                 case let path where path.hasSuffix("/raw_diffs"): return InMemoryGitLab.output("diff --git a/Receipt b/Receipt")
                 case let path where path.contains("/draft_notes"): return InMemoryGitLab.output("[]")
                 case "/projects/1/merge_requests/2":
@@ -836,6 +1203,16 @@ struct MRFeedbackLaunchCoordinatorTests {
             }
         }
         var mrReads: Int { gitlab.requests.filter { $0.endpoint == "/projects/1/merge_requests/2" }.count }
+        func startIndependentFix() async throws -> AssistantAutomationRunner.Handoff {
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("request"))
+            let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: gitlab.data("discussions"))
+            gitlab.write("hold-label")
+            await owner.runVerifiedAuthorFeedback(request: request, noteIDs: [21],
+                fingerprint: try #require(ReviewVerdict.fingerprint(discussions)))
+            let job = try #require(settings.assistantHandoffs.first)
+            try await waitFor("label-running")
+            return job
+        }
         func item() throws -> MergeRequestAttentionMonitor.Item {
             let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: gitlab.data("discussions"))
             return .init(id: .init(projectID: 1, iid: 2), title: request.title, url: request.webURL,

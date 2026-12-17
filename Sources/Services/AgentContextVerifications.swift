@@ -13,6 +13,11 @@ final class AgentContextVerifications {
 
     private var attempts: [UUID: Attempt] = [:]
 
+    /// Cancelled attempts still own their read until they have drained.
+    func isRunning(for target: MRAutomationScope.Target) -> Bool {
+        attempts.values.contains { $0.target == target }
+    }
+
     func ids(for target: MRAutomationScope.Target) -> [UUID] {
         attempts.compactMap { id, attempt in
             attempt.target == target && !attempt.restarting ? id : nil

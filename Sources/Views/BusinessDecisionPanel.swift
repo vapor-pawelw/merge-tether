@@ -20,8 +20,11 @@ import SwiftUI
     }
 
     var pending: [BusinessDecisionRecord] { records.filter(\.isPending) }
-    var pendingNoteIDs: Set<Int> { Set(pending.map(\.noteID)) }
-    var primary: BusinessDecisionRecord? { pending.first ?? records.first }
+    var pendingNoteIDs: Set<Int> { Set(records.filter(\.holdsWork).map(\.noteID)) }
+    var primary: BusinessDecisionRecord? {
+        pending.first ?? records.first { $0.deferredCheck?.requiresRetry == true }
+            ?? records.first { $0.deferredCheck != nil } ?? records.first
+    }
 
     func holds(_ intent: MRTodoIntent) -> Bool {
         guard intent.kind == .followUp else { return false }
@@ -64,7 +67,7 @@ struct BusinessDecisionPanel: View {
                 }
             }
             .sheet(item: $displayed) { record in
-                BusinessDecisionSheet(record: record, requestOptions: {
+                BusinessDecisionSheet(record: record, deferCheck: monitor.willDeferDecision(record), requestOptions: {
                     try await monitor.requestBusinessOptions(for: record)
                 }) { record, selection in
                     try await monitor.submitBusinessDecision(record, selection: selection)
@@ -86,6 +89,7 @@ struct BusinessDecisionPanel: View {
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            DecisionCheckStatus(record: first, monitor: monitor)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { actions(first) }
                 VStack(alignment: .leading, spacing: 8) { actions(first) }
@@ -122,6 +126,41 @@ struct BusinessDecisionPanel: View {
                      : .BusinessDecisions.decisionAll)
             }
             .menuStyle(.borderlessButton).fixedSize()
+        }
+    }
+}
+
+private struct DecisionCheckStatus: View {
+    let record: BusinessDecisionRecord
+    let monitor: TodoMonitorService
+    @State private var failure: LocalizedStringResource?
+
+    var body: some View {
+        if let check = record.deferredCheck {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if check.requiresRetry {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Text(.BusinessDecisions.decisionPaused)
+                } else if monitor.isCheckingDecision(record) {
+                    ProgressView().controlSize(.small)
+                    Text(.BusinessDecisions.decisionChecking)
+                } else {
+                    Image(systemName: "clock")
+                    Text(.BusinessDecisions.decisionWaiting)
+                }
+            }
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            if check.requiresRetry {
+                Button(.BusinessDecisions.decisionRetry) {
+                    do { try monitor.retryBusinessDecision(record) }
+                    catch BusinessDecisionSubmission.Error.stale { failure = .BusinessDecisions.decisionStale }
+                    catch { failure = .BusinessDecisions.decisionStoreFailed }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityHint(Text(verbatim: record.question.question))
+                if let failure { Text(failure).foregroundStyle(.red) }
+            }
         }
     }
 }
@@ -181,6 +220,7 @@ private struct SavedBusinessDecisions: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            DecisionCheckStatus(record: record, monitor: monitor)
             ViewThatFits(in: .horizontal) {
                 HStack { actions(record) }
                 VStack(alignment: .leading) { actions(record) }

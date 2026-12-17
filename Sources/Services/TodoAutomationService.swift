@@ -9,7 +9,7 @@ final class TodoAutomationService {
     }
 
     enum FeedbackPreparationOutcome: Equatable {
-        enum Reason: Equatable { case policyChanged, inactiveRequest, contextChanged, noActionableFeedback, retryBudgetExhausted }
+        enum Reason: Equatable { case policyChanged, inactiveRequest, contextChanged, noActionableFeedback, retryBudgetExhausted, deferredDecision }
         case admitted(UUID)
         case notAdmitted(Reason)
     }
@@ -29,6 +29,10 @@ final class TodoAutomationService {
 
     func hasActiveAction(for target: MRAutomationScope.Target) -> Bool {
         running.values.contains(target)
+    }
+
+    func hasAssistantWork(on work: AssistantAutomationRunner.MergeRequestWork) -> Bool {
+        jobCoordinator?.isWorking(on: work) ?? AssistantAutomationRunner.isWorking(on: work)
     }
 
     func cancelActions(for targets: Set<MRAutomationScope.Target>) {

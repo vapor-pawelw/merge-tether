@@ -73,6 +73,9 @@ extension AutomationAssistant {
                 comparisonOnly = true
             case .validate(let candidate):
                 comparisonOnly = false
+                if candidate.deferredCheck != nil, !settings.businessDecisions(for: target).contains(candidate) {
+                    throw CancellationError()
+                }
                 // Never let an earlier answer argue against its replacement.
                 decisions.removeAll { $0.sourceNoteID == candidate.noteID }
                 choices = settings.decisionProposals(for: target, request: request, discussions: allDiscussions, replacing: candidate)
