@@ -127,6 +127,13 @@ struct AuthorFeedbackWorkerPlan {
             """
     }
 
+    /// Omit only answers that the plan will send with their active verification IDs.
+    /// A reopened note can still have a historical decision that conveys no authorization.
+    func additionalContext(_ context: [UserBusinessDecision]) -> [UserBusinessDecision] {
+        let included = Set(decisions.map(\.noteID))
+        return context.filter { !included.contains($0.sourceNoteID) }
+    }
+
     func privateBlock() throws -> String {
         guard !decisions.isEmpty else { return "" }
         let choices = decisions.compactMap { $0.proposal(for: $0.evidence) }

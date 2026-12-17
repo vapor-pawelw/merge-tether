@@ -428,8 +428,8 @@ enum AssistantJobExecutor {
         // Keep private context out of the reusable run file and send only the current revision over stdin.
         // The plan already carries the validated choices for its selected feedback. Other
         // decisions are private product context, never additional work for this agent.
-        let contextDecisions = contextKey == nil ? [] : settings.userBusinessDecisions(for: feedbackTarget, request: request)
-            .filter { !plan.selected.contains($0.sourceNoteID) }
+        let contextDecisions = contextKey == nil ? [] : plan.additionalContext(
+            settings.userBusinessDecisions(for: feedbackTarget, request: request))
         let contextBlock = try MRAgentContextPrompt.block(agentContext?.text, decisions: contextDecisions)
         let input = try Data((instructions + plan.privateBlock() + contextBlock).utf8)
         let instructionsURL = folder.appending(path: "instructions.txt")
@@ -496,8 +496,8 @@ enum AssistantJobExecutor {
                 guard plan.matches(feedbackTarget, settings: settings) else { throw ExecutionError.contextUnavailable }
                 if let contextKey {
                     guard contextKey == settings.agentContextKey(for: feedbackTarget),
-                          contextDecisions == settings.userBusinessDecisions(for: feedbackTarget, request: authorization.request)
-                            .filter({ !plan.selected.contains($0.sourceNoteID) }) else { throw ExecutionError.contextUnavailable }
+                          contextDecisions == plan.additionalContext(settings.userBusinessDecisions(
+                            for: feedbackTarget, request: authorization.request)) else { throw ExecutionError.contextUnavailable }
                 }
                 if requiresOwnership {
                     guard settings.owns(authorization.request, userID: user.id) else { throw ExecutionError.disabledPermission }

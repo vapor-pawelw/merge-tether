@@ -4,8 +4,8 @@ import Testing
 
 @MainActor
 struct AssistantWorkerAdmissionTests {
-    @Test(arguments: AutomationAssistant.allCases)
-    func aLaterWorkerGetsOnlyTheChosenBusinessOutcomeAsPrivateContext(_ assistant: AutomationAssistant) async throws {
+    @Test(arguments: AutomationAssistant.allCases, [false, true])
+    func aLaterWorkerGetsOnlyTheChosenBusinessOutcomeAsPrivateContext(_ assistant: AutomationAssistant, reopened: Bool) async throws {
         // given
         let f = try Fixture(assistant: assistant, scenario: "follow-up-product-mixed")
         defer { f.clean() }
@@ -19,18 +19,21 @@ struct AssistantWorkerAdmissionTests {
         try #require(settings.save())
         let request = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: f.host)
         let threads = try await f.glab.fetchMergeRequestDiscussions(projectID: 7, iid: 11, host: f.host)
-        _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note(1)]), for: target,
+        let sourceID = reopened ? 2 : 1
+        _ = try settings.reconcileBusinessDecisions(.init(notes: [try BusinessDecisionFixture.note(sourceID)]), for: target,
             request: request, discussions: threads)
         let record = try #require(settings.businessDecisions(for: target).first)
         var selection = BusinessDecision.Selection()
         selection.choice = .option(1)
         selection.text = "Guests can renew at the staffed desk."
-        let saved = try #require(record.answering(selection))
+        var saved = try #require(record.answering(selection))
+        if reopened { saved.sourceResolved = true }
         try #require(settings.agentContexts.saveDecisions([saved], for: record.key))
         // when
         _ = try await AssistantJobExecutor.execute(job, settings: settings, glab: f.glab,
             pipelineWorkDetector: f.claims, verifyFeedback: { input, _, _ in
-                #expect(input.userBusinessDecisions.map(\.sourceNoteID) == [1])
+                #expect(input.userBusinessDecisions.map(\.sourceNoteID) == [sourceID])
+                #expect(input.businessDecisions.map(\.noteID) == (reopened ? [] : [1]))
                 return .init(notes: [.init(noteID: 2, state: .blocking, reason: "Fix the label.")])
             }, detectCLI: { _ in .ready(f.cli) })
         let prompt = try String(contentsOf: URL(fileURLWithPath: f.cli.path + ".stdin"), encoding: .utf8)
@@ -42,6 +45,7 @@ struct AssistantWorkerAdmissionTests {
         #expect(prompt.contains("userBusinessDecisions"))
         #expect(prompt.contains("Require an account"))
         #expect(prompt.contains(selection.text))
+        #expect(!prompt.contains(saved.id.uuidString))
         #expect(!prompt.contains("Keep guest renewals"))
         #expect(!reusable.contains(selection.text))
         #expect(!String(decoding: try JSONEncoder().encode(settings.assistantHandoffs), as: UTF8.self).contains(selection.text))
