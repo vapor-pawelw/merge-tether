@@ -4,25 +4,24 @@ import MergeTetherRemote
 struct BusinessDecisionSheet: View {
     enum Step { case choice, answer }
 
-    let deferCheck: Bool
     let requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)?
-    let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void
+    let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection, BusinessDecisionSubmission.Confirmation?) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var record: BusinessDecisionRecord
     @State private var selection: BusinessDecision.Selection
     @State private var step: Step
     @FocusState private var writing: Bool
     @State private var expanded: Bool
-    @State private var saving = false
+    @State private var activity: BusinessDecisionSubmission.Activity?
     @State private var comparing = false
     @State private var error: BusinessDecisionSubmission.Error?
 
     init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection? = nil, step: Step = .choice, expanded: Bool = false,
-         deferCheck: Bool = false,
+         activity: BusinessDecisionSubmission.Activity? = nil,
          requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
-         submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection) async throws -> Void) {
+         submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection, BusinessDecisionSubmission.Confirmation?) throws -> Void) {
         self.requestOptions = requestOptions
-        self.deferCheck = deferCheck
+        _activity = State(initialValue: activity)
         self.submit = submit
         _record = State(initialValue: record)
         _selection = State(initialValue: selection ?? record.savedSelection)
@@ -35,7 +34,9 @@ struct BusinessDecisionSheet: View {
             GeometryReader { geometry in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 17) {
-                        if let business = record.question.business {
+                        if activity != nil {
+                            restartWarning
+                        } else if let business = record.question.business {
                             if step == .answer {
                                 answerStep(business)
                             } else {
@@ -44,19 +45,22 @@ struct BusinessDecisionSheet: View {
                             }
                             nextSteps(business)
                         } else { header }
-                        evidence
+                        if activity == nil { evidence }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(22)
-                    .disabled(saving)
                 }
                 .id(step)
+                .id(activity?.id)
             }
             Divider()
-            footer
+            if let activity {
+                restartFooter(activity)
+            } else {
+                footer
+            }
         }
-        .frame(minWidth: 380, idealWidth: 808, minHeight: 420, idealHeight: 764)
-        .interactiveDismissDisabled(saving)
+        .frame(minWidth: 380, idealWidth: 808, minHeight: 420, idealHeight: activity == nil ? 764 : 440)
         .onChange(of: selection) { if error != .stale { error = nil } }
         .task(id: comparing) {
             guard comparing, let requestOptions else { return }
@@ -69,7 +73,7 @@ struct BusinessDecisionSheet: View {
             } catch is CancellationError {
                 if !Task.isCancelled { error = .stale }
             } catch {
-                self.error = .unavailable
+                self.error = .comparisonUnavailable
             }
         }
     }
@@ -243,7 +247,7 @@ struct BusinessDecisionSheet: View {
             if record.isContextOnly {
                 Text(.BusinessDecisions.decisionHistoryEdit)
             } else {
-                Text(deferCheck ? .BusinessDecisions.decisionDeferHint : .BusinessDecisions.decisionVerify)
+                Text(.BusinessDecisions.decisionVerify)
                 Text(.BusinessDecisions.decisionPrivacy).font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -315,12 +319,6 @@ struct BusinessDecisionSheet: View {
                       selection.answer(for: business) == answer {
                 Text(.BusinessDecisions.decisionUnchanged).foregroundStyle(.secondary)
             }
-            if saving {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(record.isContextOnly || deferCheck ? .BusinessDecisions.decisionSaving : .BusinessDecisions.decisionChecking)
-                }
-            }
             ViewThatFits(in: .horizontal) {
                 HStack { backButton; Spacer(); buttons }
                 HStack {
@@ -341,61 +339,101 @@ struct BusinessDecisionSheet: View {
                 step = .choice
             }
             .keyboardShortcut("[", modifiers: .command)
-            .disabled(saving)
         }
     }
 
     @ViewBuilder private var buttons: some View {
         Button(record.isPending ? .BusinessDecisions.decisionDefer : .BusinessDecisions.decisionCancel,
                role: .cancel) { dismiss() }
-            .keyboardShortcut(.cancelAction).disabled(saving)
+            .keyboardShortcut(.cancelAction)
         if needsAnswerStep {
             Button(.BusinessDecisions.decisionContinue) {
                 step = .answer
             }
             .buttonStyle(.borderedProminent)
-            .disabled(saving || comparing || error == .stale)
+            .disabled(comparing || error == .stale)
         } else {
             saveButton
         }
     }
 
-    private var saveLabel: LocalizedStringResource {
-        if record.isContextOnly { return .BusinessDecisions.decisionSaveChanges }
-        return deferCheck ? .BusinessDecisions.decisionSave : .BusinessDecisions.decisionSubmit
-    }
-
     private var saveButton: some View {
-        Button(saveLabel) {
-            guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
-            saving = true
-            error = nil
-            Task {
-                defer { saving = false }
-                do {
-                    try await submit(record, selection)
-                    dismiss()
-                } catch let failure as BusinessDecisionSubmission.Error {
-                    error = failure
-                } catch is CancellationError {
-                    error = .stale
-                } catch {
-                    self.error = .unavailable
-                }
-            }
+        Button(record.isContextOnly ? .BusinessDecisions.decisionSaveChanges : .BusinessDecisions.decisionSave) {
+            save()
         }
         .buttonStyle(.borderedProminent)
-        .disabled(saving || comparing || error == .stale || record.newAnswer(for: selection) == nil)
+        .disabled(comparing || error == .stale || record.newAnswer(for: selection) == nil)
+    }
+
+    private func save(_ confirmation: BusinessDecisionSubmission.Confirmation? = nil) {
+        guard !comparing, record.newAnswer(for: selection) != nil else { return }
+        activity = nil
+        error = nil
+        do {
+            try submit(record, selection, confirmation)
+            dismiss()
+        } catch let current as BusinessDecisionSubmission.Activity {
+            writing = false
+            activity = current
+        } catch let failure as BusinessDecisionSubmission.Error {
+            error = failure
+        } catch {
+            self.error = .unavailable
+        }
+    }
+
+    private var restartWarning: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            heading
+            Label {
+                Text(.BusinessDecisions.decisionRestartTitle)
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            Text(.BusinessDecisions.decisionRestartHint)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: record.currentQuestion.question).font(.headline)
+                if let option = record.question.business.flatMap({ selection.option(in: $0) }) {
+                    Text(verbatim: option.title)
+                }
+                if let answer = record.newAnswer(for: selection)?.detail {
+                    Text(verbatim: answer)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
+            Text(.BusinessDecisions.decisionRestartEffects).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func restartFooter(_ activity: BusinessDecisionSubmission.Activity) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { restartButtons(activity) }
+            VStack(alignment: .trailing) { restartButtons(activity) }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+    }
+
+    @ViewBuilder private func restartButtons(_ activity: BusinessDecisionSubmission.Activity) -> some View {
+        Button(.BusinessDecisions.decisionBack, role: .cancel) { self.activity = nil }
+            .keyboardShortcut(.cancelAction)
+        Spacer(minLength: 8)
+        Button(.BusinessDecisions.decisionSaveOnly) { save(.init(activity: activity, restart: false)) }
+        Button(.BusinessDecisions.decisionSaveRestart) { save(.init(activity: activity, restart: true)) }
+            .buttonStyle(.borderedProminent)
     }
 
     private func errorMessage(_ issue: BusinessDecisionSubmission.Error) -> Text {
         switch issue {
         case .incomplete: Text(.BusinessDecisions.decisionInvalid)
         case .noOptions: Text(.BusinessDecisions.decisionNoOptions)
-        case .conflict(let reason): Text(verbatim: reason)
+        case .comparisonUnavailable: Text(.BusinessDecisions.decisionUnavailable)
         case .busy: Text(.BusinessDecisions.decisionBusy)
         case .stale: Text(.BusinessDecisions.decisionStale)
-        case .unavailable: Text(record.isContextOnly || deferCheck ? .BusinessDecisions.decisionStoreFailed : .BusinessDecisions.decisionUnavailable)
+        case .unavailable: Text(.BusinessDecisions.decisionStoreFailed)
         }
     }
 }

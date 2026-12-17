@@ -67,10 +67,10 @@ struct BusinessDecisionPanel: View {
                 }
             }
             .sheet(item: $displayed) { record in
-                BusinessDecisionSheet(record: record, deferCheck: monitor.willDeferDecision(record), requestOptions: {
+                BusinessDecisionSheet(record: record, requestOptions: {
                     try await monitor.requestBusinessOptions(for: record)
-                }) { record, selection in
-                    try await monitor.submitBusinessDecision(record, selection: selection)
+                }) { record, selection, confirmation in
+                    try monitor.submitBusinessDecision(record, selection: selection, confirmation: confirmation)
                 }
             }
             .onChange(of: presentation.primary?.key ?? presentation.saved.first?.key) { displayed = nil }

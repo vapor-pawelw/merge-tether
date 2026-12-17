@@ -357,6 +357,7 @@ final class AuthorFeedbackCoordinator {
         if settings.agentContextKey(for: target)?.userID == user.id {
             settings.retireClosedDecisions(for: target, discussions: discussions)
         }
+        guard !settings.hasDecisionCheck(for: target) else { return }
         guard settings.owns(request, userID: user.id), request.isOpen, request.draft != nil,
               Self.permitsBackgroundCheck(for: request, configuration: configuration, host: host, username: user.username,
                   mergeOptedIn: settings.autoMergePreference(for: target) == .on),

@@ -80,7 +80,7 @@ struct BusinessDecisionPresentationTests {
         let phone = try #require(board.lanes.flatMap(\.cards).first { $0.url == request.webURL })
         var details = RemoteMRDetails(checkedAt: .now)
         RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: .init())
-        let view = BusinessDecisionSheet(record: record) { _, _ in Issue.record("Opening a sheet submitted a choice") }
+        let view = BusinessDecisionSheet(record: record) { _, _, _ in Issue.record("Opening a sheet submitted a choice") }
         let hostView = NSHostingView(rootView: view.frame(width: 440, height: 610))
         // then
         #expect(hostView.fittingSize.height > 0)
@@ -109,7 +109,7 @@ struct BusinessDecisionPresentationTests {
                 options: Array(business.options.prefix(count)), sources: business.sources)
             let pending = BusinessDecisionRecord(key: record.key, question: limited, evidence: record.evidence)
             if count == 0 {
-                try await checkRequestOptions(from: pending, to: record, deferCheck: language == "pl")
+                try await checkRequestOptions(from: pending, to: record, restart: language == "pl")
             }
             var written = BusinessDecision.Selection()
             #expect(pending.newAnswer(for: written) == nil)
@@ -121,7 +121,7 @@ struct BusinessDecisionPresentationTests {
             #expect(pending.answering(written)?.savedSelection == written)
             try await checkKeyboard(pending, selection: written)
             if let directory {
-                try render(BusinessDecisionSheet(record: pending, requestOptions: { pending }) { _, _ in },
+                try render(BusinessDecisionSheet(record: pending, requestOptions: { pending }) { _, _, _ in },
                     name: count == 0 ? "written" : "single", size: .init(width: 600, height: 876),
                     language: language, directory: directory, dark: true)
             }
@@ -131,17 +131,17 @@ struct BusinessDecisionPresentationTests {
             try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
                        name: "card", size: .init(width: 438, height: 358), language: language, directory: directory)
             try render(view, name: "open", size: .init(width: 816, height: 718), language: language, directory: directory)
-            try render(BusinessDecisionSheet(record: record, expanded: true) { _, _ in },
+            try render(BusinessDecisionSheet(record: record, expanded: true) { _, _, _ in },
                 name: "evidence", size: .init(width: 816, height: 1010), language: language, directory: directory)
             try render(CommandCenterMRDetail(item: item, monitor: monitor),
                 name: "details", size: .init(width: 820, height: 700), language: language, directory: directory)
             var conditional = BusinessDecision.Selection()
             conditional.choice = .option(1)
-            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
+            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _, _ in },
                 name: "conditional", size: .init(width: 816, height: 718), language: language, directory: directory, dark: true)
-            try render(BusinessDecisionSheet(record: record, selection: conditional, step: .answer) { _, _ in },
+            try render(BusinessDecisionSheet(record: record, selection: conditional, step: .answer) { _, _, _ in },
                 name: "followup", size: .init(width: 680, height: 552), language: language, directory: directory, dark: true)
-            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
+            try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _, _ in },
                 name: "narrow", size: .init(width: 454, height: 1050), language: language, directory: directory)
         }
         var selection = BusinessDecision.Selection()
@@ -151,7 +151,7 @@ struct BusinessDecisionPresentationTests {
         #expect(settings.businessDecisions(for: target) == [record])
         #expect(gitlab.requests.isEmpty)
         if let directory {
-            try render(BusinessDecisionSheet(record: record, selection: selection) { _, _ in },
+            try render(BusinessDecisionSheet(record: record, selection: selection) { _, _, _ in },
                 name: "selected", size: .init(width: 816, height: 718), language: language, directory: directory)
         }
         var waiting = chosen
@@ -161,7 +161,7 @@ struct BusinessDecisionPresentationTests {
         #expect(queued.saved == [waiting])
         #expect(queued.pending.isEmpty)
         #expect(queued.pendingNoteIDs == [record.noteID])
-        #expect(monitor.willDeferDecision(waiting))
+        #expect(!monitor.isCheckingDecision(waiting))
         #expect(monitor.agentQuestionContext().cards.first { $0.url == request.webURL }?.businessQuestions == nil)
         let heldBoard = RemoteBoardAdapter.board(monitor: monitor, session: UUID(), account: "author@\(host)")
         let held = try #require(heldBoard.lanes.flatMap(\.cards).first { $0.url == request.webURL })
@@ -169,8 +169,8 @@ struct BusinessDecisionPresentationTests {
         #expect(!held.actions.contains { $0.kind == .prepare || $0.kind == .merge || $0.kind == .enqueueMerge })
         #expect(!String(decoding: try JSONEncoder().encode(held), as: UTF8.self).contains(business.options[0].outcome))
         if let directory {
-            try render(BusinessDecisionSheet(record: record, selection: selection, deferCheck: true) { _, _ in },
-                name: "busy", size: .init(width: 816, height: 770), language: language, directory: directory, dark: true)
+            try render(BusinessDecisionSheet(record: record, selection: selection, activity: .init(id: "active")) { _, _, _ in },
+                name: "busy", size: .init(width: 816, height: 440), language: language, directory: directory, dark: true)
             try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
                        name: "waiting", size: .init(width: 438, height: 440), language: language, directory: directory)
             waiting.deferredCheck?.requiresRetry = true
@@ -188,7 +188,7 @@ struct BusinessDecisionPresentationTests {
         if let directory {
             try render(CommandCenterMRCard(row: row, monitor: monitor, onDetails: {}).padding(14),
                        name: "saved", size: .init(width: 438, height: 358), language: language, directory: directory)
-            try render(BusinessDecisionSheet(record: chosen) { _, _ in },
+            try render(BusinessDecisionSheet(record: chosen) { _, _, _ in },
                 name: "edit", size: .init(width: 816, height: 760), language: language, directory: directory)
         }
         selection.choice = .custom
@@ -214,13 +214,16 @@ struct BusinessDecisionPresentationTests {
     /// Drive the same sheet the owner opened. A refreshed comparison must submit the new
     /// question, with an explicit choice, even though the panel originally held a written question.
     private func checkRequestOptions(from written: BusinessDecisionRecord, to comparison: BusinessDecisionRecord,
-                                     deferCheck: Bool) async throws {
+                                     restart: Bool) async throws {
         var requests = 0
         var submitted: BusinessDecisionRecord?
-        let sheet = BusinessDecisionSheet(record: written, deferCheck: deferCheck, requestOptions: {
+        let sheet = BusinessDecisionSheet(record: written, requestOptions: {
             requests += 1
             return comparison
-        }) { question, selection in
+        }) { question, selection, confirmation in
+            guard let confirmation else { throw BusinessDecisionSubmission.Activity(id: "current") }
+            #expect(confirmation.activity.id == "current")
+            #expect(confirmation.restart == restart)
             submitted = question.answering(selection)
         }
         let host = NSHostingView(rootView: sheet.frame(width: 816, height: 830).environment(\.accessibilityEnabled, true))
@@ -252,12 +255,11 @@ struct BusinessDecisionPresentationTests {
             return nil
         }
         let custom = String(localized: .BusinessDecisions.decisionCustom)
-        let save = String(localized: deferCheck ? .BusinessDecisions.decisionSave : .BusinessDecisions.decisionSubmit)
+        let save = String(localized: .BusinessDecisions.decisionSave)
         let ask = String(localized: .BusinessDecisions.decisionRequestOptions)
         #expect(requests == 0)
         #expect(button(custom) == nil)
         #expect(button(save)?.isAccessibilityEnabled?() == false)
-        if deferCheck { #expect(button(String(localized: .BusinessDecisions.decisionSubmit)) == nil) }
         try #require(button(ask)?.accessibilityPerformPress?() == true)
         let deadline = ContinuousClock.now + .seconds(20)
         while button(custom) == nil, ContinuousClock.now < deadline { await Task.yield() }
@@ -300,6 +302,16 @@ struct BusinessDecisionPresentationTests {
         try #require(button(title)?.accessibilityPerformPress?() == true)
         while button(save)?.isAccessibilityEnabled?() != true, ContinuousClock.now < deadline { await Task.yield() }
         try #require(button(save)?.accessibilityPerformPress?() == true)
+        let saveOnly = String(localized: .BusinessDecisions.decisionSaveOnly)
+        let saveRestart = String(localized: .BusinessDecisions.decisionSaveRestart)
+        while button(saveRestart) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(button(saveOnly) != nil)
+        #expect(submitted == nil)
+        try #require(button(back)?.accessibilityPerformPress?() == true)
+        while button(save)?.isAccessibilityEnabled?() != true, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(button(save)?.accessibilityPerformPress?() == true)
+        while button(saveOnly) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(button(restart ? saveRestart : saveOnly)?.accessibilityPerformPress?() == true)
         while submitted == nil, ContinuousClock.now < deadline { await Task.yield() }
         #expect(submitted?.question == comparison.question)
         #expect(submitted?.answer?.option == first)
@@ -307,7 +319,7 @@ struct BusinessDecisionPresentationTests {
 
     /// Exercise the sheet's real key equivalents offscreen with a complete answer and Save enabled.
     private func checkKeyboard(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
-        let sheet = BusinessDecisionSheet(record: record, selection: selection) { _, _ in
+        let sheet = BusinessDecisionSheet(record: record, selection: selection) { _, _, _ in
             Issue.record("Return or Escape submitted the selection")
         }
         let host = NSHostingView(rootView: sheet.frame(width: 816, height: 718))

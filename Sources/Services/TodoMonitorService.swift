@@ -272,8 +272,8 @@ final class TodoMonitorService {
     }()
     private let cancelPolicyJob: @MainActor (UUID, SettingsManager) -> Void
     private let businessDecisionVerifier: ReReviewCoordinator.Verify
-    @ObservationIgnored private var decisionChecks: Task<Void, Never>?
-    @ObservationIgnored private var checkDecisionsAgain = false
+    @ObservationIgnored private var decisionChecks: [MRAgentContextStore.Key: Task<Void, Never>] = [:]
+    @ObservationIgnored private var checkDecisionsAgain: Set<MRAgentContextStore.Key> = []
     @ObservationIgnored private var waitingForChecks: Set<MRAutomationScope.Target> = []
     private var restartingDecisionChecks: [UUID: MRAutomationScope.Target] = [:]
     @ObservationIgnored private lazy var feedbackLaunches: MRFeedbackLaunchCoordinator = {
@@ -1624,8 +1624,8 @@ final class TodoMonitorService {
 
     func stopTimer() {
         stopAutomaticRetries()
-        decisionChecks?.cancel()
-        checkDecisionsAgain = false
+        decisionChecks.values.forEach { $0.cancel() }
+        checkDecisionsAgain.removeAll()
         waitingForChecks.removeAll()
         assistantLimitRecovery.stop()
         timer?.invalidate()
@@ -1847,12 +1847,6 @@ final class TodoMonitorService {
             fingerprint: fingerprint, residual: residual, manual: manual)
     }
 
-    func willDeferDecision(_ record: BusinessDecisionRecord) -> Bool {
-        guard !record.isContextOnly, let submission = try? BusinessDecisionSubmission(record, settings: settings, glab: glab)
-        else { return false }
-        return feedbackLaunches.willDefer(submission) || hasDecisionActivity(for: submission.target)
-    }
-
     func isCheckingDecision(_ record: BusinessDecisionRecord) -> Bool {
         feedbackLaunches.isChecking(record)
     }
@@ -1863,54 +1857,40 @@ final class TodoMonitorService {
     }
 
     func removeBusinessDecision(_ record: BusinessDecisionRecord) throws {
-        let target = try BusinessDecisionSubmission(record, settings: settings, glab: glab).target
-        let checks = attention.agentContextVerificationIDs(for: target)
         try feedbackLaunches.removeDecision(record)
-        restartDecisionChecks(for: target, ids: checks)
+        wakeDeferredDecisions()
     }
 
     func requestBusinessOptions(for record: BusinessDecisionRecord) async throws -> BusinessDecisionRecord {
         try await feedbackLaunches.requestOptions(for: record, verify: businessDecisionVerifier)
     }
 
-    func submitBusinessDecision(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection) async throws {
-        let revision = glab.accountRevision
-        do {
-            let target = try BusinessDecisionSubmission(record, settings: settings, glab: glab).target
-            let checks = attention.agentContextVerificationIDs(for: target)
-            let result = try await feedbackLaunches.submit(record, selection: selection, deferCheck: hasDecisionActivity(for: target),
-                verify: businessDecisionVerifier)
-            restartDecisionChecks(for: target, ids: checks)
-            if result == .notAdmitted(.deferredDecision) { wakeDeferredDecisions() }
-        } catch BusinessDecisionSubmission.Error.stale {
-            if glab.accountRevision == revision, let username = glab.currentUsername {
-                let target = MRAutomationScope.Target.mergeRequest(host: record.key.host, username: username,
-                    projectID: record.key.request.projectID, iid: record.key.request.iid)
-                if settings.agentContextKey(for: target) == record.key, settings.businessDecisions(for: target).contains(record) {
-                    await refreshFeedbackDecisions(for: target, revision: revision)
-                }
+    func submitBusinessDecision(_ record: BusinessDecisionRecord, selection: BusinessDecision.Selection,
+                                confirmation: BusinessDecisionSubmission.Confirmation? = nil) throws {
+        let target = try BusinessDecisionSubmission(record, settings: settings, glab: glab).target
+        let activity = agentActivity(for: target)
+        if let id = activity.id, confirmation?.activity.id != id {
+            throw BusinessDecisionSubmission.Activity(id: id)
+        }
+        try feedbackLaunches.saveDecision(record, selection: selection)
+        if confirmation?.restart == true, activity.id != nil {
+            let restart = UUID()
+            restartingDecisionChecks[restart] = target
+            let key = record.key
+            let replacement = restartAgentActivity(activity, for: target) { [self] in
+                sessionEnabled && settings.agentContextKey(for: target) == key && glab.boardFilter.includes(record.evidence.request.url)
             }
-            throw BusinessDecisionSubmission.Error.stale
+            Task { [weak self] in
+                let result = await replacement.value
+                guard let self else { return }
+                restartingDecisionChecks[restart] = nil
+                if result == .restartFailed, settings.agentContextKey(for: target) == key, assistantJobActionError == nil {
+                    assistantJobActionError = String(localized: .BusinessDecisions.decisionRestartFailed)
+                }
+                wakeDeferredDecisions()
+            }
         }
-    }
-
-    /// Restart only the read-only stages already observing this request. A worker
-    /// that can change code or drafts retains the MR until jobFinished releases it.
-    private func restartDecisionChecks(for target: MRAutomationScope.Target, ids: [UUID]) {
-        guard !ids.isEmpty else { return }
-        let local = Set(settings.agentContextVerifications.ids(for: target)).intersection(ids)
-        settings.agentContextVerifications.restart(for: target, ids: local)
-        let remaining = ids.filter { !local.contains($0) }
-        guard !remaining.isEmpty else { return }
-        let revision = glab.accountRevision
-        let restart = UUID()
-        restartingDecisionChecks[restart] = target
-        Task { [weak self] in
-            guard let self else { return }
-            defer { restartingDecisionChecks[restart] = nil }
-            guard glab.accountRevision == revision, sessionEnabled else { return }
-            _ = await attention.restartAgentContextVerification(for: target, ids: remaining)
-        }
+        wakeDeferredDecisions()
     }
 
     private func hasDecisionActivity(for target: MRAutomationScope.Target) -> Bool {
@@ -1943,18 +1923,25 @@ final class TodoMonitorService {
         return false
     }
 
-    /// Completion and an authenticated refresh may both wake the same saved
-    /// answer. Keep slow checks off the inbox refresh path and coalesce wakeups.
+    /// One wakeup per MR, even if a refresh, a new answer and worker completion
+    /// arrive together. Other MRs may use the remaining assistant slots.
     private func wakeDeferredDecisions() {
         guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
-        if decisionChecks != nil { checkDecisionsAgain = true; return }
-        decisionChecks = Task { [weak self] in
-            guard let self else { return }
-            defer { decisionChecks = nil }
-            repeat {
-                checkDecisionsAgain = false
-                await feedbackLaunches.resumeDeferredDecisions(verify: businessDecisionVerifier, whenReady: canCheckDecision)
-            } while checkDecisionsAgain && !Task.isCancelled && sessionEnabled
+        var seen = Set<MRAgentContextStore.Key>()
+        for record in feedbackLaunches.waitingDecisions where seen.insert(record.key).inserted {
+            let key = record.key
+            if decisionChecks[key] != nil {
+                checkDecisionsAgain.insert(key)
+                continue
+            }
+            decisionChecks[key] = Task { [weak self] in
+                guard let self else { return }
+                defer { decisionChecks[key] = nil }
+                repeat {
+                    checkDecisionsAgain.remove(key)
+                    await feedbackLaunches.resumeDeferredDecisions(on: key, verify: businessDecisionVerifier, whenReady: canCheckDecision)
+                } while checkDecisionsAgain.contains(key) && !Task.isCancelled && sessionEnabled
+            }
         }
     }
 

@@ -349,7 +349,7 @@ final class ReReviewCoordinator {
         }
         let host = context.host
         let target = context.target
-        guard reReviewsInProgress.insert(context).inserted else { return }
+        guard !settings.hasDecisionCheck(for: target), reReviewsInProgress.insert(context).inserted else { return }
         defer { reReviewsInProgress.remove(context) }
         let baseline = settings.reReviewDraftBaselines[target]
         if draftCount > 0 {
@@ -566,7 +566,8 @@ final class ReReviewCoordinator {
                         }
                     }
                     @MainActor func isCurrentVerification() -> Bool {
-                        !Task.isCancelled && isCurrent(context) && reReviewTasks[context]?.id == verificationID
+                        !Task.isCancelled && !settings.hasDecisionCheck(for: target)
+                            && isCurrent(context) && reReviewTasks[context]?.id == verificationID
                             && reReviewChecks[context]?.key == key && reReviewChecks[context]?.assessment == nil
                             && reReviewKey(request, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context) == key
                             && settings.automation.hasAutomaticActionConsent && settings.automation.autoReReviewEnabled
