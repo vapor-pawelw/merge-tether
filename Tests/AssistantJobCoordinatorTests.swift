@@ -872,6 +872,103 @@ import Testing
               execution: state.map { .init(state: $0) })
     }
 
+    @Test func aReadOnlyCheckCannotFreeDiskForAnotherWorkersCheckout() async throws {
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let worker = job(iid: 4)
+        settings.assistantHandoffs = [worker]
+        let coordinator = AssistantJobCoordinator(availableDiskBytes: { 0 })
+        try await coordinator.withVerificationSlot(on: job(iid: 5).key.work, settings: settings) {
+            try #require(coordinator.schedule(worker, settings: settings))
+            #expect(settings.assistantHandoffs.first?.execution?.prelaunchDiskFailure?.cause == .insufficientCapacity)
+            #expect(!coordinator.isWorking(on: worker.key.work))
+        }
+    }
+
+    @Test func verificationSharesTheWorkerQueueAndDoesNotNeedAWorktree() async throws {
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let first = job(iid: 1), sameMR = job(iid: 2), last = job(iid: 3)
+        settings.assistantHandoffs = [first, sameMR, last]
+        let barrier = InMemoryGitLab()
+        defer { barrier.close() }
+        var order: [Int] = []
+        let coordinator = AssistantJobCoordinator(maximumConcurrentJobs: 1,
+            availableDiskBytes: { 1_000_000_000 }, execute: { job, _ in
+                order.append(job.key.work.iid)
+                if job.id == first.id { try await barrier.waitFor("first-done") }
+                return .init(result: .init(status: .succeeded, summary: "Done"), output: "")
+            })
+        try #require(coordinator.schedule(first, settings: settings))
+        let check = Task {
+            try await coordinator.withVerificationSlot(on: sameMR.key.work, settings: settings) {
+                order.append(2)
+                try await barrier.waitFor("check-done")
+                return "verified"
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while (!coordinator.isWorking(on: sameMR.key.work) || order.isEmpty), ContinuousClock.now < deadline { await Task.yield() }
+        try #require(coordinator.isWorking(on: sameMR.key.work))
+        #expect(!coordinator.schedule(sameMR, settings: settings))
+        try #require(coordinator.schedule(last, settings: settings))
+        #expect(order == [1])
+        barrier.write("first-done")
+        while order.count < 2, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(order == [1, 2])
+        #expect(coordinator.isWorking(on: sameMR.key.work))
+        #expect(!coordinator.schedule(sameMR, settings: settings))
+        barrier.write("check-done")
+        #expect(try await check.value == "verified")
+        await coordinator.waitForTermination()
+        #expect(order == [1, 2, 3])
+        #expect(!coordinator.isWorking(on: sameMR.key.work))
+        #expect(settings.assistantHandoffs.count == 3)
+        #expect(settings.assistantHandoffs.last?.execution?.state == .succeeded)
+    }
+
+    @Test(arguments: ["cancel", "withdraw", "terminate", "policy", "resume"])
+    func aHeldVerificationReleasesItsReservationWhenCancelledOrResumed(_ scenario: String) async throws {
+        let (settings, name, defaults) = try fixture()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let health = AssistantCLIHealthStore(defaults: defaults)
+        health.record(.init(kind: .rateLimited), assistant: .codex,
+            executable: URL(fileURLWithPath: "/example/codex"), startedAt: Date())
+        let hold = try #require(health.hold(for: .codex))
+        let work = job().key.work
+        let coordinator = AssistantJobCoordinator(healthStore: health, availableDiskBytes: { 0 })
+        var executions = 0
+        let check = Task {
+            try await coordinator.withVerificationSlot(on: work, settings: settings) {
+                executions += 1
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !coordinator.isWorking(on: work), ContinuousClock.now < deadline { await Task.yield() }
+        try #require(coordinator.isWorking(on: work))
+        #expect(executions == 0)
+        switch scenario {
+        case "cancel": check.cancel()
+        case "withdraw": coordinator.cancelQueuedVerification(on: work)
+        case "terminate": coordinator.prepareForTermination(settings: settings)
+        case "policy":
+            settings.automation.selectedAssistant = .claude
+            coordinator.resumePendingJobs()
+        default:
+            try #require(health.clear(.codex, expectedID: hold.id))
+            coordinator.resumePendingJobs()
+        }
+        if scenario == "resume" {
+            try await check.value
+            #expect(executions == 1)
+        } else {
+            await #expect(throws: CancellationError.self) { try await check.value }
+            #expect(executions == 0)
+        }
+        #expect(!coordinator.isWorking(on: work))
+        #expect(settings.assistantHandoffs.isEmpty)
+    }
+
     @Test func aProviderHoldPausesItsQueueWithoutBlockingTheOtherProvider() async throws {
         // given
         let (settings, name, defaults) = try fixture()

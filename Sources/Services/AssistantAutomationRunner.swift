@@ -358,7 +358,7 @@ enum AssistantAutomationRunner {
         }
     }
 
-    private static let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { handoff, settings in
+    static let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { handoff, settings in
         await AssistantRunReclamation.reclaimGeneratedFiles(after: handoff) {
             guard settings.automaticActionsAllowed else { return false }
             let owners = settings.assistantHandoffs.filter {

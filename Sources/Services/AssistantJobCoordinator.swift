@@ -31,10 +31,32 @@ final class AssistantJobCoordinator {
         let task: Task<Void, Never>
         let reservedBytes: Int64
     }
+    private struct Verification {
+        let id: UUID
+        let assistant: AutomationAssistant?
+        let start: @MainActor () -> Task<Void, Never>
+        let cancel: @MainActor () -> Void
+    }
     private struct PendingJob {
-        let handoff: Handoff
+        enum Stage {
+            case worker(Handoff)
+            case verification(Verification)
+        }
+        let stage: Stage
         let settings: SettingsManager
         var waitsForDiskRelease = false
+        var id: UUID {
+            switch stage {
+            case .worker(let handoff): handoff.id
+            case .verification(let check): check.id
+            }
+        }
+        var assistant: AutomationAssistant? {
+            switch stage {
+            case .worker(let handoff): handoff.key.assistant
+            case .verification(let check): check.assistant
+            }
+        }
     }
 
     private var tasks: [UUID: RunningJob] = [:]
@@ -131,6 +153,14 @@ final class AssistantJobCoordinator {
 
     func resumePendingJobs() { startPendingJobs() }
 
+    /// Editing a saved answer can withdraw its waiting read, never a worker or
+    /// an active agent. Interrupting a running agent needs separate consent.
+    func cancelQueuedVerification(on target: AssistantAutomationRunner.MergeRequestWork) {
+        guard let entry = pending.first(where: { work[$0.id] == target }),
+              case .verification = entry.stage else { return }
+        cancel(entry.id)
+    }
+
     @discardableResult
     func schedule(_ handoff: Handoff, settings: SettingsManager) -> Bool {
         guard permitsExecution(handoff, settings: settings),
@@ -138,9 +168,46 @@ final class AssistantJobCoordinator {
               !isWorking(on: handoff.key.work), tasks[handoff.id] == nil else { return false }
         work[handoff.id] = handoff.key.work
         settingsByJob[handoff.id] = settings
-        pending.append(.init(handoff: handoff, settings: settings))
+        pending.append(.init(stage: .worker(handoff), settings: settings))
         startPendingJobs()
         return true
+    }
+
+    /// A read shares the MR, FIFO and provider limits with workers. Its durable
+    /// owner keeps the input, so it needs neither a handoff nor a worktree.
+    func withVerificationSlot<Value: Sendable>(
+        on target: AssistantAutomationRunner.MergeRequestWork, settings: SettingsManager,
+        perform: @escaping @MainActor () async throws -> Value
+    ) async throws -> Value {
+        try Task.checkCancellation()
+        guard !terminating, settings.automaticActionsAllowed else { throw CancellationError() }
+        guard !isWorking(on: target) else { throw AssistantAutomationRunner.HandoffError.mergeRequestBusy }
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let check = Verification(id: id, assistant: settings.automation.selectedAssistant, start: { [weak self] in
+                    Task { @MainActor in
+                        let result: Result<Value, Error>
+                        do {
+                            try Task.checkCancellation()
+                            let value = try await perform()
+                            try Task.checkCancellation()
+                            result = .success(value)
+                        } catch { result = .failure(error) }
+                        // The caller can now admit the follow-up on the very same MR.
+                        self?.releaseRunningJob(id)
+                        self?.work[id] = nil
+                        continuation.resume(with: result)
+                        self?.startPendingJobs()
+                    }
+                }, cancel: { continuation.resume(throwing: CancellationError()) })
+                work[id] = target
+                pending.append(.init(stage: .verification(check), settings: settings))
+                startPendingJobs()
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor in self?.cancel(id) }
+        }
     }
 
     private func permitsExecution(_ handoff: Handoff, settings: SettingsManager) -> Bool {
@@ -149,20 +216,31 @@ final class AssistantJobCoordinator {
 
     private func startPendingJobs() {
         guard !terminating else { return }
-        let revoked = pending.filter { !permitsExecution($0.handoff, settings: $0.settings) }
-        for entry in revoked { cancel(entry.handoff.id, origin: .policy) }
+        let revoked = pending.filter { entry in
+            switch entry.stage {
+            case .worker(let handoff): !permitsExecution(handoff, settings: entry.settings)
+            case .verification(let check):
+                !entry.settings.automaticActionsAllowed || check.assistant != entry.settings.automation.selectedAssistant
+            }
+        }
+        for entry in revoked { cancel(entry.id, origin: .policy) }
         let ready = pending.filter {
-            !$0.waitsForDiskRelease && permitsExecution($0.handoff, settings: $0.settings)
-                && $0.settings.automation.selectedAssistant != nil
-                && healthStore.hold(for: $0.handoff.key.assistant) == nil
+            !$0.waitsForDiskRelease && $0.assistant.flatMap { healthStore.hold(for: $0) } == nil
         }
         guard !ready.isEmpty else { return }
-        let measured = availableDiskBytes()
+        lazy var measured = availableDiskBytes()
         for entry in ready {
             guard !terminating else { break }
-            let (handoff, settings) = (entry.handoff, entry.settings)
-            guard let index = pending.firstIndex(where: { $0.handoff.id == handoff.id }),
-                  !pending[index].waitsForDiskRelease, permitsExecution(handoff, settings: settings) else { continue }
+            guard let index = pending.firstIndex(where: { $0.id == entry.id }), !pending[index].waitsForDiskRelease else { continue }
+            if case .verification(let check) = entry.stage {
+                guard tasks.count < maximumConcurrentJobs else { continue }
+                pending.remove(at: index)
+                tasks[check.id] = .init(task: check.start(), reservedBytes: 0)
+                continue
+            }
+            let settings = entry.settings
+            guard case .worker(let handoff) = entry.stage, settings.automation.selectedAssistant != nil,
+                  permitsExecution(handoff, settings: settings) else { continue }
             let required = Self.requiredDiskBytes(repositoryBytes: handoff.estimatedRepositoryBytes)
             let available = effectiveAvailableDiskBytes(measured)
             if let bytes = available, bytes >= required {
@@ -175,7 +253,7 @@ final class AssistantJobCoordinator {
             } else {
                 let issue = AssistantJobExecution.DiskAdmissionIssue(
                     cause: available == nil ? .capacityUnavailable : .insufficientCapacity, requiredBytes: required)
-                if tasks.isEmpty {
+                if !tasks.values.contains(where: { $0.reservedBytes > 0 }) {
                     pending.remove(at: index)
                     failDiskAdmission(handoff, settings: settings, issue: issue)
                 } else {
@@ -254,7 +332,7 @@ final class AssistantJobCoordinator {
             } catch AssistantUsageRunner.AccessError.temporarilyUnavailable {
                 if !terminating && !Task.isCancelled {
                     self.update(handoff.id, settings: settings) { $0.state = .queued; $0.startedAt = nil }
-                    pending.append(.init(handoff: handoff, settings: settings))
+                    pending.append(.init(stage: .worker(handoff), settings: settings))
                     releaseRunningJob(handoff.id)
                     startPendingJobs()
                     return
@@ -293,7 +371,7 @@ final class AssistantJobCoordinator {
     }
 
     private func releaseRunningJob(_ id: UUID) {
-        tasks[id] = nil
+        guard let released = tasks.removeValue(forKey: id), released.reservedBytes > 0 else { return }
         for index in pending.indices { pending[index].waitsForDiskRelease = false }
     }
 
@@ -301,7 +379,7 @@ final class AssistantJobCoordinator {
         guard tasks[id] == nil, settings.automaticActionsAllowed,
               let handoff = settings.assistantHandoffs.first(where: { $0.id == id }),
               handoff.execution?.state == .queued, !handoff.selectedFollowUpNotes.isEmpty else { return false }
-        pending.removeAll { $0.handoff.id == id }
+        pending.removeAll { $0.id == id }
         work[id] = nil
         settingsByJob[id] = nil
         recordResolvedFeedback(id, settings: settings)
@@ -351,10 +429,14 @@ final class AssistantJobCoordinator {
                 if $0.cancellationOrigin != .user { $0.cancellationOrigin = origin }
             }
         }
-        if let index = pending.firstIndex(where: { $0.handoff.id == id }) {
+        if let index = pending.firstIndex(where: { $0.id == id }) {
             let removed = pending.remove(at: index)
             work[id] = nil
             settingsByJob[id] = nil
+            if case .verification(let check) = removed.stage {
+                check.cancel()
+                return
+            }
             update(id, settings: removed.settings) {
                 $0.state = .cancelled
                 $0.finishedAt = Date()
@@ -370,6 +452,12 @@ final class AssistantJobCoordinator {
             settings.assistantHandoffs[index].execution = settings.assistantHandoffs[index].execution?.recoverAfterRestart()
         }
         settings.save()
+        for entry in pending {
+            if case .verification(let check) = entry.stage {
+                work[check.id] = nil
+                check.cancel()
+            }
+        }
         pending.removeAll()
         tasks.values.forEach { $0.task.cancel() }
         for handoff in settings.assistantHandoffs where work[handoff.id] != nil {
