@@ -62,6 +62,12 @@ struct ReReviewVerifierTests {
         #expect(Set(decision["required"] as? [String] ?? []) == Set(FeedbackManualDecisionFixture.context.keys).union(["business"]))
         let fieldsByName = try #require(decision["properties"] as? [String: [String: Any]])
         let business = try #require(fieldsByName["business"]?["properties"] as? [String: [String: Any]])
+        let required = Set(fieldsByName["business"]?["required"] as? [String] ?? [])
+        for field in ["baselineOutcome", "ruleAuthority"] {
+            #expect(required.contains(field))
+            #expect(business[field]?["type"] as? [String] == ["string", "null"])
+            #expect(business[field]?["maxLength"] as? Int == 600)
+        }
         #expect(business["options"]?["minItems"] as? Int == 2)
         #expect(business["sources"]?["minItems"] as? Int == 1)
     }
@@ -73,7 +79,7 @@ struct ReReviewVerifierTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = folder.appending(path: "cli")
-        let expected = ReReviewAssessment(notes: [try business ? BusinessDecisionFixture.note() : FeedbackManualDecisionFixture.note(),
+        let expected = ReReviewAssessment(notes: [try business ? BusinessDecisionFixture.comparedNote() : FeedbackManualDecisionFixture.note(),
             .init(noteID: 20, state: .blocking, reason: "Correct the independent retry")])
         try JSONEncoder().encode(expected).write(to: folder.appending(path: "result.json"))
         try Data("""
@@ -110,6 +116,9 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains(#""comparisonNoteIDs":[10]"#) == business)
         #expect(!prompt.contains(#""comparisonNoteIDs":[10,99]"#))
         #expect(prompt.contains("compare outcomes even when an implementation detail is unknown"))
+        #expect(prompt.contains("authorScope.baseSHA"))
+        #expect(prompt.contains("original acceptance criteria"))
+        #expect(prompt.contains("ruleAuthority"))
         #expect(prompt.contains("For business decisions, write this note's reason and summary in \(BusinessDecisionInstructions.language)"))
     }
 

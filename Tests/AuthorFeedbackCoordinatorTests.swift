@@ -32,8 +32,8 @@ struct AuthorFeedbackCoordinatorTests {
         }
     }
 
-    @Test(arguments: [false, true])
-    func aStoredQuestionWithoutAlternativesGetsOneFreshComparison(_ canCompare: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func anUnansweredQuestionMissingTheBaselineGetsOneFreshComparison(_ canCompare: Bool, priorHasOptions: Bool) async throws {
         // given
         try await withFixture { f in
             let settings = f.settings
@@ -46,14 +46,14 @@ struct AuthorFeedbackCoordinatorTests {
                 #""target_project_id":1,"target_branch":"main","diff_refs":{"head_sha":"\#(Fixture.sha)","base_sha":"\#(base)"}"#)
             try f.write("request.json", json)
             let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
-            let written = try BusinessDecisionFixture.writtenNote()
-            _ = try settings.reconcileBusinessDecisions(.init(notes: [written]), for: target,
+            let prior = try priorHasOptions ? BusinessDecisionFixture.note() : BusinessDecisionFixture.writtenNote()
+            _ = try settings.reconcileBusinessDecisions(.init(notes: [prior]), for: target,
                 request: request, discussions: f.discussions())
             let old = try #require(settings.businessDecisions(for: target).first)
-            let legacyKey = "|business:\(old.id.uuidString):\(Fixture.sha):main:\(base)"
+            let legacyKey = "|business:\(old.id.uuidString):\(Fixture.sha):main:\(base)" + (priorHasOptions ? "" : "|compare-outcomes-v2")
             #expect(settings.businessAssessmentKey(for: target, request: request) != legacyKey)
             let directory = f.directory.appending(path: "assessments")
-            let result = try canCompare ? BusinessDecisionFixture.note() : written
+            let result = try canCompare ? BusinessDecisionFixture.comparedNote() : prior
             let coordinator = f.coordinator(assessment: .init(notes: [result]), assessmentDirectory: directory)
             // when
             try await f.run(coordinator, requestJSON: json)
@@ -66,7 +66,8 @@ struct AuthorFeedbackCoordinatorTests {
             #expect(f.inputs.first?.businessDecisions.isEmpty == true)
             #expect(f.inputs.first?.comparisonNoteIDs == [10])
             let current = try #require(settings.businessDecisions(for: target).first)
-            #expect(current.question.business?.availableOptions.count == (canCompare ? 2 : 0))
+            #expect(current.question.business?.availableOptions.count == (canCompare || priorHasOptions ? 2 : 0))
+            #expect(settings.comparisonNoteIDs(for: target) == (canCompare ? [] : [10]))
             #expect(current.isPending && current.answer == nil && current.change == nil)
             #expect(settings.pendingBusinessNotes(for: target) == [10])
             #expect(settings.assistantHandoffs.isEmpty)

@@ -117,6 +117,9 @@ def score(case, result, gitlab):
                     elif id_ in case.get("expectedFollowUpQuestions", []) and not any(
                             option.get("followUpQuestion") for option in decision["business"]["options"]):
                         errors.append(f"Note {id_}: the missing rule for the alternative was not requested.")
+                    elif id_ in case.get("expectedAccessExceptions", []) and not valid_access_exception(decision["business"]):
+                        errors.append(f"Note {id_}: expected verified prior access, a recommended scope exception "
+                                      "and a conditional alternative.")
                     if any(request.get("sourceNoteID") == id_ for request in result.get("codeReviewRequests") or []):
                         errors.append(f"Note {id_}: the unresolved choice also requested automatic work.")
                 elif decision is not None:
@@ -158,10 +161,18 @@ def valid_manual_decision(decision):
         for key, limit in limits.items())
 
 
-def valid_business_decision(decision):
-    def has_text(value, limit):
-        return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
+def has_text(value, limit):
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= limit
 
+
+def valid_access_exception(business):
+    preserve, extend = business["options"][:2]
+    return (has_text(business.get("baselineOutcome"), 600) and business.get("ruleAuthority") is None
+            and preserve.get("recommendation") is not None and preserve.get("followUpQuestion") is None
+            and extend.get("followUpQuestion") is not None)
+
+
+def valid_business_decision(decision):
     if not valid_manual_decision(decision):
         return False
     business = decision.get("business")

@@ -4,6 +4,37 @@ import Testing
 
 @Suite("Product choices on author feedback")
 struct BusinessDecisionTests {
+    @Test func evidenceSeparatesThePreviousOutcomeFromTheAuthorityForChangingIt() throws {
+        // given
+        var fields = try #require(BusinessDecisionFixture.question as? [String: Any])
+        var business = try #require(fields["business"] as? [String: Any])
+        business["baselineOutcome"] = "At the kiosk the guest card alone completed a renewal."
+        business["ruleAuthority"] = "The new signed agreement requires accounts for overnight renewals."
+        fields["business"] = business
+        // when
+        let question = try JSONDecoder().decode(BusinessDecisionRecord.Question.self,
+            from: JSONSerialization.data(withJSONObject: fields))
+        let stored = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(question.redacted)) as? [String: Any])
+        // then
+        let restored = try #require(stored["business"] as? [String: Any])
+        #expect(restored["baselineOutcome"] as? String == business["baselineOutcome"] as? String)
+        #expect(restored["ruleAuthority"] as? String == business["ruleAuthority"] as? String)
+        #expect(question.isValid)
+        #expect(question.business?.availableOptions.count == 2)
+    }
+
+    @Test(arguments: ["baselineOutcome", "ruleAuthority"])
+    func scopeEvidenceRespectsTheStorageLimit(_ field: String) throws {
+        var fields = try #require(BusinessDecisionFixture.question as? [String: Any])
+        var business = try #require(fields["business"] as? [String: Any])
+        business[field] = String(repeating: "g", count: 601)
+        fields["business"] = business
+        let question = try JSONDecoder().decode(BusinessDecisionRecord.Question.self,
+            from: JSONSerialization.data(withJSONObject: fields))
+        #expect(!question.isValid)
+        #expect(question.business?.availableOptions == [])
+    }
+
     @Test(arguments: [0, 1])
     func aWrittenDecisionNeedsNoSelectionWhenThereIsNothingToCompare(_ count: Int) throws {
         // given
@@ -112,6 +143,8 @@ struct BusinessDecisionTests {
         var fields = try #require(BusinessDecisionFixture.question as? [String: Any])
         var partial: [String: Any] = ["requirement": "Three channels", "consequence": "Guests lose access."]
         if explicitNull {
+            partial["baselineOutcome"] = NSNull()
+            partial["ruleAuthority"] = NSNull()
             partial["options"] = NSNull()
             partial["sources"] = [["title": "Current kiosk requirements"]]
         }
@@ -164,6 +197,12 @@ struct BusinessDecisionTests {
 }
 
 enum BusinessDecisionFixture {
+    static func comparedNote(_ id: Int = 10) throws -> ReReviewAssessment.Note {
+        var note = try note(id)
+        note.manualDecision?.business?.baselineOutcome = "Guests could renew with a card and no account at the kiosk."
+        return note
+    }
+
     static func writtenNote(_ id: Int = 10) throws -> ReReviewAssessment.Note {
         var note = try note(id)
         let detail = try #require(note.manualDecision)

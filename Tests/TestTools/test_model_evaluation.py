@@ -35,6 +35,24 @@ class ModelEvaluationTests(unittest.TestCase):
         manual["business"] = {"requirement": "Three channels", "consequence": "Guest access changes.",
                               "sources": [{"title": "Handbook"}], "options": [option, alternative]}
         self.assertTrue(passes())
+        case["expectedAccessExceptions"] = [10]
+        self.assertFalse(passes())
+        business = manual["business"]
+        business["baselineOutcome"] = "Guests could renew with a card and no account."
+        business["ruleAuthority"] = None
+        self.assertTrue(passes())
+        for item, field, value in ((business, "baselineOutcome", None), (business, "baselineOutcome", " "),
+                                   (business, "baselineOutcome", "a" * 601), (business, "ruleAuthority", "Handbook"),
+                                   (option, "followUpQuestion", "Which account should guests use?")):
+            with self.subTest(field=field, value=value):
+                original = item.get(field)
+                item[field] = value
+                self.assertFalse(passes())
+                item[field] = original
+        business["options"].reverse()
+        self.assertFalse(passes())
+        business["options"].reverse()
+        self.assertTrue(passes())
         result["codeReviewRequests"] = [{"sourceNoteID": 10}]
         self.assertFalse(passes())
         del result["codeReviewRequests"]
