@@ -225,6 +225,41 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Źródła" } }
       }
     },
+    "decision.continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Next" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Dalej" } }
+      }
+    },
+    "decision.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Back" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wstecz" } }
+      }
+    },
+    "decision.yourChoice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your choice" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twój wybór" } }
+      }
+    },
+    "decision.nextHint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Next, answer one question. You can go back without losing your text." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Na następnym ekranie odpowiedz na jedno pytanie. Możesz wrócić bez utraty wpisanego tekstu." } }
+      }
+    },
+    "decision.answerRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Enter your answer to save this decision." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz odpowiedź, aby zapisać decyzję." } }
+      }
+    },
     "decision.defer": {
       "extractionState": "manual",
       "localizations": {

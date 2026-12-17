@@ -137,7 +137,9 @@ struct BusinessDecisionPresentationTests {
             var conditional = BusinessDecision.Selection()
             conditional.choice = .option(1)
             try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
-                name: "conditional", size: .init(width: 816, height: 814), language: language, directory: directory, dark: true)
+                name: "conditional", size: .init(width: 816, height: 718), language: language, directory: directory, dark: true)
+            try render(BusinessDecisionSheet(record: record, selection: conditional, step: .answer) { _, _ in },
+                name: "followup", size: .init(width: 680, height: 552), language: language, directory: directory, dark: true)
             try render(BusinessDecisionSheet(record: record, selection: conditional) { _, _ in },
                 name: "narrow", size: .init(width: 454, height: 1050), language: language, directory: directory)
         }
@@ -186,13 +188,21 @@ struct BusinessDecisionPresentationTests {
         // accessibility elements by label instead of relying on a particular card or button position.
         func button(_ name: String) -> AnyObject? {
             host.layoutSubtreeIfNeeded()
-            for x in stride(from: 32, to: host.bounds.width, by: 64) {
+            let columns = [host.bounds.width - 44, 44] + Array(stride(from: 84, to: host.bounds.width - 60, by: 56))
+            for x in columns {
                 for y in stride(from: 6, to: host.bounds.height, by: 12) {
                     let point = window.convertPoint(toScreen: host.convert(.init(x: x, y: y), to: nil))
                     guard let node = host.accessibilityHitTest(point) as AnyObject?,
                           node.accessibilityRole?() == .button else { continue }
                     if node.accessibilityLabel?()?.contains(name) == true { return node }
                 }
+            }
+            return nil
+        }
+        func field(in view: NSView) -> NSTextField? {
+            if let input = view as? NSTextField, input.isEditable { return input }
+            for child in view.subviews {
+                if let input = field(in: child) { return input }
             }
             return nil
         }
@@ -203,7 +213,7 @@ struct BusinessDecisionPresentationTests {
         #expect(button(custom) == nil)
         #expect(button(save)?.isAccessibilityEnabled?() == false)
         try #require(button(ask)?.accessibilityPerformPress?() == true)
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(20)
         while button(custom) == nil, ContinuousClock.now < deadline { await Task.yield() }
         let first = try #require(comparison.question.business?.availableOptions.first)
         let title = String(localized: .BusinessDecisions.decisionRecommended("A. " + first.title))
@@ -211,6 +221,35 @@ struct BusinessDecisionPresentationTests {
         #expect(button(ask) == nil)
         #expect(button(custom) != nil)
         #expect(button(save)?.isAccessibilityEnabled?() == false)
+        #expect(submitted == nil)
+        let next = String(localized: .BusinessDecisions.decisionContinue)
+        let back = String(localized: .BusinessDecisions.decisionBack)
+        let second = try #require(comparison.question.business?.availableOptions.last)
+        try #require(second.followUpQuestion != nil)
+        let answer = "Use the staffed desk for guests."
+        try #require(button("B. " + second.title)?.accessibilityPerformPress?() == true)
+        while button(next) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(button(next)?.isAccessibilityEnabled?() == true)
+        #expect(button(save) == nil)
+        #expect(field(in: host) == nil)
+        try #require(button(next)?.accessibilityPerformPress?() == true)
+        while button(back) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(button(custom) == nil)
+        #expect(button(save)?.isAccessibilityEnabled?() == false)
+        let input = try #require(field(in: host))
+        try #require(window.makeFirstResponder(input))
+        let editor = try #require(input.currentEditor() as? NSTextView)
+        editor.insertText(answer, replacementRange: editor.selectedRange())
+        while button(save)?.isAccessibilityEnabled?() != true, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(button(save)?.isAccessibilityEnabled?() == true)
+        try #require(button(back)?.accessibilityPerformPress?() == true)
+        while button(next) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(button(next)?.accessibilityPerformPress?() == true)
+        while button(back) == nil, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(field(in: host)?.stringValue == answer)
+        #expect(button(save)?.isAccessibilityEnabled?() == true)
+        try #require(button(back)?.accessibilityPerformPress?() == true)
+        while button(next) == nil, ContinuousClock.now < deadline { await Task.yield() }
         #expect(submitted == nil)
         try #require(button(title)?.accessibilityPerformPress?() == true)
         while button(save)?.isAccessibilityEnabled?() != true, ContinuousClock.now < deadline { await Task.yield() }
