@@ -79,7 +79,7 @@ struct BusinessDecisionPanel: View {
         return VStack(alignment: .leading, spacing: 8) {
             BusinessDecisionHeading(pending: first.isPending)
             if detailed {
-                Text(verbatim: first.question.question).fontWeight(.medium)
+                Text(verbatim: first.currentQuestion.question).fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
             Text(verbatim: first.cardMessage)
@@ -106,12 +106,12 @@ struct BusinessDecisionPanel: View {
             Text(first.actionLabel)
         }
         .buttonStyle(.bordered)
-        .accessibilityHint(Text(verbatim: first.question.question))
+        .accessibilityHint(Text(verbatim: first.currentQuestion.question))
         if !detailed, presentation.records.count > 1 {
             Menu {
                 ForEach(presentation.records) { record in
                     Button { displayed = record } label: {
-                        Label { Text(verbatim: record.question.question) } icon: {
+                        Label { Text(verbatim: record.currentQuestion.question) } icon: {
                             Image(systemName: record.isPending ? "circle" : "checkmark.circle")
                         }
                     }
@@ -228,6 +228,7 @@ extension BusinessDecisionRecord {
 
     var cardMessage: String {
         if !isPending, let answer { return answer.option?.outcome ?? answer.detail ?? question.question }
+        if hasPreviousQuestionOnly { return currentQuestion.verifiedFacts }
         guard let text = question.business?.consequence, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return question.question }
         return text

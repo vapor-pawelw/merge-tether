@@ -351,6 +351,34 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Nie udało się zapisać zmian. Poprzednia decyzja jest nadal zapisana." } }
       }
     },
+    "decision.currentQuestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "What should this MR do under the current requirements?" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Jak ma działać ta funkcja zgodnie z aktualnymi wymaganiami?" } }
+      }
+    },
+    "decision.reviewChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "The earlier comparison no longer applies. Ask the agent to check the options again or describe the intended outcome." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Poprzednie porównanie jest już nieaktualne. Poproś agenta o ponowne sprawdzenie wariantów lub opisz oczekiwane działanie." } }
+      }
+    },
+    "decision.priorEvidence": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Earlier question and evidence" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Poprzednie pytanie i ustalenia" } }
+      }
+    },
+    "decision.currentImpact": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This question stays open until the current outcome is confirmed." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Pytanie pozostanie otwarte do czasu potwierdzenia aktualnej decyzji." } }
+      }
+    },
     "decision.defer": {
       "extractionState": "manual",
       "localizations": {

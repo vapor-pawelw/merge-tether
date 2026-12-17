@@ -4,6 +4,44 @@ import Testing
 
 @MainActor
 struct MRFeedbackLaunchCoordinatorTests {
+    @Test func aChangedMRDoesNotAskTheOwnerToConfirmAnOutdatedAssumption() async throws {
+        // given
+        let f = try Fixture(); defer { f.cleanup() }
+        let original = try f.productQuestion()
+        let changed = f.gitlab.text("request").replacingOccurrences(of: Fixture.head, with: String(repeating: "d", count: 40))
+        f.gitlab.write("request", changed)
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(changed.utf8))
+        let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: f.gitlab.data("discussions"))
+        let latest = "Guests can now renew without an account. Kiosk receipts are still outside the change."
+        // when
+        _ = try f.settings.reconcileBusinessDecisions(.init(notes: [
+            .init(noteID: 20, state: .addressed, reason: latest)
+        ]), for: Fixture.target, request: request, discussions: discussions)
+        let current = try #require(f.settings.businessDecisions(for: Fixture.target).first)
+        // then
+        #expect(current.needsComparison)
+        #expect(current.hasPreviousQuestionOnly)
+        #expect(current.cardMessage == latest)
+        #expect(current.change?.previousQuestion == original.question.question)
+        #expect(current.answer == nil)
+        var written = BusinessDecision.Selection()
+        written.text = "Keep kiosk renewals as they were and exempt the kiosk from automatic receipts."
+        let candidate = try #require(current.answering(written))
+        let proposal = try #require(candidate.proposal(for: current.evidence))
+        #expect(proposal.question == current.currentQuestion.question)
+        #expect(proposal.question != original.question.question)
+        #expect(proposal.requirement != original.question.business?.requirement)
+        #expect(candidate.answer?.detail == written.text)
+        let refreshed = try await f.owner.requestOptions(for: current) { _, _, _ in
+            .init(notes: [try BusinessDecisionFixture.comparedNote(20)])
+        }
+        #expect(refreshed.question.business?.availableOptions.count == 2)
+        #expect(!refreshed.hasPreviousQuestionOnly)
+        #expect(refreshed.cardMessage == refreshed.question.business?.consequence)
+        #expect(refreshed.answer == nil)
+        #expect(f.settings.assistantHandoffs.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func deletingASavedDecisionRetiresOnlyThatAnswer(_ resolved: Bool) async throws {
         // given

@@ -98,6 +98,24 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         isPending && question.business?.availableOptions.isEmpty == true
     }
 
+    /// Earlier releases kept the old question after withdrawing the options on changed
+    /// evidence. Keep it as history, never as the premise of a new written answer.
+    var hasPreviousQuestionOnly: Bool {
+        guard answer == nil, let change, let business = question.business else { return false }
+        return business.options.isEmpty && change.previousQuestion == question.question
+            && change.previousRequirement == business.requirement
+    }
+
+    var currentQuestion: Question {
+        guard hasPreviousQuestionOnly, let change else { return question }
+        let title = String(localized: .BusinessDecisions.decisionCurrentQuestion)
+        let guidance = String(localized: .BusinessDecisions.decisionReviewChange)
+        let latest = change.reason.isEmpty ? guidance : change.reason
+        return .init(context: guidance, verifiedFacts: latest, missingEvidence: guidance,
+            question: title, mergeImpact: String(localized: .BusinessDecisions.decisionCurrentImpact),
+            business: .init(requirement: title, consequence: String(latest.prefix(300)), options: [], sources: []))
+    }
+
     var needsScopeReview: Bool {
         guard answer == nil, let business = question.business else { return false }
         return business.baselineOutcome == nil || business.availableOptions.isEmpty
@@ -141,7 +159,7 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
 
     func answering(_ selection: BusinessDecision.Selection) -> Self? {
         guard let answer = newAnswer(for: selection) else { return nil }
-        var updated = Self(key: key, question: question, evidence: evidence, answer: answer)
+        var updated = Self(key: key, question: currentQuestion, evidence: evidence, answer: answer)
         updated.sourceResolved = sourceResolved
         return updated
     }
