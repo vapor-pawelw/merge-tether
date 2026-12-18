@@ -215,6 +215,7 @@ final class ReReviewCoordinator {
         evidence.semanticContext = request.semanticContextDigest
         return .init(evidence: evidence, settingsRevision: [ReReviewVerifier.policyVersion,
             configuration.assistant.rawValue, configuration.autoVerifyReReview.description,
+            configuration.publicationMode == .disabled ? "disabled-\(settings.commentReviewRevision(for: context.target))" : "",
             configuration.verificationModel(for: configuration.assistant),
             configuration.verificationThinking.rawValue,
             settings.agentContextRevision(for: context.target)?.uuidString ?? "",
@@ -299,7 +300,8 @@ final class ReReviewCoordinator {
 
     /// A one-shot human decision stays bound to the displayed head, text and account revision.
     func confirm(_ context: Context, user: GitLabAuthenticatedUser, head: String, fingerprint: String) async -> ConfirmationResult {
-        guard isCurrent(context), reReviewChecks[context]?.presentedState.canConfirm == true,
+        guard isCurrent(context), settings.pendingManualReplies(for: context.target) == nil,
+              reReviewChecks[context]?.presentedState.canConfirm == true,
               reReviewChecks[context]?.fingerprint == fingerprint,
               let displayedKey = reReviewChecks[context]?.key else { return .ignored }
         do {
@@ -316,7 +318,9 @@ final class ReReviewCoordinator {
                     policy: .reviewContent) else { return .changed }
             guard reReviewChecks[context]?.presentedState.canConfirm == true,
                   authorFeedbackAssessment(request, fingerprint)?.readiness.hasConcreteConcerns != true else { return .changed }
-            let feedback = ReReviewFeedback(discussions: discussions, authorID: user.id)
+            let feedback = ReReviewFeedback(discussions: discussions, authorID: user.id,
+                confirmedReplyNoteIDs: settings.confirmedManualReplies(for: context.target, request: request,
+                    discussions: discussions, userID: user.id))
             guard !feedback.hasUnansweredFeedback else { return .unansweredFeedback }
             manualReReviewApprovals[context] = reReviewKey(request, fingerprint: fingerprint, activeFingerprint: activeFingerprint, context: context)
             defer { manualReReviewApprovals.removeValue(forKey: context) }
@@ -328,12 +332,13 @@ final class ReReviewCoordinator {
     }
 
     func refresh(
-        for request: GitLabMergeRequest, feedback: ReReviewFeedback, draftCount: Int,
+        for request: GitLabMergeRequest, feedback suppliedFeedback: ReReviewFeedback, draftCount: Int,
         context: Context, user: GitLabAuthenticatedUser, discussions suppliedDiscussions: [GitLabMergeRequestDiscussion]? = nil
     ) async {
         guard request.projectID == context.projectID, request.iid == context.iid, isCurrent(context) else { return }
         guard runtimePermitsReReview(context) else { return }
         guard settings.automation.hasAutomaticActionConsent, settings.automation.autoReReviewEnabled,
+              settings.pendingManualReplies(for: context.target) == nil,
               isCurrent(context), request.isOpen, settings.owns(request, userID: user.id),
               settings.effectiveAutomationScope.permits(request, host: context.host, username: context.username) else {
             reReviewTasks.removeValue(forKey: context)?.task.cancel()
@@ -342,7 +347,7 @@ final class ReReviewCoordinator {
             return
         }
         let host = context.host
-        let target = MRAutomationScope.Target.mergeRequest(host: host, username: context.username, projectID: request.projectID, iid: request.iid)
+        let target = context.target
         guard reReviewsInProgress.insert(context).inserted else { return }
         defer { reReviewsInProgress.remove(context) }
         let baseline = settings.reReviewDraftBaselines[target]
@@ -350,12 +355,12 @@ final class ReReviewCoordinator {
             reReviewChecks.removeValue(forKey: context)
             reReviewTasks.removeValue(forKey: context)?.task.cancel()
             if baseline == nil {
-                settings.reReviewDraftBaselines[target] = feedback.latestPublishedReplyID
+                settings.reReviewDraftBaselines[target] = suppliedFeedback.latestPublishedReplyID
                 settings.save()
             }
             return
         }
-        let observedPublication = baseline.map { feedback.latestPublishedReplyID > $0 } == true
+        let observedPublication = baseline.map { suppliedFeedback.latestPublishedReplyID > $0 } == true
         if baseline != nil, !observedPublication {
             settings.reReviewDraftBaselines.removeValue(forKey: target)
             settings.save()
@@ -363,11 +368,6 @@ final class ReReviewCoordinator {
         guard let head = request.sha, !head.isEmpty else { return }
         let authorProgress = authorFeedbackStatus(request)
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: request.projectID, iid: request.iid)
-        let usedAssistant = settings.assistantHandoffs.contains {
-            $0.key.work == work && $0.key.username == user.username
-                && $0.execution?.state == .succeeded
-                && !feedback.addressedNotes.isDisjoint(with: $0.feedbackNoteIDs ?? [])
-        }
         let discussions: [GitLabMergeRequestDiscussion]
         if let suppliedDiscussions { discussions = suppliedDiscussions }
         else {
@@ -376,6 +376,15 @@ final class ReReviewCoordinator {
         }
         guard !Task.isCancelled, isCurrent(context), runtimePermitsReReview(context),
               settings.effectiveAutomationScope.permits(request, host: host, username: context.username) else { return }
+        let confirmedReplyIDs = settings.confirmedManualReplies(for: target, request: request,
+            discussions: discussions, userID: user.id)
+        let feedback = confirmedReplyIDs.isEmpty ? suppliedFeedback : ReReviewFeedback(
+            discussions: discussions, authorID: user.id, confirmedReplyNoteIDs: confirmedReplyIDs)
+        let usedAssistant = settings.assistantHandoffs.contains {
+            $0.key.work == work && $0.key.username == user.username
+                && $0.execution?.state == .succeeded
+                && !feedback.addressedNotes.isDisjoint(with: $0.feedbackNoteIDs ?? [])
+        }
         let activeDiscussions = GitLabMergeRequestDiscussion.activeForReview(discussions)
         guard let fingerprint = ReviewVerdict.fingerprint(discussions),
               let activeFingerprint = ReviewVerdict.fingerprint(activeDiscussions) else { return }
@@ -625,8 +634,12 @@ final class ReReviewCoordinator {
             }
             let noReply = settings.reviewParticipationPreferences.excludedIDs(host: host, username: context.username)
             let allFeedbackReady = assessment.hasNoRemainingAuthorWork(in: discussions, authorID: user.id,
-                ignoredSuggestions: activeIgnored, excludedReplyAuthorIDs: noReply)
-                && assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: user.id, excludedReplyAuthorIDs: noReply).isEmpty
+                ignoredSuggestions: activeIgnored, excludedReplyAuthorIDs: noReply, confirmedReplyNoteIDs: confirmedReplyIDs)
+            if settings.automation.publicationMode == .disabled, !allFeedbackReady {
+                reReviewChecks[context]?.state = assessment.readiness
+                notify(context, unanswered: true)
+                return
+            }
             let ownReady = (assessment.ownReviewFindings ?? []).count == ownFindingIDs.count
                 && (assessment.ownReviewFindings ?? []).allSatisfy { [.addressed, .rejected, .informational].contains($0.state) }
             recipients = pendingReviewers.filter { ownReady && (

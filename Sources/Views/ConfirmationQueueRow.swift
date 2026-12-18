@@ -66,7 +66,10 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                     }
                 }
             } else if item.requiresCommentReview {
-                Text(.CommentReview.commentReviewPending)
+                Text(item.commentReviewMessage)
+                if let url = item.manualReplyURL {
+                    Link(destination: url) { Text(.CommentReview.commentReviewOpenFeedback) }
+                }
             } else if item.canApprove {
                 if let threshold = item.metApprovalThreshold {
                     Text(.Menu.menuConfirmApprovalThreshold(String(localized: threshold.title)))
@@ -150,10 +153,10 @@ struct ConfirmationQueueRow<AdditionalActions: View>: View {
                     }
                 } else if pendingAction == .finishingCommentReview || (pendingAction == nil && item.requiresCommentReview), let onFinishCommentReview {
                     Button {
-                        guard confirmMRAction(.finishCommentReview, title: .CommentReview.commentReviewFinish) else { return }
+                        guard confirmCommentReview(item) else { return }
                         run(.finishingCommentReview, operation: onFinishCommentReview)
                     } label: {
-                        MRActionLabel(title: .CommentReview.commentReviewFinish, cta: .finishCommentReview,
+                        MRActionLabel(title: item.commentReviewTitle, cta: .finishCommentReview,
                             working: pendingAction == .finishingCommentReview)
                     }
                         .buttonStyle(.borderedProminent)

@@ -21,7 +21,7 @@ import MergeTetherRemote
               let username = monitor.glab.currentUsername else { return }
         details.issues = monitor.issueTags(for: request)
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
-        if request.isOpen, details.discussionFingerprint != nil,
+        if request.isOpen, details.discussionFingerprint != nil, monitor.settings.automation.publicationMode != .disabled,
            monitor.settings.authenticatedAccountID(host: host, username: username) != nil {
             let choices = monitor.settings.threadPublicationPermissions(for: target)
             if var threads = details.threads {

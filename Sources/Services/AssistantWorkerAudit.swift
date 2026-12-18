@@ -7,17 +7,24 @@ enum AssistantWorkerAudit {
         let observedAt: Date?
         private let approved: Bool?
         private let discussions: Discussions?
+        private let draftDigests: [Int: String]?
+
+        var checksDrafts: Bool { draftDigests != nil }
 
         init(head: String?, approved: Bool?, discussions: [GitLabMergeRequestDiscussion]?, userID: Int,
-             observedAt: Date = .now) {
+             observedAt: Date = .now, draftDigests: [Int: String]? = nil) {
             self.head = head.flatMap { GlabService.isFullGitSHA($0) ? $0 : nil }
             self.observedAt = observedAt
             self.approved = approved
             self.discussions = discussions.map { Discussions($0, userID: userID) }
+            self.draftDigests = draftDigests
         }
 
         func effects(since previous: Self, allowsPush: Bool, allowsOwnResolution: Bool) -> [AssistantJobExecution.RemoteEffect] {
             var effects: [AssistantJobExecution.RemoteEffect] = []
+            if let draftDigests, let prior = previous.draftDigests, draftDigests != prior {
+                effects.append(.changedDraft)
+            }
             if let discussions, let prior = previous.discussions {
                 if !discussions.userNotes.isSubset(of: prior.publishedNotes) { effects.append(.publishedComment) }
                 if discussions.resolvedByUser.contains(where: {
@@ -76,7 +83,7 @@ enum AssistantWorkerAudit {
     }
 
     static func capture(for request: GitLabMergeRequest, host: String, user: GitLabAuthenticatedUser,
-                        accountRevision: UInt64, glab: GlabService) async -> Snapshot? {
+                        accountRevision: UInt64, glab: GlabService, checkDrafts: Bool = false) async -> Snapshot? {
         func sameAccount() -> Bool {
             !Task.isCancelled && glab.accountRevision == accountRevision
                 && glab.resolvedHost == host && glab.currentUsername == user.username
@@ -87,12 +94,24 @@ enum AssistantWorkerAudit {
         async let currentRequest = try? glab.fetchMergeRequest(projectID: project, iid: iid, host: host)
         async let discussions = try? glab.fetchMergeRequestDiscussions(projectID: project, iid: iid, host: host, timeout: 8)
         async let approvals = try? glab.fetchMergeRequestApprovalCounts(projectID: project, iid: iid, host: host, timeout: 8)
+        var draftDigests: [Int: String]?
+        if checkDrafts {
+            guard let drafts = try? await glab.fetchOwnDraftNotes(projectID: project, iid: iid, host: host, userID: user.id)
+            else { return nil }
+            var digests: [Int: String] = [:]
+            for draft in drafts {
+                guard let id = draft.id, id > 0, draft.authorID == user.id, let body = draft.note, digests[id] == nil
+                else { return nil }
+                digests[id] = AICommentAssessmentStore.digest(body)
+            }
+            draftDigests = digests
+        }
         let (verifiedUser, live, threads, approvalCounts) = await (authenticated, currentRequest, discussions, approvals)
         guard sameAccount(), verifiedUser == user, let live, live.projectID == project, live.iid == iid,
               live.webURL == request.webURL, live.webURL.isGitLabMergeRequest(host: host, iid: iid),
               live.sourceProjectID == request.sourceProjectID, live.sourceBranch == request.sourceBranch else { return nil }
         return .init(head: live.sha, approved: approvalCounts?.approverIDs?.contains(user.id),
-                     discussions: threads, userID: user.id)
+                     discussions: threads, userID: user.id, draftDigests: draftDigests)
     }
 
     static func activeRunIndex(_ handoff: AssistantAutomationRunner.Handoff, in settings: SettingsManager) -> Int? {
@@ -138,12 +157,12 @@ enum AssistantWorkerAudit {
             settings.save()
         }
         var live = await capture(for: request, host: handoff.key.work.host, user: user,
-                                 accountRevision: accountRevision, glab: glab)
+                                 accountRevision: accountRevision, glab: glab, checkDrafts: baseline.checksDrafts)
         var comparison = await compare(live, baseline: baseline, handoff: handoff, request: request, user: user, glab: glab)
         if comparison.verdict == .unavailable, !Task.isCancelled, glab.accountRevision == accountRevision {
             try? await Task.sleep(for: retryDelay)
             live = await capture(for: request, host: handoff.key.work.host, user: user,
-                                 accountRevision: accountRevision, glab: glab)
+                                 accountRevision: accountRevision, glab: glab, checkDrafts: baseline.checksDrafts)
             comparison = await compare(live, baseline: baseline, handoff: handoff, request: request, user: user, glab: glab)
         }
         guard !Task.isCancelled else { return .unavailable }
@@ -282,7 +301,8 @@ enum AssistantWorkerAudit {
                   let request = try? await glab.fetchMergeRequest(projectID: work.projectID, iid: work.iid, host: host),
                   request.projectID == work.projectID, request.iid == work.iid, request.webURL == handoff.mergeRequestURL,
                   request.sourceProjectID == audit.sourceProjectID, request.sourceBranch == audit.sourceBranch else { continue }
-            let live = await capture(for: request, host: host, user: user, accountRevision: revision, glab: glab)
+            let live = await capture(for: request, host: host, user: user, accountRevision: revision, glab: glab,
+                                     checkDrafts: audit.baseline.checksDrafts)
             let comparison = await compare(live, baseline: audit.baseline, handoff: handoff, request: request, user: user, glab: glab)
             let verdict = comparison.verdict
             guard verdict != .unavailable, !Task.isCancelled, glab.accountRevision == revision,

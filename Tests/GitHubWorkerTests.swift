@@ -94,7 +94,7 @@ struct GitHubWorkerTests {
         #expect(api.submitted == [["Separate draft"]])
     }
 
-    @Test(arguments: ["stopped", "head", "account", "target", "disabled", "job", "publish", "quick-action", "occupied"])
+    @Test(arguments: ["stopped", "head", "account", "target", "disabled", "comments-disabled", "job", "publish", "quick-action", "occupied"])
     func workerCapabilityIsNarrowAndRevocable(_ scenario: String) async throws {
         let worker = try await Worker()
         defer { worker.cleanup() }
@@ -106,6 +106,9 @@ struct GitHubWorkerTests {
         case "account": api.userID += 1
         case "target": api.branch = "release"
         case "disabled": worker.settings.gitHubEnabled = false
+        case "comments-disabled":
+            worker.settings.automation.publicationMode = .disabled
+            _ = try await worker.access.perform(["discussions"])
         case "job": worker.settings.assistantHandoffs = []
         case "publish": command = ["publish"]
         case "quick-action": command = ["save", #"{"body":"/close"}"#]

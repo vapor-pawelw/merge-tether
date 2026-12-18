@@ -1,6 +1,11 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "commentReview.openFeedback": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open feedback"}}, "pl": {"stringUnit": {"state": "translated", "value": "Otwórz uwagi"}}}},
+    "commentReview.replyManually": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Reply to the reviewer yourself, then confirm to continue automation."}}, "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedz na uwagi samodzielnie, a potem potwierdź, aby wznowić automatyzację."}}}},
+    "commentReview.repliedContinue": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "I’ve replied. Continue"}}, "pl": {"stringUnit": {"state": "translated", "value": "Potwierdź i kontynuuj"}}}},
+    "commentReview.replyConfirmation": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "You’re confirming that you’ve responded to this feedback. MergeTether won’t send any comments. It will run the remaining checks before re-review or merge."}}, "pl": {"stringUnit": {"state": "translated", "value": "Potwierdzasz, że te uwagi mają już Twoją odpowiedź. MergeTether nie wyśle żadnych komentarzy. Przed ponowną prośbą o przegląd lub scaleniem wykona pozostałe kontrole."}}}},
+    "commentReview.manualRepliesStep": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your replies"}}, "pl": {"stringUnit": {"state": "translated", "value": "Twoje odpowiedzi"}}}},
     "commentReview.authorDecisionNeeded.%@": {
       "extractionState": "manual",
       "localizations": {

@@ -302,7 +302,7 @@ struct ReReviewFeedback: Sendable {
     var addressedNotes: Set<Int> = []
     var latestPublishedReplyID = 0
 
-    init(discussions: [GitLabMergeRequestDiscussion], authorID: Int) {
+    init(discussions: [GitLabMergeRequestDiscussion], authorID: Int, confirmedReplyNoteIDs: Set<Int> = []) {
         for discussion in discussions {
             guard !discussion.isResolvedForReview else { continue }
             let comments = discussion.notes.filter { $0.system == false }
@@ -313,7 +313,8 @@ struct ReReviewFeedback: Sendable {
                     hasUnansweredFeedback = true
                     continue
                 }
-                let addressed = latestReply > id || (note.resolved == true && note.resolvedBy?.id == authorID)
+                let addressed = latestReply > id || confirmedReplyNoteIDs.contains(id)
+                    || (note.resolved == true && note.resolvedBy?.id == authorID)
                 if addressed {
                     if latestReply > id { latestPublishedReplyID = max(latestPublishedReplyID, latestReply) }
                     addressedNotes.insert(id)

@@ -420,13 +420,25 @@ struct AutomationSettingsTab: View {
             Section {
                 HStack {
                     Picker(selection: $editor.draft.publicationChoice) {
+                        Text(.PublicationPolicy.publicationDisabled).tag(AutomationPublicationChoice.disabled)
                         Text(.AutomationProfiles.actionPrivateDrafts).tag(AutomationPublicationChoice.drafts)
-                        Text(.AutomationProfiles.matchingRules).tag(AutomationPublicationChoice.matching)
                         Text(.AutomationProfiles.allEligible).tag(AutomationPublicationChoice.all)
+                        Text(.AutomationProfiles.matchingRules).tag(AutomationPublicationChoice.matching)
                     } label: { Text(.AutomationProfiles.publishComments) }
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
+                }
+                if editor.draft.publicationChoice == .disabled {
+                    Label {
+                        Text(.PublicationPolicy.publicationDisabledHelp)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
                 if editor.draft.publicationChoice == .matching { restrictions.replyDefaults }
                 if editor.draft.canConfigureOtherReviewThreadPublication {
@@ -445,6 +457,8 @@ struct AutomationSettingsTab: View {
             } footer: {
                 if let automaticWriteBlock, automaticWriteBlock != .privateMode {
                     automaticWriteNote
+                } else if editor.draft.publicationChoice == .disabled {
+                    EmptyView()
                 } else if !editor.draft.allowAutomaticPublicActions {
                     if editor.draft.publicationChoice == .drafts {
                         Text(.AutomationProfiles.independentPublicationHelp)
@@ -455,6 +469,8 @@ struct AutomationSettingsTab: View {
                     }
                 } else if editor.draft.publishesAllComments {
                     Text(.AutomationProfiles.allCommentsHelp)
+                } else if editor.draft.publicationChoice == .drafts {
+                    Text(.Settings.settingsAutomationPublicationManualHelp)
                 } else {
                     Text(.PublicationPolicy.publicationAutomaticAllHelp)
                 }
@@ -741,12 +757,14 @@ struct AutomationDefaultActions {
     }
 
     var publication: AutomationPublicationMode {
-        policy.hasGlobalPublicationConsent && policy.automaticPublicationPolicy.hasAutomaticPublication
+        if policy.publicationMode == .disabled { return .disabled }
+        return policy.hasGlobalPublicationConsent && policy.automaticPublicationPolicy.hasAutomaticPublication
             ? policy.publicationMode : .manual
     }
 
     var publicationLabel: LocalizedStringResource {
         switch publication {
+        case .disabled: .PublicationPolicy.publicationDisabled
         case .manual: .AutomationProfiles.actionPrivateDrafts
         case .all: .AutomationProfiles.allEligible
         case .aiReplies, .filtered:

@@ -59,7 +59,8 @@ extension TodoMonitorService {
                               discussionID: String, for target: MRAutomationScope.Target,
                               expectedRequest: GitLabMergeRequest? = nil,
                               refresh: MRActionRefresh = .beforeReturning) async throws {
-        guard settings.automationGloballyEnabled, isCurrentAccount(target), let iid = target.iid, !discussionID.isEmpty,
+        guard settings.automationGloballyEnabled, settings.automation.publicationMode != .disabled,
+              isCurrentAccount(target), let iid = target.iid, !discussionID.isEmpty,
               let userID = settings.authenticatedAccountID(host: target.host, username: target.username),
               target.userID == nil || target.userID == userID else {
             throw CommentOriginOverrideCenter.ChangeError.invalidTarget
@@ -69,7 +70,8 @@ extension TodoMonitorService {
         async let discussions = glab.fetchMergeRequestDiscussions(projectID: target.projectID, iid: iid, host: target.host)
         async let authenticated = glab.fetchAuthenticatedUser(host: target.host, expectedUsername: target.username, expectedUserID: userID)
         let (live, threads, _) = try await (request, discussions, authenticated)
-        guard settings.automationGloballyEnabled, isCurrentAccount(target), glab.accountRevision == revision,
+        guard settings.automationGloballyEnabled, settings.automation.publicationMode != .disabled,
+              isCurrentAccount(target), glab.accountRevision == revision,
               settings.authenticatedAccountID(host: target.host, username: target.username) == userID,
               live.isOpen, live.projectID == target.projectID, live.iid == iid,
               live.webURL.isGitLabMergeRequest(host: target.host, iid: iid),

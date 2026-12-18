@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum AutomationPublicationChoice: Hashable { case drafts, matching, all }
+enum AutomationPublicationChoice: Hashable { case disabled, drafts, all, matching }
 
 extension AutomationSettings {
     /// AI-only replies and other filters share one editor. Keep the saved conditions
@@ -8,6 +8,7 @@ extension AutomationSettings {
     var publicationChoice: AutomationPublicationChoice {
         get {
             switch publicationMode {
+            case .disabled: .disabled
             case .manual: .drafts
             case .aiReplies, .filtered: .matching
             case .all: .all
@@ -16,8 +17,9 @@ extension AutomationSettings {
         set {
             guard newValue != publicationChoice else { return }
             if publicationMode == .aiReplies { publicationRestrictions.requireAI = true }
-            if newValue != .drafts { configurePublicationRulesIndependently() }
+            if newValue == .matching || newValue == .all { configurePublicationRulesIndependently() }
             switch newValue {
+            case .disabled: publicationMode = .disabled
             case .drafts: publicationMode = .manual
             case .matching: publicationMode = publicationRestrictions.requireAI ? .aiReplies : .filtered
             case .all: publicationMode = .all
@@ -37,6 +39,21 @@ struct PublicationAccountEdits {
         if imported && !enabled { unmarkedBots.insert(id) }
         else { unmarkedBots.remove(id) }
         rule.isBot = enabled && !imported
+    }
+}
+
+private extension PublicationAccountDefaults.Action {
+    var title: LocalizedStringResource {
+        switch self {
+        case .disabled: .PublicationPolicy.publicationDisabled
+        case .draft: .PublicationPolicy.publicationAccountDraft
+        case .aiLooking: .PublicationPolicy.publicationAccountAIOnly
+        case .publish: .AutomationProfiles.allEligible
+        }
+    }
+
+    var inheritedTitle: LocalizedStringResource {
+        .PublicationPolicy.publicationAccountDefault(String(localized: title))
     }
 }
 
@@ -92,7 +109,7 @@ struct PublicationRestrictionsSettingsView: View {
     var body: some View {
         Group {
             Section {
-                PublicationAccountsSettings(rules: filters.accountRules, edits: $accountEdits,
+                PublicationAccountsSettings(automation: automation, rules: filters.accountRules, edits: $accountEdits,
                     glab: glab, settings: settings)
             } header: {
                 Text(.PublicationPolicy.publicationAccounts)
@@ -165,6 +182,7 @@ struct PublicationRestrictionsSettingsView: View {
 }
 
 private struct PublicationAccountsSettings: View {
+    let automation: AutomationSettings
     @Binding var rules: [PublicationAccountRule]
     @Binding var edits: PublicationAccountEdits
     let glab: GlabService
@@ -232,6 +250,7 @@ private struct PublicationAccountsSettings: View {
         let isBot = (importedBot && !edits.unmarkedBots.contains(legacyID)) || rule.wrappedValue.isBot
         let legacyChoice = hasRemovedImports ? nil : settings.reviewParticipationPreferences.authorChoice(
             host: identity.host, accountID: account.id, authorID: identity.entityID)
+        let defaults = automation.publicationDefaults(for: identity, isBot: isBot, alwaysAsk: legacyChoice == .alwaysAsk)
         let handle = identity.label.hasPrefix("@") || identity.label.hasPrefix("#") ? identity.label : "@\(identity.label)"
         return DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
@@ -247,24 +266,17 @@ private struct PublicationAccountsSettings: View {
                 .help(Text(.PublicationPolicy.publicationAccountBotHelp))
                 if !isBot {
                     Picker(selection: rule.reviewFindings) {
-                        Text(.PublicationPolicy.publicationAccountUseDefaults).tag(MRAutomationPreference.default)
+                        Text(defaults.findings.inheritedTitle).tag(MRAutomationPreference.default)
+                        Text(.PublicationPolicy.publicationAccountDraft).tag(MRAutomationPreference.off)
                         Text(.AutomationProfiles.allEligible).tag(MRAutomationPreference.on)
-                        Text(.AutomationProfiles.actionPrivateDrafts).tag(MRAutomationPreference.off)
                     } label: { Text(.PublicationPolicy.publicationAccountReviewFindings) }
                 }
                 Picker(selection: rule.replies) {
-                    Text(.PublicationPolicy.publicationAccountUseDefaults).tag(PublicationAccountRule.ReplyMode.default)
-                    if !isBot || rule.wrappedValue.replies == .aiLooking {
-                        Text(.PublicationPolicy.publicationAccountAIOnly).tag(PublicationAccountRule.ReplyMode.aiLooking)
-                    }
+                    Text(defaults.replies.inheritedTitle).tag(PublicationAccountRule.ReplyMode.default)
+                    Text(.PublicationPolicy.publicationAccountDraft).tag(PublicationAccountRule.ReplyMode.privateDrafts)
+                    Text(.PublicationPolicy.publicationAccountAIOnly).tag(PublicationAccountRule.ReplyMode.aiLooking)
                     Text(.AutomationProfiles.allEligible).tag(PublicationAccountRule.ReplyMode.always)
-                    Text(.AutomationProfiles.actionPrivateDrafts).tag(PublicationAccountRule.ReplyMode.privateDrafts)
                 } label: { Text(.PublicationPolicy.publicationAccountReplies) }
-                if let legacyChoice, rule.wrappedValue.replies == .default, !isBot {
-                    Text(legacyChoice == .replyAutomatically ? .PublicationPolicy.publicationAiReplyAuthorChoiceReply
-                        : .PublicationPolicy.publicationAiReplyAuthorChoiceAsk)
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
             .padding(.top, 8)
         } label: {

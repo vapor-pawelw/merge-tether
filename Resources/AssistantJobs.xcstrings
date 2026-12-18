@@ -353,6 +353,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Nowy opublikowany komentarz z Twojego konta"}}
       }
     },
+    "assistant.jobs.audit.changed.draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your private drafts changed while comments were disabled"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoje prywatne szkice zmieniły się mimo wyłączonego komentowania"}}
+      }
+    },
     "assistant.jobs.audit.approval": {
       "extractionState": "manual",
       "localizations": {

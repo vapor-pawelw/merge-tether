@@ -232,6 +232,7 @@ struct MRHumanAction {
         }
     }
     private var requiresPublishedReply = false
+    private var commentReviewTitle: LocalizedStringResource?
     var explanation: String {
         if requiresPublishedReply { return String(localized: .MRHumanAction.mrHumanActionFeedbackReply) }
         let reason = kind == .feedback || retryIntent?.kind == .review ? AgentExplanation.summary(detail) : nil
@@ -241,7 +242,7 @@ struct MRHumanAction {
         return explanation == subject ? subject : subject + " " + explanation
     }
     var actionLabel: LocalizedStringResource {
-        if kind == .commentReview { return .CommentReview.commentReviewFinish }
+        if let commentReviewTitle { return commentReviewTitle }
         if preparedReply != nil { return .PreparedReplies.preparedRepliesReviewAction }
         return switch action {
         case .reviewRun: .MRHumanAction.mrHumanActionActionReviewRun
@@ -307,7 +308,8 @@ struct MRHumanAction {
         }
 
         if item.requiresCommentReview, item.drafts.isEmpty {
-            self.init(kind: .commentReview, action: .reviewDrafts, message: .CommentReview.commentReviewPending)
+            self.init(kind: .commentReview, action: .reviewDrafts, message: item.commentReviewMessage)
+            commentReviewTitle = item.commentReviewTitle
             return
         }
 

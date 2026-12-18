@@ -6,8 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- Publication settings put the AI and bot reply defaults first and offer **Drafts only**, **Default**, and **Always auto-publish**. Remove new and imported account rules with the trash icon beside each account, then apply the changes.
-- Set publication rules for people and bots in a single list. Choose separately when to publish new review findings on someone’s merge requests and when to reply to their comments.
+- Choose **Disabled**, **Drafts**, **Publish** or **Custom** for comments. **Disabled** keeps findings in the run summary. The agent can still fix feedback when enabled. When a reply is needed, open the feedback and choose **I’ve replied. Continue** after responding yourself.
+- In **Custom**, see the inherited setting for each account’s new review findings and replies. The AI and bot defaults appear first.
 - Use the same **Bot** checkbox for new and existing accounts. Uncheck it to keep the account and its reply settings, or use the trash icon to remove the rule. Choose **Apply Changes** to save.
 - Click anywhere on a disclosure row in Mac settings to expand or collapse it. Workflow mode menus still open independently.
 - Skip unnecessary code reviews after a clean rebase or base-branch merge on GitLab and GitHub. When the surrounding code changes, the configured verifier can point the reviewer to specific files and lines. The Event log explains skipped reviews.

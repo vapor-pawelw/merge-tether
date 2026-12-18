@@ -103,7 +103,7 @@ final class WorkerCodeHostAccess {
             let data = try await service.fetchReviewSourceFile(projectID: source, path: arguments[2], head: arguments[3], host: host)
             return try encode(["file_path": arguments[2], "encoding": "base64", "content": data.base64EncodedString()])
         case ("save", 2):
-            guard !saving else { throw CancellationError() }
+            guard !saving, job.permitsCommentDrafts(under: settings.automation) else { throw CancellationError() }
             saving = true
             defer { saving = false }
             let entry = try JSONDecoder().decode(Save.self, from: Data(arguments[1].utf8))
@@ -164,7 +164,8 @@ final class WorkerCodeHostAccess {
         }
         let expected = proof
         let authorized: CodeHostAuthorization = { [weak self] in
-            guard let self, let current = self.currentJob else { return false }
+            guard let self, let current = self.currentJob, self.job.permitsCommentDrafts(under: self.settings.automation)
+            else { return false }
             if let expected {
                 return FollowUpVerificationStore.canPush(current, configuration: self.settings.automation) &&
                     FollowUpVerificationStore.deliveryPreflight(work: self.job.key.work, username: self.user.username,

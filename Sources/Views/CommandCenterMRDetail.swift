@@ -1343,7 +1343,7 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private var threadPublicationAction: MRThreadPublicationAction? {
-        guard originAction != nil, let target = originTarget,
+        guard monitor.settings.automation.publicationMode != .disabled, originAction != nil, let target = originTarget,
               let userID = monitor.settings.authenticatedAccountID(host: target.host, username: target.username) else { return nil }
         let authenticatedTarget = target.forAccount(.init(host: target.host, username: target.username, userID: userID))
         let revision = monitor.glab.accountRevision

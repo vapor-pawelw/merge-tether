@@ -66,14 +66,19 @@ struct MREffectivePolicyPresentationTests {
         }
     }
 
-    @Test(arguments: [AutomationPublicationMode.all, .aiReplies, .filtered, .manual])
+    @Test(arguments: AutomationPublicationMode.allCases)
     func publicationExplainsTheSavedModeWithoutInventingVerifiedCounts(_ mode: AutomationPublicationMode) throws {
         try fixture { settings, _, _ in
             settings.automation.applyPreset(.full, for: .codex)
             settings.automation.publicationMode = mode
             if mode == .filtered { settings.automation.publicationRestrictions.requireAI = true }
             let result = presentation(settings)
-            #expect(result.clauses.first == (mode == .manual ? .publicationManual : .publicationAfterChecks(mode)))
+            let expected: MREffectivePolicyPresentation.Clause = switch mode {
+            case .disabled: .publicationDisabled
+            case .manual: .publicationManual
+            default: .publicationAfterChecks(mode)
+            }
+            #expect(result.clauses.first == expected)
         }
     }
 
@@ -350,7 +355,7 @@ struct MREffectivePolicyPresentationTests {
         }
     }
 
-    @Test(arguments: [AutomationPublicationMode.all, .filtered, .aiReplies, .manual])
+    @Test(arguments: AutomationPublicationMode.allCases)
     func renderingExplicitPublicationFiltersPreservesDormantValuesAndMakesNoRequests(_ mode: AutomationPublicationMode) throws {
         try fixture { settings, _, _ in
             var draft = settings.automation

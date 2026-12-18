@@ -101,6 +101,27 @@ struct AssistantWorkerAdmissionTests {
         }
     }
 
+    @Test(arguments: ["existing", "new", "edited"])
+    func disabledCommentsAuditDraftChangesWithoutAdoptingAPrivateDraft(_ scenario: String) async throws {
+        let fixture = try Fixture(assistant: .codex, scenario: "comments-disabled-\(scenario)")
+        defer { fixture.clean() }
+        let execute = {
+            try await AssistantJobExecutor.execute(fixture.handoff, settings: fixture.settings, glab: fixture.glab,
+                pipelineWorkDetector: fixture.claims, detectCLI: { _ in .ready(fixture.cli) })
+        }
+        if scenario == "existing" {
+            _ = try await execute()
+        } else {
+            await #expect(throws: AssistantJobFailure.self) { try await execute() }
+        }
+        let effects = fixture.settings.assistantHandoffs.first?.execution?.remoteEffects ?? []
+        #expect(effects == (scenario == "existing" ? [] : [.changedDraft]))
+        let instructions = try String(contentsOfFile: fixture.cli.path + ".stdin", encoding: .utf8)
+        #expect(instructions.contains("Comment mode is Disabled"))
+        #expect(!instructions.contains("save warranted private review findings"))
+        #expect(!instructions.contains("save one private reply"))
+    }
+
     @Test(arguments: AutomationAssistant.allCases, ["observed", "failed", "other-account", "changed-account", "allowed-resolution", "allowed-push", "missing-approvals"])
     func workerAuditHoldsOnlyTheAffectedMergeRequest(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let f = try Fixture(assistant: assistant, scenario: "audit-\(scenario)")
@@ -353,6 +374,7 @@ struct AssistantWorkerAdmissionTests {
             settings.automation.applyPreset(.full, for: assistant)
             if assistant == .opencode { settings.automation.openCodeModel = "fixture/test" }
             if scenario == "reply-assessment" { settings.automation.publicationMode = .aiReplies }
+            if scenario.hasPrefix("comments-disabled-") { settings.automation.publicationMode = .disabled }
             settings.automation.workflowRules[.reviewUpdate].mode = scenario.hasSuffix("no-rule") ? .off : .assistant
             settings.automation.workflowRules[.reviewUpdate].requiredLabel = "eligible"
             settings.automation.workflowRules[.reviewUpdate].targetBranches = "main"
@@ -375,7 +397,9 @@ struct AssistantWorkerAdmissionTests {
             args=sys.argv[1:]
             with pathlib.Path(__file__+'.started').open('a') as started:
                 started.write('started')
-            sys.stdin.read()
+            prompt=sys.stdin.read()
+            if "\(scenario)".startswith("comments-disabled-"):
+                pathlib.Path(__file__+'.stdin').write_text(prompt)
             if \(scenario == "audit-failed" ? "True" : "False"):
                 sys.exit(12)
             result={'status':'blocked','summary':'Synthetic task; no external effects.','blocker':'Fixture finished.','generatedDrafts':[]}
@@ -510,6 +534,10 @@ struct AssistantWorkerAdmissionTests {
                     }
                     if scenario == "reply-assessment" && workerRan {
                         return InMemoryGitLab.output(#"[{"id":72,"author_id":1,"note":"Fixed","discussion_id":"incoming"}]"#)
+                    }
+                    if scenario.hasPrefix("comments-disabled-"), workerRan || scenario != "comments-disabled-new" {
+                        let text = workerRan && scenario == "comments-disabled-edited" ? "Changed" : "Original"
+                        return try InMemoryGitLab.json([["id":72, "author_id":1, "note":text]])
                     }
                     return InMemoryGitLab.output("[]")
                 }

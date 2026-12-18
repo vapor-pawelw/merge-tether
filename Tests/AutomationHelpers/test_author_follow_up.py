@@ -54,6 +54,16 @@ class AuthorFollowUpTest(unittest.TestCase):
     def verify(self):
         return self.verifier.verify("gitlab.example.org", "1", "2", self.run["runID"], self.head, self.evidence)
 
+    def test_disabled_comments_allow_delivery_proof_but_no_reply_seal(self):
+        self.run["draftRepliesAllowed"] = False
+        self.save_run()
+        proof = self.verify()
+        self.assertTrue(proof["verified"])
+        self.drafts.append({"id": 13, "author_id": 3, "note": "User reply"})
+        with self.assertRaisesRegex(ValueError, "Disabled"):
+            self.verifier.seal("gitlab.example.org", "1", "2", proof["verificationID"], "[13]")
+        self.assertFalse((self.root / "follow-up-verifications/gitlab.example.org/1-2-me.json").exists())
+
     def test_reassigning_an_authored_merge_request_revokes_the_run(self):
         self.run["assignmentTakesPrecedence"] = True
         self.save_run()

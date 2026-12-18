@@ -1039,7 +1039,8 @@ final class MergeRequestTodoRouter {
         let noRemainingWork = selected.allSatisfy {
             assessed[$0] == .addressed || assessed[$0] == .rejected || assessed[$0] == .informational || assessed[$0] == .ignoredByUser
         }
-        let hasOwedReply = !assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: ownerID,
+        let hasOwedReply = settings.automation.publicationMode != .disabled
+            && !assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: ownerID,
             excludedReplyAuthorIDs: excluded).isDisjoint(with: selected)
         let needsWork = !assessment.automaticWorkNoteIDs.isDisjoint(with: selected) || (noRemainingWork && hasOwedReply)
         if needsWork {
@@ -1094,10 +1095,12 @@ final class MergeRequestTodoRouter {
         case .conflict, .refresh: nil
         }
         let task: String = switch intent.kind {
+        case .review where settings.automation.publicationMode == .disabled:
+            "Review or re-review this change and keep the findings in the private summary."
         case .review: glab.provider == .gitHub
             ? "Review or re-review this pull request. Save warranted findings as private GitHub review drafts."
             : AssistantAutomationRunner.TaskIntent.routedReview
-        case .followUp: "First assess the specified reviewer comments on my MR against the current code and discussion. Informational summaries or accepted feedback require no code changes or reply. For warranted actionable feedback only, implement fixes, verify and push only within the configured author-follow-up permission, then save verified private replies."
+        case .followUp: "First assess the specified reviewer comments on my MR against the current code and discussion. Informational summaries or accepted feedback require no code changes or reply. For warranted actionable feedback only, implement fixes, verify and push only within the configured author-follow-up permission, then \(settings.automation.publicationMode == .disabled ? "report the evidence privately" : "save verified private replies")."
         case .pipeline: AssistantAutomationRunner.TaskIntent.routedPipeline
         case .conflict: "Resolve conflicts in an isolated worktree. Do not push unless the separate conflict-push permission below authorizes it."
         case .refresh: "Refresh current merge request state."

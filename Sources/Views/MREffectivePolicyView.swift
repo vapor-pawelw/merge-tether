@@ -109,7 +109,7 @@ extension MREffectivePolicyPresentation.Clause {
     var symbol: String {
         switch self {
         case .publicationAfterChecks: "text.bubble"
-        case .publicationManual, .approvalManual, .mergeManual, .deliveryManual: "hand.raised"
+        case .publicationManual, .publicationDisabled, .approvalManual, .mergeManual, .deliveryManual: "hand.raised"
         case .mergeAfterChecks, .approvalAfterChecks, .requiresVerification: "checkmark.shield"
         case .workerAuditPending: "hourglass"
         case .draftPaused, .scopePaused, .automationOff: "pause.fill"
@@ -137,8 +137,10 @@ extension MREffectivePolicyPresentation.Clause {
             case .aiReplies: .EffectivePolicy.policyPublicationAi
             case .filtered: .EffectivePolicy.policyPublicationFiltered
             case .manual: .EffectivePolicy.policyPublicationThreads
+            case .disabled: .PublicationPolicy.publicationDisabledStatus
             }
         case .publicationManual: .EffectivePolicy.policyPublicationManual
+        case .publicationDisabled: .PublicationPolicy.publicationDisabledStatus
         case .mergeManual: .EffectivePolicy.policyMergeManual
         case .mergeAfterChecks: .EffectivePolicy.policyMergeChecks
         case .approvalManual: .EffectivePolicy.policyApprovalManual

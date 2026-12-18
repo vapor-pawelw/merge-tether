@@ -8,6 +8,7 @@ extension MergeRequestAttentionMonitor.Item {
             && incomingReplyDiscussionIDs == previous.incomingReplyDiscussionIDs
             && ownPublishedReplies == previous.ownPublishedReplies
             && requiresCommentReview == previous.requiresCommentReview
+            && manualReplies == previous.manualReplies
             && commentReviewSnapshot == previous.commentReviewSnapshot
             && reviewingAssessment == previous.reviewingAssessment
             && reviewingActivity == previous.reviewingActivity

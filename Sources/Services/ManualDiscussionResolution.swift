@@ -62,14 +62,14 @@ enum ManualDiscussionResolution {
     static func plan(discussions: [GitLabMergeRequestDiscussion], assessment: ReReviewAssessment?,
                      authorID: Int, pendingDraftCount: Int,
                      ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = [],
-                     ownReviewFindingIDs: Set<Int> = []) -> Plan {
+                     ownReviewFindingIDs: Set<Int> = [], confirmedReplyNoteIDs: Set<Int> = []) -> Plan {
         let open = discussions.filter { $0.reviewRoot?.resolvable == true && $0.reviewRoot?.resolved == false }
         let valid = assessment.flatMap {
             (try? $0.reviewers(in: discussions, authorID: authorID, ignoredSuggestions: ignoredSuggestions,
                 excludedReplyAuthorIDs: excludedReplyAuthorIDs)) != nil ? $0 : nil
         }
         let missingReplies = valid?.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID,
-            excludedReplyAuthorIDs: excludedReplyAuthorIDs) ?? []
+            excludedReplyAuthorIDs: excludedReplyAuthorIDs).subtracting(confirmedReplyNoteIDs) ?? []
         let verdicts = Dictionary((valid?.notes ?? []).map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
         let own = Dictionary((valid?.ownReviewFindings ?? []).map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
         let hasEvidence = fingerprint(discussions) != nil && pendingDraftCount == 0 && valid != nil
@@ -161,7 +161,9 @@ enum ManualDiscussionResolution {
         let plan = plan(discussions: threads, assessment: assessment, authorID: user.id, pendingDraftCount: drafts,
             ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: threads, for: target),
             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: host, username: username),
-            ownReviewFindingIDs: Set(GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: user.id).compactMap(\.id)))
+            ownReviewFindingIDs: Set(GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: user.id).compactMap(\.id)),
+            confirmedReplyNoteIDs: settings.confirmedManualReplies(for: target, request: request,
+                discussions: threads, userID: user.id))
         guard glab.accountRevision == revision, glab.resolvedHost == host, glab.currentUsername == username,
               settings.agentContextRevision(for: target) == agentContextRevision,
               try MergeSubmissionFingerprint.configuration(settings) == configuration,

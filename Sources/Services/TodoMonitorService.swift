@@ -426,7 +426,9 @@ final class TodoMonitorService {
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
             return assessment.hasNoRemainingAuthorWork(in: discussions, authorID: authorID,
                 ignoredSuggestions: self.settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
-                excludedReplyAuthorIDs: self.settings.reviewParticipationPreferences.excludedIDs(host: host, username: username))
+                excludedReplyAuthorIDs: self.settings.reviewParticipationPreferences.excludedIDs(host: host, username: username),
+                confirmedReplyNoteIDs: self.settings.confirmedManualReplies(for: target, request: request,
+                    discussions: discussions, userID: authorID))
         }
         authoredMergeRequests.authorFeedbackStatus = { [weak self] request in
             self?.attention.authorFeedbackCoordinator?.status(projectID: request.projectID, iid: request.iid)

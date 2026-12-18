@@ -44,6 +44,7 @@ final class MergeRequestAttentionMonitor {
         var url: URL
         var lifecycleCompletionID: UUID?
         var requiresCommentReview = false
+        var manualReplies: ManualReplyCheckpoint?
         var commentReviewSnapshot: CommentReviewSnapshot?
         /// The current user's unpublished drafts, shown in Ready for your OK.
         var drafts: [GitLabDraftNote] = []
@@ -124,6 +125,19 @@ final class MergeRequestAttentionMonitor {
         }
 
         var authoredRequest: GitLabMergeRequest? { isAuthored ? mergeRequest : nil }
+        var manualReplyURL: URL? {
+            guard let manualReplies else { return nil }
+            return manualReplies.noteIDs.min().flatMap(url.reviewNoteURL) ?? url
+        }
+        var commentReviewTitle: LocalizedStringResource {
+            manualReplies == nil ? .CommentReview.commentReviewFinish : .CommentReview.commentReviewRepliedContinue
+        }
+        var commentReviewMessage: LocalizedStringResource {
+            manualReplies == nil ? .CommentReview.commentReviewPending : .CommentReview.commentReviewReplyManually
+        }
+        var commentReviewConfirmation: String? {
+            manualReplies == nil ? nil : String(localized: .CommentReview.commentReviewReplyConfirmation)
+        }
         var canFinishCommentReview: Bool {
             requiresCommentReview && drafts.isEmpty && commentReviewSnapshot?.covers(mergeRequest) == true
         }
@@ -567,8 +581,8 @@ final class MergeRequestAttentionMonitor {
                     guard MRAttentionRecord.sameContext(item.mergeRequest, request),
                           item.observedEvidenceContext.discussionContent == ReviewVerdict.discussionContentDigest(discussions) else { return }
                     Self.applyDiscussionFeedback(to: &item, discussions: discussions, userID: user.id)
-                    applyReReviewPresentation(&item, unanswered: ReReviewFeedback(
-                        discussions: discussions, authorID: user.id).hasUnansweredFeedback)
+                    applyReReviewPresentation(&item, unanswered: reReviewFeedback(for: request, discussions: discussions,
+                        target: target, userID: user.id).hasUnansweredFeedback)
                 }
             }
             onScopedAuthorFeedbackChecked?(target, revision)
@@ -1422,7 +1436,7 @@ final class MergeRequestAttentionMonitor {
                 id: id, title: mr.title, url: mr.webURL, drafts: candidates[id]?.drafts ?? [],
                 draftFromTodo: candidates[id]?.draftFromTodo ?? false, mergeRequest: mr, isAuthored: glab.owns(mr, userID: user.id)
             )
-            item.requiresCommentReview = commentReviewPending(id, account: account)
+            applyCommentReview(to: &item, account: account)
             if item.isAuthored {
                 observedOwnedIDs.insert(id)
                 item.catalogIssues = CatalogIssue.observed(in: mr)
@@ -1667,13 +1681,13 @@ final class MergeRequestAttentionMonitor {
                             feedback, discussions, contextDraftIDs, recoveryRequest, recoveryReadStartedAt, approvalRead)
                     }
                 }
-                for await (var item, draftFailure, discussionFailure, feedback, discussions, workerDraftIDs,
+                for await (var item, draftFailure, discussionFailure, var feedback, discussions, workerDraftIDs,
                            recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
                     guard isCurrent(account, revision: revision) else { return }
                     let success = draftFailure == nil && discussionFailure == nil
                     settings?.observeCommentReview(item.drafts.filter { publishedDrafts[item.id]?.contains($0) != true },
                         for: commentReviewTarget(item.id, account: account), revision: reviewRevisions[item.id] ?? 0)
-                    item.requiresCommentReview = commentReviewPending(item.id, account: account)
+                    applyCommentReview(to: &item, account: account)
                     if item.requiresCommentReview {
                         item.approvalObservation = .unchecked; item.reReviewFeedbackChecked = false
                     }
@@ -1825,6 +1839,10 @@ final class MergeRequestAttentionMonitor {
                             approvalRevision: item.approvalProgress.map(Self.approvalRevision),
                             scopedRefresh: feedbackDecision != nil)
                     }
+                    if let request = item.authoredRequest, let discussions, settings?.automation.publicationMode == .disabled {
+                        feedback = reReviewFeedback(for: request, discussions: discussions,
+                            target: commentReviewTarget(item.id, account: account), userID: user.id)
+                    }
                     if automaticResume == nil, success, let feedback, let request = item.authoredRequest {
                         reReviewCandidates.append((request, feedback, item.draftCount))
                     }
@@ -1903,7 +1921,7 @@ final class MergeRequestAttentionMonitor {
                 results[index].drafts.removeAll { published.contains($0) }
                 if results[index].drafts.isEmpty { results[index].requiresDiscussionRecheck = false }
             }
-            results[index].requiresCommentReview = commentReviewPending(id, account: account)
+            applyCommentReview(to: &results[index], account: account)
             if results[index].requiresCommentReview {
                 results[index].approvalObservation = .unchecked
                 results[index].reReviewFeedbackChecked = false
@@ -2557,6 +2575,12 @@ final class MergeRequestAttentionMonitor {
         settings?.pendingCommentReviews.contains(commentReviewTarget(id, account: account)) == true
     }
 
+    private func applyCommentReview(to item: inout Item, account: Account) {
+        let target = commentReviewTarget(item.id, account: account)
+        item.requiresCommentReview = settings?.pendingCommentReviews.contains(target) == true
+        item.manualReplies = settings?.pendingManualReplies(for: target)
+    }
+
     func canIgnoreReviewFindings(in item: Item) -> Bool {
         guard let account, isCurrent(account), let user, let request = item.mergeRequest else { return false }
         return request.isOpen && request.author.id != user.id && !item.isAuthored
@@ -2653,7 +2677,7 @@ final class MergeRequestAttentionMonitor {
             signalAutomaticActionIdle()
         }
         let finished = await reconcileCommentReview(id, account: account, user: user,
-            proof: .explicit(snapshot, displayed.url), reviewRevision: reviewRevision)
+            proof: .explicit(snapshot, displayed.url, displayed.manualReplies), reviewRevision: reviewRevision)
         if finished { await refreshReReviewAfterPublication(id, account: account, user: user, finishedCommentReview: true) }
         return finished
     }
@@ -2707,6 +2731,10 @@ final class MergeRequestAttentionMonitor {
             if case .automaticPublication(let receipt) = proof {
                 return settings.automaticCommentReviewCompletion(for: target) == receipt
             }
+            if case .explicit(_, _, let displayed) = proof {
+                return settings.pendingManualReplies(for: target) == displayed
+                    && (displayed == nil || displayed?.userID == user.id)
+            }
             return true
         }
         do {
@@ -2743,7 +2771,18 @@ final class MergeRequestAttentionMonitor {
             case .manualPublication:
                 if outcome != .completed { settings.beginCommentReview(for: target) }
             }
-            if outcome == .completed { settings.completeCommentReview(for: target) }
+            if outcome == .completed, let pending = settings.pendingManualReplies(for: target) {
+                guard proof.isExplicit else { return false }
+                guard settings.owns(observed.request, userID: user.id),
+                      pending.matches(observed.request, discussions: observed.discussions, userID: user.id)
+                else { confirmationStates[id] = .changed; return false }
+                guard settings.confirmManualReplies(pending, for: target) else {
+                    confirmationStates[id] = .failed
+                    return false
+                }
+            } else if outcome == .completed {
+                settings.completeCommentReview(for: target)
+            }
             if outcome == .changed { confirmationStates[id] = .changed }
             updateItem(id) {
                 // Keep the checkpoint open on stale reads, but never offer an already
@@ -4034,7 +4073,7 @@ final class MergeRequestAttentionMonitor {
             item.personalReplySources = item.personalReplySources.filter { draftID, _ in unchanged(draftID) }
         }
         if let account {
-            item.requiresCommentReview = commentReviewPending(id, account: account)
+            applyCommentReview(to: &item, account: account)
             if item.requiresCommentReview { item.approvalObservation = .unchecked; item.reReviewFeedbackChecked = false }
         }
         if item.drafts.isEmpty { item.awaitingRemoteVerification = false; item.requiresDiscussionRecheck = false }
@@ -4230,14 +4269,20 @@ final class MergeRequestAttentionMonitor {
             activeFingerprint: activeFingerprint, context: reReviewContext(id, account: account))
     }
 
+    private func reReviewFeedback(for request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion],
+                                  target: MRAutomationScope.Target, userID: Int) -> ReReviewFeedback {
+        ReReviewFeedback(discussions: discussions, authorID: userID, confirmedReplyNoteIDs:
+            settings?.confirmedManualReplies(for: target, request: request, discussions: discussions, userID: userID) ?? [])
+    }
+
     private func applyReReviewPresentation(_ item: inout Item, unanswered: Bool) {
         guard let account else { return }
-        item.requiresCommentReview = commentReviewPending(item.id, account: account)
+        applyCommentReview(to: &item, account: account)
         if item.requiresCommentReview { item.approvalObservation = .unchecked }
         let status = reReviewCoordinator?.currentStatus(for: reReviewContext(item.id, account: account),
             request: item.mergeRequest, fingerprint: item.observedDiscussionFingerprint,
             activeFingerprint: item.observedActiveDiscussionFingerprint, authorID: user?.id)
-        item.reReviewReadiness = status?.state
+        item.reReviewReadiness = item.manualReplies == nil ? status?.state : nil
         item.reReviewRetryNotice = status?.retryNotice
         item.reReviewFingerprint = status?.fingerprint
         item.reReviewFeedbackChecked = status != nil && !unanswered && item.drafts.isEmpty && !item.requiresCommentReview

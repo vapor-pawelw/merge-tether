@@ -57,11 +57,12 @@ struct MRAutomationScopeEditor {
     var hasActionExceptions: Bool { (choice == .on && hasSavedActionOverrides) || hasIndependentApprovalPreference }
 
     func canChoose(_ action: MRAutomaticAction) -> Bool {
-        !globallySuspended && (choice == .on || (choice == .default && action == .approval && hasIndependentApprovalPreference))
+        !globallySuspended && (action != .commentPublication || settings.automation.publicationMode != .disabled)
+            && (choice == .on || (choice == .default && action == .approval && hasIndependentApprovalPreference))
     }
 
     func displayedPreference(for action: MRAutomaticAction) -> MRAutomationPreference {
-        guard !globallySuspended else { return .off }
+        guard !globallySuspended, action != .commentPublication || settings.automation.publicationMode != .disabled else { return .off }
         switch choice {
         case .on: return settings.storedActionPreference(action, for: target)
         case .off: return .off
@@ -70,9 +71,7 @@ struct MRAutomationScopeEditor {
             guard action == .commentPublication else { return .default }
             let automation = settings.configuredAutomation
             guard summary.active, automation.hasGlobalPublicationConsent else { return .off }
-            let enabled = automation.publicationMode != .manual
-                && (automation.publicationMode != .filtered || automation.publicationRestrictions.hasConditions)
-            return enabled ? .on : .off
+            return automation.automaticPublicationPolicy.hasAutomaticPublication ? .on : .off
         }
     }
 

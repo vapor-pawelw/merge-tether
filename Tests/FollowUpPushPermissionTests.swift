@@ -166,6 +166,11 @@ struct FollowUpPushPermissionTests {
             FollowUpVerificationStore.publicationReceipts(work: work, username: "me", settings: settings, in: folder)
         }
         #expect(Set(candidates().map(\.verificationID)) == [oldClaims.verificationID, newClaims.verificationID])
+        let configured = settings.automation
+        settings.automation.publicationMode = .disabled
+        #expect(candidates().isEmpty)
+        settings.automation = configured
+        #expect(Set(candidates().map(\.verificationID)) == [oldClaims.verificationID, newClaims.verificationID])
         settings.assistantHandoffs[1].execution?.state = .blocked
         #expect(candidates().isEmpty)
         oldClaims = try independentlyAssess(oldProof, settings: settings, folder: folder)
@@ -218,6 +223,22 @@ struct FollowUpPushPermissionTests {
         settings.automation.scope.mode = .selected
         #expect(FollowUpVerificationStore.contextReceipts(work: work, username: "me", settings: settings, in: folder) == [sealed])
         #expect(FollowUpVerificationStore.publicationReceipts(work: work, username: "me", settings: settings, in: folder).isEmpty)
+    }
+
+    @Test func disabledWorkerCannotSupplyDraftProvenanceEvenAfterSwitchingToPublish() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var origin = job(.succeeded)
+        var configuration = AutomationSettings()
+        configuration.publicationMode = .disabled
+        origin.configurationSnapshot = configuration
+        let receipt = proof(run: origin, draftID: 12)
+        let path = FollowUpVerificationStore.recordURL(kind: "follow-up-verifications", work: work, username: "me", in: directory)
+        try write(receipt, to: path)
+        let input = FollowUpVerificationStore.ReceiptReadInput(handoffs: [origin], events: [], assistant: .codex,
+            authenticatedRecoveries: [:])
+        #expect(FollowUpVerificationStore.recoveryOrigins(work: work, username: "me", input: input, in: directory).isEmpty)
+        #expect(FollowUpVerificationStore.contextReceipts(work: work, username: "me", input: input, in: directory).isEmpty)
     }
 
     @Test(arguments: ["queued", "running", "failed", "blocked", "cancelled", "interrupted", "unknown", "succeeded"])

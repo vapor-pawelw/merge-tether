@@ -171,8 +171,9 @@ enum AssistantJobExecutor {
             try await AssistantJobJournal.save(reviewed, for: handoff)
             return reviewed
         }
-        let generationBaseline = try? await glab.fetchOwnDraftNotes(projectID: request.projectID, iid: request.iid,
-            host: handoff.key.work.host, userID: user.id)
+        let allowsDrafts = handoff.permitsCommentDrafts(under: settings.automation)
+        let generationBaseline = allowsDrafts ? try? await glab.fetchOwnDraftNotes(projectID: request.projectID,
+            iid: request.iid, host: handoff.key.work.host, userID: user.id) : nil
         if let repair = handoff.draftRepair {
             try DraftReplyRepair.validateReservedDraft(repair, drafts: generationBaseline, request: request,
                 user: user, host: handoff.key.work.host)
@@ -185,7 +186,7 @@ enum AssistantJobExecutor {
             the authenticated user must be on that list. With no assignees, that user must be the author.
             A current assignee qualifies even when someone else created the MR. Use this definition of ownership when applying local MR skills
             and earlier task instructions. The current task's push and other \(provider.name) permissions still apply.
-            Re-read current discussions before sending or drafting a reply and the live source before pushing.
+            Re-read current discussions and the live source before any permitted write.
             If another assignee already addressed the request fully, skip a duplicate change or comment. Retest and deliver
             only a concrete remaining improvement based on the latest source. Stop if the MR was handed off.
 
@@ -194,12 +195,14 @@ enum AssistantJobExecutor {
             The current task's push and other \(provider.name) permissions still apply.
 
             """ } else { "" }
-        let completionInstructions = settings.owns(request, userID: user.id) ? """
+        let completionInstructions = if !allowsDrafts {
+            AssistantAutomationRunner.commentsDisabledInstructions
+        } else if settings.owns(request, userID: user.id) { """
             For an author follow-up that owes a reviewer reply, implementing and verifying the warranted fix and saving,
             re-fetching and sealing its private reply completes the worker's part. Publication belongs to MergeTether's separate policy checks.
             If no incoming reviewer reply is owed, skip drafting and sealing. Complete the assigned repair and required
             remote-head and content verification, then report succeeded with the verified result in task history.
-            """ : """
+            """ } else { """
             On someone else's MR, save warranted private review findings even when no incoming reviewer reply is owed.
             Review-only findings do not use author-follow-up sealing. Preserve the review's scope and separate publication permissions.
 
@@ -230,13 +233,13 @@ enum AssistantJobExecutor {
             Confirmations of fixes, acknowledgements, minor corrections and uncertain disagreements belong in the review
             verdict or run result unless they answer an outstanding request directed at us.
             This limit applies to human and bot threads started by someone else and overrides broader reply guidance for those threads.
-            """
+            """ }
         let assessmentTarget = handoff.key.automationTarget
         let decidingAccount = user.account(on: assessmentTarget.host)
         let boundAssessmentTarget = assessmentTarget.forAccount(decidingAccount)
         let legacyUsernames = settings.unambiguousLegacyUsernames(for: decidingAccount)
         let assessmentPolicy = settings.publicationPolicy(for: assessmentTarget)
-        let mayAssess = settings.permitsAutomaticAction(.commentPublication, for: request, target: assessmentTarget)
+        let mayAssess = allowsDrafts && settings.permitsAutomaticAction(.commentPublication, for: request, target: assessmentTarget)
             && assessmentPolicy.requiresAI
             && assessmentPolicy.covers(request, host: assessmentTarget.host)
             && (handoff.workflow != .followUp || handoff.followUpPushAllowed == true)
@@ -297,6 +300,14 @@ enum AssistantJobExecutor {
                 $0.id == previousID && $0.key.work == handoff.key.work && $0.key.username == handoff.key.username
             }?.execution?.attentionExplanation
         }
+        let draftDeclarations = allowsDrafts ? """
+            In generatedDrafts, list only private drafts you actually created or substantially rewrote in THIS run,
+            as {id,bodySHA256,extraContext,proposedSolution}. Re-fetch each exact draft and compute SHA-256 from its exact parsed UTF-8 note body,
+            preserving whitespace and Unicode. Do not list untouched, user-created or merely observed drafts.
+            Return [] when you saved no generated drafts. This declaration records authorship for display only:
+            it grants no publication, approval or verification permission and never replaces a follow-up seal.
+            \(AssistantJobResult.extraContextInstructions)
+            """ : ""
         let instructions = handoff.prompt + """
 
             This is a headless MergeTether run. Do not open coding-agent desktop apps, create GUI chats, or request interactive input.
@@ -323,11 +334,11 @@ enum AssistantJobExecutor {
             Runtime recovery does not authorize replaying \(provider.name) writes or expanding task permissions.
             If safe recovery or readiness cannot be established within the bound, report the exact command and remaining cause.
             \(handoff.retryRecovery?.workerInstructions(previousBlocker: previousManualBlocker) ?? "")
-            Informational acknowledgements are performed by MergeTether after its current verifier and policy checks.
+            \(allowsDrafts ? "Informational acknowledgements are performed by MergeTether after its current verifier and policy checks." : "")
             Do not add reactions or resolve purely informational threads in this worker, even if an installed
             general instruction grants that permission outside this headless run. Do not create courtesy reply drafts.
             Existing explicit permissions for resolving your own substantive review findings remain unchanged.
-            \(AssistantAutomationRunner.authorRepairReportingInstructions)
+            \(allowsDrafts ? AssistantAutomationRunner.authorRepairReportingInstructions : "")
             A writable private temporary directory is supplied in TMPDIR, TMP and TEMP, and in JAVA_TOOL_OPTIONS
             as java.io.tmpdir. Preserve that JVM option when invoking Maven or Gradle; if a wrapper overrides it,
             pass -Djava.io.tmpdir with TMPDIR explicitly. Do not disable tests to work around temporary-file failures.
@@ -364,17 +375,12 @@ enum AssistantJobExecutor {
             \(assignmentInstructions + completionInstructions)
             When only publication, reviewer acceptance, approval or merge is pending, report succeeded with those next
             steps in summary; do not wait for publication or classify that wait as unfinished worker work.
-            Return status blocked if assigned code, tests, remote delivery or reply preparation remains unfinished,
+            Return status blocked if assigned code, tests or remote delivery remains unfinished\(allowsDrafts ? ", reply preparation is incomplete" : ""),
             a required tool was denied, or meaningful verification is missing.
             An explicit participant opt-out from reviews or further contact needs no reply, private draft,
             reaction, resolution or renewed invitation. Preserve and fix independent technical defects in a
             mixed note, but report that work in the run result without contacting the opted-out participant.
-            In generatedDrafts, list only private drafts you actually created or substantially rewrote in THIS run,
-            as {id,bodySHA256,extraContext,proposedSolution}. Re-fetch each exact draft and compute SHA-256 from its exact parsed UTF-8 note body,
-            preserving whitespace and Unicode. Do not list untouched, user-created or merely observed drafts.
-            Return [] when you saved no generated drafts. This declaration records authorship for display only:
-            it grants no publication, approval or verification permission and never replaces a follow-up seal.
-            \(AssistantJobResult.extraContextInstructions)
+            \(draftDeclarations)
             \(assessmentInstructions)
             Include the MR link, actions, verification and remaining blockers in summary. Do not claim private drafts were saved unless re-fetched.
             \(AgentExplanation.instructions(for: "blocker"))
@@ -427,7 +433,7 @@ enum AssistantJobExecutor {
         let beforeLaunch: @Sendable () async throws -> Void = { @MainActor in
             if AssistantWorkerAudit.activeRunIndex(handoff, in: settings) != nil {
                 authorization.auditBaseline = await AssistantWorkerAudit.capture(for: request, host: handoff.key.work.host,
-                    user: user, accountRevision: accountRevision, glab: glab)
+                    user: user, accountRevision: accountRevision, glab: glab, checkDrafts: !allowsDrafts)
             }
             // Unattended runs need comparable evidence afterwards; without a baseline they do not start.
             if handoff.manual != true, authorization.auditBaseline?.isComplete != true { throw ExecutionError.auditUnavailable }
@@ -553,6 +559,9 @@ enum AssistantJobExecutor {
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
             result = try AssistantJobResult.claude(output.stdout)
+        }
+        guard allowsDrafts || result.generatedDrafts?.isEmpty != false else {
+            throw AssistantJobResult.Error.invalidResult
         }
         } catch let interruption as ProcessRunner.WorkerInterruption {
             _ = await auditRemoteEffects(requireReconciliation: true)
@@ -801,6 +810,10 @@ enum AssistantJobExecutor {
 
     static func validateConfiguration(_ handoff: AssistantAutomationRunner.Handoff, automation: AutomationSettings) throws {
         guard !handoff.isObsoleteReminder else { throw ExecutionError.disabledPermission }
+        // A job queued before comments were disabled may still instruct the worker to write drafts.
+        guard automation.publicationMode != .disabled || handoff.configurationSnapshot?.publicationMode == .disabled,
+              handoff.draftRepair == nil || handoff.permitsCommentDrafts(under: automation)
+        else { throw ExecutionError.disabledPermission }
         guard automation.selectedAssistant != nil else { throw ExecutionError.cliUnavailable }
         let project = handoff.mergeRequestURL?.gitLabProjectPath ?? ""
         let manual = handoff.manual == true

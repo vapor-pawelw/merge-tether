@@ -117,14 +117,14 @@ private struct CommandCenterMRCardContent: View {
                     if presentation.showsAdditionalCommentReview || finishingCommentReview {
                         Button {
                             markReviewSeen()
-                            guard confirmMRAction(.finishCommentReview, title: .CommentReview.commentReviewFinish) else { return }
+                            guard confirmCommentReview(item) else { return }
                             finishingCommentReview = true
                             Task {
                                 defer { finishingCommentReview = false }
                                 await monitor.attention.finishCommentReview(item)
                             }
                         } label: {
-                            MRActionProgressLabel(working: finishingCommentReview) { Text(.CommentReview.commentReviewFinish) }
+                            MRActionProgressLabel(working: finishingCommentReview) { Text(item.commentReviewTitle) }
                         }
                         .buttonStyle(.bordered)
                         .disabled(isStarting || finishingCommentReview || presentation.actionsBlocked || !presentation.confirmationOffers.finishCommentReview)
@@ -484,8 +484,11 @@ private struct CommandCenterMRCardContent: View {
             }
         case .reviewDrafts:
             if action.kind == .commentReview {
-                primary(.CommentReview.commentReviewFinish, cta: .finishCommentReview, enabled: item.canFinishCommentReview) {
-                    guard confirmMRAction(.finishCommentReview, title: .CommentReview.commentReviewFinish) else { return }
+                if let url = item.manualReplyURL {
+                    Link(destination: url) { Text(.CommentReview.commentReviewOpenFeedback) }
+                }
+                primary(item.commentReviewTitle, cta: .finishCommentReview, enabled: item.canFinishCommentReview) {
+                    guard confirmCommentReview(item) else { return }
                     start { await monitor.attention.finishCommentReview(item) }
                 }
             } else {

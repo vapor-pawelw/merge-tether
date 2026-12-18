@@ -3,6 +3,36 @@ import Testing
 @testable import MergeTether
 
 struct AutomaticPublicationPolicyTests {
+    @MainActor @Test func disabledCommentsKeepThreadAndRequestOverridesDormantAcrossRestart() throws {
+        let suite = "ManualCommentTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let account = GitLabAccountIdentity(host: host, username: "alice", userID: 7)
+        try #require(settings.bindAuthenticatedAccount(account))
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: "alice", projectID: 1, iid: 2)
+        settings.automation.applyPreset(.full, for: .codex)
+        settings.automation.scope[target] = .forceOn
+        settings.setActionPreference(.on, for: .commentPublication, target: target)
+        try #require(settings.setThreadPublication(.on, discussionID: "thread", for: target))
+        let disabled = try #require(AutomationPublicationMode(rawValue: "disabled"))
+        settings.automation.publicationMode = disabled
+        try #require(settings.save())
+
+        let restored = SettingsManager(defaults: defaults)
+        try #require(restored.bindAuthenticatedAccount(account))
+        let policy = restored.publicationPolicy(for: target)
+        #expect(policy.mode == disabled)
+        #expect(!policy.hasAutomaticPublication)
+        #expect(!restored.automation.canConfigureOtherReviewThreadPublication)
+        let reply = try draft()
+        #expect(!restored.automation.publishesAutomatically(any: [reply]))
+        #expect(try !policy.couldAllow(draft(authorID: 7), request: request(), userID: 7, host: host))
+        restored.automation.publicationChoice = .matching
+        #expect(restored.publicationPolicy(for: target).hasAutomaticPublication)
+        #expect(restored.threadPublicationPermissions(for: target) == ["thread": .on])
+    }
+
     @Test func threadOnOverridesInheritedPublicationConditionsForThatThread() throws {
         let request = try request()
         let reply = try draft(authorID: request.author.id)

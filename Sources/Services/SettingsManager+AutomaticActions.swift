@@ -35,9 +35,11 @@ extension SettingsManager {
         var confirmedPublishedDraftIDs: Set<Int> = []
         var automaticPublication: AutomaticPublication?
         var regeneratedDrafts: Set<RegeneratedDraft>?
+        var manualReplies: ManualReplyCheckpoint?
+        var confirmedReplies: ManualReplyCheckpoint?
 
         private enum CodingKeys: String, CodingKey {
-            case observedDraftIDs, automaticPublication, regeneratedDrafts
+            case observedDraftIDs, automaticPublication, regeneratedDrafts, manualReplies, confirmedReplies
             case confirmedPublishedDraftIDs = "automaticallyPublishedDraftIDs"
         }
     }
@@ -112,6 +114,7 @@ extension SettingsManager {
 
     func canAutomaticallyFinishCommentReview(for target: MRAutomationScope.Target) -> Bool {
         guard pendingCommentReviews.contains(target), let progress = commentReviewProgress[target],
+              pendingManualReplies(for: target) == nil,
               !progress.observedDraftIDs.isEmpty else { return false }
         return progress.observedDraftIDs.isSubset(of: progress.confirmedPublishedDraftIDs)
     }
@@ -119,6 +122,59 @@ extension SettingsManager {
     func beginCommentReview(for target: MRAutomationScope.Target) {
         guard target.iid != nil, pendingCommentReviews.insert(target).inserted else { return }
         save()
+    }
+
+    func pendingManualReplies(for target: MRAutomationScope.Target) -> ManualReplyCheckpoint? {
+        guard automation.publicationMode == .disabled, pendingCommentReviews.contains(target) else { return nil }
+        return commentReviewProgress[target]?.manualReplies
+    }
+
+    func waitForManualReplies(_ checkpoint: ManualReplyCheckpoint, for target: MRAutomationScope.Target) {
+        guard automation.publicationMode == .disabled, target.iid != nil,
+              pendingManualReplies(for: target) != checkpoint else { return }
+        pendingCommentReviews.insert(target)
+        var progress = commentReviewProgress[target] ?? .init()
+        progress.manualReplies = checkpoint
+        progress.automaticPublication = nil
+        commentReviewProgress[target] = progress
+        save()
+    }
+
+    /// Keep the ordinary review hold when its old reply request no longer describes the MR.
+    /// A new assessment may ask for replies again. The old button can no longer confirm them.
+    func invalidateChangedReplyRequest(for target: MRAutomationScope.Target, request: GitLabMergeRequest,
+                                       discussions: [GitLabMergeRequestDiscussion], userID: Int) {
+        guard let pending = pendingManualReplies(for: target), pending.userID == userID,
+              request.projectID == target.projectID, request.iid == target.iid,
+              request.webURL.isGitLabMergeRequest(host: target.host, iid: request.iid),
+              !pending.matches(request, discussions: discussions, userID: userID) else { return }
+        commentReviewProgress[target]?.manualReplies = nil
+        commentReviewRevisions[target, default: 0] &+= 1
+        save()
+    }
+
+    func confirmedManualReplies(for target: MRAutomationScope.Target, request: GitLabMergeRequest,
+                                discussions: [GitLabMergeRequestDiscussion], userID: Int) -> Set<Int> {
+        guard automation.publicationMode == .disabled, request.projectID == target.projectID, request.iid == target.iid,
+              request.webURL.isGitLabMergeRequest(host: target.host, iid: request.iid),
+              owns(request, userID: userID), let confirmed = commentReviewProgress[target]?.confirmedReplies,
+              confirmed.matches(request, discussions: discussions, userID: userID) else { return [] }
+        return confirmed.noteIDs
+    }
+
+    /// Only the explicit, live-checked continue action may convert a pending handoff into a confirmation.
+    func confirmManualReplies(_ checkpoint: ManualReplyCheckpoint, for target: MRAutomationScope.Target) -> Bool {
+        guard pendingManualReplies(for: target) == checkpoint, let previous = commentReviewProgress[target] else { return false }
+        pendingCommentReviews.remove(target)
+        commentReviewProgress[target] = .init(confirmedReplies: checkpoint)
+        commentReviewRevisions[target, default: 0] &+= 1
+        guard save() else {
+            pendingCommentReviews.insert(target)
+            commentReviewProgress[target] = previous
+            save()
+            return false
+        }
+        return true
     }
 
     func completeCommentReview(for target: MRAutomationScope.Target) {
@@ -211,6 +267,7 @@ extension SettingsManager {
     }
 
     func publicationPolicy(for target: MRAutomationScope.Target) -> AutomaticPublicationPolicy {
+        if automation.publicationMode == .disabled { return automation.automaticPublicationPolicy }
         let preference = actionPreference(.commentPublication, for: target)
         let effectiveMode: AutomationPublicationMode = switch preference {
         case .default: configuredAutomation.hasGlobalPublicationConsent ? automation.publicationMode : .manual

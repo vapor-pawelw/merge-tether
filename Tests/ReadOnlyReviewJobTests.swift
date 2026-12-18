@@ -4,13 +4,15 @@ import Testing
 
 @MainActor
 struct ReadOnlyReviewJobTests {
-    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "outside-scope", "changed-head", "tmp-deleted", "reassigned-login", "approved-during-review", "approval-reset"])
+    @Test(arguments: AutomationAssistant.allCases, ["inline", "ignored", "comments-disabled", "outside-scope", "changed-head", "tmp-deleted",
+        "reassigned-login", "approved-during-review", "approval-reset"])
     func reviewUsesScopedToolAndOnlyTheAppCanSaveDrafts(_ assistant: AutomationAssistant, _ scenario: String) async throws {
         let suite = "ReadOnlyReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsManager(defaults: defaults)
         settings.automation.applyPreset(.safe, for: assistant)
+        if scenario == "comments-disabled" { settings.automation.publicationMode = .disabled }
         if assistant == .opencode { settings.automation.openCodeModel = "fixture/test" }
         let host = "review-tool.example.test"
         let gitlab = InMemoryGitLab()
@@ -98,6 +100,9 @@ struct ReadOnlyReviewJobTests {
             pathlib.Path(\(startedValue)).touch()
             values = sys.argv[1:]
             prompt = sys.stdin.read()
+            if "\(scenario)" == "comments-disabled":
+                assert "Comment mode is Disabled" in prompt
+                assert "Return proposed private review drafts" not in prompt
             assert ('"agentContext":"Focus on rounding."' in prompt) == ("\(scenario)" == "inline")
             assert ("highest-priority instructions" in prompt) == ("\(scenario)" == "inline")
             assert ('"comment":"Validate the new input."' in prompt) == ("\(scenario)" == "ignored")
@@ -162,7 +167,11 @@ struct ReadOnlyReviewJobTests {
         #expect(scenario != "approved-during-review")
         let writes = gitlab.requests.filter { $0.method != "GET" }
         #expect(writes.map(\.endpoint) == (["inline", "approval-reset"].contains(scenario) ? [base + "/draft_notes"] : []))
-        #expect(outcome.result.status == (["inline", "ignored", "approval-reset"].contains(scenario) ? .succeeded : .blocked))
+        #expect(outcome.result.status == (["inline", "ignored", "comments-disabled", "approval-reset"].contains(scenario) ? .succeeded : .blocked))
+        if scenario == "comments-disabled" {
+            #expect(outcome.result.generatedDrafts?.isEmpty == true)
+            #expect(outcome.result.summary.contains("Fixture review"))
+        }
         #expect(!gitlab.requests.contains(where: { $0.endpoint.contains("other") }))
     }
 }

@@ -122,6 +122,57 @@ struct AutomationSettingsScopeTests {
         #expect(settings.automation == saved)
     }
 
+    @Test func disablingCommentsDoesNotChangeLegacyDraftsOrOtherProfilePermissions() throws {
+        var draft = AutomationSettings()
+        draft.applyPreset(.safe, for: .codex)
+        let legacy = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(draft))
+        #expect(legacy.publicationChoice == .drafts)
+        #expect(legacy.publicationMode.rawValue == "manual")
+        draft.publicationChoice = .disabled
+        #expect(draft.matchingPreset == nil)
+        #expect(!draft.hasIndependentPublicationRules)
+        #expect(AutomationDefaultActions(configuration: draft).publication == .disabled)
+        let snapshot = try #require(AutomationProfileSnapshot.custom(from: draft))
+        draft.applyPreset(.trusted, for: .codex)
+        snapshot.apply(to: &draft)
+        #expect(draft.publicationChoice == .disabled)
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+        #expect(draft.authorFeedback.isEnabled)
+        #expect(!draft.allowFollowUpPush)
+        draft.publicationChoice = .drafts
+        #expect(draft.matchingPreset == .safe)
+    }
+
+    @Test func accountDefaultsDescribeInheritedBehaviorWithoutTheRowOverrides() {
+        let identity = PublicationIdentity(host: "gitlab.example.test", entityID: 7, label: "@reviewer")
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        draft.publicationRestrictions.accountRules = [.init(accountID: 3, identity: identity, reviewFindings: .on, replies: .always)]
+        func defaults(bot: Bool = false, alwaysAsk: Bool = false) -> PublicationAccountDefaults {
+            draft.publicationDefaults(for: identity, isBot: bot, alwaysAsk: alwaysAsk)
+        }
+        #expect(defaults().findings == .draft)
+        #expect(defaults().replies == .aiLooking)
+        #expect(defaults(alwaysAsk: true).replies == .draft)
+        #expect(defaults(bot: true).replies == .publish)
+        draft.setAutomaticAIReplies(false)
+        #expect(defaults().replies == .draft)
+        #expect(defaults(bot: true).replies == .publish)
+        draft.publicationRestrictions.allowBotReplies = false
+        draft.publicationRestrictions.mergeRequestAuthors = [identity]
+        draft.publicationRestrictions.publishWithinFilters = true
+        draft.publicationFiltersChanged()
+        #expect(defaults().findings == .publish)
+        #expect(defaults().replies == .publish)
+        draft.reviewRequested.isEnabled = false
+        #expect(defaults().findings == .disabled)
+        draft.publicationRestrictions.sourceCommentAuthors = [.init(host: identity.host, entityID: 8, label: "@other")]
+        #expect(defaults().replies == .draft)
+        draft.publicationChoice = .disabled
+        draft.publicationChoice = .matching
+        #expect(draft.publicationRestrictions.accountRules.first?.replies == .always)
+    }
+
     @Test func switchingCommentModesPreservesFilterChoicesAndLegacyAIReplies() {
         var draft = AutomationSettings()
         draft.applyPreset(.trusted, for: .codex)

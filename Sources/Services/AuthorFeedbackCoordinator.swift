@@ -195,6 +195,7 @@ final class AuthorFeedbackCoordinator {
         let fingerprint: String
         let activeFingerprint: String
         let drafts: Int
+        let commentReviewRevision: UInt64
         let accountRevision: UInt64
         let completedFollowUpJobID: UUID?
         let agentContextRevision: UUID?
@@ -332,7 +333,8 @@ final class AuthorFeedbackCoordinator {
         let followsFeedback = configuration.authorFeedback.isEnabled
             || (workflow.mode == .assistant && workflow.includes(request))
         let checksForMerge = configuration.autoMergeEnabled || (mergeOptedIn && configuration.hasAutomaticPublicActionConsent)
-        return (configuration.autoResolveAcceptedFeedback || checksForMerge || followsFeedback)
+        let checksForReplies = configuration.publicationMode == .disabled && configuration.autoReReviewEnabled
+        return (configuration.autoResolveAcceptedFeedback || checksForMerge || followsFeedback || checksForReplies)
             && configuration.hasAutomaticActionConsent
             && configuration.scope.permits(request, host: host, username: username)
     }
@@ -348,6 +350,7 @@ final class AuthorFeedbackCoordinator {
               let fingerprint = ReviewVerdict.fingerprint(discussions), request.sha != nil else { return }
         let activeDiscussions = GitLabMergeRequestDiscussion.activeForReview(discussions)
         guard let activeFingerprint = ReviewVerdict.fingerprint(activeDiscussions) else { return }
+        settings.invalidateChangedReplyRequest(for: target, request: request, discussions: discussions, userID: user.id)
         let hasFeedback = activeDiscussions.contains { $0.notes.contains { $0.system == false && $0.author?.id != user.id } }
             || !GitLabMergeRequestDiscussion.ownReviewFindings(in: discussions, request: request, userID: user.id).isEmpty
         guard hasFeedback else {
@@ -376,6 +379,7 @@ final class AuthorFeedbackCoordinator {
         }
         let input = Input(request: request, discussions: discussions, user: user, target: target,
                           configuration: settings.automation, fingerprint: fingerprint, activeFingerprint: activeFingerprint, drafts: drafts,
+                          commentReviewRevision: settings.commentReviewRevision(for: target),
                           accountRevision: glab.accountRevision,
                           completedFollowUpJobID: completedJobID, agentContextRevision: agentContextRevision,
                           decisionRevision: decisionRevision,
@@ -571,6 +575,7 @@ final class AuthorFeedbackCoordinator {
 
     private func liveContextMatches(_ input: Input) -> Bool {
         input.accountContext.binds(to: glab.evidenceAccountContext, policy: .accountSession)
+            && settings.commentReviewRevision(for: input.target) == input.commentReviewRevision
             && settings.agentContextRevision(for: input.target) == input.agentContextRevision
             && settings.feedbackSuggestionDecisions.revision(for: input.target) == input.decisionRevision
             && settings.reviewParticipationPreferences.revision(host: input.target.host, username: input.user.username) == input.reviewParticipationRevision
@@ -590,6 +595,7 @@ final class AuthorFeedbackCoordinator {
             && previous.request.draftRecoveryEvidence.binds(to: input.request.draftRecoveryEvidence, policy: .draftRecovery)
             && previous.fingerprint == input.fingerprint && previous.activeFingerprint == input.activeFingerprint
             && previous.drafts == input.drafts
+            && previous.commentReviewRevision == input.commentReviewRevision
             && previous.completedFollowUpJobID == input.completedFollowUpJobID
             && previous.agentContextRevision == input.agentContextRevision
             && previous.decisionRevision == input.decisionRevision
@@ -917,7 +923,8 @@ final class AuthorFeedbackCoordinator {
 
     private func prepareReplyOnlyFeedback(_ input: Input, preparation: Preparation, owedNotes: Set<Int>) async -> Set<Int> {
         let replyOnly = owedNotes.subtracting(preparation.assessment.automaticWorkNoteIDs)
-        guard preparation.verifiedInProcess, !replyOnly.isEmpty, settings.automaticWritesAllowed,
+        guard input.configuration.publicationMode != .disabled,
+              preparation.verifiedInProcess, !replyOnly.isEmpty, settings.automaticWritesAllowed,
               isCurrent(input), let prepareVerifiedReplies else { return [] }
         return await prepareVerifiedReplies(input.request, preparation.threads, preparation.assessment,
             replyOnly, input.user, input.target.host) { [weak self] in
@@ -942,10 +949,22 @@ final class AuthorFeedbackCoordinator {
         let request = input.request
         let host = input.target.host
         let assessment = prepared.assessment
+        let disabled = input.configuration.publicationMode == .disabled
+        let confirmedReplyIDs = settings.confirmedManualReplies(for: input.target, request: request,
+            discussions: prepared.threads, userID: input.user.id)
+        if disabled, assessment.readinessBlockers.isEmpty, isCurrent(input) {
+            let owed = assessment.missingPublishedReplyNoteIDs(in: prepared.threads, authorID: input.user.id,
+                excludedReplyAuthorIDs: excludedReplyAuthors(input)).subtracting(confirmedReplyIDs)
+            if let checkpoint = ManualReplyCheckpoint(userID: input.user.id, noteIDs: owed,
+                request: request, discussions: prepared.threads) {
+                settings.waitForManualReplies(checkpoint, for: input.target)
+            }
+        }
         if input.readOnly {
             let threads = prepared.threads
             let drafts = prepared.drafts
-            let repliesByThread = assessment.missingPublishedRepliesByThread(in: threads, authorID: input.user.id, excludedReplyAuthorIDs: excludedReplyAuthors(input))
+            let repliesByThread = assessment.missingPublishedRepliesByThread(in: threads, authorID: input.user.id,
+                excludedReplyAuthorIDs: excludedReplyAuthors(input), confirmedReplyNoteIDs: confirmedReplyIDs)
             let owedNotes = Set(repliesByThread.values.flatMap { $0 })
             let draftedThreads = Set(drafts.compactMap(\.discussionID))
             let draftedNotes = Set(threads.filter { $0.id.map(draftedThreads.contains) == true }.flatMap(\.notes).compactMap(\.id))
@@ -953,7 +972,7 @@ final class AuthorFeedbackCoordinator {
             let drafted = await prepareReplyOnlyFeedback(input, preparation: prepared, owedNotes: owedNotes.subtracting(draftedNotes))
             guard isCurrent(input) else { throw CancellationError() }
             let followUp = settings.automation.scope.permits(request, host: host, username: input.user.username)
-                ? actionable.union(owedNotes).subtracting(draftedNotes).subtracting(drafted) : []
+                ? actionable.union(disabled ? [] : owedNotes).subtracting(draftedNotes).subtracting(drafted) : []
             if settings.automaticWritesAllowed, !followUp.isEmpty { await onNeedsWork?(request, followUp, input.fingerprint,
                 residual(input, assessment: assessment, notes: followUp, stoppedFollowUps: prepared.stoppedFollowUps)) }
             guard isCurrent(input) else { throw CancellationError() }
@@ -971,7 +990,7 @@ final class AuthorFeedbackCoordinator {
             completed.findings = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: input.user.id,
                 approvedReviewerIDs: prepared.approvals, enabled: false, pendingDraftCount: drafts.count,
                 ignoredSuggestions: input.ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthors(input),
-                accountKinds: prepared.accountKinds)
+                accountKinds: prepared.accountKinds, confirmedReplyNoteIDs: confirmedReplyIDs)
             completed.codeReviewRequests = assessment.reviewRequests
             completed.ignoredNoteIDs = Set(assessment.notes.filter { $0.state == .ignoredByUser }.map(\.noteID))
             bindStoppedFollowUpEvidence(to: &completed, prepared: prepared, input: input, discussions: threads, authorID: input.user.id)
@@ -986,13 +1005,13 @@ final class AuthorFeedbackCoordinator {
         var accountKinds = prepared.accountKinds
         let initial = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: input.user.id,
             approvedReviewerIDs: approved, enabled: input.configuration.autoResolveAcceptedFeedback, ignoredSuggestions: input.ignoredSuggestions,
-            excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds)
+            excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds, confirmedReplyNoteIDs: confirmedReplyIDs)
         var accepted: Set<Int> = []
         var changed = false
         let informationalThreads = Set(AuthorFeedbackPolicy.informationalAcknowledgements(discussions: threads,
             assessment: assessment, authorID: input.user.id, ignoredSuggestions: input.ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthors(input)).filter(\.canResolve).compactMap(\.discussionID))
         for finding in initial where finding.canResolve && !informationalThreads.contains(finding.discussionID ?? "") {
-            guard settings.automaticPublicWritesAllowed else { break }
+            guard settings.automaticPublicWritesAllowed, settings.pendingManualReplies(for: input.target) == nil else { break }
             guard isCurrent(input) else { throw CancellationError() }
             guard input.configuration.selectedAssistant != nil, await canAutomate(input.configuration.assistant) else { throw ReReviewVerifier.VerificationError.unavailable }
             guard settings.automaticPublicWritesAllowed else { break }
@@ -1016,7 +1035,8 @@ final class AuthorFeedbackCoordinator {
             guard settings.automaticPublicWritesAllowed, isCurrent(input) else { throw CancellationError() }
             let permitted = AuthorFeedbackPolicy.evaluate(discussions: discussions, assessment: assessment, authorID: user.id,
                 approvedReviewerIDs: liveApproved, ignoredSuggestions: input.ignoredSuggestions,
-                excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds).contains { $0.discussionID == discussionID && $0.canResolve }
+                excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds,
+                confirmedReplyNoteIDs: confirmedReplyIDs).contains { $0.discussionID == discussionID && $0.canResolve }
             guard permitted, !settings.pendingCommentReviews.contains(input.target) else { continue }
             try await glab.resolveAcceptedDiscussion(projectID: request.projectID, iid: request.iid, discussionID: discussionID, host: host) {
                 self.settings.automaticPublicWritesAllowed && self.isCurrent(input) && !input.readOnly
@@ -1031,9 +1051,6 @@ final class AuthorFeedbackCoordinator {
                   settings.automation.scope.permits(confirmed, host: host, username: input.user.username) else { throw CancellationError() }
         }
         guard isCurrent(input) else { throw CancellationError() }
-        var findings = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: input.user.id,
-            approvedReviewerIDs: approved, enabled: input.configuration.autoResolveAcceptedFeedback, ignoredSuggestions: input.ignoredSuggestions,
-            excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds)
         accepted.formUnion(AuthorFeedbackPolicy.acceptedReviewers(discussions: threads, assessment: assessment,
             authorID: input.user.id, approvedReviewerIDs: approved, ignoredSuggestions: input.ignoredSuggestions,
             excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds))
@@ -1043,14 +1060,15 @@ final class AuthorFeedbackCoordinator {
         let outstanding = Set(outstandingNotes.compactMap(\.id)).union(
             GitLabMergeRequestDiscussion.ownReviewFindings(in: threads, request: request, userID: input.user.id).compactMap(\.id))
         var followUp = assessment.automaticWorkNoteIDs.intersection(outstanding)
-        let repliesByThread = assessment.missingPublishedRepliesByThread(in: threads, authorID: input.user.id, excludedReplyAuthorIDs: excludedReplyAuthors(input))
+        let repliesByThread = assessment.missingPublishedRepliesByThread(in: threads, authorID: input.user.id,
+            excludedReplyAuthorIDs: excludedReplyAuthors(input), confirmedReplyNoteIDs: confirmedReplyIDs)
         // An owed published reply remains work even when approval or a disabled
         // resolution policy changes the finding's presentation state.
         let missingReplies = Set(repliesByThread.keys)
         let owedNotes = missingReplies.reduce(into: Set<Int>()) { notes, rootID in
             notes.formUnion(repliesByThread[rootID] ?? [])
         }
-        followUp.formUnion(owedNotes)
+        if !disabled { followUp.formUnion(owedNotes) }
         let drafted = await prepareReplyOnlyFeedback(input, preparation: prepared, owedNotes: owedNotes)
         guard isCurrent(input) else { throw CancellationError() }
         followUp.subtract(drafted)
@@ -1063,9 +1081,10 @@ final class AuthorFeedbackCoordinator {
         threads = acknowledgement.threads
         changed = changed || acknowledgement.changed
         let acknowledgementFailures = acknowledgementAttempts[input.target]?.failures ?? [:]
-        findings = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: input.user.id,
+        let findings = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: input.user.id,
             approvedReviewerIDs: approved, enabled: input.configuration.autoResolveAcceptedFeedback, ignoredSuggestions: input.ignoredSuggestions,
-            excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds).map { finding in
+            excludedReplyAuthorIDs: excludedReplyAuthors(input), accountKinds: accountKinds,
+            confirmedReplyNoteIDs: confirmedReplyIDs).map { finding in
                 guard finding.state == .ready, let reason = acknowledgementFailures[finding.id] else { return finding }
                 return .init(id: finding.id, discussionID: finding.discussionID, reviewerID: finding.reviewerID,
                     reviewerUsername: finding.reviewerUsername, state: .needsVerification, reason: reason,
@@ -1159,7 +1178,8 @@ final class AuthorFeedbackCoordinator {
     private func acknowledgeInformational(_ input: Input, assessment: ReReviewAssessment,
                                           discussions: [GitLabMergeRequestDiscussion]) async throws
         -> (threads: [GitLabMergeRequestDiscussion], changed: Bool) {
-        guard settings.automaticPublicWritesAllowed, input.configuration.autoResolveAcceptedFeedback else { return (discussions, false) }
+        guard settings.automaticPublicWritesAllowed, input.configuration.autoResolveAcceptedFeedback,
+              settings.pendingManualReplies(for: input.target) == nil else { return (discussions, false) }
         let candidates = AuthorFeedbackPolicy.informationalAcknowledgements(discussions: discussions,
             assessment: assessment, authorID: input.user.id, ignoredSuggestions: input.ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthors(input))
         if acknowledgementAttempts[input.target]?.userID != input.user.id {
@@ -1189,7 +1209,8 @@ final class AuthorFeedbackCoordinator {
                 ($0, AICommentAssessmentStore.digest("\(candidate.discussionID ?? "")|\($0)|\(fingerprint)"))
             })
             let pendingReactions = candidate.noteIDs.filter { noteID in
-                acknowledgementAttempts[input.target]?.reactions.contains(noteID) != true
+                input.configuration.publicationMode != .disabled
+                    && acknowledgementAttempts[input.target]?.reactions.contains(noteID) != true
                     && reactionKeys[noteID].map { acknowledgedReactions[input.target]?.contains($0) != true } == true
             }
             let pendingResolution = candidate.canResolve && acknowledgementAttempts[input.target]?.resolutions.contains(rootID) != true

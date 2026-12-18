@@ -19,7 +19,7 @@ struct MREffectivePolicyPresentation {
     }
 
     enum Clause: Equatable {
-        case publicationAfterChecks(AutomationPublicationMode), publicationManual
+        case publicationAfterChecks(AutomationPublicationMode), publicationManual, publicationDisabled
         case mergeManual, mergeAfterChecks, approvalManual, approvalAfterChecks, deliveryManual
         case draftPaused, scopePaused, automationOff, automationDecisionRequired, privateWork, savedDataHold, requiresVerification
         case assistantUnavailable, loginRequired, rateLimited, workerAuditPending, finishCommentReview
@@ -129,8 +129,11 @@ struct MREffectivePolicyPresentation {
         }
         if !input.assistantReady { clauses = [.assistantUnavailable]; return }
         if input.readState == .unavailable { clauses = [.requiresVerification]; return }
-        if !input.publicActionsAllowed && !input.publicationAllowed { clauses = [.privateWork]; return }
-        let publication: Clause = input.publicationAllowed ? .publicationAfterChecks(input.publicationMode) : .publicationManual
+        if !input.publicActionsAllowed && !input.publicationAllowed && input.publicationMode != .disabled {
+            clauses = [.privateWork]; return
+        }
+        let publication: Clause = input.publicationMode == .disabled ? .publicationDisabled
+            : input.publicationAllowed ? .publicationAfterChecks(input.publicationMode) : .publicationManual
         let completion: Clause
         if input.commentReview { completion = .finishCommentReview }
         else if input.owned {
@@ -143,7 +146,7 @@ struct MREffectivePolicyPresentation {
 extension MREffectivePolicyPresentation.Clause {
     var isRoutine: Bool {
         switch self {
-        case .publicationAfterChecks, .publicationManual, .mergeManual, .mergeAfterChecks,
+        case .publicationAfterChecks, .publicationManual, .publicationDisabled, .mergeManual, .mergeAfterChecks,
              .approvalManual, .approvalAfterChecks, .deliveryManual, .privateWork, .finishCommentReview: true
         default: false
         }

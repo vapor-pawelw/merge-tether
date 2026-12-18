@@ -165,7 +165,8 @@ enum AutomationPreset: String, CaseIterable, Codable, Hashable, Sendable {
 }
 
 enum AutomationPublicationMode: String, CaseIterable, Codable, Hashable, Sendable {
-    case all, filtered, aiReplies, manual
+    // The persisted "manual" value has always meant private drafts.
+    case all, filtered, aiReplies, manual, disabled
 }
 
 enum AutoApprovalThreshold: String, Codable, Sendable {
@@ -296,7 +297,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
             case .aiReplies:
                 publishDraftsWithoutConfirmation = false
                 publishAIRepliesWithoutConfirmation = true
-            case .manual:
+            case .manual, .disabled:
                 publishDraftsWithoutConfirmation = false
                 publishAIRepliesWithoutConfirmation = false
             }
@@ -315,7 +316,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
                 && (!(publicationRestrictions.requireAI || publicationRestrictions.allowBotReplies || !publicationRestrictions.sourceCommentAuthors.isEmpty)
                     || drafts.contains { $0.discussionID != nil })
         case .aiReplies: drafts.contains { $0.discussionID != nil }
-        case .manual: false
+        case .manual, .disabled: false
         }
     }
     /// Publishes only verified replies to AI feedback; general findings still wait for confirmation.
@@ -738,6 +739,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
             expected.publicationRestrictions.allowBotReplies = expectedBotReplies
         }
         actual.publicationMode = publicationMode
+        guard (actual.publicationMode == .disabled) == (expected.publicationMode == .disabled) else { return false }
         if !actual.hasAutomaticPublicActionConsent && !expected.hasAutomaticPublicActionConsent {
             actual.removePublicPermissions()
             expected.removePublicPermissions()
@@ -839,7 +841,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     var hasEnabledAutomation: Bool {
         hasAutomaticActionConsent && (usesAssistant || reviewRequested.isEnabled || authorFeedback.isEnabled || !workflowRules.enabled.isEmpty
             || autoMergeEnabled || autoReReviewEnabled || autoApproveEnabled || autoResolveAcceptedFeedback
-            || publicationMode != .manual)
+            || automaticPublicationPolicy.hasAutomaticPublication)
     }
 
     func requiresAssistantSetup(comparedTo current: Self) -> Bool {

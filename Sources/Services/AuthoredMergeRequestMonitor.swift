@@ -602,7 +602,9 @@ final class AuthoredMergeRequestMonitor {
                 user: user, host: account.host, settings: settings, glab: glab, verify: verifyManualFeedback)
             guard verified.assessment.hasNoRemainingAuthorWork(in: discussions, authorID: user.id,
                 ignoredSuggestions: settings.feedbackSuggestionDecisions.applicable(in: discussions, for: target),
-                excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: account.host, username: user.username)) else { throw CancellationError() }
+                excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: account.host, username: user.username),
+                confirmedReplyNoteIDs: settings.confirmedManualReplies(for: target, request: request,
+                    discussions: discussions, userID: user.id)) else { throw CancellationError() }
             agentContextRevision = verified.agentContextRevision
         } else {
             agentContextRevision = settings.agentContextRevision(for: target)

@@ -7,6 +7,93 @@ import MergeTetherRemote
 
 @MainActor
 @Suite struct ConfirmationQueueTests {
+    @Test(arguments: ["confirmed", "own-reply", "changed", "draft", "account", "head"])
+    func disabledCommentsWaitForAnExplicitReplyConfirmationBeforeReReview(_ change: String) async throws {
+        let harness = try makeHarness(assistantWorked: false, authored: true)
+        defer { harness.monitor.automationConfigurationChanged(); harness.cleanUp() }
+        try prepareAuthoredFeedback(harness)
+        try harness.write("drafts.json", "[]")
+        harness.settings.automation.publicationMode = .disabled
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
+        try await completeSharedAuthorFeedback(harness)
+        try await harness.poll()
+        let displayed = try #require(harness.monitor.currentOpenItems.first)
+        #expect(displayed.requiresCommentReview && displayed.canFinishCommentReview)
+        #expect(displayed.manualReplies?.noteIDs == [40])
+        #expect(displayed.manualReplyURL == displayed.url.reviewNoteURL(40))
+        let row = MergeRequestBoardSnapshot.Row(item: displayed, latestJob: nil, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: false, assistantReady: true)
+        let title = String(localized: .CommentReview.commentReviewRepliedContinue)
+        #expect(model.humanAction?.kind == .commentReview)
+        #expect(model.actionLabel.map { String(localized: $0) } == title)
+        let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(displayed, account: "me@host"), model: model)
+        let action = try #require(card.actions.first { $0.kind == .finishCommentReview })
+        #expect(action.label == title)
+        #expect(card.primaryCTA?.title == title)
+        #expect(action.confirmationText?.contains(String(localized: .CommentReview.commentReviewReplyConfirmation)) == true)
+        var ordinary = displayed
+        ordinary.manualReplies = nil
+        let generic = RemoteBoardAdapter.card(ordinary, account: "me@host")
+        #expect(generic.actions.first { $0.kind == .finishCommentReview }?.token != action.token)
+        #expect(harness.log("publish.log").isEmpty && harness.log("re-review.log").isEmpty)
+        #expect(SettingsManager(defaults: harness.defaults).pendingCommentReviews.contains(target))
+        switch change {
+        case "own-reply": try harness.write("discussions.json", harness.log("published-discussions.json"))
+        case "changed": try harness.write("discussions.json", harness.log("discussions.json")
+            .replacingOccurrences(of: "Review feedback", with: "New request"))
+        case "account": try harness.write("live-user.json", #"{"id":99,"username":"me"}"#)
+        case "head": try harness.write("request.json", harness.log("request.json").replacingOccurrences(of: head, with: "different"))
+        case "draft": try harness.write("drafts.json", draftJSON)
+        default: break
+        }
+
+        let finished = await harness.monitor.finishCommentReview(displayed)
+        let expected = ["confirmed", "own-reply"].contains(change)
+        #expect(finished == expected)
+        #expect(harness.log("publish.log").isEmpty)
+        let restored = SettingsManager(defaults: harness.defaults)
+        #expect(restored.pendingCommentReviews.contains(target) == !expected)
+        if expected {
+            let request = try #require(displayed.mergeRequest)
+            let current = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
+                from: Data(harness.log("discussions.json").utf8))
+            #expect(restored.confirmedManualReplies(for: target, request: request, discussions: current, userID: 3) == [40])
+            #expect(restored.confirmedManualReplies(for: target, request: request, discussions: current, userID: 99).isEmpty)
+            let edited = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
+                from: Data(harness.log("discussions.json").replacingOccurrences(of: "Review feedback", with: "New request").utf8))
+            #expect(restored.confirmedManualReplies(for: target, request: request, discussions: edited, userID: 3).isEmpty)
+            let response = ReReviewFeedback(discussions: current, authorID: 3, confirmedReplyNoteIDs: [40])
+            #expect(!response.hasUnansweredFeedback)
+            #expect(response.latestPublishedReplyID == (change == "own-reply" ? 41 : 0))
+            try await harness.poll()
+            #expect(harness.log("re-review.log") == "requested\n")
+            #expect(!harness.settings.pendingCommentReviews.contains(target))
+            #expect(await !harness.monitor.finishCommentReview(displayed))
+        } else {
+            #expect(harness.log("re-review.log").isEmpty)
+        }
+    }
+
+    @Test func removedFeedbackCannotLeaveAStaleReplyConfirmationOnTheCard() async throws {
+        let harness = try makeHarness(assistantWorked: false, authored: true)
+        defer { harness.monitor.automationConfigurationChanged(); harness.cleanUp() }
+        try prepareAuthoredFeedback(harness)
+        try harness.write("drafts.json", "[]")
+        harness.settings.automation.publicationMode = .disabled
+        try await completeSharedAuthorFeedback(harness)
+        try await harness.poll()
+        let previous = try #require(harness.monitor.currentOpenItems.first)
+        try #require(previous.manualReplies != nil)
+        try harness.write("discussions.json", "[]")
+        try await harness.poll()
+        let current = try #require(harness.monitor.currentOpenItems.first)
+        #expect(current.requiresCommentReview && current.manualReplies == nil)
+        #expect(await !harness.monitor.finishCommentReview(previous))
+        #expect(await harness.monitor.finishCommentReview(current))
+        #expect(harness.log("publish.log").isEmpty)
+    }
+
     @Test(arguments: ["pending", "started", "old-head", "old-activity", "unconfirmed", "other-reviewer", "still-requested"])
     func verifiedFeedbackHandoffRemainsVisibleWhenGitLabKeepsTheMergeHold(_ evidence: String) async throws {
         let assessment = ReReviewAssessment(notes: [.init(noteID: 40, state: .addressed,

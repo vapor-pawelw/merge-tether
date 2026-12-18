@@ -500,6 +500,7 @@ struct MRCardPresentation {
     }
     var nextStep: String? {
         guard finishedState == nil else { return nil }
+        if item.manualReplies != nil, item.drafts.isEmpty { return String(localized: item.commentReviewMessage) }
         if item.requiresCommentReview || item.draftCount > 0 {
             return String(localized: item.isAuthored ? .CommentReview.commentReviewAfterOwn : .CommentReview.commentReviewAfterReviewed)
         }
@@ -519,8 +520,10 @@ struct MRCardPresentation {
     }
     var stepChain: StepChain? {
         guard finishedState == nil, item.requiresCommentReview || item.draftCount > 0 else { return nil }
+        let current: LocalizedStringResource = item.manualReplies != nil && item.drafts.isEmpty
+            ? .CommentReview.commentReviewManualRepliesStep : .CommentReview.commentReviewStepCommentReview
         let steps: [LocalizedStringResource] = item.isAuthored
-            ? [.CommentReview.commentReviewStepCommentReview, .CommentReview.commentReviewStepReReviewReadiness,
+            ? [current, .CommentReview.commentReviewStepReReviewReadiness,
                .CommentReview.commentReviewStepMergeChecks]
             : [.CommentReview.commentReviewStepCommentReview, .CommentReview.commentReviewStepReviewVerdict,
                .CommentReview.commentReviewStepApproval]

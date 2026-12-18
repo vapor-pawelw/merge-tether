@@ -248,6 +248,8 @@ class AuthorFollowUpVerifier:
     def seal(self, host, projectID, iid, verificationID, draftIDsJSON):
         verificationID = str(uuid.UUID(verificationID))
         user, run, mr, key = self.context(host, projectID, iid)
+        if run.get("draftRepliesAllowed", True) is not True:
+            raise ValueError("Comment mode is Disabled for this run")
         proof = load(self.root / "follow-up-preflight" / host / key)
         if (proof.get("verificationID") != verificationID or proof.get("runID") != run["runID"] or
                 proof.get("userID") != user["id"] or proof.get("username") != user["username"] or proof.get("host") != host or

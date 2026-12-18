@@ -164,7 +164,8 @@ final class VerifiedAuthorReplyDrafts {
     private static func feedbackEnabled(_ configuration: AutomationSettings, request: GitLabMergeRequest) -> Bool {
         let rule = configuration.authorFeedback
         let workflow = configuration.workflowRules[.newDiscussion]
-        return rule.runner == .assistant && rule.isConfigured && rule.includes(project: request.webURL.gitLabProjectPath)
+        return configuration.publicationMode != .disabled
+            && rule.runner == .assistant && rule.isConfigured && rule.includes(project: request.webURL.gitLabProjectPath)
             && (rule.isEnabled || (workflow.mode == .assistant && workflow.includes(request)))
     }
 

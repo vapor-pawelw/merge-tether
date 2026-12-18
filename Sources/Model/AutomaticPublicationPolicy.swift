@@ -66,6 +66,12 @@ struct PublicationAccountRule: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct PublicationAccountDefaults: Equatable {
+    enum Action { case disabled, draft, aiLooking, publish }
+    let findings: Action
+    let replies: Action
+}
+
 /// Conditional publication uses these restrictions; all mode ignores them. Empty lists add no condition.
 struct AutomaticPublicationRestrictions: Codable, Equatable, Sendable {
     var repositories: [PublicationIdentity] = []
@@ -160,7 +166,8 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
     }
 
     var hasAutomaticPublication: Bool {
-        (mode != .manual && (mode != .filtered || restrictions.hasConditions)) || threadPreferences.values.contains(.on)
+        guard mode != .disabled else { return false }
+        return (mode != .manual && (mode != .filtered || restrictions.hasConditions)) || threadPreferences.values.contains(.on)
     }
 
     func threadPublicationPreference(for draft: GitLabDraftNote) -> MRAutomationPreference {
@@ -171,6 +178,7 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
     /// A cheap necessary-condition check for proof warnings. It can prove that
     /// a draft is excluded without guessing missing discussion/AI evidence.
     func couldAllow(_ draft: GitLabDraftNote, request: GitLabMergeRequest, userID: Int, host: String) -> Bool {
+        guard mode != .disabled else { return false }
         let preference = threadPublicationPreference(for: draft)
         guard preference != .off, userID > 0, (draft.id ?? 0) > 0, draft.authorID == userID,
               Self.safeForAutomaticPublication(draft), request.projectID > 0, request.iid > 0,
@@ -191,7 +199,7 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
 
     func covers(_ request: GitLabMergeRequest, host: String) -> Bool {
         switch mode {
-        case .manual: return false
+        case .manual, .disabled: return false
         case .all: return true
         case .filtered where !restrictions.hasConditions: return false
         case .filtered, .aiReplies:
@@ -203,12 +211,38 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
     var requiresAI: Bool {
         defaultRequiresAI || (usesAccountRules && restrictions.accountRules.contains { $0.replies == .aiLooking })
     }
-    var allowsBotReplies: Bool { mode != .manual && mode != .all && restrictions.allowBotReplies }
+    var allowsBotReplies: Bool { usesAccountRules && restrictions.allowBotReplies }
     private var usesAccountRules: Bool { mode == .aiReplies || mode == .filtered }
     private var hasDefaultPublication: Bool { mode == .aiReplies || (mode == .filtered && restrictions.hasDefaultConditions) }
     private var defaultRequiresAI: Bool { mode == .aiReplies || (mode == .filtered && restrictions.requireAI) }
     private var defaultRequiresSources: Bool {
         usesAccountRules && (defaultRequiresAI || allowsBotReplies || !restrictions.sourceCommentAuthors.isEmpty)
+    }
+
+    /// Preview the inherited rule inside the configured repository scope, before per-MR or thread overrides.
+    func accountDefaults(for identity: PublicationIdentity, reviewsEnabled: Bool, isBot: Bool,
+                         alwaysAsk: Bool) -> PublicationAccountDefaults {
+        let publishes = mode == .all || hasDefaultPublication
+        let findings: PublicationAccountDefaults.Action
+        if !reviewsEnabled || mode == .disabled {
+            findings = .disabled
+        } else if mode == .all || (publishes && !defaultRequiresSources
+            && matches(restrictions.mergeRequestAuthors, host: identity.host, id: identity.entityID)) {
+            findings = .publish
+        } else {
+            findings = .draft
+        }
+        let replies: PublicationAccountDefaults.Action
+        if mode == .all {
+            replies = .publish
+        } else if !publishes || !matches(restrictions.sourceCommentAuthors, host: identity.host, id: identity.entityID) {
+            replies = .draft
+        } else if !defaultRequiresAI && !allowsBotReplies || isBot {
+            replies = .publish
+        } else {
+            replies = defaultRequiresAI && !alwaysAsk ? .aiLooking : .draft
+        }
+        return .init(findings: findings, replies: replies)
     }
 
     func replyMode(authorID: Int, host: String, userID: Int) -> PublicationAccountRule.ReplyMode {
@@ -286,14 +320,23 @@ enum AutomationCheckpoint: CaseIterable {
 }
 
 extension AutomationSettings {
+    func publicationDefaults(for identity: PublicationIdentity, isBot: Bool, alwaysAsk: Bool) -> PublicationAccountDefaults {
+        var policy = automaticPublicationPolicy
+        if !hasGlobalPublicationConsent && publicationMode != .disabled {
+            policy = .init(mode: .manual, restrictions: publicationRestrictions)
+        }
+        return policy.accountDefaults(for: identity,
+            reviewsEnabled: hasAutomaticActionConsent && reviewRequested.isEnabled && reviewRequested.runner == .assistant,
+            isBot: isBot, alwaysAsk: alwaysAsk)
+    }
+
     var automaticPublicationPolicy: AutomaticPublicationPolicy {
         .init(mode: publicationMode, restrictions: publicationRestrictions, aiCommentCriteriaOverride: aiCommentCriteriaOverride,
               allowsOtherReviewThreadReplies: publishOtherReviewThreadReplies)
     }
 
     var canConfigureOtherReviewThreadPublication: Bool {
-        hasGlobalPublicationConsent && publicationMode != .manual
-            && (publicationMode != .filtered || publicationRestrictions.hasConditions)
+        hasGlobalPublicationConsent && automaticPublicationPolicy.hasAutomaticPublication
     }
 
     var needsAIAssessment: Bool { automaticPublicationPolicy.requiresAI }
@@ -302,7 +345,7 @@ extension AutomationSettings {
         switch publicationMode {
         case .all, .filtered: publicationRestrictions.requireAI
         case .aiReplies: true
-        case .manual: false
+        case .manual, .disabled: false
         }
     }
 

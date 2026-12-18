@@ -186,6 +186,11 @@ import MergeTetherRemote
                 item.observedDiscussionFingerprint ?? "", item.mergeRequest?.semanticContextFingerprint ?? "",
                 String(item.requiresCommentReview), item.commentReviewSnapshot?.discussionFingerprint ?? ""]
             parts.append(contentsOf: metadata)
+            if let manual = item.manualReplies {
+                parts.append("manual-replies")
+                parts.append(String(manual.userID))
+                parts.append(contentsOf: manual.noteIDs.sorted().map(String.init))
+            }
             parts.append(contentsOf: context)
             return try? RemoteDigest.token(parts)
         }
@@ -203,6 +208,11 @@ import MergeTetherRemote
                     guard let readinessToken = try? RemoteDigest.token([token, message]) else { return nil }
                     return RemoteAction(id: raw, kind: kind, token: readinessToken, confirmationText: message,
                         label: String(localized: .Menu.menuReReviewConfirm))
+                }
+                if kind == .finishCommentReview, let detail = item.commentReviewConfirmation {
+                    return RemoteAction(id: raw, kind: kind, token: token,
+                        confirmationText: MRActionCTA.finishCommentReview.confirmationMessage(detail: detail),
+                        label: String(localized: item.commentReviewTitle))
                 }
                 let effect: MRActionCTA? = switch kind {
                 case .finishCommentReview: .finishCommentReview
@@ -1078,7 +1088,7 @@ import MergeTetherRemote
         if model.actionLabel != nil, human?.action == .reviewDrafts {
             if human?.kind == .commentReview,
                let finish = card.actions.first(where: { $0.kind == .finishCommentReview }) {
-                card.primaryCTA = .init(title: String(localized: .CommentReview.commentReviewFinish),
+                card.primaryCTA = .init(title: String(localized: model.row.item.commentReviewTitle),
                     destination: .actions, actionID: finish.id)
             } else if model.draftPublicationShortcut == .review {
                 card.primaryCTA = .init(title: String(localized: .CommentReview.commentReviewReviewBeforePublishing), destination: .drafts)
@@ -1206,7 +1216,7 @@ import MergeTetherRemote
         case .none: nil
         }
         if model.showsAdditionalCommentReview {
-            card.presentation?.secondaryCTA = shortcut(.finishCommentReview, title: .CommentReview.commentReviewFinish)
+            card.presentation?.secondaryCTA = shortcut(.finishCommentReview, title: model.row.item.commentReviewTitle)
         } else if !model.showsRunAlongsideRetry {
             card.presentation?.secondaryCTA = nil
         }

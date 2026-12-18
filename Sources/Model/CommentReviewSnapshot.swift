@@ -1,5 +1,35 @@
 import Foundation
 
+/// A local handoff for verified work. Confirmation never manufactures a published note or reviewer consent.
+struct ManualReplyCheckpoint: Codable, Equatable, Sendable {
+    let userID: Int
+    let noteIDs: Set<Int>
+    let snapshot: CommentReviewSnapshot
+    let reviewTarget: ReviewTargetBinding?
+    private let existingOwnNotes: Set<Int>
+
+    init?(userID: Int, noteIDs: Set<Int>, request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion]) {
+        guard userID > 0, !noteIDs.isEmpty, let snapshot = CommentReviewSnapshot(request: request, discussions: discussions)
+        else { return nil }
+        self.userID = userID
+        self.noteIDs = noteIDs
+        self.snapshot = snapshot
+        reviewTarget = ReviewTargetBinding(request)
+        existingOwnNotes = Self.ownNotes(in: discussions, userID: userID)
+    }
+
+    func matches(_ request: GitLabMergeRequest, discussions: [GitLabMergeRequestDiscussion], userID: Int) -> Bool {
+        guard self.userID == userID, snapshot.covers(request), reviewTarget == ReviewTargetBinding(request) else { return false }
+        // The user can answer in the browser between reading the card and choosing Continue.
+        let added = Self.ownNotes(in: discussions, userID: userID).subtracting(existingOwnNotes)
+        return snapshot.discussionFingerprint == ReviewVerdict.fingerprint(discussions, excluding: added)
+    }
+
+    private static func ownNotes(in discussions: [GitLabMergeRequestDiscussion], userID: Int) -> Set<Int> {
+        Set(discussions.flatMap(\.notes).filter { $0.author?.id == userID && $0.system == false }.compactMap(\.id))
+    }
+}
+
 /// Completion evidence stays separate from the semantic feedback assessment.
 struct CommentReviewSnapshot: Codable, Equatable, Sendable {
     let headSHA: String

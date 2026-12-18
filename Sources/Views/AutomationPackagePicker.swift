@@ -121,6 +121,9 @@ struct AutomationCustomProfileDescription: View {
         VStack(alignment: .leading, spacing: 6) {
             if !configuration.hasAutomaticActionConsent {
                 Text(.AutomationProfiles.manualHelp)
+            } else if configuration.publicationMode == .disabled {
+                Text(.PublicationPolicy.publicationDisabledHelp)
+                if let publicSummary { Text(publicSummary) }
             } else if let publicSummary {
                 Text(configuration.publicationMode == .all ? .PublicationPolicy.publicationAutomaticAllHelp
                     : configuration.publicationMode == .filtered && !configuration.publicationRestrictions.hasConditions
@@ -142,6 +145,7 @@ extension AutomationPublicationMode {
         case .filtered: .PublicationPolicy.publicationFiltered
         case .aiReplies: .Settings.settingsAutomationPublicationAiReplies
         case .manual: .Settings.settingsAutomationPublicationManual
+        case .disabled: .PublicationPolicy.publicationDisabled
         }
     }
     var explanation: LocalizedStringResource {
@@ -150,6 +154,7 @@ extension AutomationPublicationMode {
         case .filtered: .PublicationPolicy.publicationFilteredHelp
         case .aiReplies: .Settings.settingsAutomationPublicationAiRepliesHelp
         case .manual: .Settings.settingsAutomationPublicationManualHelp
+        case .disabled: .PublicationPolicy.publicationDisabledHelp
         }
     }
 }

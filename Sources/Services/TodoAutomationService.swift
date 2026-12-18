@@ -432,7 +432,7 @@ final class TodoAutomationService {
             authorID: ownerID, excludedReplyAuthorIDs: excluded)
         let outstanding = Dictionary(residual.notes.filter {
             selectedIDs.contains($0.noteID) && ($0.state == .blocking || $0.state == .uncertain
-                || owed.contains($0.noteID) || questionIDs.contains($0.noteID))
+                || (settings.automation.publicationMode != .disabled && owed.contains($0.noteID)) || questionIDs.contains($0.noteID))
                 && !$0.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }.map { ($0.noteID, $0) }, uniquingKeysWith: { first, _ in first })
         guard !outstanding.isEmpty else { return (nil, false) }
@@ -567,11 +567,14 @@ final class TodoAutomationService {
             case .reviewRequested:
                 AssistantAutomationRunner.TaskIntent.todoReviewFallback
             case .authorFeedback:
-                "Check the current head and only the indicated feedback, or unresolved feedback when no notes are specified. Verify it against the code. For warranted fixes follow the mandatory implement, test, commit, authorized push and remote-content verification sequence before saving any response drafts. If push is off, pending or failed, report the result in the run summary and save no response drafts."
+                "Check the current head and only the indicated feedback, or unresolved feedback when no notes are specified. Verify it against the code. For warranted fixes follow the mandatory implement, test, commit, authorized push and remote-content verification sequence. If push is off, pending or failed, report the result in the run summary and save no response drafts."
             }
             let suppliedEvidence = invocation.access == .gitLabRead ? "" : context.url.requestProvider.evidenceBlock(evidence)
+            let replyScope = settings.automation.publicationMode == .disabled
+                ? "Document the evidence for each remaining answer in the private summary so the user can reply."
+                : "A correction delivered for another comment still needs a reply in each actionable feedback thread: verify the remote correction, then save a brief private reply here linking the original feedback or published explanation."
             let verifiedContext = verifiedFeedbackMarker.map {
-                "\n\n\($0)\nThe verifier identified possible remaining expectations or a missing reply. Include general comments and conditions attached to an advance approval. Decide whether each request is justified. Correlate summaries with their underlying findings and substantive author replies across all discussions. A correction delivered for another comment still needs a reply in each actionable feedback thread: verify the remote correction, then save a brief private reply here linking the original feedback or published explanation. Do not repeat delivered code changes or duplicate replies within the same thread. Purely informational summaries without a distinct request need no reply. A summary's distinct unanswered request still requires work or an evidence-based answer. Implement and test warranted corrections; for an unwarranted request, prepare an evidence-based explanation instead of unnecessary code changes. Some indicated concerns may already be fixed and only need a verified response. Follow the existing push and publication permissions."
+                "\n\n\($0)\nThe verifier identified possible remaining expectations or a missing reply. Include general comments and conditions attached to an advance approval. Decide whether each request is justified. Correlate summaries with their underlying findings and substantive author replies across all discussions. \(replyScope) Do not repeat delivered code changes or duplicate replies within the same thread. Purely informational summaries without a distinct request need no reply. A summary's distinct unanswered request still requires work or an evidence-based answer. Implement and test warranted corrections; for an unwarranted request, prepare an evidence-based explanation instead of unnecessary code changes. Some indicated concerns may already be fixed and only need a verified response. Follow the existing push and publication permissions."
             } ?? ""
             let questions = try codeReviewInstructions(codeReviewRequests, notes: codeReviewNotes)
             let ownFindings = ownReviewFindingIDs.isEmpty ? "" : """

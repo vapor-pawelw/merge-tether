@@ -294,8 +294,9 @@ struct ReReviewAssessment: Codable, Sendable {
 
     /// The thread root anchors presentation, while each owed note remains the worker's scope.
     func missingPublishedRepliesByThread(in discussions: [GitLabMergeRequestDiscussion], authorID: Int,
-                                         excludedReplyAuthorIDs: Set<Int> = []) -> [Int: Set<Int>] {
+                                         excludedReplyAuthorIDs: Set<Int> = [], confirmedReplyNoteIDs: Set<Int> = []) -> [Int: Set<Int>] {
         let owed = missingPublishedReplyNoteIDs(in: discussions, authorID: authorID, excludedReplyAuthorIDs: excludedReplyAuthorIDs)
+            .subtracting(confirmedReplyNoteIDs)
         var threads: [Int: Set<Int>] = [:]
         for discussion in discussions {
             guard let rootID = discussion.notes.first?.id else { continue }
@@ -320,12 +321,14 @@ struct ReReviewAssessment: Codable, Sendable {
     }
 
     func hasNoRemainingAuthorWork(in discussions: [GitLabMergeRequestDiscussion], authorID: Int,
-                                 ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = []) -> Bool {
+                                 ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = [],
+                                 confirmedReplyNoteIDs: Set<Int> = []) -> Bool {
         guard let assessment = try? normalizingCoveredReviewSummaries(in: discussions, authorID: authorID,
             ignoredSuggestions: ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthorIDs),
               assessment.reviewRequests.isEmpty else { return false }
         return assessment.assessedNotes.allSatisfy { [.addressed, .rejected, .informational, .ignoredByUser].contains($0.state) }
-            && assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID, excludedReplyAuthorIDs: excludedReplyAuthorIDs).isEmpty
+            && assessment.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID,
+                excludedReplyAuthorIDs: excludedReplyAuthorIDs).isSubset(of: confirmedReplyNoteIDs)
     }
 
     func reviewers(in allDiscussions: [GitLabMergeRequestDiscussion], authorID: Int,

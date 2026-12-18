@@ -3,6 +3,7 @@ import Foundation
 extension AutomationPublicationMode {
     var reviewConfirmation: LocalizedStringResource {
         switch self {
+        case .disabled: .PublicationPolicy.publicationDisabledReview
         case .manual: .ActionEffects.reviewPublicationManual
         case .all: .ActionEffects.reviewPublicationAll
         case .filtered: .ActionEffects.reviewPublicationFiltered
@@ -30,7 +31,9 @@ extension TodoMonitorService {
     func manualReviewConsent(for request: GitLabMergeRequest?) -> ManualReviewConsent {
         let target = request.flatMap { scopeTarget(projectID: $0.projectID, iid: $0.iid, url: $0.webURL) }
         let mode: AutomationPublicationMode
-        if let request, let target,
+        if settings.automation.publicationMode == .disabled {
+            mode = .disabled
+        } else if let request, let target,
            settings.permitsAutomaticAction(.commentPublication, for: request, target: target) {
             let policy = settings.publicationPolicy(for: target)
             mode = policy.covers(request, host: target.host) ? policy.mode : .manual

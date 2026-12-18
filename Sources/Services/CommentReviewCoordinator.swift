@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 struct CommentReviewCoordinator {
     enum Proof {
-        case explicit(CommentReviewSnapshot, URL)
+        case explicit(CommentReviewSnapshot, URL, ManualReplyCheckpoint? = nil)
         case manualPublication(CommentReviewSnapshot, [GitLabDraftNote])
         case automaticPublication(SettingsManager.CommentReviewProgress.AutomaticPublication)
 
@@ -58,9 +58,11 @@ struct CommentReviewCoordinator {
         guard let iid = target.iid, request.projectID == target.projectID, request.iid == iid,
               request.webURL.isGitLabMergeRequest(host: target.host, iid: iid) else { return .changed }
         switch proof {
-        case .explicit(let snapshot, let url):
-            return draftsAreEmpty && request.webURL == url
-                && snapshot.matches(request, discussions: observed.discussions, userID: userID) ? .completed : .changed
+        case .explicit(let snapshot, let url, let manualReplies):
+            guard draftsAreEmpty, request.webURL == url, snapshot.covers(request) else { return .changed }
+            if let manualReplies, manualReplies.snapshot == snapshot,
+               manualReplies.matches(request, discussions: observed.discussions, userID: userID) { return .completed }
+            return snapshot.matches(request, discussions: observed.discussions, userID: userID) ? .completed : .changed
         case .manualPublication(let snapshot, let published):
             guard snapshot.matches(request, discussions: observed.discussions, publishedDrafts: published, userID: userID)
             else { return .changed }

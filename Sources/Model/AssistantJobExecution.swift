@@ -4,13 +4,14 @@ import Foundation
 struct AssistantJobExecution: Codable, Equatable, Sendable {
     enum CancellationOrigin: String, Codable, Sendable { case user, policy, agentContext }
     enum RemoteEffect: String, Codable, Sendable, Identifiable {
-        case publishedComment, approval, resolvedDiscussion, sourceHead
+        case publishedComment, changedDraft, approval, resolvedDiscussion, sourceHead
 
         var id: Self { self }
 
         var title: LocalizedStringResource {
             switch self {
             case .publishedComment: .AssistantJobs.assistantJobsAuditPublishedComment
+            case .changedDraft: .AssistantJobs.assistantJobsAuditChangedDraft
             case .approval: .AssistantJobs.assistantJobsAuditApproval
             case .resolvedDiscussion: .AssistantJobs.assistantJobsAuditResolvedDiscussion
             case .sourceHead: .AssistantJobs.assistantJobsAuditSourceHead

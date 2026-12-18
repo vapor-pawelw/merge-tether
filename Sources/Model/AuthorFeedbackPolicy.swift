@@ -133,12 +133,12 @@ struct AuthorFeedbackPolicy {
     static func evaluate(discussions: [GitLabMergeRequestDiscussion], assessment: ReReviewAssessment?, authorID: Int,
                          approvedReviewerIDs: Set<Int>, enabled: Bool = true, pendingDraftCount: Int = 0,
                          ignoredSuggestions: [IgnoredFeedbackSuggestion] = [], excludedReplyAuthorIDs: Set<Int> = [],
-                         accountKinds: [Int: AccountKind] = [:]) -> [Finding] {
+                         accountKinds: [Int: AccountKind] = [:], confirmedReplyNoteIDs: Set<Int> = []) -> [Finding] {
         let gate: State? = !enabled ? .disabled : pendingDraftCount > 0 ? .waitingPublication : nil
         let verified = assessment.flatMap { try? $0.normalizingCoveredReviewSummaries(in: discussions,
             authorID: authorID, ignoredSuggestions: ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthorIDs) }
         let missingReplies = verified?.missingPublishedReplyNoteIDs(in: discussions, authorID: authorID,
-            excludedReplyAuthorIDs: excludedReplyAuthorIDs) ?? []
+            excludedReplyAuthorIDs: excludedReplyAuthorIDs).subtracting(confirmedReplyNoteIDs) ?? []
         let informationalThreads = Set(verified.map {
             informationalAcknowledgements(discussions: discussions, assessment: $0, authorID: authorID,
                 ignoredSuggestions: ignoredSuggestions, excludedReplyAuthorIDs: excludedReplyAuthorIDs)

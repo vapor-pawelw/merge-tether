@@ -10,6 +10,12 @@ func confirmMRAction(_ action: MRActionCTA, title: LocalizedStringResource, vari
 }
 
 @MainActor
+func confirmCommentReview(_ item: MergeRequestAttentionMonitor.Item) -> Bool {
+    confirmMRAction(.finishCommentReview, title: item.commentReviewTitle,
+        variant: item.manualReplies == nil ? nil : "manual-replies", detail: item.commentReviewConfirmation)
+}
+
+@MainActor
 func requireCodingAssistant(_ monitor: TodoMonitorService, for provider: AutomationAssistant? = nil) -> Bool {
     let selected = monitor.settings.automation.selectedAssistant
     if selected != nil, let assistant = provider ?? selected, monitor.availableAssistants.contains(assistant) { return true }

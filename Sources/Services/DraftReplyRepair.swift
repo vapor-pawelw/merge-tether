@@ -75,7 +75,7 @@ enum DraftReplyRepair {
     }
 
     static func preparationAllowed(_ request: GitLabMergeRequest, configuration: AutomationSettings) -> Bool {
-        guard let host = request.webURL.host else { return false }
+        guard configuration.publicationMode != .disabled, let host = request.webURL.host else { return false }
         let authority = request.webURL.port.map { "\(host):\($0)" } ?? host
         let feedback = configuration.authorFeedback
         let workflow = configuration.workflowRules[.newDiscussion]

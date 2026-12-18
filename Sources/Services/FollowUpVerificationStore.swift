@@ -60,6 +60,7 @@ enum FollowUpVerificationStore {
         let iid: Int
         let username: String
         let pushAllowed: Bool
+        let draftRepliesAllowed: Bool
         var draftAutomationAllowed = false
         var assigneeAllowed: Bool? = nil
         var assignmentTakesPrecedence: Bool? = nil
@@ -108,6 +109,7 @@ enum FollowUpVerificationStore {
             && (!handoff.dependsOnAssignment || assignmentPermitted)
         let record = Run(runID: handoff.id, host: work.host, projectID: work.projectID, iid: work.iid,
                          username: handoff.key.username, pushAllowed: pushAllowed,
+                         draftRepliesAllowed: handoff.permitsCommentDrafts(under: settings.automation),
                          draftAutomationAllowed: handoff.manual == true || settings.automation.scope.allowsDraftAutomation(for: target),
                          assigneeAllowed: assignmentPermitted ? true : nil,
                          assignmentTakesPrecedence: settings.treatAssignedMergeRequestsAsOwn,
@@ -156,7 +158,8 @@ enum FollowUpVerificationStore {
     @MainActor
     static func publicationReceipts(work: AssistantAutomationRunner.MergeRequestWork, username: String,
                                     settings: SettingsManager, in directory: URL = directory) -> [FollowUpVerification] {
-        guard settings.automation.allowAutomaticPublicActions, settings.automation.allowFollowUpPush,
+        guard settings.automation.publicationMode != .disabled,
+              settings.automation.allowAutomaticPublicActions, settings.automation.allowFollowUpPush,
               settings.automation.scope.resolve(.init(host: work.host, username: username,
                   projectID: work.projectID, iid: work.iid)).active else { return [] }
         return claimReceipts(work: work, username: username, settings: settings, in: directory)
@@ -234,7 +237,8 @@ enum FollowUpVerificationStore {
             $0.key.work == work && input.owns($0, username: username) && $0.followUpPushAllowed != nil
         }
         let origins = runs.filter { origin in
-            origin.followUpPushAllowed == true && origin.execution?.state == .succeeded
+            origin.followUpPushAllowed == true && origin.configurationSnapshot?.publicationMode != .disabled
+                && origin.execution?.state == .succeeded
                 && origin.key.assistant == input.assistant
                 && !runs.contains { $0.createdAt > origin.createdAt && $0.execution?.state != .succeeded }
         }
@@ -307,19 +311,26 @@ enum FollowUpVerificationStore {
     }
 
     nonisolated static func recordingInstructions(work: AssistantAutomationRunner.MergeRequestWork, runID: UUID,
-                                                   provider: CodeHost = .gitLab) -> String {
+                                                   provider: CodeHost = .gitLab, allowsDrafts: Bool = true) -> String {
         let helper = Bundle.main.resourceURL?.appending(path: "Automation/author_follow_up.py").path ?? "<MergeTether.app>/Contents/Resources/Automation/author_follow_up.py"
         let quoted = "'" + helper.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let command = InstallationStorage.current.helperEnvironmentPrefix + " /usr/bin/python3 -B \(quoted)"
         let target = "--host \(work.host) --project-id \(work.projectID) --iid \(work.iid)"
         let run = runID.uuidString.lowercased()
-        return """
-        Mandatory author follow-up order: implement justified fixes → test → commit → push the detached worktree HEAD to the exact verified remote MR source branch → re-fetch MR HEAD and verify the claimed source/test content remotely → only then save response drafts about those fixes. Preserve other local checkouts, worktrees and local branch refs; isolation explicitly DOES NOT prohibit the authorized remote `HEAD:refs/heads/<source-branch>` push. Never treat a local commit as delivery.
+        let delivery = """
+        Mandatory author follow-up order: implement justified fixes → test → commit → push the detached worktree HEAD to the exact verified remote MR source branch → re-fetch MR HEAD and verify the claimed source/test content remotely\(allowsDrafts ? " → only then save response drafts about those fixes" : ""). Preserve other local checkouts, worktrees and local branch refs; isolation explicitly DOES NOT prohibit the authorized remote `HEAD:refs/heads/<source-branch>` push. Never treat a local commit as delivery.
         Use the bundled standalone read-only proof helper; it never pushes or publishes and requires no assistant plugin or MCP tools.
-        At the start, run `\(command) status \(target) --run-id \(run)`. Read and assess every current non-system discussion note and retain the `discussionFingerprint` for that snapshot. If permission is off or the run has been superseded, stop before any push or completion draft.
+        At the start, run `\(command) status \(target) --run-id \(run)`. Read and assess every current non-system discussion note and retain the `discussionFingerprint` for that snapshot. If permission is off or the run has been superseded, stop before making any change.
         After implementation and testing, immediately before a push, re-read the remote source head and current discussions. Inspect code and tests added by other assignees against the requested behavior. If their fix fully addresses it, drop your redundant changes from the proposed delivery and report the existing fix. If a concrete gap remains, adapt only that part to the latest source and re-test. Reassess changed discussions too. Never silently substitute a new head or fingerprint for evidence you have assessed.
-        Run `\(command) status \(target) --run-id \(run) --head-sha <assessed-source-sha> --discussion-fingerprint <assessed-fingerprint>` immediately before a push or each completion draft write. If the check fails, refresh and reassess before retrying. For pushes, verify the tested commit is a descendant of the assessed remote head with `git merge-base --is-ancestor <assessed-source-sha> HEAD`, then use the exact source branch refspec and an explicit `--force-with-lease=refs/heads/<source-branch>:<assessed-source-sha>` to reject a concurrent remote update. Never force a non-fast-forward update or retry a rejected push without a fresh assessment.
-        Before drafting, create an evidence JSON file {discussionFingerprint,files}, using the assessed fingerprint and an array of {path,sha256} for the actual committed source/test files backing the replies. Compute hashes from `git show <tested-sha>:<path>`, not uncommitted working files. Run `\(command) verify \(target) --run-id \(run) --head-sha <tested-pushed-sha> --evidence-file <evidence.json>`. The verifier reads \(provider.name) and compares remote content.
+        Run `\(command) status \(target) --run-id \(run) --head-sha <assessed-source-sha> --discussion-fingerprint <assessed-fingerprint>` immediately before a push\(allowsDrafts ? " or each completion draft write" : ""). If the check fails, refresh and reassess before retrying. For pushes, verify the tested commit is a descendant of the assessed remote head with `git merge-base --is-ancestor <assessed-source-sha> HEAD`, then use the exact source branch refspec and an explicit `--force-with-lease=refs/heads/<source-branch>:<assessed-source-sha>` to reject a concurrent remote update. Never force a non-fast-forward update or retry a rejected push without a fresh assessment.
+        After delivery, create an evidence JSON file {discussionFingerprint,files}, using the assessed fingerprint and an array of {path,sha256} for the actual committed source/test files supporting the verified fix. Compute hashes from `git show <tested-sha>:<path>`, not uncommitted working files. Run `\(command) verify \(target) --run-id \(run) --head-sha <tested-pushed-sha> --evidence-file <evidence.json>`. The verifier reads \(provider.name) and compares remote content.
+        """
+        guard allowsDrafts else {
+            return delivery + "\nReport the verified result in the private summary and stop before drafting or sealing. If no code change is warranted, report the live evidence checked without inventing a delivery receipt."
+        }
+        return delivery + """
+
+
         Only after verification succeeds, re-read the current discussion and drafts before each draft write. Skip an answer already given in full by another assignee. If a reply adds a verified correction or clarification, describe only that contribution and acknowledge existing work. Save and re-fetch the warranted private drafts, then run `\(command) seal \(target) --verification-id <returned-id> --draft-ids '[<draft-ids>]'`, containing only those new or refreshed draft IDs. Unchanged legacy/user-created drafts cannot be adopted automatically. When re-verifying in this same run, include any still-pending drafts previously sealed by this run; unchanged bodies can be re-bound only after fresh remote verification.
         If no incoming reviewer reply is owed, do not create drafts or run seal with an empty list. For a delivered repair, retain the status, tested commit, authorized push and remote-head/content verify steps above, then report succeeded in the run result with no generatedDrafts. If no code change is warranted, report the live evidence checked without inventing a delivery receipt. This exception never waives evidence or sealing for a reply that is actually owed.
         The publisher checks account, run, remote head, source branch, file content and exact draft bodies again. If sealing reports changed discussions, re-read and assess the new feedback, re-verify with its fingerprint, then explicitly edit or recreate every unsealed draft from that failed attempt before sealing. If verification or a required push fails, is pending, or is disabled, save NO response drafts for that unfinished run; report pending work only in the in-app result. Do not publish comments yourself or expand existing publication permissions. Follow applicable repository instructions within these permissions; an explicit review-only/local-only request keeps the result local.
@@ -361,7 +372,7 @@ extension FollowUpVerificationStore {
                 && $0.key.work == work && input.owns($0, username: username) && $0.followUpPushAllowed != nil
         }
         let origins = runs.filter { origin in
-            origin.followUpPushAllowed == true
+            origin.followUpPushAllowed == true && origin.configurationSnapshot?.publicationMode != .disabled
                 && (origin.execution == nil || origin.execution?.state == .succeeded || origin.execution?.state == .blocked)
         }
         guard !origins.isEmpty else { return [] }

@@ -5,6 +5,33 @@ import MergeTetherRemote
 
 @MainActor
 struct AuthorFeedbackCoordinatorTests {
+    @Test(arguments: [ReReviewAssessment.Note.State.blocking, .addressed, .rejected])
+    func disabledCommentsDispatchOnlyTechnicalWorkThenWaitForTheUser(_ state: ReReviewAssessment.Note.State) async throws {
+        try await withFixture { f in
+            f.settings.automation.applyPreset(.full, for: .codex)
+            f.settings.automation.publicationMode = try #require(AutomationPublicationMode(rawValue: "disabled"))
+            let target = MRAutomationScope.Target.mergeRequest(host: Fixture.host, username: "me", projectID: 1, iid: 2)
+            try f.write("discussions.json", "[\(Fixture.condition)]")
+            let coordinator = f.coordinator(assessment: .init(notes: [.init(noteID: 20, state: state, reason: "Checked the rename.")]))
+            defer { coordinator.cancel() }
+            var dispatched: Set<Int> = []
+            coordinator.onNeedsWork = { _, ids, _, _ in dispatched.formUnion(ids) }
+            coordinator.prepareVerifiedReplies = { _, _, _, _, _, _, _ in
+                Issue.record("Disabled comments must never prepare a reply draft")
+                return []
+            }
+
+            try await f.run(coordinator)
+            let status = try #require(coordinator.status(projectID: 1, iid: 2))
+            #expect(status.phase == .complete)
+            #expect(dispatched == (state == .blocking ? [20] : []))
+            #expect(status.followUpNoteIDs == dispatched)
+            #expect(status.replyNoteIDs == (state == .blocking ? [] : [20]))
+            #expect(f.settings.pendingCommentReviews.contains(target) == (state != .blocking))
+            #expect(f.reactionPosts == 0 && f.resolutionPosts == 0)
+        }
+    }
+
     @Test(arguments: [false, true], [ReReviewAssessment.Note.State.blocking, .uncertain])
     func manualDecisionLeavesIndependentCorrectionsInTheAutomaticWorkQueue(_ resolvesAccepted: Bool, _ state: ReReviewAssessment.Note.State) async throws {
         // given
