@@ -961,6 +961,19 @@ final class SettingsManager {
         return commitReviewParticipationPreferences(candidate)
     }
 
+    func removeImportedPublicationAccounts(_ accounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID>) -> Bool {
+        var candidate = reviewParticipationPreferences
+        for id in accounts {
+            guard let account = activeAccount(on: id.host), account.userID == id.accountID else { return false }
+            let user = GitLabAuthenticatedUser(id: id.accountID, username: account.username)
+            candidate.setAuthorChoice(nil, authorID: id.authorID, label: "", host: id.host, user: user)
+            for entry in candidate.localAutomationAuthors where entry.reviewerID == id.authorID {
+                candidate.unmarkAutomationAuthor(entry.id, host: id.host, username: account.username)
+            }
+        }
+        return commitReviewParticipationPreferences(candidate)
+    }
+
     private func commitReviewParticipationPreferences(_ candidate: ReviewParticipationPreferences) -> Bool {
         guard candidate != reviewParticipationPreferences else { return true }
         persistenceStore.preserveCorruptValues()

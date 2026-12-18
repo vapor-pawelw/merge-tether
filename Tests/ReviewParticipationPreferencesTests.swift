@@ -133,6 +133,43 @@ struct ReviewParticipationPreferencesTests {
         #expect(restarted.reviewParticipationPreferences.aiReplyTrustRecords.isEmpty)
     }
 
+    @Test func removingAnImportedAccountUsesApplyAndPreservesItsAssessmentHistory() async throws {
+        try await withAutomationService { monitor, _, defaults in
+            let settings = monitor.settings
+            let user = GitLabAuthenticatedUser(id: 3, username: "me")
+            let host = "gitlab.example.org"
+            let identity = PublicationIdentity(host: host, entityID: 8, label: "@alice")
+            let id = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: user.id, authorID: identity.entityID)
+            let note = GitLabMergeRequestDiscussion.Note(id: 40, author: .init(id: 8, username: "alice", name: nil),
+                system: false, resolvable: true, resolved: false, resolvedBy: nil, body: "Review")
+            try #require(settings.bindAuthenticatedAccount(user.account(on: host)))
+            try #require(settings.recordAIReplyTrust(.ai, notes: [note], host: host, user: user))
+            try #require(settings.setAIReplyAuthorChoice(.replyAutomatically, authorID: 8, label: "@alice", host: host, user: user))
+            try #require(settings.markAutomationAuthor(identity, host: host, user: user))
+            settings.automation.publicationRestrictions.sourceCommentAuthors = [identity]
+            try #require(settings.save())
+
+            let editor = SettingsPolicyEditor(settings: settings)
+            let otherAccount = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: 9, authorID: identity.entityID)
+            #expect(!settings.removeImportedPublicationAccounts([id, otherAccount]))
+            editor.removedPublicationAccounts.insert(id)
+            #expect(settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8)?.choice == .replyAutomatically)
+            editor.revert(settings: settings)
+            #expect(editor.removedPublicationAccounts.isEmpty)
+
+            editor.removedPublicationAccounts.insert(id)
+            editor.apply(monitor: monitor)
+            #expect(editor.removedPublicationAccounts.isEmpty)
+            let restarted = SettingsManager(defaults: defaults)
+            try #require(restarted.bindAuthenticatedAccount(user.account(on: host)))
+            let trust = try #require(restarted.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8))
+            #expect(trust.choice == nil)
+            #expect(trust.confirmedAINotes[40] != nil)
+            #expect(!restarted.reviewParticipationPreferences.isDeclaredAutomation(host: host, username: user.username, userID: 8))
+            #expect(restarted.acceptedAutomation.publicationRestrictions.sourceCommentAuthors == [identity])
+        }
+    }
+
     @Test func recordsSavedBeforeAuthorChoicesDecodeAsUndecided() throws {
         let legacy = #"{"entries":[],"aiReplyTrustRecords":[{"id":{"host":"gitlab.example.org","accountID":3,"authorID":8},"label":"alice","confirmedAINotes":{"40":0,"41":0},"humanNotes":{}}]}"#
         let preferences = try JSONDecoder().decode(ReviewParticipationPreferences.self, from: Data(legacy.utf8))

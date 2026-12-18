@@ -30,6 +30,7 @@ extension AutomationSettings {
 struct PublicationRestrictionsSettingsView: View {
     @Binding var automation: AutomationSettings
     let globallyPaused: Bool
+    @Binding var removedAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID>
     let glab: GlabService
     let settings: SettingsManager
 
@@ -59,11 +60,25 @@ struct PublicationRestrictionsSettingsView: View {
         automation = updated
     }
 
+    var replyDefaults: some View {
+        Group {
+            Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
+                editConditions { $0.setAutomaticAIReplies(enabled) }
+            })) {
+                Text(.AutomationProfiles.replyToAIComments)
+            }
+            .toggleStyle(.checkbox)
+            Toggle(isOn: filters.allowBotReplies) {
+                Text(.AutomationProfiles.replyToBots)
+            }
+            .toggleStyle(.checkbox)
+        }
+    }
+
     var body: some View {
         Group {
             Section {
-                PublicationAccountsSettings(rules: filters.accountRules,
-                    scopedAuthors: restrictions.mergeRequestAuthors + restrictions.sourceCommentAuthors,
+                PublicationAccountsSettings(rules: filters.accountRules, removedAccounts: $removedAccounts,
                     glab: glab, settings: settings)
             } header: {
                 Text(.PublicationPolicy.publicationAccounts)
@@ -71,16 +86,6 @@ struct PublicationRestrictionsSettingsView: View {
                 Text(.PublicationPolicy.publicationAccountsHelp)
             }
             Section {
-                Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
-                    editConditions { $0.setAutomaticAIReplies(enabled) }
-                })) {
-                    Text(.AutomationProfiles.replyToAIComments)
-                }
-                .toggleStyle(.checkbox)
-                Toggle(isOn: filters.allowBotReplies) {
-                    Text(.AutomationProfiles.replyToBots)
-                }
-                .toggleStyle(.checkbox)
                 identityFilters
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 8) {
@@ -92,8 +97,6 @@ struct PublicationRestrictionsSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.top, 8)
                 } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
-            } header: {
-                Text(.PublicationPolicy.publicationDefaultSettings)
             } footer: {
                 if !automation.automaticPublicationPolicy.hasAutomaticPublication {
                     Text(.AutomationProfiles.chooseACondition)
@@ -149,12 +152,11 @@ struct PublicationRestrictionsSettingsView: View {
 
 private struct PublicationAccountsSettings: View {
     @Binding var rules: [PublicationAccountRule]
-    let scopedAuthors: [PublicationIdentity]
+    @Binding var removedAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID>
     let glab: GlabService
     let settings: SettingsManager
     @State private var user: GitLabAuthenticatedUser?
     @State private var loadedRevision: UInt64?
-    @State private var saveFailed = false
 
     private var account: GitLabAuthenticatedUser? {
         loadedRevision == glab.accountRevision ? user : nil
@@ -164,14 +166,13 @@ private struct PublicationAccountsSettings: View {
         guard loadedRevision == glab.accountRevision, let user, let host = glab.resolvedHost else { return [] }
         let preferences = settings.reviewParticipationPreferences
         var identities: [Int: PublicationIdentity] = [:]
-        for identity in scopedAuthors where identity.host == host {
-            identities[identity.entityID] = identity
-        }
         for record in preferences.aiReplyTrustRecords
-            where record.id.host == host && record.id.accountID == user.id && record.choice != nil {
+            where record.id.host == host && record.id.accountID == user.id && record.choice != nil && !removedAccounts.contains(record.id) {
             identities[record.id.authorID] = .init(host: host, entityID: record.id.authorID, label: record.label)
         }
         for entry in preferences.localAutomationAuthors where entry.host == host && entry.username == user.username && entry.accountUserID == nil {
+            let id = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: user.id, authorID: entry.reviewerID)
+            guard !removedAccounts.contains(id) else { continue }
             identities[entry.reviewerID] = .init(host: host, entityID: entry.reviewerID, label: entry.label)
         }
         for rule in rules where rule.belongs(to: user.id, host: host) {
@@ -198,7 +199,6 @@ private struct PublicationAccountsSettings: View {
         .task(id: glab.accountRevision) {
             user = nil
             loadedRevision = nil
-            saveFailed = false
             let revision = glab.accountRevision
             guard let host = glab.resolvedHost, let username = glab.currentUsername,
                   let current = try? await glab.fetchAuthenticatedUser(host: host, expectedUsername: username),
@@ -211,10 +211,12 @@ private struct PublicationAccountsSettings: View {
     private func accountRow(_ identity: PublicationIdentity, account: GitLabAuthenticatedUser) -> some View {
         let rule = ruleBinding(for: identity, accountID: account.id)
         let ruleID = rule.wrappedValue.id
-        let declaredBot = settings.reviewParticipationPreferences.isDeclaredAutomation(
+        let legacyID = ReviewParticipationPreferences.AIReplyTrust.ID(host: identity.host, accountID: account.id, authorID: identity.entityID)
+        let hasRemovedImports = removedAccounts.contains(legacyID)
+        let declaredBot = !hasRemovedImports && settings.reviewParticipationPreferences.isDeclaredAutomation(
             host: identity.host, username: account.username, userID: identity.entityID)
         let isBot = declaredBot || rule.wrappedValue.isBot
-        let legacyChoice = settings.reviewParticipationPreferences.authorChoice(
+        let legacyChoice = hasRemovedImports ? nil : settings.reviewParticipationPreferences.authorChoice(
             host: identity.host, accountID: account.id, authorID: identity.entityID)
         let handle = identity.label.hasPrefix("@") || identity.label.hasPrefix("#") ? identity.label : "@\(identity.label)"
         return DisclosureGroup {
@@ -246,23 +248,9 @@ private struct PublicationAccountsSettings: View {
                     Text(.AutomationProfiles.actionPrivateDrafts).tag(PublicationAccountRule.ReplyMode.privateDrafts)
                 } label: { Text(.PublicationPolicy.publicationAccountReplies) }
                 if let legacyChoice, rule.wrappedValue.replies == .default, !isBot {
-                    HStack {
-                        Text(legacyChoice == .replyAutomatically ? .PublicationPolicy.publicationAiReplyAuthorChoiceReply
-                            : .PublicationPolicy.publicationAiReplyAuthorChoiceAsk)
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button {
-                            saveFailed = !settings.setAIReplyAuthorChoice(nil, authorID: identity.entityID,
-                                label: identity.label, host: identity.host, user: account)
-                        } label: { Text(.PublicationPolicy.publicationReset) }
-                            .help(Text(.AutomationProfiles.savesImmediately))
-                    }
-                    if saveFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
-                }
-                if rules.contains(where: { $0.id == ruleID }) {
-                    Button { rules.removeAll { $0.id == ruleID } } label: {
-                        Text(.PublicationPolicy.publicationRemove(handle))
-                    }
+                    Text(legacyChoice == .replyAutomatically ? .PublicationPolicy.publicationAiReplyAuthorChoiceReply
+                        : .PublicationPolicy.publicationAiReplyAuthorChoiceAsk)
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.top, 8)
@@ -270,9 +258,24 @@ private struct PublicationAccountsSettings: View {
             HStack {
                 Text(verbatim: handle)
                 Spacer()
-                if isBot { Text(.PublicationPolicy.publicationAccountBot).foregroundStyle(.secondary) }
+                if isBot { Text(.PublicationPolicy.publicationAccountBot).foregroundStyle(.secondary).padding(.trailing, 8) }
             }
         }
+        .disclosureGroupStyle(SettingsDisclosureStyle {
+            Button {
+                guard self.account?.id == account.id, glab.resolvedHost == identity.host else { return }
+                if declaredBot || legacyChoice != nil { removedAccounts.insert(legacyID) }
+                if rules.contains(where: { $0.id == ruleID }) { rules.removeAll { $0.id == ruleID } }
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text(.PublicationPolicy.publicationRemove(handle)))
+            .help(Text(.PublicationPolicy.publicationRemove(handle)))
+        })
     }
 
     private func ruleBinding(for identity: PublicationIdentity, accountID: Int) -> Binding<PublicationAccountRule> {

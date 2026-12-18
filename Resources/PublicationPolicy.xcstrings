@@ -76,37 +76,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Konta automatyzacji, stopki o wygenerowaniu i komentarze oznaczone przez Ciebie jako AI kwalifikują się bezpośrednio. Gdy komentarz danej osoby po raz pierwszy wygląda na wygenerowany automatycznie, MergeTether pyta przy tej odpowiedzi, czy publikować podobne odpowiedzi do tej osoby. Wiadomości pisane do Ciebie osobiście zawsze czekają na Ciebie."}}
       }
     },
-    "publication.aiReplyTrustAuthors": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Replies to comment authors"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi do autorów komentarzy"}}
-      }
-    },
-    "publication.aiReplyTrustEmpty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No author decisions for this account."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Brak decyzji dotyczących autorów na tym koncie."
-          }
-        }
-      }
-    },
-    "publication.aiReplyTrustResetFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Could not save the choice for this author."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się zapisać wyboru dla tej osoby."}}
-      }
-    },
     "publication.filtersManual": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "With no rules selected, you publish drafts yourself."}}, "pl": {"stringUnit": {"state": "translated", "value": "Gdy nie wybrano żadnej reguły, szkice publikujesz ręcznie."}}}},
     "publication.requireAI": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish replies to AI-written comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj odpowiedzi na komentarze napisane z AI"}}}},
     "publication.aiCommentCriteria": {

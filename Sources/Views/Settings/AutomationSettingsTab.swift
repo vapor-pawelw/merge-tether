@@ -11,6 +11,7 @@ final class SettingsPolicyEditor {
         }
     }
     var sessionCustom: AutomationProfileSnapshot?
+    var removedPublicationAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID> = []
     private(set) var saveState: AutomationSettingsSaveState
 
     init(settings: SettingsManager) {
@@ -98,6 +99,7 @@ final class SettingsPolicyEditor {
 
     func revert(settings: SettingsManager) {
         draft = saveState.revert()
+        removedPublicationAccounts.removeAll()
         sessionCustom = settings.automationProfileHistory.available(for: draft)
     }
 
@@ -119,6 +121,18 @@ final class SettingsPolicyEditor {
         let saved = monitor.applySettings()
         saveState.runtimeSaved(settings.automation.ignoringGlobalSuspension, succeeded: saved)
         guard saved else { return }
+        if !removedPublicationAccounts.isEmpty {
+            guard settings.removeImportedPublicationAccounts(removedPublicationAccounts) else {
+                saveState.historySaved(succeeded: false)
+                return
+            }
+            let hosts = Set(removedPublicationAccounts.map(\.host))
+            removedPublicationAccounts.removeAll()
+            for service in monitor.enabledServices where service.glab.resolvedHost.map(hosts.contains) == true {
+                service.synchronizeLocalAutomationAuthors()
+                service.attention.invalidateCommentOriginPublication()
+            }
+        }
         if let custom {
             let historySaved = settings.automationProfileHistory.save(custom)
             saveState.historySaved(succeeded: historySaved)
@@ -171,6 +185,7 @@ struct SettingsPolicyFooter: View {
             } label: { Text(.AutomationProfiles.revert) }
             .disabled(editor.draft == editor.saveState.accepted
                 && editor.sessionCustom == monitor.settings.automationProfileHistory.available(for: editor.saveState.accepted)
+                && editor.removedPublicationAccounts.isEmpty
                 && !editor.saveState.failed)
 
             if canApply {
@@ -195,7 +210,7 @@ struct SettingsPolicyFooter: View {
     }
 
     private var hasUnappliedChanges: Bool {
-        editor.saveState.canApply(draft: editor.draft, custom: editor.sessionCustom,
+        !editor.removedPublicationAccounts.isEmpty || editor.saveState.canApply(draft: editor.draft, custom: editor.sessionCustom,
             savedCustom: monitor.settings.automationProfileHistory.lastGood)
     }
 }
@@ -399,7 +414,9 @@ struct AutomationSettingsTab: View {
     }
 
     private var publicationFields: some View {
-        Group {
+        let restrictions = PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
+            removedAccounts: $editor.removedPublicationAccounts, glab: monitor.glab, settings: monitor.settings)
+        return Group {
             Section {
                 HStack {
                     Picker(selection: $editor.draft.publicationChoice) {
@@ -411,6 +428,7 @@ struct AutomationSettingsTab: View {
                     .pickerStyle(.segmented)
                     AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
                 }
+                if editor.draft.publicationChoice == .matching { restrictions.replyDefaults }
                 if editor.draft.canConfigureOtherReviewThreadPublication {
                     HStack {
                         Toggle(isOn: $editor.draft.publishOtherReviewThreadReplies) {
@@ -441,10 +459,7 @@ struct AutomationSettingsTab: View {
                     Text(.PublicationPolicy.publicationAutomaticAllHelp)
                 }
             }
-            if editor.draft.publicationChoice == .matching {
-                PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
-                    glab: monitor.glab, settings: monitor.settings)
-            }
+            if editor.draft.publicationChoice == .matching { restrictions }
         }
         .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
     }
