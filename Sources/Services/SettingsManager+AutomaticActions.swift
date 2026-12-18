@@ -217,7 +217,12 @@ extension SettingsManager {
         case .on: .all
         case .off: .manual
         }
-        return .init(mode: effectiveMode, restrictions: automation.publicationRestrictions,
+        var restrictions = automation.publicationRestrictions
+        let hasAccountPublication = effectiveMode == .aiReplies && restrictions.accountRules.contains {
+            $0.identity.host == target.host && $0.canPublish
+        }
+        if hasAccountPublication { restrictions.requireAI = true }
+        return .init(mode: hasAccountPublication ? .filtered : effectiveMode, restrictions: restrictions,
                      aiCommentCriteriaOverride: automation.aiCommentCriteriaOverride,
                      treatAssignedMergeRequestsAsOwn: treatAssignedMergeRequestsAsOwn,
                      allowsOtherReviewThreadReplies: automation.publishOtherReviewThreadReplies,

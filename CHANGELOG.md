@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Set publication rules for people and bots in a single list. Choose separately when to publish new review findings on someone’s merge requests and when to reply to their comments.
 - Click anywhere on a disclosure row in Mac settings to expand or collapse it. Workflow mode menus still open independently.
 - Skip unnecessary code reviews after a clean rebase or base-branch merge on GitLab and GitHub. When the surrounding code changes, the configured verifier can point the reviewer to specific files and lines. The Event log explains skipped reviews.
 - After a branch returns to a commit skipped during a clean rebase or merge, MergeTether still detects later title and description changes and new or edited comments.

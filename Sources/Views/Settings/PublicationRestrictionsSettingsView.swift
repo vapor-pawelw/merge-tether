@@ -51,40 +51,53 @@ struct PublicationRestrictionsSettingsView: View {
         guard !globallyPaused, automation.publicationChoice == .matching else { return }
         var updated = automation
         edit(&updated)
+        if updated.publicationRestrictions.publishWithinFilters == nil {
+            updated.publicationRestrictions.publishWithinFilters = restrictions.publishesWithinFilters
+                && !requiresAI && !restrictions.allowBotReplies
+        }
         if updated.publicationMode == .manual { updated.publicationMode = .filtered }
         automation = updated
     }
 
     var body: some View {
-        Section {
-            Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
-                editConditions { $0.setAutomaticAIReplies(enabled) }
-            })) {
-                Text(.AutomationProfiles.replyToAIComments)
+        Group {
+            Section {
+                PublicationAccountsSettings(rules: filters.accountRules,
+                    scopedAuthors: restrictions.mergeRequestAuthors + restrictions.sourceCommentAuthors,
+                    glab: glab, settings: settings)
+            } header: {
+                Text(.PublicationPolicy.publicationAccounts)
+            } footer: {
+                Text(.PublicationPolicy.publicationAccountsHelp)
             }
-            .toggleStyle(.checkbox)
-            Toggle(isOn: filters.allowBotReplies) {
-                Text(.AutomationProfiles.replyToBots)
-            }
-            .toggleStyle(.checkbox)
-            identityFilters
-            if requiresAI {
-                AIReplyTrustSettings(glab: glab, settings: settings)
-            }
-            DisclosureGroup {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(.PublicationPolicy.publicationAiRepliesHelp)
-                    Text(.PublicationPolicy.publicationBotRepliesHelp)
-                    if requiresAI { Text(.PublicationPolicy.publicationAiReplyTrustHelp) }
-                    Text(.PublicationPolicy.publicationAutomationOnlyHelp)
+            Section {
+                Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
+                    editConditions { $0.setAutomaticAIReplies(enabled) }
+                })) {
+                    Text(.AutomationProfiles.replyToAIComments)
                 }
-                .font(.caption).foregroundStyle(.secondary)
-                .padding(.top, 8)
-            } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
-        } header: { Text(.AutomationProfiles.publicationConditions) }
-        footer: {
-            if !automation.automaticPublicationPolicy.hasAutomaticPublication {
-                Text(.AutomationProfiles.chooseACondition)
+                .toggleStyle(.checkbox)
+                Toggle(isOn: filters.allowBotReplies) {
+                    Text(.AutomationProfiles.replyToBots)
+                }
+                .toggleStyle(.checkbox)
+                identityFilters
+                DisclosureGroup {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(.PublicationPolicy.publicationAiRepliesHelp)
+                        Text(.PublicationPolicy.publicationBotRepliesHelp)
+                        if requiresAI { Text(.PublicationPolicy.publicationAiReplyTrustHelp) }
+                        Text(.PublicationPolicy.publicationAutomationOnlyHelp)
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.top, 8)
+                } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
+            } header: {
+                Text(.PublicationPolicy.publicationDefaultSettings)
+            } footer: {
+                if !automation.automaticPublicationPolicy.hasAutomaticPublication {
+                    Text(.AutomationProfiles.chooseACondition)
+                }
             }
         }
         .disabled(globallyPaused || automation.publicationChoice != .matching)
@@ -100,17 +113,31 @@ struct PublicationRestrictionsSettingsView: View {
                 PublicationIdentityFilterEditor(identities: filters.sourceCommentAuthors,
                     title: .PublicationPolicy.publicationCommentAuthors, kind: .user, glab: glab)
                 Text(.PublicationPolicy.publicationSourceHelp).font(.caption).foregroundStyle(.secondary)
+                if restrictions.hasIdentityConditions, !requiresAI, !restrictions.allowBotReplies {
+                    Toggle(isOn: Binding(get: { restrictions.publishesWithinFilters }, set: { enabled in
+                        filters.wrappedValue.publishWithinFilters = enabled
+                    })) {
+                        Text(.PublicationPolicy.publicationAllWithinFilters)
+                    }
+                    .toggleStyle(.checkbox)
+                }
                 Button {
-                    editConditions { $0.resetPublicationRestrictions() }
+                    editConditions {
+                        let rules = $0.publicationRestrictions.accountRules
+                        $0.resetPublicationRestrictions()
+                        $0.publicationRestrictions.accountRules = rules
+                        $0.publicationFiltersChanged()
+                    }
                 } label: { Text(.PublicationPolicy.publicationResetFilters) }
-                    .disabled(restrictions == defaults && requiresAI == defaults.requireAI)
+                    .disabled(!restrictions.hasIdentityConditions && requiresAI == defaults.requireAI
+                        && restrictions.allowBotReplies == defaults.allowBotReplies)
                 Text(.PublicationPolicy.publicationAdvancedHelp).font(.caption).foregroundStyle(.secondary)
             }
             .padding(.top, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
             HStack {
-                Text(.AutomationProfiles.repositoriesAndAuthors)
+                Text(.PublicationPolicy.publicationAdvanced)
                 Spacer()
                 Text(restrictions.hasIdentityConditions ? .AutomationProfiles.eventFiltersSet
                     : .PublicationPolicy.publicationUnrestrictedShort)
@@ -120,48 +147,55 @@ struct PublicationRestrictionsSettingsView: View {
     }
 }
 
-private struct AIReplyTrustSettings: View {
-    typealias Choice = ReviewParticipationPreferences.AIReplyTrust.Choice
+private struct PublicationAccountsSettings: View {
+    @Binding var rules: [PublicationAccountRule]
+    let scopedAuthors: [PublicationIdentity]
     let glab: GlabService
     let settings: SettingsManager
-    @State private var expanded = false
     @State private var user: GitLabAuthenticatedUser?
     @State private var loadedRevision: UInt64?
     @State private var saveFailed = false
 
-    private var records: [ReviewParticipationPreferences.AIReplyTrust] {
+    private var account: GitLabAuthenticatedUser? {
+        loadedRevision == glab.accountRevision ? user : nil
+    }
+
+    private var accounts: [PublicationIdentity] {
         guard loadedRevision == glab.accountRevision, let user, let host = glab.resolvedHost else { return [] }
-        return settings.reviewParticipationPreferences.aiReplyTrustRecords.filter {
-            $0.id.host == host && $0.id.accountID == user.id
-        }.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        let preferences = settings.reviewParticipationPreferences
+        var identities: [Int: PublicationIdentity] = [:]
+        for identity in scopedAuthors where identity.host == host {
+            identities[identity.entityID] = identity
+        }
+        for record in preferences.aiReplyTrustRecords
+            where record.id.host == host && record.id.accountID == user.id && record.choice != nil {
+            identities[record.id.authorID] = .init(host: host, entityID: record.id.authorID, label: record.label)
+        }
+        for entry in preferences.localAutomationAuthors where entry.host == host && entry.username == user.username && entry.accountUserID == nil {
+            identities[entry.reviewerID] = .init(host: host, entityID: entry.reviewerID, label: entry.label)
+        }
+        for rule in rules where rule.belongs(to: user.id, host: host) {
+            identities[rule.identity.entityID] = rule.identity
+        }
+        return identities.values.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            if loadedRevision == glab.accountRevision, records.isEmpty {
-                Text(.PublicationPolicy.publicationAiReplyTrustEmpty).font(.caption).foregroundStyle(.secondary)
-            }
-            if !records.isEmpty {
-                Text(settings.persistenceStore.synchronizationFailed ? .Settings.settingsPersistenceReadOnly : .AutomationProfiles.savesImmediately)
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ForEach(records) { record in
-                Picker(selection: choice(for: record)) {
-                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceUndecided).tag(Choice?.none)
-                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceReply).tag(Choice?.some(.replyAutomatically))
-                    Text(.PublicationPolicy.publicationAiReplyAuthorChoiceAsk).tag(Choice?.some(.alwaysAsk))
-                } label: {
-                    Text(verbatim: record.label)
+        Group {
+            if let account {
+                ForEach(accounts) { identity in
+                    accountRow(identity, account: account)
                 }
-                .accessibilityIdentifier("ai-reply-author-choice.\(record.id.authorID)")
-                .disabled(settings.persistenceStore.synchronizationFailed)
             }
-            if saveFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
-        } label: {
-            Text(.PublicationPolicy.publicationAiReplyTrustAuthors)
+            PublicationIdentityInput(title: .PublicationPolicy.publicationAccounts, kind: .user, glab: glab) { identity, user in
+                guard identity.entityID != user.id else { return false }
+                if !rules.contains(where: { $0.identity.id == identity.id && $0.accountID == user.id }) {
+                    rules.append(.init(accountID: user.id, identity: identity))
+                }
+                return true
+            }
         }
-        .task(id: expanded ? glab.accountRevision : nil) {
-            guard expanded else { return }
+        .task(id: glab.accountRevision) {
             user = nil
             loadedRevision = nil
             saveFailed = false
@@ -174,13 +208,84 @@ private struct AIReplyTrustSettings: View {
         }
     }
 
-    private func choice(for record: ReviewParticipationPreferences.AIReplyTrust) -> Binding<Choice?> {
-        Binding {
-            record.choice
-        } set: { choice in
-            guard loadedRevision == glab.accountRevision, let user, record.id.accountID == user.id else { return }
-            saveFailed = !settings.setAIReplyAuthorChoice(choice, authorID: record.id.authorID, label: record.label,
-                                                          host: record.id.host, user: user)
+    private func accountRow(_ identity: PublicationIdentity, account: GitLabAuthenticatedUser) -> some View {
+        let rule = ruleBinding(for: identity, accountID: account.id)
+        let ruleID = rule.wrappedValue.id
+        let declaredBot = settings.reviewParticipationPreferences.isDeclaredAutomation(
+            host: identity.host, username: account.username, userID: identity.entityID)
+        let isBot = declaredBot || rule.wrappedValue.isBot
+        let legacyChoice = settings.reviewParticipationPreferences.authorChoice(
+            host: identity.host, accountID: account.id, authorID: identity.entityID)
+        let handle = identity.label.hasPrefix("@") || identity.label.hasPrefix("#") ? identity.label : "@\(identity.label)"
+        return DisclosureGroup {
+            VStack(alignment: .leading, spacing: 10) {
+                if !declaredBot {
+                    Toggle(isOn: Binding(get: { rule.wrappedValue.isBot }, set: { isBot in
+                        var updated = rule.wrappedValue
+                        updated.isBot = isBot
+                        if isBot, updated.replies == .aiLooking { updated.replies = .default }
+                        rule.wrappedValue = updated
+                    })) {
+                        Text(.PublicationPolicy.publicationAccountBot)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                if !isBot {
+                    Picker(selection: rule.reviewFindings) {
+                        Text(.PublicationPolicy.publicationAccountUseDefaults).tag(MRAutomationPreference.default)
+                        Text(.AutomationProfiles.allEligible).tag(MRAutomationPreference.on)
+                        Text(.AutomationProfiles.actionPrivateDrafts).tag(MRAutomationPreference.off)
+                    } label: { Text(.PublicationPolicy.publicationAccountReviewFindings) }
+                }
+                Picker(selection: rule.replies) {
+                    Text(.PublicationPolicy.publicationAccountUseDefaults).tag(PublicationAccountRule.ReplyMode.default)
+                    if !isBot || rule.wrappedValue.replies == .aiLooking {
+                        Text(.PublicationPolicy.publicationAccountAIOnly).tag(PublicationAccountRule.ReplyMode.aiLooking)
+                    }
+                    Text(.AutomationProfiles.allEligible).tag(PublicationAccountRule.ReplyMode.always)
+                    Text(.AutomationProfiles.actionPrivateDrafts).tag(PublicationAccountRule.ReplyMode.privateDrafts)
+                } label: { Text(.PublicationPolicy.publicationAccountReplies) }
+                if let legacyChoice, rule.wrappedValue.replies == .default, !isBot {
+                    HStack {
+                        Text(legacyChoice == .replyAutomatically ? .PublicationPolicy.publicationAiReplyAuthorChoiceReply
+                            : .PublicationPolicy.publicationAiReplyAuthorChoiceAsk)
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            saveFailed = !settings.setAIReplyAuthorChoice(nil, authorID: identity.entityID,
+                                label: identity.label, host: identity.host, user: account)
+                        } label: { Text(.PublicationPolicy.publicationReset) }
+                            .help(Text(.AutomationProfiles.savesImmediately))
+                    }
+                    if saveFailed { Text(.PublicationPolicy.publicationAiReplyTrustResetFailed).font(.caption).foregroundStyle(.red) }
+                }
+                if rules.contains(where: { $0.id == ruleID }) {
+                    Button { rules.removeAll { $0.id == ruleID } } label: {
+                        Text(.PublicationPolicy.publicationRemove(handle))
+                    }
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack {
+                Text(verbatim: handle)
+                Spacer()
+                if isBot { Text(.PublicationPolicy.publicationAccountBot).foregroundStyle(.secondary) }
+            }
+        }
+    }
+
+    private func ruleBinding(for identity: PublicationIdentity, accountID: Int) -> Binding<PublicationAccountRule> {
+        let fallback = PublicationAccountRule(accountID: accountID, identity: identity)
+        return Binding {
+            rules.first { $0.id == fallback.id } ?? fallback
+        } set: { updated in
+            guard account?.id == accountID, glab.resolvedHost == identity.host else { return }
+            if let index = rules.firstIndex(where: { $0.id == fallback.id }) {
+                rules[index] = updated
+            } else {
+                rules.append(updated)
+            }
         }
     }
 }
@@ -212,15 +317,10 @@ struct AutomationDefaultsResetButton: View {
 }
 
 private struct PublicationIdentityFilterEditor: View {
-    enum Kind { case repository, user }
     @Binding var identities: [PublicationIdentity]
     let title: LocalizedStringResource
-    let kind: Kind
+    let kind: PublicationIdentityInput.Kind
     let glab: GlabService
-    @State private var input = ""
-    @State private var isResolving = false
-    @State private var hasError = false
-    @State private var resolutionID: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -245,6 +345,28 @@ private struct PublicationIdentityFilterEditor: View {
                         .accessibilityLabel(Text(.PublicationPolicy.publicationRemove(identity.label)))
                 }
             }
+            PublicationIdentityInput(title: title, kind: kind, glab: glab) { identity, _ in
+                if !identities.contains(where: { $0.id == identity.id }) { identities.append(identity) }
+                return true
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct PublicationIdentityInput: View {
+    enum Kind { case repository, user }
+    let title: LocalizedStringResource
+    let kind: Kind
+    let glab: GlabService
+    let add: (PublicationIdentity, GitLabAuthenticatedUser) -> Bool
+    @State private var input = ""
+    @State private var isResolving = false
+    @State private var hasError = false
+    @State private var resolutionID: UUID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 TextField(text: $input, prompt: Text(kind == .repository
                     ? .PublicationPolicy.publicationRepositoryPlaceholder : .PublicationPolicy.publicationUserPlaceholder)) {
@@ -261,8 +383,7 @@ private struct PublicationIdentityFilterEditor: View {
             if hasError { Text(.PublicationPolicy.publicationLookupFailed).font(.caption).foregroundStyle(.red) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: glab.resolvedHost) { _, _ in clearLookup() }
-        .onChange(of: glab.currentUsername) { _, _ in clearLookup() }
+        .onChange(of: glab.accountRevision) { _, _ in clearLookup() }
         .onDisappear { clearLookup() }
     }
 
@@ -273,11 +394,12 @@ private struct PublicationIdentityFilterEditor: View {
         guard !value.isEmpty, !isResolving, let host = glab.resolvedHost,
               let username = glab.currentUsername else { return }
         let current = UUID()
+        let revision = glab.accountRevision
         resolutionID = current; isResolving = true; hasError = false
         Task {
             defer { if resolutionID == current { isResolving = false } }
             do {
-                _ = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
+                let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: username)
                 let identity: PublicationIdentity
                 if kind == .repository {
                     let id = try await glab.resolveAutomationProject(path: value, host: host)
@@ -286,8 +408,8 @@ private struct PublicationIdentityFilterEditor: View {
                     identity = try await glab.resolvePublicationUser(username: value, host: host)
                 }
                 guard !Task.isCancelled, resolutionID == current,
-                      glab.resolvedHost == host, glab.currentUsername == username else { return }
-                if !identities.contains(where: { $0.id == identity.id }) { identities.append(identity) }
+                      glab.accountRevision == revision, glab.resolvedHost == host, glab.currentUsername == username else { return }
+                guard add(identity, user) else { hasError = true; return }
                 if input.trimmingCharacters(in: .whitespacesAndNewlines) == value { input = "" }
             } catch {
                 guard resolutionID == current, glab.resolvedHost == host, glab.currentUsername == username else { return }

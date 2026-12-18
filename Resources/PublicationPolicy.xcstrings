@@ -2,6 +2,14 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "publication.accounts": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publication by account"}}, "pl": {"stringUnit": {"state": "translated", "value": "Publikacja według kont"}}}},
+    "publication.accountsHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review findings follow the merge request author. Replies follow the authors of the comments you’re replying to. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Uwagi z przeglądu podlegają regule autora merge requesta. Odpowiedzi podlegają regułom autorów komentarzy, na które odpowiadasz. Szkice nadal przechodzą weryfikację."}}}},
+    "publication.accountBot": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bot"}}, "pl": {"stringUnit": {"state": "translated", "value": "Bot"}}}},
+    "publication.accountReviewFindings": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "New review findings on their MRs"}}, "pl": {"stringUnit": {"state": "translated", "value": "Nowe uwagi z przeglądu ich MR-ów"}}}},
+    "publication.accountReplies": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Replies to their comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi na ich komentarze"}}}},
+    "publication.accountUseDefaults": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Follow default rules"}}, "pl": {"stringUnit": {"state": "translated", "value": "Według reguł domyślnych"}}}},
+    "publication.accountAIOnly": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "AI-looking comments only"}}, "pl": {"stringUnit": {"state": "translated", "value": "Tylko komentarze wyglądające na AI"}}}},
+    "publication.allWithinFilters": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publish all eligible drafts within these filters by default"}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślnie publikuj wszystkie zweryfikowane szkice pasujące do tych filtrów"}}}},
     "publication.aiReplyAuthorChoiceUndecided": {
       "extractionState": "manual",
       "localizations": {
@@ -144,10 +152,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All active conditions must match. With no conditions, comments stay as private drafts."
+            "value": "These filters also apply to rules you set for individual accounts."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wszystkie aktywne warunki muszą być spełnione. Bez warunków komentarze pozostają prywatnymi szkicami."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Te filtry obowiązują też przy regułach ustawionych dla poszczególnych kont."}}
       }
     },
     "publication.repositories": {
@@ -192,10 +200,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Author filters cover the latest comments from others, even after your own replies."
+            "value": "For replies, every incoming comment in the latest exchange must match the source comment author filter."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Filtry autorów obejmują najnowsze komentarze innych osób, także po Twoich odpowiedziach."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Przy publikowaniu odpowiedzi każdy komentarz od innego uczestnika w najnowszej wymianie musi pasować do filtra autorów komentarzy źródłowych."}}
       }
     },
     "publication.reset": {

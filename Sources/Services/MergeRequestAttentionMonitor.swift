@@ -1784,7 +1784,10 @@ final class MergeRequestAttentionMonitor {
                                                        projectID: item.id.projectID, iid: item.id.iid, user: user)
                             item.automaticPublicationPolicy = policy
                             let duplicates = item.duplicateDraftIDs
-                            let reviewDrafts = policy.requiresAI && !item.isAuthored
+                            let needsReviewProof = policy.requiresAI || item.drafts.contains {
+                                policy.requiresPreparedReviewFinding($0, request: request, host: host, userID: user.id)
+                            }
+                            let reviewDrafts = needsReviewProof && !item.isAuthored
                                 ? authenticatedPublicationDrafts(id: item.id, account: account, user: user) : []
                             let candidates = item.drafts.filter {
                                 $0.id.map(duplicates.contains) != true
@@ -1796,9 +1799,10 @@ final class MergeRequestAttentionMonitor {
                                 let sources = AutomaticPublicationPolicy.sourceNotes(for: draft, discussions: discussions, userID: user.id) ?? []
                                 let hasPreparedDraft = item.isAuthored || reviewDrafts.contains(draft)
                                 let usesTrust = sources.contains { $0.id.map(evidence.trusted.contains) == true }
+                                let isAccountFinding = policy.requiresPreparedReviewFinding(draft, request: request, host: host, userID: user.id)
                                 if policy.allows(draft, request: request, discussions: discussions, userID: user.id,
                                     host: host, aiNoteIDs: evidence.ai, botNoteIDs: evidence.bots) {
-                                    if hasPreparedDraft || !usesTrust { item.automaticDraftIDs.insert(draftID) }
+                                    if hasPreparedDraft || (!usesTrust && !isAccountFinding) { item.automaticDraftIDs.insert(draftID) }
                                 } else if policy.requiresAI,
                                           case let personal = sources.compactMap(AIReplyDecision.init)
                                             .filter({ evidence.lanes[$0.id] == .personal })
@@ -3212,9 +3216,11 @@ final class MergeRequestAttentionMonitor {
         let target = commentReviewTarget(id, account: account)
         let participation = settings.reviewParticipationPreferences
         let originRevision = commentOriginRevision
+        let needsPreparedDraft = requiresPreparedDraft
+            || policy.requiresPreparedReviewFinding(draft, request: request, host: account.host, userID: user.id)
         guard await permitsAssistantAutomation(for: account),
               let basis = await automaticPublicationBasis(draft, id: id, account: account,
-                appReceipt: authorReply?.appReceipt, requiresPreparedDraft: requiresPreparedDraft),
+                appReceipt: authorReply?.appReceipt, requiresPreparedDraft: needsPreparedDraft),
               isCurrent(account), settings.automation == configuration,
               settings.publicationPolicy(for: target) == policy,
               permitsAutomaticPublication(of: request, account: account),
@@ -3222,7 +3228,7 @@ final class MergeRequestAttentionMonitor {
         let proofVerdict = ReviewVerdictStore.verdict(host: account.host, projectID: id.projectID, iid: id.iid, user: user, in: verdictDirectory)
         let proofReceipts = publicationReceipts(projectID: id.projectID, iid: id.iid, host: account.host, username: account.username)
         let reviewRevision = settings.commentReviewRevision(for: commentReviewTarget(id, account: account))
-        let bindsReviewDraft = !glab.owns(request, userID: user.id) && (requiresPreparedDraft || basis == .authorTrust)
+        let bindsReviewDraft = !glab.owns(request, userID: user.id) && (needsPreparedDraft || basis == .authorTrust)
         let admitted: @MainActor @Sendable () -> Bool = {
             !Task.isCancelled && generation == self.accountGeneration
                 && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
@@ -3385,21 +3391,26 @@ final class MergeRequestAttentionMonitor {
         for note in notes {
             guard let id = note.id, id > 0, let authorID = note.author?.id, authorID > 0 else { continue }
             let automatedAuthor = automation.contains(authorID)
+                || policy.isDeclaredBot(authorID: authorID, host: host, userID: user.id)
+            let needsAI = policy.requiresAI(authorID: authorID, host: host, userID: user.id)
             let override = AICommentOriginOverrideStore.override(for: note, host: host, projectID: projectID, iid: iid,
                 username: user.username, userID: user.id, legacyUsernames: legacyUsernames, in: aiAssessmentDirectory)
             let verdict: AICommentOriginOverride.Classification? = override.map {
                 $0.isActive(at: now) ? $0.classification : .uncertain
             }
-            if automatedAuthor, !policy.requiresAI || verdict == nil || verdict == .ai { evidence.bots.insert(id) }
-            guard policy.requiresAI else { continue }
+            if automatedAuthor, !needsAI || verdict == nil || verdict == .ai { evidence.bots.insert(id) }
+            guard needsAI else { continue }
             let footer = !automatedAuthor && AICommentOriginAssessor.declaredAttribution(for: note) != nil
             let record = verdict == nil && !automatedAuthor ? currentAssessment(note, policy: policy,
                 host: host, projectID: projectID, iid: iid, userID: user.id, legacyUsernames: legacyUsernames) : nil
             // A mention is a deterministic floor the AI check cannot talk its way out of.
             let mentioned = PersonalMessageSignal.mentionsUser(note.body, username: user.username)
+            let authorChoice: ReviewParticipationPreferences.AIReplyTrust.Choice? =
+                policy.replyMode(authorID: authorID, host: host, userID: user.id) == .aiLooking
+                    ? .replyAutomatically : preferences?.authorChoice(host: host, accountID: user.id, authorID: authorID)
             evidence.lanes[id] = .init(override: verdict, automationAccount: automatedAuthor, declaredFooter: footer,
                 styleSaysAI: !footer && record != nil,
-                authorChoice: preferences?.authorChoice(host: host, accountID: user.id, authorID: authorID),
+                authorChoice: authorChoice,
                 personal: mentioned ? true : record?.addressesUser)
             if evidence.lanes[id] == .personal, !mentioned,
                let reason = record?.addressReason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
@@ -3449,7 +3460,10 @@ final class MergeRequestAttentionMonitor {
                           $0.host == account.host && $0.entityID == note.author?.id
                       }
                   }) else { continue }
-            for note in notes { if let id = note.id { sources[id] = note } }
+            for note in notes {
+                if let id = note.id, let authorID = note.author?.id,
+                   policy.requiresAI(authorID: authorID, host: account.host, userID: user.id) { sources[id] = note }
+            }
         }
         guard !sources.isEmpty else { return }
         let known = await publicationNoteEvidence(in: discussions, for: drafts, policy: policy, host: account.host,

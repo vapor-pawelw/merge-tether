@@ -169,6 +169,89 @@ struct AutomaticPublicationPolicyTests {
                               userID: 3, host: host, aiNoteIDs: ai, botNoteIDs: bots)
     }
 
+    @Test func accountCanPublishNewReviewFindingsAlongsideDefaultAIReplyRules() throws {
+        let restrictions = try JSONDecoder().decode(AutomaticPublicationRestrictions.self, from: Data(#"""
+        {"requireAI":true,"allowBotReplies":true,"accountRules":[{"accountID":3,"identity":{"host":"gitlab.example.test","entityID":7,"label":"@alice"},"reviewFindings":"on","replies":"default","isBot":false}]}
+        """#.utf8))
+        let policy = AutomaticPublicationPolicy(mode: .filtered, restrictions: restrictions)
+        #expect(try allows(policy, reply: false))
+        #expect(try !allows(policy, notes: [note(40, author: 7)]))
+        #expect(try allows(policy, notes: [note(40, author: 8)], ai: [40]))
+        #expect(try !allows(policy, reply: false, body: "/merge"))
+        #expect(try !allows(.init(mode: .manual, restrictions: restrictions), reply: false))
+        var excluded = restrictions
+        excluded.repositories = [identity(99)]
+        #expect(try !allows(.init(mode: .filtered, restrictions: excluded), reply: false))
+    }
+
+    @Test func eachReplySourceUsesItsOwnAccountRule() throws {
+        let restrictions = try JSONDecoder().decode(AutomaticPublicationRestrictions.self, from: Data(#"""
+        {"accountRules":[
+          {"accountID":3,"identity":{"host":"gitlab.example.test","entityID":8,"label":"@reviewer"},"reviewFindings":"default","replies":"always","isBot":false},
+          {"accountID":3,"identity":{"host":"gitlab.example.test","entityID":9,"label":"@automation"},"reviewFindings":"default","replies":"aiLooking","isBot":false},
+          {"accountID":3,"identity":{"host":"gitlab.example.test","entityID":10,"label":"@ask"},"reviewFindings":"default","replies":"privateDrafts","isBot":false},
+          {"accountID":4,"identity":{"host":"gitlab.example.test","entityID":11,"label":"@other_account"},"reviewFindings":"default","replies":"always","isBot":false},
+          {"accountID":3,"identity":{"host":"github.com","entityID":12,"label":"@other_host"},"reviewFindings":"default","replies":"always","isBot":false}
+        ]}
+        """#.utf8))
+        let policy = AutomaticPublicationPolicy(mode: .filtered, restrictions: restrictions)
+        #expect(policy.requiresAI)
+        #expect(try allows(policy, notes: [note(40, author: 8)]))
+        #expect(try !allows(policy, notes: [note(40, author: 8), note(41, author: 9)]))
+        #expect(try allows(policy, notes: [note(40, author: 8), note(41, author: 9)], ai: [41]))
+        #expect(try !allows(policy, notes: [note(40, author: 8), note(41, author: 11)]))
+        #expect(try !allows(policy, notes: [note(40, author: 8), note(41, author: 12)]))
+        #expect(try !allows(policy, reply: false))
+        var withDefaultAI = restrictions
+        withDefaultAI.requireAI = true
+        #expect(try !allows(.init(mode: .filtered, restrictions: withDefaultAI), notes: [note(41, author: 10)], ai: [41]))
+        #expect(try allows(.init(mode: .all, restrictions: withDefaultAI), notes: [note(41, author: 10)], ai: [41]))
+    }
+
+    @Test func accountRulesRoundTripWithoutEnablingPublicationForTheRestOfTheRepository() throws {
+        let accountRule = PublicationAccountRule(accountID: 3, identity: identity(8), replies: .always, isBot: true)
+        var automation = AutomationSettings()
+        automation.publicationMode = .filtered
+        automation.publicationRestrictions = .init(repositories: [identity(1)], accountRules: [accountRule], publishWithinFilters: false)
+        let restored = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(automation))
+        let policy = restored.automaticPublicationPolicy
+        #expect(restored.publicationRestrictions.accountRules == [accountRule])
+        #expect(policy.isDeclaredBot(authorID: 8, host: host, userID: 3))
+        #expect(!policy.isDeclaredBot(authorID: 8, host: host, userID: 4))
+        #expect(!policy.isDeclaredBot(authorID: 8, host: "other.example", userID: 3))
+        #expect(try allows(policy, notes: [note(40, author: 8)]))
+        #expect(try !allows(policy, notes: [note(40, author: 9)]))
+        #expect(try !allows(policy, reply: false))
+
+        let legacy = try JSONDecoder().decode(AutomaticPublicationRestrictions.self, from: Data(#"""
+        {"repositories":[{"host":"gitlab.example.test","entityID":1,"label":"group/repo"}]}
+        """#.utf8))
+        #expect(legacy.accountRules.isEmpty)
+        #expect(try allows(.init(mode: .filtered, restrictions: legacy), reply: false))
+    }
+
+    @MainActor @Test func accountPublicationInAnAIReplyProfileUsesTheGeneralCheckedPath() throws {
+        let suite = "AccountPublicationTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.trusted, for: .codex)
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: "reviewer", projectID: 1, iid: 2)
+        #expect(settings.publicationPolicy(for: target).mode == .aiReplies)
+        settings.automation.publicationRestrictions.accountRules = [
+            .init(accountID: 3, identity: identity(7), reviewFindings: .on)
+        ]
+        let request = try request()
+        let finding = try draft(reply: false)
+        let policy = settings.publicationPolicy(for: target)
+        #expect(policy.mode == .filtered)
+        #expect(policy.requiresAI)
+        #expect(policy.requiresPreparedReviewFinding(finding, request: request, host: host, userID: 3))
+        #expect(!policy.requiresPreparedReviewFinding(finding, request: request, host: host, userID: 4))
+        #expect(try allows(policy, reply: false))
+        #expect(try !allows(policy, notes: [note(40, author: 8)]))
+    }
+
     @Test(arguments: [AutomationPublicationMode.aiReplies, .filtered])
     func verifiedBotsCanQualifyIndependentlyOfAIWhenExplicitlyEnabled(_ mode: AutomationPublicationMode) throws {
         var restrictions = AutomaticPublicationRestrictions()

@@ -735,7 +735,8 @@ struct AutomationDefaultActions {
         case .manual: .AutomationProfiles.actionPrivateDrafts
         case .all: .AutomationProfiles.allEligible
         case .aiReplies, .filtered:
-            if policy.publicationRestrictions.hasIdentityConditions { .AutomationProfiles.byFilter }
+            if policy.publicationRestrictions.accountRules.contains(where: \.canPublish) { .PublicationPolicy.publicationAccounts }
+            else if policy.publicationRestrictions.hasIdentityConditions { .AutomationProfiles.byFilter }
             else if policy.automaticAIReplies {
                 policy.publicationRestrictions.allowBotReplies ? .AutomationProfiles.aiAndBotReplies : .AutomationProfiles.repliesToAI
             } else if policy.publicationRestrictions.allowBotReplies {

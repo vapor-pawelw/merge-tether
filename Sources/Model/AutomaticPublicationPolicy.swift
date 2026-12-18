@@ -47,6 +47,25 @@ struct PublicationIdentity: Codable, Equatable, Sendable, Identifiable {
     var id: String { "\(host)/\(entityID)" }
 }
 
+struct PublicationAccountRule: Codable, Equatable, Identifiable, Sendable {
+    enum ReplyMode: String, Codable, CaseIterable, Sendable {
+        case `default`, privateDrafts, aiLooking, always
+    }
+
+    let accountID: Int
+    let identity: PublicationIdentity
+    var reviewFindings: MRAutomationPreference = .default
+    var replies: ReplyMode = .default
+    var isBot = false
+
+    var id: String { "\(accountID)/\(identity.id)" }
+    var canPublish: Bool { (!isBot && reviewFindings == .on) || replies == .aiLooking || replies == .always }
+
+    func belongs(to accountID: Int, host: String) -> Bool {
+        self.accountID == accountID && identity.host == host
+    }
+}
+
 /// Conditional publication uses these restrictions; all mode ignores them. Empty lists add no condition.
 struct AutomaticPublicationRestrictions: Codable, Equatable, Sendable {
     var repositories: [PublicationIdentity] = []
@@ -54,11 +73,16 @@ struct AutomaticPublicationRestrictions: Codable, Equatable, Sendable {
     var sourceCommentAuthors: [PublicationIdentity] = []
     var requireAI = false
     var allowBotReplies = false
+    var accountRules: [PublicationAccountRule] = []
+    // Missing in older settings, where a filter alone could grant publication.
+    var publishWithinFilters: Bool? = nil
 
     var hasIdentityConditions: Bool {
         !repositories.isEmpty || !mergeRequestAuthors.isEmpty || !sourceCommentAuthors.isEmpty
     }
-    var hasConditions: Bool { requireAI || allowBotReplies || hasIdentityConditions }
+    var publishesWithinFilters: Bool { hasIdentityConditions && (publishWithinFilters ?? true) }
+    var hasDefaultConditions: Bool { requireAI || allowBotReplies || publishesWithinFilters }
+    var hasConditions: Bool { hasDefaultConditions || accountRules.contains(where: \.canPublish) }
 
     static func defaults(for preset: AutomationPreset?) -> Self {
         .init(requireAI: preset == .full || preset == .checkpoints || preset == .trusted,
@@ -68,7 +92,7 @@ struct AutomaticPublicationRestrictions: Codable, Equatable, Sendable {
 
 extension AutomaticPublicationRestrictions {
     private enum CodingKeys: String, CodingKey {
-        case repositories, mergeRequestAuthors, sourceCommentAuthors, requireAI, allowBotReplies
+        case repositories, mergeRequestAuthors, sourceCommentAuthors, requireAI, allowBotReplies, accountRules, publishWithinFilters
     }
 
     init(from decoder: Decoder) throws {
@@ -77,7 +101,9 @@ extension AutomaticPublicationRestrictions {
                   mergeRequestAuthors: try values.decodeIfPresent([PublicationIdentity].self, forKey: .mergeRequestAuthors) ?? [],
                   sourceCommentAuthors: try values.decodeIfPresent([PublicationIdentity].self, forKey: .sourceCommentAuthors) ?? [],
                   requireAI: try values.decodeIfPresent(Bool.self, forKey: .requireAI) ?? false,
-                  allowBotReplies: try values.decodeIfPresent(Bool.self, forKey: .allowBotReplies) ?? false)
+                  allowBotReplies: try values.decodeIfPresent(Bool.self, forKey: .allowBotReplies) ?? false,
+                  accountRules: try values.decodeIfPresent([PublicationAccountRule].self, forKey: .accountRules) ?? [],
+                  publishWithinFilters: try values.decodeIfPresent(Bool.self, forKey: .publishWithinFilters))
     }
 }
 
@@ -107,17 +133,29 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
                     && DuplicateReplyDrafts.normalized(note.body) == body
             }) { return false }
         }
+        guard draft.discussionID?.isEmpty == false else { return true }
         let threadPreference = threadPublicationPreference(for: draft)
-        guard requiresSources || threadPreference == .on || ownsRequest else { return true }
+        let configuredReplies = usesAccountRules && restrictions.accountRules.contains {
+            $0.belongs(to: userID, host: host) && $0.replies != .default
+        }
+        guard defaultRequiresSources || threadPreference == .on || ownsRequest || configuredReplies else {
+            return mode == .all || hasDefaultPublication
+        }
         guard let sources = Self.sourceNotes(for: draft, discussions: discussions, userID: userID),
               !sources.isEmpty else { return false }
         if threadPreference == .on || mode == .all { return true }
         return sources.allSatisfy { note in
             guard let authorID = note.author?.id, let noteID = note.id else { return false }
-            return matches(restrictions.sourceCommentAuthors, host: host, id: authorID)
-                && (!(requiresAI || allowsBotReplies)
-                    || (requiresAI && aiNoteIDs.contains(noteID))
+            guard matches(restrictions.sourceCommentAuthors, host: host, id: authorID) else { return false }
+            switch replyMode(authorID: authorID, host: host, userID: userID) {
+            case .privateDrafts: return false
+            case .always: return true
+            case .aiLooking: return aiNoteIDs.contains(noteID)
+            case .default:
+                return hasDefaultPublication && (!(defaultRequiresAI || allowsBotReplies)
+                    || (defaultRequiresAI && aiNoteIDs.contains(noteID))
                     || (allowsBotReplies && botNoteIDs.contains(noteID)))
+            }
         }
     }
 
@@ -142,7 +180,13 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
         let owned = request.isOwned(by: userID, includingAssignee: treatAssignedMergeRequestsAsOwn)
         if (owned || request.author.id == userID), draft.discussionID?.isEmpty != false { return false }
         if preference == .on { return true }
-        return covers(request, host: host) && (!requiresSources || draft.discussionID.map { !$0.isEmpty } == true)
+        guard covers(request, host: host) else { return false }
+        if draft.discussionID?.isEmpty == false || mode == .all { return true }
+        switch reviewPreference(for: request, host: host, userID: userID) {
+        case .on: return true
+        case .off: return false
+        case .default: return hasDefaultPublication && !defaultRequiresSources
+        }
     }
 
     func covers(_ request: GitLabMergeRequest, host: String) -> Bool {
@@ -156,9 +200,46 @@ struct AutomaticPublicationPolicy: Equatable, Sendable {
         }
     }
 
-    var requiresAI: Bool { mode == .aiReplies || (mode == .filtered && restrictions.requireAI) }
+    var requiresAI: Bool {
+        defaultRequiresAI || (usesAccountRules && restrictions.accountRules.contains { $0.replies == .aiLooking })
+    }
     var allowsBotReplies: Bool { mode != .manual && mode != .all && restrictions.allowBotReplies }
-    private var requiresSources: Bool { requiresAI || allowsBotReplies || (mode != .all && !restrictions.sourceCommentAuthors.isEmpty) }
+    private var usesAccountRules: Bool { mode == .aiReplies || mode == .filtered }
+    private var hasDefaultPublication: Bool { mode == .aiReplies || (mode == .filtered && restrictions.hasDefaultConditions) }
+    private var defaultRequiresAI: Bool { mode == .aiReplies || (mode == .filtered && restrictions.requireAI) }
+    private var defaultRequiresSources: Bool {
+        usesAccountRules && (defaultRequiresAI || allowsBotReplies || !restrictions.sourceCommentAuthors.isEmpty)
+    }
+
+    func replyMode(authorID: Int, host: String, userID: Int) -> PublicationAccountRule.ReplyMode {
+        accountRule(authorID: authorID, host: host, userID: userID)?.replies ?? .default
+    }
+
+    func requiresAI(authorID: Int, host: String, userID: Int) -> Bool {
+        switch replyMode(authorID: authorID, host: host, userID: userID) {
+        case .aiLooking: true
+        case .default: defaultRequiresAI
+        case .always, .privateDrafts: false
+        }
+    }
+
+    func isDeclaredBot(authorID: Int, host: String, userID: Int) -> Bool {
+        accountRule(authorID: authorID, host: host, userID: userID)?.isBot == true
+    }
+
+    func requiresPreparedReviewFinding(_ draft: GitLabDraftNote, request: GitLabMergeRequest, host: String, userID: Int) -> Bool {
+        draft.discussionID?.isEmpty != false && reviewPreference(for: request, host: host, userID: userID) == .on
+    }
+
+    private func reviewPreference(for request: GitLabMergeRequest, host: String, userID: Int) -> MRAutomationPreference {
+        guard let rule = accountRule(authorID: request.author.id, host: host, userID: userID), !rule.isBot else { return .default }
+        return rule.reviewFindings
+    }
+
+    private func accountRule(authorID: Int, host: String, userID: Int) -> PublicationAccountRule? {
+        guard usesAccountRules, authorID > 0, userID > 0 else { return nil }
+        return restrictions.accountRules.first { $0.identity.entityID == authorID && $0.belongs(to: userID, host: host) }
+    }
 
     private func matches(_ identities: [PublicationIdentity], host: String, id: Int) -> Bool {
         identities.isEmpty || identities.contains { $0.host == host && $0.entityID == id && id > 0 }
