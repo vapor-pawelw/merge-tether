@@ -437,7 +437,7 @@ Use **Enable notifications** in the main window, onboarding or **Settings → No
 
 ## The human checkpoint
 
-Choose **Settings → Automation → Comments** for the default publication mode. **Matching rules** shows the AI and bot reply defaults above the accounts list. Scope filters and qualification details appear below the list. With no rules allowing publication, drafts stay private. Switching to **Drafts only** or **Always auto-publish** keeps the saved rules for later.
+Choose a publication mode under **Settings → Automation → Comments**. **Default** shows the AI and bot reply defaults above the accounts list. Scope filters and qualification details appear below the list. With no rules allowing publication, drafts stay private. Switching to **Drafts only** or **Always auto-publish** keeps the saved rules for later.
 
 - **Always auto-publish** is selected by Max. In this mode, the app waits until drafts stop changing across two refreshes and verifies current evidence before sending them. GitLab cannot identify which agent created a draft, so this can include your own pending drafts on MRs the agent worked on.
 - The independent **Replies to AI-assisted comments** and **Replies to bots** rules allow replies to their respective sources. Trusted enables both rules. Safe leaves all global publication rules off. An account name alone neither qualifies nor excludes a source. Each source must qualify under [AI reply trust](#ai-reply-trust). Style verdicts are probabilistic and tied to the source note ID and exact body hash. Likely manual, unassessed and uncertain sources keep their replies private. Edited comments and later follow-ups need current evidence of their own.
