@@ -26,11 +26,25 @@ extension AutomationSettings {
     }
 }
 
+struct PublicationAccountEdits {
+    typealias ID = ReviewParticipationPreferences.AIReplyTrust.ID
+    var removed: Set<ID> = []
+    var unmarkedBots: Set<ID> = []
+    var isEmpty: Bool { removed.isEmpty && unmarkedBots.isEmpty }
+
+    mutating func setBot(_ enabled: Bool, for rule: inout PublicationAccountRule, imported: Bool) {
+        let id = ID(host: rule.identity.host, accountID: rule.accountID, authorID: rule.identity.entityID)
+        if imported && !enabled { unmarkedBots.insert(id) }
+        else { unmarkedBots.remove(id) }
+        rule.isBot = enabled && !imported
+    }
+}
+
 /// Draft settings only. Applying the enclosing Settings form persists the change.
 struct PublicationRestrictionsSettingsView: View {
     @Binding var automation: AutomationSettings
     let globallyPaused: Bool
-    @Binding var removedAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID>
+    @Binding var accountEdits: PublicationAccountEdits
     let glab: GlabService
     let settings: SettingsManager
 
@@ -78,7 +92,7 @@ struct PublicationRestrictionsSettingsView: View {
     var body: some View {
         Group {
             Section {
-                PublicationAccountsSettings(rules: filters.accountRules, removedAccounts: $removedAccounts,
+                PublicationAccountsSettings(rules: filters.accountRules, edits: $accountEdits,
                     glab: glab, settings: settings)
             } header: {
                 Text(.PublicationPolicy.publicationAccounts)
@@ -152,7 +166,7 @@ struct PublicationRestrictionsSettingsView: View {
 
 private struct PublicationAccountsSettings: View {
     @Binding var rules: [PublicationAccountRule]
-    @Binding var removedAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID>
+    @Binding var edits: PublicationAccountEdits
     let glab: GlabService
     let settings: SettingsManager
     @State private var user: GitLabAuthenticatedUser?
@@ -167,12 +181,12 @@ private struct PublicationAccountsSettings: View {
         let preferences = settings.reviewParticipationPreferences
         var identities: [Int: PublicationIdentity] = [:]
         for record in preferences.aiReplyTrustRecords
-            where record.id.host == host && record.id.accountID == user.id && record.choice != nil && !removedAccounts.contains(record.id) {
+            where record.id.host == host && record.id.accountID == user.id && record.choice != nil && !edits.removed.contains(record.id) {
             identities[record.id.authorID] = .init(host: host, entityID: record.id.authorID, label: record.label)
         }
         for entry in preferences.localAutomationAuthors where entry.host == host && entry.username == user.username && entry.accountUserID == nil {
             let id = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: user.id, authorID: entry.reviewerID)
-            guard !removedAccounts.contains(id) else { continue }
+            guard !edits.removed.contains(id) else { continue }
             identities[entry.reviewerID] = .init(host: host, entityID: entry.reviewerID, label: entry.label)
         }
         for rule in rules where rule.belongs(to: user.id, host: host) {
@@ -212,26 +226,25 @@ private struct PublicationAccountsSettings: View {
         let rule = ruleBinding(for: identity, accountID: account.id)
         let ruleID = rule.wrappedValue.id
         let legacyID = ReviewParticipationPreferences.AIReplyTrust.ID(host: identity.host, accountID: account.id, authorID: identity.entityID)
-        let hasRemovedImports = removedAccounts.contains(legacyID)
-        let declaredBot = !hasRemovedImports && settings.reviewParticipationPreferences.isDeclaredAutomation(
+        let hasRemovedImports = edits.removed.contains(legacyID)
+        let importedBot = !hasRemovedImports && settings.reviewParticipationPreferences.isDeclaredAutomation(
             host: identity.host, username: account.username, userID: identity.entityID)
-        let isBot = declaredBot || rule.wrappedValue.isBot
+        let isBot = (importedBot && !edits.unmarkedBots.contains(legacyID)) || rule.wrappedValue.isBot
         let legacyChoice = hasRemovedImports ? nil : settings.reviewParticipationPreferences.authorChoice(
             host: identity.host, accountID: account.id, authorID: identity.entityID)
         let handle = identity.label.hasPrefix("@") || identity.label.hasPrefix("#") ? identity.label : "@\(identity.label)"
         return DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
-                if !declaredBot {
-                    Toggle(isOn: Binding(get: { rule.wrappedValue.isBot }, set: { isBot in
-                        var updated = rule.wrappedValue
-                        updated.isBot = isBot
-                        if isBot, updated.replies == .aiLooking { updated.replies = .default }
-                        rule.wrappedValue = updated
-                    })) {
-                        Text(.PublicationPolicy.publicationAccountBot)
-                    }
-                    .toggleStyle(.checkbox)
+                Toggle(isOn: Binding(get: { isBot }, set: { enabled in
+                    guard self.account?.id == account.id, glab.resolvedHost == identity.host else { return }
+                    var updated = rule.wrappedValue
+                    edits.setBot(enabled, for: &updated, imported: importedBot)
+                    rule.wrappedValue = updated
+                })) {
+                    Text(.PublicationPolicy.publicationAccountBot)
                 }
+                .toggleStyle(.checkbox)
+                .help(Text(.PublicationPolicy.publicationAccountBotHelp))
                 if !isBot {
                     Picker(selection: rule.reviewFindings) {
                         Text(.PublicationPolicy.publicationAccountUseDefaults).tag(MRAutomationPreference.default)
@@ -264,7 +277,8 @@ private struct PublicationAccountsSettings: View {
         .disclosureGroupStyle(SettingsDisclosureStyle {
             Button {
                 guard self.account?.id == account.id, glab.resolvedHost == identity.host else { return }
-                if declaredBot || legacyChoice != nil { removedAccounts.insert(legacyID) }
+                if importedBot || legacyChoice != nil { edits.removed.insert(legacyID) }
+                edits.unmarkedBots.remove(legacyID)
                 if rules.contains(where: { $0.id == ruleID }) { rules.removeAll { $0.id == ruleID } }
             } label: {
                 Image(systemName: "trash")

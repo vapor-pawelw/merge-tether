@@ -133,6 +133,39 @@ struct ReviewParticipationPreferencesTests {
         #expect(restarted.reviewParticipationPreferences.aiReplyTrustRecords.isEmpty)
     }
 
+    @Test func clearingAnImportedBotKeepsTheAccountAndItsReplyChoices() async throws {
+        try await withAutomationService { monitor, _, defaults in
+            let settings = monitor.settings
+            let host = "gitlab.example.org"
+            let user = GitLabAuthenticatedUser(id: 3, username: "me")
+            let identity = PublicationIdentity(host: host, entityID: 8, label: "@service")
+            let id = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: user.id, authorID: identity.entityID)
+            try #require(settings.bindAuthenticatedAccount(user.account(on: host)))
+            try #require(settings.markAutomationAuthor(identity, host: host, user: user))
+            try #require(settings.setAIReplyAuthorChoice(.alwaysAsk, authorID: 8, label: identity.label, host: host, user: user))
+            settings.automation.applyPreset(.trusted, for: .codex)
+            try #require(settings.save())
+            let editor = SettingsPolicyEditor(settings: settings)
+            var rule = PublicationAccountRule(accountID: user.id, identity: identity, replies: .privateDrafts)
+            editor.accountEdits.setBot(false, for: &rule, imported: true)
+            #expect(editor.accountEdits.unmarkedBots.contains(id))
+            #expect(settings.reviewParticipationPreferences.isDeclaredAutomation(host: host, username: user.username, userID: 8))
+            editor.revert(settings: settings)
+            #expect(editor.accountEdits.isEmpty)
+
+            editor.accountEdits.setBot(false, for: &rule, imported: true)
+            editor.draft.publicationRestrictions.accountRules = [rule]
+            editor.apply(monitor: monitor)
+            let restarted = SettingsManager(defaults: defaults)
+            try #require(restarted.bindAuthenticatedAccount(user.account(on: host)))
+            #expect(!restarted.reviewParticipationPreferences.isDeclaredAutomation(host: host, username: user.username, userID: 8))
+            #expect(restarted.reviewParticipationPreferences.authorChoice(host: host, accountID: 3, authorID: 8) == .alwaysAsk)
+            #expect(restarted.acceptedAutomation.publicationRestrictions.accountRules == [rule])
+            #expect(!rule.isBot && rule.replies == .privateDrafts)
+            #expect(editor.accountEdits.isEmpty)
+        }
+    }
+
     @Test func removingAnImportedAccountUsesApplyAndPreservesItsAssessmentHistory() async throws {
         try await withAutomationService { monitor, _, defaults in
             let settings = monitor.settings
@@ -152,14 +185,14 @@ struct ReviewParticipationPreferencesTests {
             let editor = SettingsPolicyEditor(settings: settings)
             let otherAccount = ReviewParticipationPreferences.AIReplyTrust.ID(host: host, accountID: 9, authorID: identity.entityID)
             #expect(!settings.removeImportedPublicationAccounts([id, otherAccount]))
-            editor.removedPublicationAccounts.insert(id)
+            editor.accountEdits.removed.insert(id)
             #expect(settings.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8)?.choice == .replyAutomatically)
             editor.revert(settings: settings)
-            #expect(editor.removedPublicationAccounts.isEmpty)
+            #expect(editor.accountEdits.removed.isEmpty)
 
-            editor.removedPublicationAccounts.insert(id)
+            editor.accountEdits.removed.insert(id)
             editor.apply(monitor: monitor)
-            #expect(editor.removedPublicationAccounts.isEmpty)
+            #expect(editor.accountEdits.removed.isEmpty)
             let restarted = SettingsManager(defaults: defaults)
             try #require(restarted.bindAuthenticatedAccount(user.account(on: host)))
             let trust = try #require(restarted.reviewParticipationPreferences.aiReplyTrust(host: host, accountID: 3, authorID: 8))

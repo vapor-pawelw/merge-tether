@@ -11,7 +11,7 @@ final class SettingsPolicyEditor {
         }
     }
     var sessionCustom: AutomationProfileSnapshot?
-    var removedPublicationAccounts: Set<ReviewParticipationPreferences.AIReplyTrust.ID> = []
+    var accountEdits = PublicationAccountEdits()
     private(set) var saveState: AutomationSettingsSaveState
 
     init(settings: SettingsManager) {
@@ -99,7 +99,7 @@ final class SettingsPolicyEditor {
 
     func revert(settings: SettingsManager) {
         draft = saveState.revert()
-        removedPublicationAccounts.removeAll()
+        accountEdits = .init()
         sessionCustom = settings.automationProfileHistory.available(for: draft)
     }
 
@@ -121,13 +121,13 @@ final class SettingsPolicyEditor {
         let saved = monitor.applySettings()
         saveState.runtimeSaved(settings.automation.ignoringGlobalSuspension, succeeded: saved)
         guard saved else { return }
-        if !removedPublicationAccounts.isEmpty {
-            guard settings.removeImportedPublicationAccounts(removedPublicationAccounts) else {
+        if !accountEdits.isEmpty {
+            guard settings.removeImportedPublicationAccounts(accountEdits.removed, unmarkingBots: accountEdits.unmarkedBots) else {
                 saveState.historySaved(succeeded: false)
                 return
             }
-            let hosts = Set(removedPublicationAccounts.map(\.host))
-            removedPublicationAccounts.removeAll()
+            let hosts = Set(accountEdits.removed.union(accountEdits.unmarkedBots).map(\.host))
+            accountEdits = .init()
             for service in monitor.enabledServices where service.glab.resolvedHost.map(hosts.contains) == true {
                 service.synchronizeLocalAutomationAuthors()
                 service.attention.invalidateCommentOriginPublication()
@@ -185,7 +185,7 @@ struct SettingsPolicyFooter: View {
             } label: { Text(.AutomationProfiles.revert) }
             .disabled(editor.draft == editor.saveState.accepted
                 && editor.sessionCustom == monitor.settings.automationProfileHistory.available(for: editor.saveState.accepted)
-                && editor.removedPublicationAccounts.isEmpty
+                && editor.accountEdits.isEmpty
                 && !editor.saveState.failed)
 
             if canApply {
@@ -210,7 +210,7 @@ struct SettingsPolicyFooter: View {
     }
 
     private var hasUnappliedChanges: Bool {
-        !editor.removedPublicationAccounts.isEmpty || editor.saveState.canApply(draft: editor.draft, custom: editor.sessionCustom,
+        !editor.accountEdits.isEmpty || editor.saveState.canApply(draft: editor.draft, custom: editor.sessionCustom,
             savedCustom: monitor.settings.automationProfileHistory.lastGood)
     }
 }
@@ -415,7 +415,7 @@ struct AutomationSettingsTab: View {
 
     private var publicationFields: some View {
         let restrictions = PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
-            removedAccounts: $editor.removedPublicationAccounts, glab: monitor.glab, settings: monitor.settings)
+            accountEdits: $editor.accountEdits, glab: monitor.glab, settings: monitor.settings)
         return Group {
             Section {
                 HStack {

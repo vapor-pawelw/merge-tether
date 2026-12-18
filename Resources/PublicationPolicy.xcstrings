@@ -2,6 +2,7 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "publication.accountBotHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Treat this account as a bot locally. The service can also identify bots independently."}}, "pl": {"stringUnit": {"state": "translated", "value": "Traktuj to konto lokalnie jako bota. Serwis może też samodzielnie rozpoznać bota."}}}},
     "publication.accounts": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publication by account"}}, "pl": {"stringUnit": {"state": "translated", "value": "Publikacja według kont"}}}},
     "publication.accountsHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review findings follow the merge request author. Replies follow the authors of the comments you’re replying to. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Uwagi z przeglądu podlegają regule autora merge requesta. Odpowiedzi podlegają regułom autorów komentarzy, na które odpowiadasz. Szkice nadal przechodzą weryfikację."}}}},
     "publication.accountBot": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bot"}}, "pl": {"stringUnit": {"state": "translated", "value": "Bot"}}}},

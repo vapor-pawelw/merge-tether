@@ -364,7 +364,7 @@ struct MREffectivePolicyPresentationTests {
             defer { gitlab.close() }
             let glab = gitlab.service(host: target.host, username: target.username)
             let restrictions = PublicationRestrictionsSettingsView(automation: Binding(get: { draft }, set: { draft = $0 }),
-                globallyPaused: false, removedAccounts: .constant([]), glab: glab, settings: settings)
+                globallyPaused: false, accountEdits: .constant(.init()), glab: glab, settings: settings)
             let view = NSHostingView(rootView: Form {
                 restrictions.replyDefaults
                 restrictions
