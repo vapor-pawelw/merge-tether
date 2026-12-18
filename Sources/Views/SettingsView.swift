@@ -89,6 +89,7 @@ struct SettingsView: View {
                     .tag(tab)
             }
         }
+        .disclosureGroupStyle(SettingsDisclosureStyle())
         .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 680)
         .background(SettingsWindowCloseObserver {
             if !agentEditor.apply(monitor: monitor) {
@@ -141,6 +142,30 @@ struct SettingsView: View {
         case .automation: AutomationSettingsTab(monitor: owner, editor: editor)
         }
     }
+}
+
+struct SettingsDisclosureStyle<Trailing: View>: DisclosureGroupStyle {
+    @ViewBuilder var trailing: () -> Trailing
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                MRDetailDisclosureButton(isExpanded: configuration.$isExpanded) {
+                    configuration.label.padding(.vertical, 4)
+                }
+                trailing()
+            }
+            if configuration.isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    configuration.content
+                }
+            }
+        }
+    }
+}
+
+extension SettingsDisclosureStyle where Trailing == EmptyView {
+    init() { self.init { EmptyView() } }
 }
 
 struct SettingsWindowCloseObserver: NSViewRepresentable {

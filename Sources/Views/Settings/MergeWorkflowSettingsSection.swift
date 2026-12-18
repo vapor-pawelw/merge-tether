@@ -51,16 +51,17 @@ struct MergeWorkflowSettingsSection: View {
                         .accessibilityLabel(Text(.AutomationProfiles.eventFiltersSet))
                         .help(Text(.AutomationProfiles.eventFiltersSet))
                 }
-                Spacer(minLength: 0)
-                Picker(selection: rule.mode) {
-                    ForEach(trigger.allowedModes, id: \.self) { mode in
-                        Text(mode.displayLabel).tag(mode)
-                    }
-                } label: { Text(trigger.displayLabel) }
-                .labelsHidden().pickerStyle(.menu).fixedSize()
-                .disabled(!settings.hasAutomaticActionConsent)
             }
         }
+        .disclosureGroupStyle(SettingsDisclosureStyle {
+            Picker(selection: rule.mode) {
+                ForEach(trigger.allowedModes, id: \.self) { mode in
+                    Text(mode.displayLabel).tag(mode)
+                }
+            } label: { Text(trigger.displayLabel) }
+            .labelsHidden().pickerStyle(.menu).fixedSize()
+            .disabled(!settings.hasAutomaticActionConsent)
+        })
     }
 
     @ViewBuilder
