@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Loading profile pictures on iPhone and iPad now reuses the board’s list of people and avoids redrawing unchanged avatars as other pictures arrive.
 - The section menu in Details on iPhone and iPad now opens Discussions at the right position and only lists sections available on the card.
 - On iPhone and iPad, the board, settings and Details stop updating every second while idle. Details now track their own loading timeout across board refreshes.
 - Inbox on iPhone and iPad loads cards as you scroll. Large text gets more room, and VoiceOver reads the item count with the correct English and Polish plural forms.

@@ -253,19 +253,28 @@ struct PersonAvatar: View {
     var initials: String? = nil
     #if os(iOS)
     @Environment(\.remoteAvatarThumbnails) private var remoteThumbnails
-    private var remoteThumbnail: UIImage? {
-        guard let url, let data = remoteThumbnails[url] else { return nil }
-        return UIImage(data: data)
-    }
     #endif
 
     var body: some View {
         #if os(macOS)
         AvatarView(url: url, size: size)
         #else
-        let thumbnail = remoteThumbnail
+        RemotePersonAvatar(data: url.flatMap { remoteThumbnails[$0] }, size: size, initials: initials)
+            .equatable()
+        #endif
+    }
+}
+
+#if os(iOS)
+/// An unrelated thumbnail arriving in the environment should not recreate this image.
+private struct RemotePersonAvatar: View, Equatable {
+    let data: Data?
+    let size: CGFloat
+    let initials: String?
+
+    var body: some View {
         Group {
-            if let thumbnail {
+            if let data, let thumbnail = UIImage(data: data) {
                 Image(uiImage: thumbnail).resizable().scaledToFill()
             } else if let initials {
                 Text(verbatim: initials).font(.system(size: size * 0.42, weight: .semibold))
@@ -279,11 +288,9 @@ struct PersonAvatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
-        #endif
     }
 }
 
-#if os(iOS)
 private struct RemoteAvatarThumbnailsKey: EnvironmentKey {
     static let defaultValue: [URL: Data] = [:]
 }

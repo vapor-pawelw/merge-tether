@@ -3,6 +3,28 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func boardAvatarsPrioritizeVisibleAuthorsAndIncludeOnlyAssigneesFromHiddenCards() throws {
+        let urls = try (1...10).map { try #require(URL(string: "https://gitlab.example.org/avatar/\($0)")) }
+        func person(_ index: Int) -> RemotePerson { .init(name: "User", username: nil, avatarURL: urls[index]) }
+        var first = RemoteCard(id: "mr:1:1", title: "First", project: "example/app", url: nil,
+            drafts: [.init(id: 1, body: "A reply", replyRecipients: [person(6), person(0)])],
+            presentation: .init(repository: "app", authorAvatarURL: urls[0], approvalPeople: [
+                .init(id: 1, name: "Approver", username: "approver", status: .approved, avatarURL: urls[2])
+            ], assignees: [person(7)]))
+        first.presentation?.statusPeopleMessage = .init(prefix: "", people: [person(3)], remainingCount: 0)
+        first.presentation?.requirementPeopleMessage = .init(prefix: "", people: [person(4)], remainingCount: 0)
+        first.presentation?.threadResolutionPeople = [person(5)]
+        let second = RemoteCard(id: "mr:1:2", title: "Second", project: "example/app", url: nil,
+            presentation: .init(repository: "app", authorAvatarURL: urls[1]))
+        var board = RemoteBoard(hostSession: UUID(), account: "test",
+            lanes: [.init(id: .own, cards: [first]), .init(id: .reviewed, cards: [second])])
+        board.hiddenReviews = [.init(id: "mr:1:3", title: "Hidden", project: "example/app", url: nil,
+            presentation: .init(repository: "app", authorAvatarURL: urls[9], assignees: [person(8)]))]
+        board.hiddenOwn = [first]
+
+        #expect(board.avatarThumbnailURLs == Array(urls.prefix(9)))
+    }
+
     @Test func manualReplyLinksUseTheOriginalServiceAndDoNotBypassLegacyConfirmation() throws {
         let action = RemoteAction(id: "finishCommentReview", kind: .finishCommentReview, token: "current",
             label: "I’ve replied. Continue", confirmationID: "finishCommentReview.manual-replies")

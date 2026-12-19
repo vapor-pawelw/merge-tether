@@ -479,17 +479,33 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
     }
 
     public var avatarThumbnailURLs: [URL] {
-        let presentations = cards.compactMap(\.presentation)
-        let authors = presentations.compactMap(\.authorAvatarURL)
-        let approvers = presentations.flatMap { ($0.approvalPeople ?? []).compactMap(\.avatarURL) }
-        let people = presentations.flatMap { presentation -> [RemotePerson] in
-            let messages = [presentation.statusPeopleMessage, presentation.requirementPeopleMessage,
-                            presentation.pendingDraftsPeopleMessage].compactMap { $0 }
-            return messages.flatMap(\.people) + (presentation.threadResolutionPeople ?? [])
+        // Keep delivery priority across lanes without flattening the board or copying its drafts.
+        var authors = [URL](), approvers = [URL](), people = [URL](), recipients = [URL](), assignees = [URL]()
+        func append(_ persons: [RemotePerson]?, to urls: inout [URL]) {
+            for person in persons ?? [] {
+                if let url = person.avatarURL { urls.append(url) }
+            }
         }
-        let recipients = cards.flatMap(\.drafts).flatMap { $0.replyRecipients ?? [] }
-        let assignees = (presentations + hiddenCards.compactMap(\.presentation)).flatMap { $0.assignees ?? [] }
-        return RemoteAvatarThumbnail.eligibleURLs(authors + approvers + (people + recipients + assignees).compactMap(\.avatarURL))
+        for lane in lanes {
+            for index in lane.cards.indices {
+                if let text = lane.cards[index].presentation {
+                    if let url = text.authorAvatarURL { authors.append(url) }
+                    for approver in text.approvalPeople ?? [] {
+                        if let url = approver.avatarURL { approvers.append(url) }
+                    }
+                    append(text.statusPeopleMessage?.people, to: &people)
+                    append(text.requirementPeopleMessage?.people, to: &people)
+                    append(text.pendingDraftsPeopleMessage?.people, to: &people)
+                    append(text.threadResolutionPeople, to: &people)
+                    append(text.assignees, to: &assignees)
+                }
+                for draft in lane.cards[index].drafts { append(draft.replyRecipients, to: &recipients) }
+            }
+        }
+        for hidden in [hiddenReviews, hiddenOwn] {
+            for card in hidden ?? [] { append(card.presentation?.assignees, to: &assignees) }
+        }
+        return RemoteAvatarThumbnail.eligibleURLs(authors + approvers + people + recipients + assignees)
     }
 }
 

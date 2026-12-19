@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import Testing
 import MergeTetherRemote
 
@@ -235,6 +237,72 @@ import MergeTetherRemote
         fixture.model.connect()
         await fixture.model.refresh()
         #expect(fixture.transports[0].sent.first?.capabilities?.contains(RemoteMessage.boardAvatarsCapability) == true)
+    }
+
+    @Test func duplicateAvatarBatchesAndUnchangedSnapshotsDoNotInvalidateViews() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let url = try #require(URL(string: "https://gitlab.example.org/author"))
+        var board = f.board
+        board.lanes[0].cards[0].presentation = .init(repository: "example", authorAvatarURL: url)
+        model.connect()
+        await model.refresh()
+        let transport = f.transports[0]
+        let challenge = try #require(transport.sent.last?.challenge)
+        await f.reply(board: board)
+        let original = RemoteAvatarThumbnail(url: url, jpeg: Data([1, 2]))
+        let message = RemoteMessage(type: .avatarThumbnails, challenge: challenge, avatarThumbnails: [original])
+        await transport.onMessage?(message)
+        #expect(model.avatarThumbnails == [url: original.jpeg])
+
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = model.avatarThumbnails } onChange: {
+            changed.withLock { $0 = true }
+        }
+        await transport.onMessage?(message)
+        #expect(!changed.withLock { $0 })
+        let updated = RemoteAvatarThumbnail(url: url, jpeg: Data([3, 4]))
+        await transport.onMessage?(.init(type: .avatarThumbnails, challenge: challenge, avatarThumbnails: [updated, original]))
+        #expect(!changed.withLock { $0 })
+        await model.refresh()
+        let next = try #require(transport.sent.last?.challenge)
+        await f.reply(board: board)
+        #expect(!changed.withLock { $0 })
+
+        await transport.onMessage?(.init(type: .avatarThumbnails, challenge: next, avatarThumbnails: [original, updated]))
+        #expect(changed.withLock { $0 })
+        #expect(model.avatarThumbnails == [url: updated.jpeg])
+        board.lanes[0].cards[0].presentation = nil
+        await model.refresh()
+        await f.reply(board: board)
+        #expect(model.avatarThumbnails.isEmpty)
+    }
+
+    @Test func cachedBoardAvatarListFollowsTheLatestBoardOrderAndStopsAt64() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let urls = try (1...68).map { try #require(URL(string: "https://gitlab.example.org/avatar/\($0)")) }
+        var board = f.board
+        board.lanes[0].cards = urls.enumerated().map { index, url in
+            RemoteCard(id: "mr:1:\(index)", title: "Test", project: "example/app", url: nil,
+                presentation: .init(repository: "app", authorAvatarURL: url))
+        }
+        model.connect()
+        await model.refresh()
+        let transport = f.transports[0]
+        let first = try #require(transport.sent.last?.challenge)
+        await f.reply(board: board)
+        for start in stride(from: 0, to: urls.count, by: RemoteAvatarThumbnail.batchSize) {
+            let batch = urls.dropFirst(start).prefix(RemoteAvatarThumbnail.batchSize)
+                .map { RemoteAvatarThumbnail(url: $0, jpeg: Data([1])) }
+            await transport.onMessage?(.init(type: .avatarThumbnails, challenge: first, avatarThumbnails: batch))
+        }
+        #expect(model.avatarThumbnails.count == urls.count)
+        await model.refresh()
+        #expect(transport.sent.last?.cachedAvatarURLs == Array(urls.prefix(64)))
+
+        board.lanes[0].cards.reverse()
+        await f.reply(board: board)
+        await model.refresh()
+        #expect(transport.sent.last?.cachedAvatarURLs == Array(urls.reversed().prefix(64)))
     }
 
     @Test func reviewerAvatarsAreAcceptedOnlyForTheMatchingSearchAndCandidate() async throws {

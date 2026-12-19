@@ -53,6 +53,8 @@ struct RemoteCardSections {
     }
     private(set) var avatarThumbnails: [URL: Data] = [:]
     private var avatarSnapshotChallenge: UUID?
+    // Keep the Mac's delivery order for cache hints and reuse the same membership check across batches.
+    @ObservationIgnored private var boardAvatars: (ordered: [URL], urls: Set<URL>) = ([], [])
     private var detailAvatarURLs: Set<URL> = []
     let detailState = RemoteDetailState()
     private(set) var supportsDetails = false
@@ -244,6 +246,7 @@ struct RemoteCardSections {
         do { try savePairing(pairing) } catch { self.error = true; return false }
         disconnect(); detailState.reset(); resetDraftRegenerationConnection()
         self.pairing = pairing; state = RemotePhoneState(); paired = true; error = false
+        boardAvatars = ([], [])
         avatarThumbnails.removeAll()
         recovery = nil; restoredCommand = nil; shouldRecoverCommand = false; recoveryUnavailable = false; relayMismatch = false
         bindResultAcknowledgement()
@@ -443,7 +446,9 @@ struct RemoteCardSections {
                         self.boardOrderMoveRejected = false
                     }
                     self.avatarSnapshotChallenge = self.state.isConnected(now: self.now()) ? message.challenge : nil
-                    if self.state.board?.account != previousBoard?.account {
+                    let urls = self.state.board?.avatarThumbnailURLs ?? []
+                    self.boardAvatars = (urls, Set(urls))
+                    if self.state.board?.account != previousBoard?.account, !self.avatarThumbnails.isEmpty {
                         self.avatarThumbnails.removeAll()
                     }
                     if self.state.board?.hostSession != previousBoard?.hostSession ||
@@ -542,8 +547,8 @@ struct RemoteCardSections {
                            RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability,
                            RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability,
                            RemoteMessage.businessDecisionsCapability],
-            refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
-                .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
+            refresh: fromGitLab, cachedAvatarURLs: Array(boardAvatars.ordered.lazy
+                .filter { self.avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {
             guard !Task.isCancelled, self.connection === connection, self.state === requestState else { return }
             if requestState.refreshFailed(challenge: challenge) {
@@ -576,23 +581,29 @@ struct RemoteCardSections {
               thumbnails.count <= RemoteAvatarThumbnail.batchSize else { return }
         let urls: Set<URL>
         if challenge == avatarSnapshotChallenge {
-            urls = Set(board.avatarThumbnailURLs)
+            urls = boardAvatars.urls
         } else if let request = detailState.openRequest, request.id == challenge, request.matches(board),
                   detailState.pending == nil {
             urls = detailAvatarURLs
         } else if let reviewers = reviewerAvatars, reviewers.request.id == challenge, reviewers.request.matches(board) {
             urls = reviewers.urls
         } else { return }
+        var updates = [URL: Data]()
         for thumbnail in thumbnails where urls.contains(thumbnail.url) &&
             !thumbnail.jpeg.isEmpty && thumbnail.jpeg.count <= RemoteAvatarThumbnail.maximumBytes {
-            avatarThumbnails[thumbnail.url] = thumbnail.jpeg
+            updates[thumbnail.url] = thumbnail.jpeg
         }
+        guard updates.contains(where: { avatarThumbnails[$0.key] != $0.value }) else { return }
+        avatarThumbnails.merge(updates) { _, latest in latest }
     }
 
     private func pruneAvatarThumbnails() {
         if let reviewers = reviewerAvatars, state.board.map(reviewers.request.matches) != true { reviewerAvatars = nil }
-        let visible = detailAvatarURLs.union(state.board?.avatarThumbnailURLs ?? []).union(reviewerAvatars?.urls ?? [])
-        avatarThumbnails = avatarThumbnails.filter { visible.contains($0.key) }
+        func isVisible(_ url: URL) -> Bool {
+            boardAvatars.urls.contains(url) || detailAvatarURLs.contains(url) || reviewerAvatars?.urls.contains(url) == true
+        }
+        guard avatarThumbnails.keys.contains(where: { !isVisible($0) }) else { return }
+        avatarThumbnails = avatarThumbnails.filter { isVisible($0.key) }
     }
     func refreshContent(fromGitLab: Bool = false) async {
         await refreshManually { model in
