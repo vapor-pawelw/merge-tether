@@ -91,7 +91,9 @@ extension GitLabProvider {
         }
 
         let path = "/projects/\(projectID)/jobs/\(jobID)"
-        let job: Job = try await mergeRequestAPI(path, host: host)
+        let job: Job = try await ReadOnlyAssessmentRetry.transient(isCurrent: shouldProceed) {
+            try await self.mergeRequestAPI(path, host: host)
+        }
         guard job.id == jobID, job.pipeline.id == pipelineID, job.status == .failed,
               job.failure_reason == "runner_system_failure", job.allow_failure == false,
               shouldProceed()

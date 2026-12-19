@@ -257,3 +257,88 @@ extension PipelineAdmissionTests {
         #expect(!f.detector.hasActiveReservation(for: f.key))
     }
 }
+
+extension PipelineAdmissionTests {
+    enum Failure: CaseIterable { case transient, exhausted, lostOwnership }
+
+    @Test(arguments: ["/projects/7/merge_requests/11", "/projects/7/pipelines/100"], Failure.allCases)
+    func finalChecksMayOnlyRepeatUnderTheOriginalReservation(endpoint: String, failure: Failure) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        let base = try #require(f.gitlab.handler)
+        let active = try f.detector.externalRegistrationURL(for: f.key)
+        var owners: [UUID] = []
+        f.gitlab.handler = { call in
+            if call.endpoint == endpoint, f.detector.hasActiveReservation(for: f.key) {
+                let owner = try #require(f.detector.activeReservationOwner(for: f.key))
+                owners.append(owner.owner.reservationID)
+                if failure == .lostOwnership {
+                    try FileManager.default.moveItem(at: active, to: f.root.appending(path: "previous"))
+                    try FileManager.default.createDirectory(at: active, withIntermediateDirectories: false)
+                }
+                if owners.count == 1 || failure == .exhausted {
+                    return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+                }
+            }
+            return try await base(call)
+        }
+        let automation = f.make()
+        try await f.observe(automation)
+        #expect(Set(owners).count == 1)
+        switch failure {
+        case .transient:
+            #expect(owners.count >= 2)
+            #expect(f.waits == [.seconds(2)])
+            #expect(f.starts == 1)
+        case .exhausted:
+            #expect(owners.count == ReadOnlyAssessmentRetry.maximumAttempts)
+            #expect(f.waits == [.seconds(2), .seconds(8)])
+            #expect(f.starts == 0)
+        case .lostOwnership:
+            #expect(owners.count == 1)
+            #expect(f.waits.isEmpty)
+            #expect(f.starts == 0)
+        }
+        #expect(!automation.hasReadOnlyFailure(for: f.request))
+        f.date = f.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
+        try await f.observe(f.make(restart: true))
+        #expect(f.starts == (failure == .transient ? 1 : 0))
+        #expect(f.detector.hasActiveReservation(for: f.key) == (failure == .lostOwnership))
+        #expect(f.writes.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func repeatedJobDetailsNeverRepeatAnInfrastructureWrite(ambiguousResponse: Bool) async throws {
+        let f = try Fixture()
+        defer { f.close() }
+        f.jobID = 200
+        f.settings.automation.workflowRules[.pipelineFailure].retryInfrastructureFailure = true
+        try #require(f.settings.save())
+        let base = try #require(f.gitlab.handler)
+        var reads = 0
+        f.gitlab.handler = { call in
+            switch call.endpoint {
+            case "/projects/7/jobs/200":
+                reads += 1
+                if reads == 1 { return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1) }
+                return try InMemoryGitLab.json(["id": 200, "status": "failed", "allow_failure": false,
+                    "failure_reason": "runner_system_failure", "pipeline": ["id": 100]])
+            case "/projects/7/jobs/200/retry":
+                #expect(call.method == "POST")
+                if ambiguousResponse { return InMemoryGitLab.output(error: "network response lost", code: 1) }
+                return try InMemoryGitLab.json(["id": 201, "status": "pending"])
+            default: return try await base(call)
+            }
+        }
+        let automation = f.make()
+        try await f.observe(automation)
+        #expect(reads == 2)
+        #expect(automation.entries.first?.state == (ambiguousResponse ? .failed : .completed))
+        #expect(!automation.hasReadOnlyFailure(for: f.request))
+        f.date = f.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
+        try await f.observe(f.make(restart: true))
+        #expect(f.writes == ["/projects/7/jobs/200/retry"])
+        #expect(f.starts == 0)
+        #expect(!f.detector.hasActiveReservation(for: f.key))
+    }
+}

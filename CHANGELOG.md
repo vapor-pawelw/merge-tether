@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - The verifier writes new explanations, questions and decision options in the Mac app’s language, including those shown on a paired iPhone or iPad. Changing the language leaves saved results untouched.
+- Temporary CI lookup errors under a held reservation can recover without taking a second reservation, repeating a write or starting another agent.
 - CI checks now retry temporary reads before a confirmed diagnosis, an old-claim assessment or a new failure after an infrastructure retry. The earlier retry receipt still prevents a second job retry.
 - Acknowledged CI to-dos stay queued when a temporary account, pipeline or branch lookup fails before the worker starts.
 - After a restart, a manually confirmed CI diagnosis that stopped during initial reads asks again once the same failed pipeline has been rechecked.

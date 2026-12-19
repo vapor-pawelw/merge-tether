@@ -908,6 +908,18 @@ final class MergeWorkflowAutomation {
             if let handoff { try? detector.finishHandoff(for: handoff) }
         }
 
+        // A held reservation has its own, narrower retry boundary. Losing this
+        // exact lease or exhausting its reads ends the attempt without reacquiring.
+        @MainActor func ownsClaim(_ key: ExistingPipelineWorkDetector.Key) -> Bool {
+            shouldProceed(entry) && detector.ownsExclusiveReservation(for: key)
+                && EvidenceContext.sameAccountRevision(assessmentAccountRevision, glab.accountRevision)
+                && assessmentConfiguration.preservingScope(from: settings.automation) == settings.automation
+        }
+        @MainActor func claimedRead<Value>(_ key: ExistingPipelineWorkDetector.Key,
+                                           _ read: @MainActor () async throws -> Value) async throws -> Value {
+            try await ReadOnlyAssessmentRetry.transient(isCurrent: { ownsClaim(key) }, wait: retryWait, operation: read)
+        }
+
         if settings.automaticPublicWritesAllowed, entry.pipelineClaimAssessment == nil, failureAfterInfrastructureRetry == nil,
            event.isInfrastructureFailure, let handoff, let jobID = event.jobID,
            let pipelineProjectID = event.pipelineProjectID,
@@ -916,26 +928,24 @@ final class MergeWorkflowAutomation {
             try await glab.retryVerifiedInfrastructureJob(
                 jobID, pipelineID: handoff.pipelineID, projectID: pipelineProjectID, host: entry.host,
                 beforeRetry: {
-                    let current = try await self.glab.fetchMergeRequest(projectID: latest.projectID, iid: latest.iid, host: entry.host)
-                    guard current.state == .opened, settings.owns(current, userID: entry.user.id),
-                          current.webURL == latest.webURL, EvidenceContext.sameHead(latest.sha, current.sha),
-                          current.sourceProjectID == latest.sourceProjectID, current.sourceBranch == latest.sourceBranch,
-                          current.targetProjectID == latest.targetProjectID, current.targetBranch == latest.targetBranch,
-                          current.headPipeline?.id == latest.headPipeline?.id,
-                          current.headPipeline?.projectID == latest.headPipeline?.projectID,
-                          EvidenceContext.sameHead(latest.headPipeline?.sha, current.headPipeline?.sha), current.headPipeline?.status == .failed,
-                          EvidenceContext.sameAccountRevision(assessmentAccountRevision, self.glab.accountRevision),
-                          self.settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
-                          self.configuredRule(for: event)?.includes(current) == true else { throw CancellationError() }
-                    if let expectedJobs = event.failedPipelineJobIDs {
-                        guard try await self.glab.matchesFailedJobs(expectedJobs, pipelineID: handoff.pipelineID,
-                                                               projectID: pipelineProjectID, host: entry.host)
-                        else { throw CancellationError() }
+                    try await claimedRead(handoff) {
+                        let current = try await self.glab.fetchMergeRequest(projectID: latest.projectID, iid: latest.iid, host: entry.host)
+                        guard current.state == .opened, self.settings.owns(current, userID: entry.user.id),
+                              MergeRequestDependencySummary.Context(latest) == .init(current),
+                              current.headPipeline?.id == latest.headPipeline?.id,
+                              current.headPipeline?.projectID == latest.headPipeline?.projectID,
+                              EvidenceContext.sameHead(latest.headPipeline?.sha, current.headPipeline?.sha),
+                              current.headPipeline?.status == .failed,
+                              self.settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
+                              self.configuredRule(for: event)?.includes(current) == true else { throw CancellationError() }
+                        if let expectedJobs = event.failedPipelineJobIDs {
+                            guard try await self.glab.matchesFailedJobs(expectedJobs, pipelineID: handoff.pipelineID,
+                                projectID: pipelineProjectID, host: entry.host) else { throw CancellationError() }
+                        }
                     }
                 },
                 shouldProceed: {
-                    EvidenceContext.sameAccountRevision(assessmentAccountRevision, self.glab.accountRevision) && self.settings.automaticPublicWritesAllowed
-                        && self.shouldProceed(entry) && self.mayRetryInfrastructure(for: event)
+                    ownsClaim(handoff) && self.settings.automaticPublicWritesAllowed && self.mayRetryInfrastructure(for: event)
                 }
             )
             if let retry = ExistingPipelineWorkDetector.FailedJobs(request: latest, user: entry.user, jobIDs: [jobID]) {
@@ -961,9 +971,10 @@ final class MergeWorkflowAutomation {
         )
         let stackPosition = await glab.stackPosition(for: entry.work)
         let current: GitLabMergeRequest
-        if event.kind == .pipelineFailure {
-            // The pipeline reservation has already been taken.
-            current = try await glab.fetchMergeRequest(projectID: latest.projectID, iid: latest.iid, host: entry.host)
+        if let handoff {
+            current = try await claimedRead(handoff) {
+                try await self.glab.fetchMergeRequest(projectID: latest.projectID, iid: latest.iid, host: entry.host)
+            }
         } else {
             current = try await preflightRead(using: settingsBeforeLaunch) {
                 try await self.glab.fetchMergeRequest(projectID: latest.projectID, iid: latest.iid, host: entry.host)
@@ -998,9 +1009,10 @@ final class MergeWorkflowAutomation {
             }
         }
         if event.kind == .pipelineFailure {
-            guard current.headPipeline?.id == event.pipelineID else { throw CancellationError() }
-            _ = try await glab.verifiedFailedPipeline(for: current, host: entry.host, expectedUser: entry.user)
-            guard shouldProceed(entry), settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation else { throw CancellationError() }
+            guard let handoff, current.headPipeline?.id == event.pipelineID else { throw CancellationError() }
+            _ = try await claimedRead(handoff) {
+                try await self.glab.verifiedFailedPipeline(for: current, host: entry.host, expectedUser: entry.user)
+            }
         }
         if !feedbackIDs.isEmpty, feedbackIDs != AssistantAutomationRunner.unhandledFeedback(
             feedbackIDs, work: entry.work, username: entry.user.username, settings: settings
@@ -1020,8 +1032,11 @@ final class MergeWorkflowAutomation {
                   EvidenceContext.sameHead(latest.headPipeline?.sha, current.headPipeline?.sha),
                   mayAssessClaim(entry, current: current, configuration: assessmentConfiguration, reservation: reservation)
             else { throw CancellationError() }
-            let finalTarget = try await glab.fetchBranchHeadSHA(projectID: targetProject, branch: current.targetBranch, host: entry.host)
-            let finalUser = try await glab.fetchAuthenticatedUser(host: entry.host, expectedUsername: entry.user.username)
+            let (finalTarget, finalUser) = try await claimedRead(reservation) {
+                let target = try await self.glab.fetchBranchHeadSHA(projectID: targetProject, branch: current.targetBranch, host: entry.host)
+                let user = try await self.glab.fetchAuthenticatedUser(host: entry.host, expectedUsername: entry.user.username)
+                return (target, user)
+            }
             guard EvidenceContext.sameHead(targetSHA, finalTarget), finalUser == entry.user, EvidenceContext.sameAccountRevision(assessmentAccountRevision, glab.accountRevision),
                   mayAssessClaim(entry, current: current, configuration: assessmentConfiguration, reservation: reservation)
             else { throw CancellationError() }
@@ -1071,11 +1086,12 @@ final class MergeWorkflowAutomation {
         let bindLaunchSnapshot = event.kind == .reviewUpdate || blocker != nil || entry.pipelineClaimAssessment != nil
             || failureAfterInfrastructureRetry != nil
         if let failureAfterInfrastructureRetry, let handoff {
-            guard failureJobs(entry, request: current) == failureAfterInfrastructureRetry,
-                  try await glab.matchesFailedJobs(failureAfterInfrastructureRetry.jobIDs, pipelineID: handoff.pipelineID,
-                                              projectID: failureAfterInfrastructureRetry.pipelineProjectID, host: entry.host),
-                  EvidenceContext.sameAccountRevision(assessmentAccountRevision, glab.accountRevision), shouldProceed(entry), !hasActiveWorker(entry),
-                  settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation,
+            guard failureJobs(entry, request: current) == failureAfterInfrastructureRetry else { throw CancellationError() }
+            let stillFailed = try await claimedRead(handoff) {
+                try await self.glab.matchesFailedJobs(failureAfterInfrastructureRetry.jobIDs, pipelineID: handoff.pipelineID,
+                    projectID: failureAfterInfrastructureRetry.pipelineProjectID, host: entry.host)
+            }
+            guard stillFailed, !hasActiveWorker(entry),
                   try detector.recordDiagnosisAfterInfrastructureRetry(failureAfterInfrastructureRetry, for: handoff)
             else { throw CancellationError() }
         }

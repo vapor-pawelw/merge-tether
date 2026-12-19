@@ -11,6 +11,15 @@ enum ReadOnlyAssessmentRetry {
 
     static func wait(_ delay: Duration) async throws { try await Task.sleep(for: delay) }
 
+    /// Repeats only the supplied read. Exhaustion propagates the original error,
+    /// never a marker permitting the caller to repeat a dispatch.
+    static func transient<Value>(isCurrent: @MainActor () -> Bool, wait: Wait = ReadOnlyAssessmentRetry.wait,
+                                 operation: @MainActor () async throws -> Value) async throws -> Value {
+        try await run(isCurrent: isCurrent, wait: wait, retryIf: {
+            ($0 as? GlabError)?.isTransientReadFailure == true
+        }, operation: operation)
+    }
+
     static func run<Value>(isCurrent: @MainActor () -> Bool,
                            wait: Wait = ReadOnlyAssessmentRetry.wait,
                            onRetry: @MainActor () -> Void = {},
