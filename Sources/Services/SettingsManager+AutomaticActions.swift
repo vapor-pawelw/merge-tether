@@ -68,13 +68,22 @@ extension SettingsManager {
     }
 
     func observeCommentReview(_ drafts: [GitLabDraftNote], for target: MRAutomationScope.Target, revision: UInt64) {
-        guard !drafts.isEmpty, target.iid != nil, commentReviewRevision(for: target) == revision else { return }
-        let inserted = pendingCommentReviews.insert(target).inserted
+        if recordCommentReview(drafts, for: target, revision: revision) { save() }
+    }
+
+    /// Polls group observations into their refresh checkpoint. Publication still saves immediately.
+    @discardableResult
+    func recordCommentReview(_ drafts: [GitLabDraftNote], for target: MRAutomationScope.Target, revision: UInt64) -> Bool {
+        guard !drafts.isEmpty, target.iid != nil, commentReviewRevision(for: target) == revision else { return false }
+        // Even a no-op in-place mutation wakes Observation and marks the archive dirty.
+        let inserted = !pendingCommentReviews.contains(target)
         let previous = commentReviewProgress[target]
         var progress = previous ?? .init()
         progress.observedDraftIDs.formUnion(drafts.compactMap(\.id))
-        commentReviewProgress[target] = progress
-        if inserted || progress != previous { save() }
+        guard inserted || progress != previous else { return false }
+        if inserted { pendingCommentReviews.insert(target) }
+        if progress != previous { commentReviewProgress[target] = progress }
+        return true
     }
 
     func recordConfirmedCommentPublication(_ drafts: [GitLabDraftNote], for target: MRAutomationScope.Target,
@@ -95,8 +104,9 @@ extension SettingsManager {
             }
         }
         progress.confirmedPublishedDraftIDs.formUnion(drafts.compactMap(\.id))
+        guard progress != previous else { return }
         commentReviewProgress[target] = progress
-        if progress != previous { save() }
+        save()
     }
 
     func automaticCommentReviewCompletion(for target: MRAutomationScope.Target) -> CommentReviewProgress.AutomaticPublication? {
@@ -120,7 +130,8 @@ extension SettingsManager {
     }
 
     func beginCommentReview(for target: MRAutomationScope.Target) {
-        guard target.iid != nil, pendingCommentReviews.insert(target).inserted else { return }
+        guard target.iid != nil, !pendingCommentReviews.contains(target) else { return }
+        pendingCommentReviews.insert(target)
         save()
     }
 
@@ -178,10 +189,16 @@ extension SettingsManager {
     }
 
     func completeCommentReview(for target: MRAutomationScope.Target) {
-        guard pendingCommentReviews.remove(target) != nil else { return }
-        commentReviewProgress.removeValue(forKey: target)
+        if removePendingCommentReview(for: target) { save() }
+    }
+
+    @discardableResult
+    func removePendingCommentReview(for target: MRAutomationScope.Target) -> Bool {
+        guard pendingCommentReviews.contains(target) else { return false }
+        pendingCommentReviews.remove(target)
+        if commentReviewProgress[target] != nil { commentReviewProgress.removeValue(forKey: target) }
         commentReviewRevisions[target, default: 0] &+= 1
-        save()
+        return true
     }
 
     func storedActionPreference(_ action: MRAutomaticAction, for target: MRAutomationScope.Target) -> MRAutomationPreference {

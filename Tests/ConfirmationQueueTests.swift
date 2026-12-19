@@ -2778,14 +2778,44 @@ import MergeTetherRemote
         try await harness.poll()
         await harness.monitor.refreshPendingDrafts()
         let changes = PendingDraftObservationChanges()
+        let pending = PendingDraftObservationChanges()
+        let progress = PendingDraftObservationChanges()
         withObservationTracking { _ = harness.monitor.items } onChange: { changes.record() }
+        withObservationTracking { _ = harness.settings.pendingCommentReviews } onChange: { pending.record() }
+        withObservationTracking { _ = harness.settings.commentReviewProgress } onChange: { progress.record() }
         await harness.monitor.refreshPendingDrafts()
         #expect(changes.count == 0)
+        #expect(pending.count == 0)
+        #expect(progress.count == 0)
         try harness.write("discussions.json", othersThread)
         await harness.monitor.refreshPendingDrafts()
         #expect(changes.count == 1)
         #expect(harness.monitor.currentItems.first?.requiresDiscussionRecheck == true)
         #expect(harness.monitor.currentOpenItems.first?.requiresDiscussionRecheck == true)
+    }
+
+    @Test func onlyNewDraftIDsChangeProgressForAnExistingCheckpoint() throws {
+        let harness = try makeHarness(assistantWorked: false)
+        defer { harness.cleanUp() }
+        let settings = harness.settings
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
+        let pending = PendingDraftObservationChanges()
+        let progress = PendingDraftObservationChanges()
+        withObservationTracking { _ = settings.pendingCommentReviews } onChange: { pending.record() }
+        settings.completeCommentReview(for: target)
+        #expect(pending.count == 0)
+        let first = GitLabDraftNote(id: 1, authorID: 3, note: "First", discussionID: nil, position: nil)
+        let second = GitLabDraftNote(id: 2, authorID: 3, note: "New", discussionID: nil, position: nil)
+        let revision = settings.commentReviewRevision(for: target)
+        settings.observeCommentReview([first], for: target, revision: revision)
+        #expect(pending.count == 1)
+        let existing = PendingDraftObservationChanges()
+        withObservationTracking { _ = settings.pendingCommentReviews } onChange: { existing.record() }
+        withObservationTracking { _ = settings.commentReviewProgress } onChange: { progress.record() }
+        settings.observeCommentReview([second, first], for: target, revision: revision)
+        #expect(existing.count == 0)
+        #expect(progress.count == 1)
+        #expect(settings.commentReviewProgress[target]?.observedDraftIDs == [1, 2])
     }
 
     @Test(arguments: ["cancel", "account-round-trip"])
