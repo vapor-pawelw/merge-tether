@@ -35,7 +35,8 @@ final class PipelineFailureFixture {
     var waits: [Duration] = []
     var writes: [String] { gitlab.requests.filter { $0.method != "GET" }.map(\.endpoint) }
 
-    init(automatic: Bool = true, pipelineID: Int = 100, ref: String = "refs/merge-requests/11/head") throws {
+    init(automatic: Bool = true, pipelineID: Int = 100, ref: String = "refs/merge-requests/11/head",
+         pipelineSHA: String? = nil) throws {
         let name = suite
         defaults = try #require(UserDefaults(suiteName: name))
         detector = .init(directory: root.appending(path: "claims"), legacyDirectory: root.appending(path: "legacy"))
@@ -43,7 +44,7 @@ final class PipelineFailureFixture {
         service = gitlab.service(host: host, username: user.username)
         let source = String(repeating: "a", count: 40)
         let pipeline = """
-        {"id":\(pipelineID),"project_id":7,"status":"failed","sha":"\(source)","ref":"\(ref)"}
+        {"id":\(pipelineID),"project_id":7,"status":"failed","sha":"\(pipelineSHA ?? source)","ref":"\(ref)"}
         """
         let detail = """
         {"project_id":7,"iid":11,"author":{"id":1,"username":"me","name":"Me"},"title":"Fixture",
@@ -51,6 +52,7 @@ final class PipelineFailureFixture {
          "sha":"\(source)","source_project_id":7,"source_branch":"feature","target_project_id":7,
          "target_branch":"main","has_conflicts":false,"labels":[],"head_pipeline":\(pipeline)}
         """
+        gitlab.write("request", detail)
         request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(detail.utf8))
         settings = SettingsManager(defaults: defaults)
         settings.automation.applyPreset(.full, for: .codex)
@@ -65,7 +67,7 @@ final class PipelineFailureFixture {
             if call.arguments == ["auth", "status"] { return InMemoryGitLab.output(error: "Logged in to \(host) as me") }
             switch call.endpoint {
             case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
-            case "/projects/7/merge_requests/11": return InMemoryGitLab.output(detail)
+            case "/projects/7/merge_requests/11": return try gitlab.response("request")
             case "/projects/7/pipelines/\(pipelineID)": return InMemoryGitLab.output(pipeline)
             case "/projects/7/repository/branches/feature": return try InMemoryGitLab.json(["commit": ["id": source]])
             case let path where path.hasPrefix("/projects/7/pipelines/\(pipelineID)/jobs?"):
@@ -119,8 +121,11 @@ final class PipelineFailureFixture {
     }
 
     func make(restart: Bool = false) -> MergeWorkflowAutomation {
-        let state = restart ? SettingsManager(defaults: defaults) : settings
-        return MergeWorkflowAutomation(settings: state, glab: service, detector: detector, jobCoordinator: coordinator,
+        make(settings: restart ? SettingsManager(defaults: defaults) : settings)
+    }
+
+    func make(settings state: SettingsManager) -> MergeWorkflowAutomation {
+        MergeWorkflowAutomation(settings: state, glab: service, detector: detector, jobCoordinator: coordinator,
             retryWait: { [unowned self] in waits.append($0) }, now: { [unowned self] in date })
     }
 

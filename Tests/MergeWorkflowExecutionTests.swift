@@ -2920,23 +2920,44 @@ import Testing
 
     @Test(arguments: [false, true])
     func fullProfileRefreshesStaleTargetPipelineOnceAndRetainsAmbiguousAttempts(ambiguousResponse: Bool) async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: ambiguousResponse)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        try await checkRefresh(f, response: ambiguousResponse ? .lost : .accepted,
+                               expecting: ambiguousResponse ? .failed : .completed)
     }
 
     @Test func pipelineRefreshRejectsANewMergedPipelineWithUnrelatedParents() async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, wrongCreatedParents: true)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        try await checkRefresh(f, response: .unrelatedParents, expecting: .failed)
     }
 
     @Test func fullProfileRefreshesStaleCIWithoutRepeatingAnEarlierWorkerReceipt() async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, priorReceipt: true)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        let prior = try #require(try f.detector.registerRun(for: f.key))
+        try f.detector.finishHandoff(for: prior)
+        try await checkRefresh(f, expecting: .completed)
     }
 
     @Test func stalePipelineRefreshWaitsForAReservationWonDuringVerification() async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, ownershipRace: true)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        let lock = try f.detector.externalRegistrationURL(for: f.key)
+        f.gitlab.beforeCommand = { call in
+            if call.endpoint == "/projects/7/pipelines/100" {
+                try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+            }
+        }
+        try await checkRefresh(f, expecting: .alreadyRegistered)
     }
 
     @Test func transientPrelaunchReadFailureRecoversBeforeThePipelineRefreshAction() async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, prelaunchFailures: 1)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        try f.failReads(1, at: "/user")
+        try await checkRefresh(f, expecting: .completed)
+        #expect(f.waits == [.seconds(2)])
     }
 
     @Test(arguments: [false, true])
@@ -2976,17 +2997,30 @@ import Testing
 
     @Test(arguments: [2, 3])
     func becomingDraftDuringPipelineProofPreventsTheAutomaticWrite(_ firstDraftRead: Int) async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, draftAfterRead: firstDraftRead)
+        let f = try mergedPipeline(stale: true)
+        defer { f.close() }
+        becomeDraft(f, onRequestRead: firstDraftRead)
+        try await checkRefresh(f, expecting: .skipped)
     }
 
     @Test(arguments: [false, true])
     func becomingDraftBeforeInfrastructureRetryPreventsTheWrite(_ duringJobRead: Bool) async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, draftAfterRead: duringJobRead ? nil : 2,
-                                         infrastructureRetry: true, draftOnJobRead: duringJobRead)
+        let f = try mergedPipeline(stale: false)
+        defer { f.close() }
+        if duringJobRead {
+            f.gitlab.beforeCommand = { call in
+                if call.endpoint == "/projects/7/jobs/200" { markDraft(f) }
+            }
+        } else {
+            becomeDraft(f, onRequestRead: 2)
+        }
+        try await checkInterruptedRetry(f, interruption: .draft)
     }
 
     @Test func persistenceFailureBeforeInfrastructureRetryPreventsTheWrite() async throws {
-        try await exercisePipelineRefresh(ambiguousResponse: false, infrastructureRetry: true, persistenceOnJobRead: true)
+        let f = try mergedPipeline(stale: false)
+        defer { f.close() }
+        try await checkInterruptedRetry(f, interruption: .persistenceFailure)
     }
 
     @Test(arguments: ["script", "runner", "ambiguous", "legacy"])
@@ -3030,131 +3064,129 @@ import Testing
         #expect(!f.detector.hasActiveReservation(for: f.key))
     }
 
-    private func exercisePipelineRefresh(
-        ambiguousResponse: Bool, wrongCreatedParents: Bool = false, priorReceipt: Bool = false, ownershipRace: Bool = false,
-        prelaunchFailures: Int = 0, draftAfterRead: Int? = nil, infrastructureRetry: Bool = false,
-        draftOnJobRead: Bool = false, persistenceOnJobRead: Bool = false
-    ) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "MergeWorkflowPipelineRefresh.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
-        let source = String(repeating: "a", count: 40)
-        let target = String(repeating: "b", count: 40)
-        let merged = String(repeating: "c", count: 40)
-        let currentMerged = String(repeating: "e", count: 40)
-        let oldTarget = infrastructureRetry ? target : String(repeating: "d", count: 40)
-        let createdTarget = wrongCreatedParents ? oldTarget : target
-        let request = """
-        {"project_id":7,"iid":11,"author":{"id":1,"username":"me","name":"Me"},
-        "title":"Example","web_url":"https://\(host)/team/repo/-/merge_requests/11","state":"opened","draft":false,
-        "sha":"\(source)","source_project_id":7,"source_branch":"feature","target_project_id":7,
-        "target_branch":"main","has_conflicts":false,"labels":[],"head_pipeline":{"id":100,"project_id":7,"status":"failed","sha":"\(merged)","ref":"refs/merge-requests/11/merge"}}
-        """
-        let gitlab = InMemoryGitLab()
-        defer { gitlab.close() }
-        var userReads = 0, mrReads = 0
-        var liveSettings: SettingsManager?
-        gitlab.handler = { call in
+    private let mainSHA = String(repeating: "b", count: 40)
+    private let previousMainSHA = String(repeating: "d", count: 40)
+
+    private func mergedPipeline(stale: Bool) throws -> PipelineFailureFixture {
+        let mergeSHA = String(repeating: "c", count: 40)
+        let f = try PipelineFailureFixture(ref: "refs/merge-requests/11/merge", pipelineSHA: mergeSHA)
+        f.settings.automation.workflowRules = .init()
+        f.settings.automation.applyPreset(.full, for: .codex)
+        if !stale { f.settings.automation.workflowRules[.pipelineFailure].projects = "team/repo" }
+        try #require(f.settings.save())
+        let source = try #require(f.request.sha)
+        let atMerge = stale ? previousMainSHA : mainSHA
+        let base = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
             switch call.endpoint {
-            case "/user":
-                userReads += 1
-                return userReads <= prelaunchFailures ? InMemoryGitLab.output(error: "503 temporarily unavailable", code: 1)
-                    : InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
-            case "/projects/7/jobs/200/retry":
-                #expect(call.method == "POST")
-                gitlab.append("posted", "x")
-                return try InMemoryGitLab.json(["id": 200, "status": "pending", "allow_failure": false, "failure_reason": "runner_system_failure", "pipeline": ["id": 100]])
-            case "/projects/7/jobs/200":
-                if persistenceOnJobRead { liveSettings?.recordPersistenceFailure("workflowActivity") }
-                if draftOnJobRead { gitlab.write("job-read") }
-                return try InMemoryGitLab.json(["id": 200, "status": "failed", "allow_failure": false, "failure_reason": "runner_system_failure", "pipeline": ["id": 100]])
-            case "/projects/7/merge_requests/11/pipelines":
-                #expect(call.method == "POST")
-                gitlab.append("posted", "x")
-                if ambiguousResponse { return InMemoryGitLab.output(error: "network response lost", code: 1) }
-                return try InMemoryGitLab.json(["id": 101, "project_id": 7, "status": "pending", "sha": currentMerged, "ref": "refs/merge-requests/11/merge"])
-            case "/projects/7/merge_requests/11":
-                mrReads += 1
-                return InMemoryGitLab.output(mrReads >= (draftAfterRead ?? Int.max) || gitlab.has("job-read")
-                    ? request.replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#) : request)
-            case "/projects/7/pipelines/100":
-                if ownershipRace {
-                    try FileManager.default.createDirectory(at: directory.appending(path: "claims/host-\(host)/project-7/mr-11/active"), withIntermediateDirectories: true)
-                }
-                return try InMemoryGitLab.json(["id": 100, "project_id": 7, "status": "failed", "sha": merged, "ref": "refs/merge-requests/11/merge"])
-            case "/projects/7/pipelines/101":
-                return try InMemoryGitLab.json(["id": 101, "project_id": 7, "status": "pending", "sha": currentMerged, "ref": "refs/merge-requests/11/merge"])
-            case "/projects/7/repository/branches/feature": return try InMemoryGitLab.json(["commit": ["id": source]])
-            case "/projects/7/repository/branches/main": return try InMemoryGitLab.json(["commit": ["id": target]])
-            case "/projects/7/repository/commits/\(currentMerged)": return try InMemoryGitLab.json(["id": currentMerged, "parent_ids": [createdTarget, source]])
-            case let path where path.hasPrefix("/projects/7/repository/commits/"):
-                return try InMemoryGitLab.json(["id": merged, "parent_ids": [oldTarget, source]])
-            default: return try gitlab.unexpected(call)
+            case "/projects/7/repository/branches/main": return try InMemoryGitLab.json(["commit": ["id": mainSHA]])
+            case "/projects/7/repository/commits/\(mergeSHA)":
+                return try InMemoryGitLab.json(["id": mergeSHA, "parent_ids": [atMerge, source]])
+            default: return try await base(call)
             }
         }
-        let decoded = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(request.utf8))
-        let event = MergeWorkflowEvent(kind: .pipelineFailure, mergeRequest: decoded, identity: "refresh-stale",
-                                       context: "Failed CI", pipelineProjectID: 7, pipelineID: 100,
-                                       jobID: infrastructureRetry ? 200 : nil, isInfrastructureFailure: infrastructureRetry)
-        let claims = directory.appending(path: "claims")
-        if priorReceipt {
-            let detector = ExistingPipelineWorkDetector(directory: claims)
-            let prior = try detector.registerRun(for: .init(host: host, projectID: 7, mergeRequestIID: 11, pipelineID: 100))
-            let reservation = try #require(prior)
-            try detector.finishHandoff(for: reservation)
-        }
-        let draftPaused = draftAfterRead != nil || draftOnJobRead
-        for attemptIndex in 0..<2 {
-            let settings = SettingsManager(defaults: defaults)
-            liveSettings = settings
-            settings.automation.applyPreset(.full, for: .codex)
-            if infrastructureRetry {
-                settings.automation.workflowRules[.pipelineFailure].projects = "team/repo"
-                settings.automation.workflowRules[.pipelineFailure].retryInfrastructureFailure = true
-            }
-            settings.workflowActivity = []
-            let glab = gitlab.service(host: host, username: "me")
-            var retryDelays: [Duration] = []
-            let automation = MergeWorkflowAutomation(settings: settings, glab: glab,
-                                                    detector: .init(directory: claims), retryWait: { retryDelays.append($0) })
-            var remoteChanges = 0
-            automation.onRemoteChange = { remoteChanges += 1 }
-            automation.receive(event, host: host, user: .init(id: 1, username: "me"))
-            automation.startNext()
-            for _ in 0..<500 where automation.entries.first.map({ [.queued, .running].contains($0.state) }) == true {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(settings.assistantHandoffs.isEmpty)
-            if persistenceOnJobRead {
-                #expect(!settings.automaticActionsAllowed && !gitlab.has("posted"))
-                continue
-            }
-            if prelaunchFailures > 0 { #expect(retryDelays == (attemptIndex == 0 ? [.seconds(2)] : [])) }
-            if attemptIndex == 0 {
-                let expected: MergeWorkflowActivityState = draftPaused ? .skipped : ownershipRace ? .alreadyRegistered
-                    : ambiguousResponse || wrongCreatedParents ? .failed : .completed
-                #expect(automation.entries.first?.state == expected)
-            }
-            let confirmed = !draftPaused && !ownershipRace && !ambiguousResponse && !wrongCreatedParents
-            #expect(remoteChanges == (confirmed ? 1 : 0))
-            #expect(automation.isAutomaticallyProcessingPipeline(decoded) == (confirmed || ownershipRace))
-            var currentObject = try #require(JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any])
-            currentObject["head_pipeline"] = ["id": 101, "project_id": 7, "status": "pending", "sha": currentMerged]
-            let current = try JSONDecoder().decode(GitLabMergeRequest.self,
-                from: JSONSerialization.data(withJSONObject: currentObject))
-            if confirmed { #expect(!automation.isAutomaticallyProcessingPipeline(current)) }
-            try? FileManager.default.removeItem(at: claims)
-        }
-        let posted = gitlab.files["posted"]
-        if persistenceOnJobRead { #expect(posted == nil); return }
-        #expect(posted == (ownershipRace || draftPaused ? nil : "x"))
-        let attempts = defaults.data(forKey: "pipelineRefreshAttempts")
-        let attemptCount = try attempts.map { (try JSONSerialization.jsonObject(with: $0) as? [Any])?.count ?? 0 } ?? 0
-        #expect(attemptCount == (ownershipRace || draftPaused ? 0 : 1))
+        return f
     }
 
+    private func markDraft(_ f: PipelineFailureFixture) {
+        f.gitlab.write("request", f.gitlab.text("request").replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#))
+    }
+
+    private func becomeDraft(_ f: PipelineFailureFixture, onRequestRead index: Int) {
+        var reads = 0
+        f.gitlab.beforeCommand = { call in
+            guard call.endpoint == "/projects/7/merge_requests/11" else { return }
+            reads += 1
+            if reads == index { markDraft(f) }
+        }
+    }
+
+    private func reloadWithoutHistory(_ f: PipelineFailureFixture, replay: Bool) throws -> SettingsManager {
+        if replay, FileManager.default.fileExists(atPath: f.detector.directory.path) {
+            try FileManager.default.removeItem(at: f.detector.directory)
+        }
+        let state = SettingsManager(defaults: f.defaults)
+        state.workflowActivity = []
+        return state
+    }
+
+    private enum CreationResponse { case accepted, lost, unrelatedParents }
+
+    private func checkRefresh(_ f: PipelineFailureFixture, response: CreationResponse = .accepted,
+                              expecting expected: MergeWorkflowActivityState) async throws {
+        let createdSHA = String(repeating: "e", count: 40)
+        let parent = response == .unrelatedParents ? previousMainSHA : mainSHA
+        let source = try #require(f.request.sha)
+        let created = """
+        {"id":101,"project_id":7,"status":"pending","sha":"\(createdSHA)","ref":"refs/merge-requests/11/merge"}
+        """
+        let base = try #require(f.gitlab.handler)
+        f.gitlab.handler = { call in
+            switch call.endpoint {
+            case "/projects/7/merge_requests/11/pipelines":
+                #expect(call.method == "POST")
+                if response == .lost { return InMemoryGitLab.output(error: "network response lost", code: 1) }
+                return InMemoryGitLab.output(created)
+            case "/projects/7/pipelines/101": return InMemoryGitLab.output(created)
+            case "/projects/7/repository/commits/\(createdSHA)":
+                return try InMemoryGitLab.json(["id": createdSHA, "parent_ids": [parent, source]])
+            default: return try await base(call)
+            }
+        }
+        var detail = try #require(JSONSerialization.jsonObject(with: f.gitlab.data("request")) as? [String: Any])
+        detail["head_pipeline"] = try JSONSerialization.jsonObject(with: Data(created.utf8))
+        let updated = try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: detail))
+        let event = MergeWorkflowEvent(kind: .pipelineFailure, mergeRequest: f.request, identity: "refresh-stale",
+                                       context: "Failed CI", pipelineProjectID: 7, pipelineID: 100)
+        for attempt in 0..<2 {
+            // The refresh journal alone must prevent a second POST.
+            let state = try reloadWithoutHistory(f, replay: attempt > 0)
+            let automation = f.make(settings: state)
+            var changes = 0
+            automation.onRemoteChange = { changes += 1 }
+            automation.receive(event, host: f.host, user: f.user)
+            automation.startNext()
+            try await f.drain(automation)
+            if attempt == 0 { #expect(automation.entries.first?.state == expected) }
+            #expect(state.assistantHandoffs.isEmpty)
+            #expect(changes == (expected == .completed ? 1 : 0))
+            #expect(automation.isAutomaticallyProcessingPipeline(f.request) == (expected == .completed || expected == .alreadyRegistered))
+            if expected == .completed { #expect(!automation.isAutomaticallyProcessingPipeline(updated)) }
+        }
+        let attempted = expected == .completed || expected == .failed
+        #expect(f.writes == (attempted ? ["/projects/7/merge_requests/11/pipelines"] : []))
+        let saved = SettingsManager(defaults: f.defaults).pipelineRefreshAttempts
+        #expect(saved.count == (attempted ? 1 : 0))
+        #expect(saved.first?.createdPipelineID == (expected == .completed ? 101 : nil))
+    }
+
+    private enum RetryInterruption { case draft, persistenceFailure }
+
+    private func checkInterruptedRetry(_ f: PipelineFailureFixture, interruption: RetryInterruption) async throws {
+        try f.enableInfrastructureRetry()
+        let event = MergeWorkflowEvent(kind: .pipelineFailure, mergeRequest: f.request, identity: "retry-job",
+            context: "Failed CI", pipelineProjectID: 7, pipelineID: 100, jobID: 200, isInfrastructureFailure: true)
+        for attempt in 0..<2 {
+            let state = try reloadWithoutHistory(f, replay: attempt > 0)
+            if interruption == .persistenceFailure {
+                f.gitlab.beforeCommand = { call in
+                    if call.endpoint == "/projects/7/jobs/200" { state.recordPersistenceFailure("workflowActivity") }
+                }
+            }
+            let automation = f.make(settings: state)
+            automation.onRemoteChange = { Issue.record("Interrupted retry reported a remote change") }
+            automation.receive(event, host: f.host, user: f.user)
+            automation.startNext()
+            try await f.drain(automation)
+            if interruption == .persistenceFailure {
+                #expect(!state.automaticActionsAllowed)
+            } else {
+                if attempt == 0 { #expect(automation.entries.first?.state == .skipped) }
+                #expect(!automation.isAutomaticallyProcessingPipeline(f.request))
+            }
+            #expect(state.assistantHandoffs.isEmpty)
+            #expect(state.pipelineRefreshAttempts.isEmpty)
+            #expect(f.writes.isEmpty)
+        }
+    }
 }
