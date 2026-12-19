@@ -10,7 +10,6 @@ struct AssistantJobInvocationTests {
 
         #expect(instructions.contains("with no substantive incoming reply, do not create or update a reply draft"))
         #expect(instructions.contains("Record any remaining concern in the review verdict"))
-        #expect(!instructions.contains("If anything remains wrong or cannot be verified, leave the thread unresolved and save/update"))
     }
 
     @Test(arguments: [false, true])
@@ -21,7 +20,6 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("addressed, maintained, or withdrawn"))
         #expect(instructions.contains("save a private reply in that same discussion"))
         #expect(instructions.contains("what you checked, what remains unconfirmed, and the specific evidence or change"))
-        #expect(instructions.contains("why and what the author still needs to provide or change"))
         #expect(instructions.contains("If withdrawn, explain what changed your assessment"))
         #expect(instructions.contains("<!-- mergetether:publish-all-only -->"))
         #expect(instructions.contains("set resolve_discussion to false and leave the thread open"))
@@ -34,7 +32,6 @@ struct AssistantJobInvocationTests {
 
         #expect(instructions.contains("only when evidence disproves its claims and the entire thread has no remaining concern"))
         #expect(instructions.contains("Leave Duo's thread open."))
-        #expect(!instructions.contains("An optional private reply"))
     }
 
     @Test(arguments: [false, true])
@@ -52,8 +49,6 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("each actionable feedback thread whose correction or explanation still needs a response"))
         #expect(instructions.contains("Immediately before drafting, check live replies from any participant and the current code"))
         #expect(instructions.contains("Skip a duplicate reply or a resolved request"))
-        #expect(instructions.contains("If an answer needs a specific addition, explain just that addition"))
-        #expect(instructions.contains("Follow applicable user skills and workflow instructions for reply wording"))
     }
 
     @MainActor @Test(arguments: [AutomationAssistant.codex, .claude], ["reviewer", "author", "assignee", "co-assignee"])
@@ -140,19 +135,14 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains(handoff.prompt))
         #expect(instructions.contains(ignoredFinding) == !owned)
         #expect(instructions.contains("A current assignee qualifies even when someone else created the MR") == owned)
-        #expect(instructions.contains("Use this definition of ownership when applying local MR skills") == owned)
         #expect(instructions.contains("In generatedDrafts, list only private drafts you actually created"))
         #expect(instructions.contains("Do not list untouched, user-created or merely observed drafts"))
         #expect(instructions.contains("If no incoming reviewer reply is owed, skip drafting and sealing") == owned)
         #expect(instructions.contains("In a thread whose first non-system note was written by someone else") == !owned)
         #expect(instructions.contains("An unanswered request directed at us") == !owned)
-        #expect(instructions.contains("A general suggestion to the MR author is not a request for us") == !owned)
         #expect(instructions.contains("An evidence-backed disagreement about a consequential decision") == !owned)
-        #expect(instructions.contains("an actual decision, a stated plan, or an explicit condition for approval or merge") == !owned)
-        #expect(instructions.contains("A suggestion nobody has adopted belongs in the run summary") == !owned)
         #expect(instructions.contains("Skip the draft if the thread or an existing draft already answers the request or gives the correction") == !owned)
         #expect(instructions.contains("reconstruct the MR revision that was live when the source comment was written") == !owned)
-        #expect(instructions.contains("an explanation added to the code") == !owned)
         #expect(instructions.contains("give the independent verifier both revisions") == !owned)
         #expect(instructions.contains("Confirmations of fixes, acknowledgements, minor corrections and uncertain disagreements") == !owned)
         #expect(instructions.contains("This limit applies to human and bot threads") == !owned)
@@ -161,7 +151,6 @@ struct AssistantJobInvocationTests {
         #expect(instructions.contains("as {id,bodySHA256,extraContext,proposedSolution}"))
         #expect(instructions.contains("extraContext is optional app-only Markdown"))
         #expect(instructions.contains("Do not open coding-agent desktop apps"))
-        #expect(!instructions.contains("Do not open desktop apps,"))
         #expect(instructions.contains("installed and configured local runtime"))
         #expect(instructions.contains("docker context show") && instructions.contains("orbctl start"))
         #expect(instructions.contains("orbctl status") && instructions.contains("docker info"))

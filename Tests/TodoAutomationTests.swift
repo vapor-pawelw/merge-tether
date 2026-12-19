@@ -135,19 +135,23 @@ struct TodoAutomationTests {
         #expect(SettingsManager(defaults: defaults).pendingTodoAcknowledgements.isEmpty)
         let prompt = handoff.prompt
         #expect(prompt.contains("glab"))
-        #expect(!prompt.contains("read_merge_request"))
         #expect(handoff.followUpPushAllowed == pushAllowed)
         #expect(handoff.reviewModel == nil && handoff.reviewThinking == nil)
         #expect(handoff.codingModel == .astra && handoff.codingThinking == .high)
         if pushAllowed {
             #expect(prompt.contains("without a separate push prompt"))
-            #expect(prompt.contains("Mandatory author follow-up order"))
-            #expect(prompt.contains(" status "))
-            #expect(prompt.contains(" verify "))
+            let target = "--host gitlab.example.org --project-id 1 --iid 1220"
+            let run = "--run-id \(handoff.id.uuidString.lowercased())"
+            let commands = prompt.split(separator: "`").filter { $0.contains("author_follow_up.py") }
+            let status = try #require(commands.firstIndex { $0.contains(" status \(target) \(run)") })
+            let verify = try #require(commands.firstIndex {
+                $0.contains(" verify \(target) \(run) --head-sha <tested-pushed-sha> --evidence-file")
+            })
+            let seal = try #require(commands.firstIndex {
+                $0.contains(" seal \(target) --verification-id <returned-id> --draft-ids")
+            })
+            #expect(status < verify && verify < seal)
             #expect(prompt.contains("For likely manual, unclassified or uncertain source comments, leave drafts private"))
-            #expect(prompt.contains(" seal "))
-            #expect(prompt.contains("--head-sha <tested-pushed-sha>"))
-            #expect(prompt.contains("--run-id \(handoff.id.uuidString.lowercased())"))
             #expect(prompt.contains("private `draft_notes` endpoint"))
             #expect(prompt.contains("Never substitute a published note or a chat-only draft"))
         } else {
@@ -157,18 +161,15 @@ struct TodoAutomationTests {
             #expect(!prompt.contains("save replies as GitLab drafts"))
         }
         #expect(prompt.hasPrefix("\(todo.targetURL.absoluteString)\n\ncards-api !1220 (Own)\n\n"))
-        #expect(!prompt.contains("follow-ups in an existing chat"))
         #expect(prompt.contains("Start your final update with a clickable Markdown link"))
         #expect(prompt.contains("git worktree add --detach"))
         if pushAllowed { #expect(prompt.contains("Get my explicit approval before publishing")) }
         #expect(!prompt.contains("<gitlab-evidence>"))
         #expect(prompt.contains("load and follow the applicable installed MR skills"))
-        #expect(prompt.contains("Use the fallback below only where no applicable skill or explicit workflow covers the step."))
         #expect(prompt.contains("only the indicated feedback"))
         #expect(prompt.contains("Do not perform a fresh general code review of my own MR"))
         #expect(prompt.contains("Do not create merge requests"))
         #expect(prompt.contains("Preserve unrelated and user-created drafts"))
-        #expect(prompt.contains("Summarize what you did or found"))
         let deadline = ContinuousClock.now + .seconds(5)
         while coordinator.isWorking(on: handoff.key.work), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))

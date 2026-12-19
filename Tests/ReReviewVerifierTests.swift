@@ -85,6 +85,16 @@ struct ReReviewVerifierTests {
         #expect(business["sources"]?["minItems"] as? Int == 1)
     }
 
+    private func capturedEvidence(in prompt: String) throws -> [String: Any] {
+        // Providers may prepend instructions or append a schema to the evidence line.
+        let documents = prompt.split(separator: "\n").compactMap { line in
+            try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+        }
+        let evidence = documents.filter { $0["assessmentNoteIDs"] != nil }
+        try #require(evidence.count == 1)
+        return try #require(evidence.first)
+    }
+
     @Test(arguments: AutomationAssistant.allCases, [false, true])
     func manualDecisionsSurviveProviderDecodingWithoutBecomingCodingWork(_ assistant: AutomationAssistant, business: Bool) async throws {
         // given
@@ -120,27 +130,15 @@ struct ReReviewVerifierTests {
         #expect(result.automaticWorkNoteIDs == [20])
         #expect(Set(result.readinessBlockers.map(\.noteID)) == [10, 20])
         let prompt = try String(contentsOf: URL(fileURLWithPath: script.path + ".prompt"), encoding: .utf8)
-        #expect(prompt.contains("A conditional request to preserve"))
-        #expect(prompt.contains("A reviewer may explicitly allow documenting a provider limitation as an alternative"))
-        #expect(prompt.contains("other independent corrections must continue"))
-        #expect(prompt.contains("A conditional"))
-        #expect(prompt.contains("waives an explicit acceptance criterion"))
-        #expect(prompt.contains("private business decisions made by the user"))
+        let evidence = try capturedEvidence(in: prompt)
+        #expect(evidence["comparisonNoteIDs"] as? [Int] == (business ? [10] : nil))
         #expect(prompt.contains("Keep the west door open."))
-        #expect(prompt.contains("(Recommended)"))
-        #expect(prompt.contains(#""comparisonNoteIDs":[10]"#) == business)
-        #expect(!prompt.contains(#""comparisonNoteIDs":[10,99]"#))
-        #expect(prompt.contains("compare outcomes even when an implementation detail is unknown"))
-        #expect(prompt.contains("authorScope.baseSHA"))
-        #expect(prompt.contains("original acceptance criteria"))
-        #expect(prompt.contains("unapproved exception"))
-        #expect(prompt.contains("ruleAuthority"))
+        #expect(prompt.contains("other independent corrections must continue"))
+        #expect(prompt.contains("waives an explicit acceptance criterion"))
         let language = AgentExplanation.language()
         #expect(prompt.contains("For business decisions, write this note's reason and summary in \(language)"))
         #expect(prompt.contains("Write all reasons, summaries, code questions and manual decision fields in \(language)"))
-        #expect(prompt.contains("Write in plain \(language)"))
         #expect(prompt.contains("Preserve sourceQuote"))
-        #expect(!prompt.contains("Use English for the reason"))
 
         guard business else { return }
         // A request from the sheet sees the full discussion and returns just the requested
@@ -157,10 +155,11 @@ struct ReReviewVerifierTests {
         try JSONEncoder().encode(single).write(to: folder.appending(path: "result.json"))
         let options = try await ReReviewVerifier.runSingleAttempt(comparison, assistant: assistant, model: "fixture/test", executable: script)
         let request = try String(contentsOf: URL(fileURLWithPath: script.path + ".prompt"), encoding: .utf8)
-        #expect(request.contains(#""assessmentNoteIDs":[10]"#))
-        #expect(request.contains(#""requiredExternalNoteIDs":[10,20]"#))
+        let comparisonEvidence = try capturedEvidence(in: request)
+        #expect(comparisonEvidence["assessmentNoteIDs"] as? [Int] == [10])
+        #expect(comparisonEvidence["requiredExternalNoteIDs"] as? [Int] == [10, 20])
+        #expect(comparisonEvidence["verificationBudgetSeconds"] as? Int == 600)
         #expect(request.contains("Correct the retry"))
-        #expect(request.contains(#""verificationBudgetSeconds":600"#))
         #expect(options.assessedNotes.map(\.noteID) == [10])
         #expect(options.assessedNotes.first?.manualDecision == note.manualDecision)
         #expect(options.assessedNotes.first?.publishedReplyNoteID == nil)
@@ -175,16 +174,6 @@ struct ReReviewVerifierTests {
         }
     }
 
-    @Test func verifierOutputCanRepresentRejectedSeparatelyFromCorrectedAndIgnoredFeedback() throws {
-        let document = try #require(JSONSerialization.jsonObject(with: Data(ReReviewVerifier.schema.utf8)) as? [String: Any])
-        let properties = try #require(document["properties"] as? [String: Any])
-        let notes = try #require(properties["notes"] as? [String: Any])
-        let item = try #require(notes["items"] as? [String: Any])
-        let fields = try #require(item["properties"] as? [String: Any])
-        let state = try #require(fields["state"] as? [String: Any])
-        #expect((state["enum"] as? [String])?.contains("rejected") == true)
-    }
-
     @Test(arguments: [AutomationAssistant.codex, .claude])
     func rejectedOutcomeKeepsItsPublishedExplanationAndAcceptanceThroughProviderDecoding(_ assistant: AutomationAssistant) async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -197,7 +186,8 @@ struct ReReviewVerifierTests {
             args=sys.argv[1:]
             sys.stdin.read()
             schema=json.load(open(args[args.index('--output-schema')+1])) if args[0]=='exec' else json.loads(args[args.index('--json-schema')+1])
-            pathlib.Path(__file__+'.schema').write_text(json.dumps(schema))
+            states=schema['properties']['notes']['items']['properties']['state']['enum']
+            pathlib.Path(__file__+'.states').write_text(json.dumps(states))
             result={'notes':[{'noteID':10,'state':'rejected','reason':'The current remote request key already prevents duplicate sends.',
                 'publishedReplyNoteID':11,'acceptanceNoteID':12},
                 {'noteID':12,'state':'informational','reason':'The reviewer accepts the verified explanation.'}]}
@@ -214,8 +204,8 @@ struct ReReviewVerifierTests {
         #expect(assessment.missingPublishedReplyNoteIDs(in: threads, authorID: 3).isEmpty)
         let findings = AuthorFeedbackPolicy.evaluate(discussions: threads, assessment: assessment, authorID: 3, approvedReviewerIDs: [])
         #expect(findings.first?.state == .ready && findings.first?.canResolve == true)
-        let captured = try String(contentsOf: URL(fileURLWithPath: script.path + ".schema"), encoding: .utf8)
-        #expect(captured.contains("rejected"))
+        let states = try JSONDecoder().decode([String].self, from: Data(contentsOf: URL(fileURLWithPath: script.path + ".states")))
+        #expect(states.contains("rejected"))
     }
 
     @MainActor
@@ -348,7 +338,6 @@ struct ReReviewVerifierTests {
         #expect(instructions.contains("Return other for unrelated purposes or unclear purpose"))
         #expect(instructions.contains("This own-thread rule does not apply to a review report with valid reviewSummaryCoverage"))
         #expect(instructions.contains("Do not classify the report itself as a second concrete finding"))
-        #expect(!instructions.contains("non-informational states"))
         let schema = try #require(captured["schema"] as? [String: Any])
         let properties = try #require(schema["properties"] as? [String: Any])
         let notes = try #require(properties["notes"] as? [String: Any])

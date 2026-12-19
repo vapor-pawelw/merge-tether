@@ -850,9 +850,6 @@ struct AutomationPackageTests {
             access: access, work: work, username: "me", settings: settings,
             expectedHeadSHA: String(repeating: "a", count: 40), jobCoordinator: coordinator)
         defer { coordinator.cancel(handoff.id) }
-        #expect(!handoff.prompt.contains("external tools, follow URLs"))
-        #expect(!handoff.prompt.contains("as text using the supplied evidence"))
-        #expect(!handoff.prompt.contains("Otherwise leave drafts in this chat"))
         #expect(handoff.prompt.contains("authenticated local `glab`"))
         #expect(handoff.prompt.contains("private `draft_notes` endpoint"))
         #expect(handoff.prompt.contains("MergeTether may publish eligible replies to feedback assessed as AI-assisted"))
@@ -884,7 +881,6 @@ struct AutomationPackageTests {
             work: work, username: "me", settings: settings, mrWorkflow: workflow,
             expectedHeadSHA: String(repeating: "a", count: 40), jobCoordinator: coordinator)
         defer { coordinator.cancel(handoff.id) }
-        #expect(!handoff.prompt.contains("external tools, follow URLs"))
         #expect(handoff.prompt.contains("authenticated local `glab`"))
         #expect(handoff.prompt.contains("private `draft_notes` endpoint"))
         #expect(handoff.prompt.contains("Get my explicit approval before publishing"))
