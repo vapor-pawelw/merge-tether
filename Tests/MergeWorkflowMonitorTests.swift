@@ -12,7 +12,8 @@ struct MergeWorkflowMonitorTests {
         let key = "automation.mergeWorkflowBaselines.v1"
         let raw = Data("unsupported baseline history".utf8)
         defaults.set(raw, forKey: key)
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
         let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
@@ -38,7 +39,8 @@ struct MergeWorkflowMonitorTests {
         let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.rejectedKey = "automation.mergeWorkflowBaselines.v1"
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
         let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
@@ -58,11 +60,11 @@ struct MergeWorkflowMonitorTests {
         #expect(!SettingsManager(defaults: defaults).automaticActionsAllowed)
     }
 
-    private func persistenceGitLab() -> InMemoryGitLab {
+    private func pipelineGitLab(jobID: Int = 42) -> InMemoryGitLab {
         let gitlab = InMemoryGitLab()
         gitlab.handler = { call in
             if call.endpoint.contains("/pipelines/310/jobs") {
-                return InMemoryGitLab.output(#"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]"#)
+                return try InMemoryGitLab.json([["id": jobID, "status": "failed", "allow_failure": false, "failure_reason": "script_failure"]])
             }
             return try gitlab.unexpected(call)
         }
@@ -70,23 +72,12 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func pausedDraftFailureIsNotConsumedBeforeExplicitOptInEvenAcrossRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "DraftWorkflowPause.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          */pipelines/310/jobs*) printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed")
                 .replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#).utf8))
@@ -112,27 +103,12 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func optingOutDuringWorkflowReadsPreservesThePendingEventForLaterOptIn() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "DraftWorkflowPolicyRace.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        cd "$(dirname "$0")"
-        case "$2" in
-          */pipelines/310/jobs*)
-            touch started
-            while [ ! -e release ]; do sleep 0.02; done
-            printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed")
                 .replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#).utf8))
@@ -142,21 +118,16 @@ struct MergeWorkflowMonitorTests {
         let admittedScope = scope
         var events: [MergeWorkflowEvent] = []
         let monitor = MergeWorkflowMonitor(defaults: defaults)
-        let polling = Task {
-            await monitor.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: admittedScope,
-                isCurrent: { scope == admittedScope }) { events.append($0) }
+        gitlab.beforeCommand = { call in
+            if call.endpoint.contains("/pipelines/310/jobs") { scope.setEnabled(false, for: target, isDraft: true) }
         }
-        let started = directory.appending(path: "started")
-        for _ in 0..<500 where !FileManager.default.fileExists(atPath: started.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        scope.setEnabled(false, for: target, isDraft: true)
-        try Data().write(to: directory.appending(path: "release"))
-        await polling.value
-        #expect(FileManager.default.fileExists(atPath: started.path))
+        await monitor.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: admittedScope,
+            isCurrent: { scope == admittedScope }) { events.append($0) }
+        #expect(scope != admittedScope)
         #expect(events.isEmpty)
-        events.removeAll()
+
+        gitlab.beforeCommand = nil
         scope.setEnabled(true, for: target, isDraft: true)
         let restarted = MergeWorkflowMonitor(defaults: defaults)
         await restarted.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
@@ -165,34 +136,23 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func existingFailedPipelineIsDiscoveredOnFirstPollAndNotReplayedAfterRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "MergeWorkflowColdPipeline.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          */pipelines/310/jobs*) printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
         var events: [MergeWorkflowEvent] = []
-        for _ in 0..<2 {
+        for jobID in [42, 42, 43, 43] {
+            let gitlab = pipelineGitLab(jobID: jobID)
+            defer { gitlab.close() }
+            let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
             let monitor = MergeWorkflowMonitor(defaults: defaults)
             await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-                               authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+            #expect(events.map(\.jobID) == (jobID == 42 ? [42] : [42, 43]))
         }
-        #expect(events.count == 1)
-        #expect(events.first?.pipelineID == 310)
-        #expect(events.first?.jobID == 42)
+        #expect(events.allSatisfy { $0.pipelineID == 310 })
+        #expect(Set(events.map(\.identity)).count == 2)
     }
 
     @Test func currentApprovalDefersReviewUpdatesUntilGitLabResetsIt() async throws {
@@ -1164,9 +1124,6 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func discoversNewEventsOnceAcrossPollsAndAppRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "MergeWorkflowMonitorTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1178,30 +1135,28 @@ struct MergeWorkflowMonitorTests {
         let created = try #require(ISO8601DateFormatter().date(from: "2026-01-01T00:00:00Z"))
         let decoder = JSONDecoder()
         let selected = Set(MergeWorkflowTrigger.allCases)
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          *scope=all*reviewer_id=1*) file=assigned ;;
-          */11/discussions*) file=discussions ;;
-          */11/reviewers*) file=waiting ;;
-          */13/reviewers*) file=reviewer ;;
-          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
-          */pipelines/310/jobs*) file=jobs ;;
-          */merge_trains[?]*) file=train ;;
-          */merge_requests/12) file=parent ;;
-          */merge_requests/14) file=release ;;
-          /projects/7) file=project ;;
-          */blocks*|*/discussions*|*/reviewers*) printf '%s' '[]'; exit ;;
-          *) exit 20 ;;
-        esac
-        cat "${0%/*}/$file"
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: user.username)
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return try gitlab.response("assigned")
+            case let path where path.contains("/11/discussions?"): return try gitlab.response("discussions")
+            case let path where path.contains("/11/reviewers?"): return try gitlab.response("waiting")
+            case let path where path.contains("/13/reviewers?"): return try gitlab.response("reviewer")
+            case let path where path.hasSuffix("/approvals"): return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case let path where path.contains("/pipelines/310/jobs?"): return try gitlab.response("jobs")
+            case let path where path.contains("/merge_trains?"): return try gitlab.response("train")
+            case "/projects/7/merge_requests/12": return try gitlab.response("parent")
+            case "/projects/7/merge_requests/14": return try gitlab.response("release")
+            case "/projects/7": return try gitlab.response("project")
+            case let path where path.contains("/blocks?") || path.contains("/discussions?") || path.contains("/reviewers?"):
+                return InMemoryGitLab.output("[]")
+            default: return try gitlab.unexpected(call)
+            }
+        }
 
-        func fixture(_ name: String, _ json: String) throws { try write(json, to: directory.appending(path: name)) }
         let parentJSON = mergeRequest(12, sha: sha1, source: "parent", target: "main")
         let parent = try decoder.decode(GitLabMergeRequest.self, from: Data(parentJSON.utf8))
         let release = try decoder.decode(GitLabMergeRequest.self, from: Data(
@@ -1210,12 +1165,12 @@ struct MergeWorkflowMonitorTests {
         let ordinary = try decoder.decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(15, sha: sha1, source: "ordinary", target: "main").utf8
         ))
-        try fixture("project", #"{"default_branch":"main"}"#)
-        try fixture("assigned", "[\(mergeRequest(13, sha: sha1, author: 2))]")
-        try fixture("reviewer", #"[{"user":{"id":1},"state":"reviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("waiting", #"[{"user":{"id":3},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("discussions", #"[{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false}]}]"#)
-        try fixture("train", #"[{"merge_request":{"iid":11,"project_id":7}}]"#)
+        gitlab.write("project", #"{"default_branch":"main"}"#)
+        gitlab.write("assigned", "[\(mergeRequest(13, sha: sha1, author: 2))]")
+        gitlab.write("reviewer", #"[{"user":{"id":1},"state":"reviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("waiting", #"[{"user":{"id":3},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("discussions", #"[{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false}]}]"#)
+        gitlab.write("train", #"[{"merge_request":{"iid":11,"project_id":7}}]"#)
 
         let running = mergeRequest(11, sha: sha1, pipeline: "running")
         let child = try decoder.decode(GitLabMergeRequest.self, from: Data(running.utf8))
@@ -1227,17 +1182,17 @@ struct MergeWorkflowMonitorTests {
         }
         #expect(delivered.isEmpty)
 
-        try fixture("assigned", "[\(mergeRequest(13, sha: sha2, author: 2))]")
-        try fixture("reviewer", #"[{"user":{"id":1},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("discussions", """
+        gitlab.write("assigned", "[\(mergeRequest(13, sha: sha2, author: 2))]")
+        gitlab.write("reviewer", #"[{"user":{"id":1},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("discussions", """
         [{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false},
                    {"id":101,"author":{"id":3},"system":false,"resolvable":true,"resolved":false},
                    {"id":102,"author":{"id":1},"system":false,"resolvable":true,"resolved":false}]}]
         """)
-        try fixture("train", "[]")
-        try fixture("parent", mergeRequest(12, sha: sha1, source: "parent", target: "main", state: "merged"))
-        try fixture("release", mergeRequest(14, sha: sha1, source: "main", target: "release", state: "merged"))
-        try fixture("jobs", #"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"runner_system_failure"}]"#)
+        gitlab.write("train", "[]")
+        gitlab.write("parent", mergeRequest(12, sha: sha1, source: "parent", target: "main", state: "merged"))
+        gitlab.write("release", mergeRequest(14, sha: sha1, source: "main", target: "release", state: "merged"))
+        gitlab.write("jobs", #"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"runner_system_failure"}]"#)
         let blocked = mergeRequest(11, sha: sha1, blocker: "requested_changes", pipeline: "failed")
         let updated = try decoder.decode(GitLabMergeRequest.self, from: Data(blocked.utf8))
         let now = created.addingTimeInterval(10_800)
@@ -1283,10 +1238,6 @@ struct MergeWorkflowMonitorTests {
         "target_project_id":7,"target_branch":"\(target)","detailed_merge_status":"\(blocker)",
         "has_conflicts":false,"labels":[],"head_pipeline":\(head),"user":{"can_merge":true}}
         """
-    }
-
-    private func write(_ content: String, to url: URL) throws {
-        try Data(content.utf8).write(to: url)
     }
 
     @Test(arguments: [true, false])
@@ -1351,43 +1302,36 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test(arguments: [true, false]) func authorRepliesTriggerReReviewWithoutANewCommitAndSurviveRestart(assigned: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "AuthorReplyReReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = "gitlab.example.test"
         let user = GitLabAuthenticatedUser(id: 1, username: "owner")
         let request = mergeRequest(13, sha: String(repeating: "a", count: 40), author: 2)
-        try write(assigned ? "[\(request)]" : "[]", to: directory.appending(path: "assigned"))
-        try write(request, to: directory.appending(path: "request"))
-        try write(assigned ? #"[{"user":{"id":1},"state":"reviewed"}]"# : "[]", to: directory.appending(path: "reviewer"))
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: user.username)
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return InMemoryGitLab.output(assigned ? "[\(request)]" : "[]")
+            case let path where path.contains("/reviewers?"):
+                return InMemoryGitLab.output(assigned ? #"[{"user":{"id":1},"state":"reviewed"}]"# : "[]")
+            case let path where path.hasSuffix("/approvals"): return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case let path where path.contains("/discussions?"): return try gitlab.response("threads")
+            case "/projects/7/merge_requests/13": return InMemoryGitLab.output(request)
+            default: return try gitlab.unexpected(call)
+            }
+        }
         let historical = #"{"id":"historical","notes":[{"id":90,"author":{"id":1},"system":false,"resolvable":true,"resolved":true},{"id":91,"author":{"id":2},"system":false,"resolvable":true,"resolved":true}]}"#
         let before = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false}]}]"#
         let after = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false},{"id":101,"author":{"id":2},"system":false}]}]"#
-        try write(before, to: directory.appending(path: "threads"))
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          *scope=all*reviewer_id=1*) file=assigned ;;
-          */reviewers*) file=reviewer ;;
-          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
-          */discussions*) file=threads ;;
-          */merge_requests/13) file=request ;;
-          *) exit 1 ;;
-        esac
-        cat "${0%/*}/$file"
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        gitlab.write("threads", before)
         let monitor = MergeWorkflowMonitor(defaults: defaults)
         var events: [MergeWorkflowEvent] = []
         await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) { events.append($0) }
         #expect(events.isEmpty)
-        try write(after, to: directory.appending(path: "threads"))
+        gitlab.write("threads", after)
         await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) { events.append($0) }
         #expect(events.count == 1)
         #expect(events.first?.kind == .reviewUpdate)
@@ -1405,7 +1349,7 @@ extension MergeWorkflowMonitorTests {
         let suite = "WorkflowAdmissionWrite.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
         defer { gitlab.close() }
         let host = "gitlab.example.test"
         let glab = gitlab.service(host: host, username: "owner")
@@ -1434,7 +1378,7 @@ extension MergeWorkflowMonitorTests {
         let store = DurableSettingsStore(defaults: defaults)
         let first = MergeWorkflowMonitor(persistenceStore: store)
         let second = MergeWorkflowMonitor(persistenceStore: store)
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
         defer { gitlab.close() }
         var events: [String] = []
         func poll(_ monitor: MergeWorkflowMonitor, host: String) async throws {
