@@ -25,17 +25,20 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
               let action = card.reviewSeenAction, action.token == reviewSeenToken else { return nil }
         return action
     }
-    public func matches(_ board: RemoteBoard) -> Bool {
-        isValid && hostSession == board.hostSession && account == board.account
-            && board.cards.contains { card in
-                guard card.id == cardID else { return false }
-                if let contentDigest { return card.detailContextDigest == contentDigest }
-                if Self.digests(card).contains(cardDigest) { return true }
-                guard card.presentation?.nextStepExplainsStatus != nil else { return false }
-                var legacyCard = card
-                legacyCard.presentation?.nextStepExplainsStatus = nil
-                return Self.digests(legacyCard).contains(cardDigest)
-            }
+    public func matches(_ board: RemoteBoard) -> Bool { matchingCard(in: board) != nil }
+
+    /// The provider suffix belongs to the wire identity. Strip it only for the owning monitor’s local rows.
+    public func matchingCard(in board: RemoteBoard) -> RemoteCard? {
+        guard isValid, hostSession == board.hostSession, account == board.account else { return nil }
+        return board.cards.first { card in
+            guard card.id == cardID else { return false }
+            if let contentDigest { return card.detailContextDigest == contentDigest }
+            if Self.digests(card).contains(cardDigest) { return true }
+            guard card.presentation?.nextStepExplainsStatus != nil else { return false }
+            var legacyCard = card
+            legacyCard.presentation?.nextStepExplainsStatus = nil
+            return Self.digests(legacyCard).contains(cardDigest)
+        }
     }
     /// Older phones drop fields they do not know before hashing the card they open:
     /// action links and discussion destinations, the pending-drafts line and reply recipients,

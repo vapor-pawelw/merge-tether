@@ -621,10 +621,9 @@ extension RemoteConnection: RemoteHostTransport {}
             proposal.item.map { MergeRequestBoardSnapshot.Row(item: $0, latestJob: proposal.latestJob, intents: proposal.intents) }
         }
         let rows = sourceBoard.own + sourceBoard.reviewed + sourceBoard.otherMergeRequests + proposals
-        guard request.matches(board), let pairingSession = pairing?.sessionID,
+        guard let card = request.matchingCard(in: board), let pairingSession = pairing?.sessionID,
               let row = rows.first(where: { "mr:\($0.id.projectID):\($0.id.iid)" == CodeHost.localCardID(request.cardID) }),
               let source = row.displayRequest,
-              let card = board.cards.first(where: { $0.id == CodeHost.localCardID(request.cardID) }),
               card.contextRevision == RemoteBoardAdapter.contextRevision(source) else {
             Task { try? await active.send(.init(type: .details, detailResponse: .init(request: request, status: .changed))) }
             return

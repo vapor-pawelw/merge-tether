@@ -624,6 +624,19 @@ import Testing
         ])])
     }
 
+    @Test(arguments: [true, false])
+    func detailsKeepTheServiceWhenTwoCardsShareLocalIDs(_ independent: Bool) throws {
+        var board = board()
+        var pull = board.cards[0]
+        pull.id += ":gh"
+        pull.url = URL(string: "https://github.com/g/p/pull/2")
+        board.lanes[0].cards.append(pull)
+        let request = try RemoteDetailRequest(card: pull, board: board, presentationIndependent: independent)
+        #expect(request.matchingCard(in: board) == pull)
+        board.lanes[0].cards.removeLast()
+        #expect(request.matchingCard(in: board) == nil)
+    }
+
     @MainActor @Test func detailsAreReadOnlyAndCanLoadWithoutAnyWriteAction() throws {
         let board = board(), state = RemoteDetailState()
         let request = try #require(state.begin(card: board.cards[0], board: board, now: date))
