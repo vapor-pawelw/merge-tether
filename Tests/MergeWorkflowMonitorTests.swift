@@ -35,29 +35,31 @@ struct MergeWorkflowMonitorTests {
 
     @Test func workflowEventsWaitForTheirBaselineWriteAndStayHeldAfterRestart() async throws {
         // given
-        let suite = "FailedWorkflowBaselineWrite.\(UUID())"
-        let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.rejectedKey = "automation.mergeWorkflowBaselines.v1"
-        let gitlab = pipelineGitLab()
-        defer { gitlab.close() }
-        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
-        let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
-            from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
-        var events: [MergeWorkflowEvent] = []
-        let monitor = MergeWorkflowMonitor(defaults: defaults)
+        let f = try PipelineFailureFixture()
+        defer { f.close() }
+        let key = "automation.mergeWorkflowBaselines.v1"
+        let defaults = try #require(PersistenceFaultDefaults(suiteName: f.suite))
+        defaults.rejectedKey = key
+        let state = SettingsManager(defaults: defaults)
+        let first = f.make(settings: state)
 
         // when
-        await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
-        defaults.rejectedKey = nil
-        let restarted = MergeWorkflowMonitor(defaults: defaults)
-        await restarted.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+        try await f.observe(first)
+        let queued = try #require(state.workflowActivity.first)
+        #expect(queued.state == .queued)
+        #expect(queued.event.jobID == f.failedJob.id)
+        #expect(!state.automaticActionsAllowed)
+        #expect(defaults.data(forKey: key) == nil)
+        #expect(f.starts == 0 && f.writes.isEmpty)
 
         // then
-        #expect(events.isEmpty)
-        #expect(!SettingsManager(defaults: defaults).automaticActionsAllowed)
+        let restored = SettingsManager(defaults: f.defaults)
+        #expect(restored.workflowActivity.map(\.id) == [queued.id])
+        try await f.observe(f.make(settings: restored))
+        #expect(restored.workflowActivity.map(\.state) == [.queued])
+        #expect(!restored.automaticActionsAllowed)
+        #expect(restored.assistantHandoffs.isEmpty)
+        #expect(f.starts == 0 && f.writes.isEmpty)
     }
 
     private func pipelineGitLab(jobID: Int = 42) -> InMemoryGitLab {
