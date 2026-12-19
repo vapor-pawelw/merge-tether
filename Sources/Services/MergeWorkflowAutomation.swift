@@ -815,14 +815,18 @@ final class MergeWorkflowAutomation {
         // Only reads that precede all reservations, writes and worker launches may
         // mark this admission as safe to retry from the beginning.
         @MainActor func preflightRead<Value>(using configuration: AutomationSettings,
+                                             retryIf: @MainActor (any Error) -> Bool = { _ in true },
                                              _ read: @MainActor () async throws -> Value) async throws -> Value {
             do {
                 return try await ReadOnlyAssessmentRetry.run(isCurrent: {
                     self.shouldProceed(entry) && EvidenceContext.sameAccountRevision(assessmentAccountRevision, self.glab.accountRevision)
                         && configuration.preservingScope(from: self.settings.automation) == self.settings.automation
-                }, wait: retryWait, operation: read)
+                }, wait: retryWait, retryIf: retryIf, operation: read)
             } catch is CancellationError { throw CancellationError() }
-            catch { throw PrelaunchReadFailure(cause: error, configuration: configuration) }
+            catch {
+                guard retryIf(error) else { throw error }
+                throw PrelaunchReadFailure(cause: error, configuration: configuration)
+            }
         }
 
         let latest = try await preflightRead(using: assessmentConfiguration) {
@@ -856,37 +860,38 @@ final class MergeWorkflowAutomation {
                   latest.headPipeline?.id == key.pipelineID,
                   latest.headPipeline?.status == .failed
             else { throw CancellationError() }
-            if entry.pipelineClaimAssessment != nil {
-                guard mayAssessClaim(entry, current: latest, configuration: assessmentConfiguration) else { throw CancellationError() }
-                _ = try await glab.verifiedFailedPipeline(for: latest, host: entry.host, expectedUser: entry.user)
-                guard let targetProject = latest.targetProjectID else { throw CancellationError() }
-                assessmentTargetSHA = try await glab.fetchBranchHeadSHA(projectID: targetProject, branch: latest.targetBranch, host: entry.host)
-                guard mayAssessClaim(entry, current: latest, configuration: assessmentConfiguration),
-                      EvidenceContext.sameAccountRevision(assessmentAccountRevision, glab.accountRevision) else { throw CancellationError() }
-            } else if let jobs = failureJobs(entry, request: latest), detector.permitsDiagnosisAfterInfrastructureRetry(jobs, for: key) {
-                _ = try await glab.verifiedFailedPipeline(for: latest, host: entry.host, expectedUser: entry.user)
-                guard try await matchesFailedJobs(jobs.jobIDs, pipelineID: jobs.pipelineID,
-                                                  projectID: jobs.pipelineProjectID, host: entry.host) else {
+            let afterRetry = failureJobs(entry, request: latest).flatMap {
+                entry.pipelineClaimAssessment == nil && detector.permitsDiagnosisAfterInfrastructureRetry($0, for: key)
+                    ? $0 : nil
+            }
+            let mayRefresh = settings.automation.autoClaimPipelineFailures && settings.automaticPublicWritesAllowed
+            let decision = try await preflightRead(using: assessmentConfiguration, retryIf: {
+                ($0 as? GlabError)?.isTransientReadFailure == true
+            }) {
+                if entry.pipelineClaimAssessment != nil,
+                   !self.mayAssessClaim(entry, current: latest, configuration: assessmentConfiguration) {
                     throw CancellationError()
                 }
-                failureAfterInfrastructureRetry = jobs
-            } else if settings.automation.autoClaimPipelineFailures && settings.automaticPublicWritesAllowed {
-                let proof = try await preflightRead(using: assessmentConfiguration) {
-                    try await self.glab.staleFailedPipelineTarget(for: latest, host: entry.host, expectedUser: entry.user)
-                }
-                if let proof {
-                    try queue.beginDispatch(entry)
-                    try await glab.refreshStaleFailedPipeline(proof, for: latest, host: entry.host, expectedUser: entry.user,
-                        settings: settings, detector: detector, shouldProceed: { self.shouldProceed(entry) })
-                    queue.update(entry, .completed)
-                    onRemoteChange?()
-                    return
-                }
-            } else {
-                _ = try await glab.verifiedFailedPipeline(for: latest, host: entry.host, expectedUser: entry.user)
+                return try await PipelineAdmission.verify(entry, request: latest, glab: self.glab,
+                    afterRetry: afterRetry, mayRefresh: mayRefresh)
             }
-            guard shouldProceed(entry) else { throw CancellationError() }
-
+            guard shouldProceed(entry), !hasActiveWorker(entry) else { throw CancellationError() }
+            switch decision {
+            case .diagnose:
+                break
+            case .assessClaim(let targetSHA):
+                guard mayAssessClaim(entry, current: latest, configuration: assessmentConfiguration) else { throw CancellationError() }
+                assessmentTargetSHA = targetSHA
+            case .diagnoseAfterRetry(let jobs):
+                failureAfterInfrastructureRetry = jobs
+            case .refresh(let proof):
+                try queue.beginDispatch(entry)
+                try await glab.refreshStaleFailedPipeline(proof, for: latest, host: entry.host, expectedUser: entry.user,
+                    settings: settings, detector: detector, shouldProceed: { self.shouldProceed(entry) })
+                queue.update(entry, .completed)
+                onRemoteChange?()
+                return
+            }
             try queue.beginDispatch(entry)
             let reservation = if let failureAfterInfrastructureRetry {
                 try detector.registerDiagnosisAfterInfrastructureRetry(failureAfterInfrastructureRetry, for: key)
@@ -923,7 +928,7 @@ final class MergeWorkflowAutomation {
                           self.settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
                           self.configuredRule(for: event)?.includes(current) == true else { throw CancellationError() }
                     if let expectedJobs = event.failedPipelineJobIDs {
-                        guard try await self.matchesFailedJobs(expectedJobs, pipelineID: handoff.pipelineID,
+                        guard try await self.glab.matchesFailedJobs(expectedJobs, pipelineID: handoff.pipelineID,
                                                                projectID: pipelineProjectID, host: entry.host)
                         else { throw CancellationError() }
                     }
@@ -1067,7 +1072,7 @@ final class MergeWorkflowAutomation {
             || failureAfterInfrastructureRetry != nil
         if let failureAfterInfrastructureRetry, let handoff {
             guard failureJobs(entry, request: current) == failureAfterInfrastructureRetry,
-                  try await matchesFailedJobs(failureAfterInfrastructureRetry.jobIDs, pipelineID: handoff.pipelineID,
+                  try await glab.matchesFailedJobs(failureAfterInfrastructureRetry.jobIDs, pipelineID: handoff.pipelineID,
                                               projectID: failureAfterInfrastructureRetry.pipelineProjectID, host: entry.host),
                   EvidenceContext.sameAccountRevision(assessmentAccountRevision, glab.accountRevision), shouldProceed(entry), !hasActiveWorker(entry),
                   settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation,
@@ -1219,11 +1224,6 @@ final class MergeWorkflowAutomation {
         guard entry.pipelineClaimAssessment == nil,
               let jobs = failureJobs(entry, request: entry.event.mergeRequest) else { return false }
         return detector.permitsDiagnosisAfterInfrastructureRetry(jobs, for: key)
-    }
-
-    private func matchesFailedJobs(_ expected: [Int], pipelineID: Int, projectID: Int, host: String) async throws -> Bool {
-        let jobs = try await glab.fetchPipelineFailedJobs(projectID: projectID, pipelineID: pipelineID, host: host)
-        return GitLabPipelineJob.blockingFailureIDs(jobs) == expected
     }
 
     private func isCurrent(host: String, user: GitLabAuthenticatedUser) -> Bool {

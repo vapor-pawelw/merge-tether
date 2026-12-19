@@ -214,3 +214,46 @@ extension PipelineAdmissionTests {
         #expect(f.writes.isEmpty)
     }
 }
+
+extension PipelineAdmissionTests {
+    enum Evidence: CaseIterable { case manualProof, replacementProof, replacementJobs }
+
+    @Test(arguments: Evidence.allCases)
+    func transientReadBeforeReservationResumesOneDiagnosis(_ evidence: Evidence) async throws {
+        let f = try Fixture(automatic: evidence != .manualProof)
+        defer { f.close() }
+        if evidence != .manualProof {
+            let first = try #require(try f.detector.registerRun(for: f.key))
+            let failed = try #require(ExistingPipelineWorkDetector.FailedJobs(request: f.request, user: f.user, jobIDs: [200]))
+            try f.detector.recordInfrastructureRetry(failed, for: first)
+            try f.detector.finishHandoff(for: first)
+        }
+        let base = try #require(f.gitlab.handler)
+        var jobsReads = 0
+        var interrupted = false
+        f.gitlab.handler = { call in
+            let jobs = call.endpoint.hasPrefix("/projects/7/pipelines/100/jobs?")
+            if jobs { jobsReads += 1 }
+            let target = evidence == .replacementJobs ? jobs && jobsReads == 2 : call.endpoint == "/projects/7/pipelines/100"
+            if target, !interrupted, !f.detector.hasActiveReservation(for: f.key) {
+                interrupted = true
+                return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+            }
+            return try await base(call)
+        }
+        let automation = f.make()
+        try await f.observe(automation)
+        if evidence == .manualProof {
+            let id = try #require(automation.pendingPipelineHandoffs.first?.id)
+            automation.confirmPipelineHandoff(id)
+            try await f.drain(automation)
+        }
+        #expect(interrupted)
+        #expect(f.waits == [.seconds(2)])
+        #expect(f.starts == 1)
+        try await f.observe(f.make(restart: true))
+        #expect(f.starts == 1)
+        #expect(f.writes.isEmpty)
+        #expect(!f.detector.hasActiveReservation(for: f.key))
+    }
+}

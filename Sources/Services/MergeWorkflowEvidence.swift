@@ -1,6 +1,44 @@
 import Foundation
 
+/// A decision from live evidence. None of these reads takes ownership, starts
+/// an agent or issues a write. The caller must checkpoint before applying it.
+enum PipelineAdmission {
+    case diagnose
+    case refresh(StalePipelineTarget)
+    case assessClaim(targetSHA: String)
+    case diagnoseAfterRetry(ExistingPipelineWorkDetector.FailedJobs)
+
+    @MainActor
+    static func verify(
+        _ entry: MergeWorkflowActivityEntry, request: GitLabMergeRequest, glab: GlabService,
+        afterRetry: ExistingPipelineWorkDetector.FailedJobs?, mayRefresh: Bool
+    ) async throws -> Self {
+        if let stale = try await glab.staleFailedPipelineTarget(for: request, host: entry.host, expectedUser: entry.user) {
+            guard mayRefresh, entry.pipelineClaimAssessment == nil, afterRetry == nil else {
+                throw GitLabPipelineEvidenceError.staleTarget(stale)
+            }
+            return .refresh(stale)
+        }
+        if entry.pipelineClaimAssessment != nil {
+            guard let project = request.targetProjectID else { throw CancellationError() }
+            let target = try await glab.fetchBranchHeadSHA(projectID: project, branch: request.targetBranch, host: entry.host)
+            return .assessClaim(targetSHA: target)
+        }
+        if let afterRetry {
+            guard try await glab.matchesFailedJobs(afterRetry.jobIDs, pipelineID: afterRetry.pipelineID,
+                projectID: afterRetry.pipelineProjectID, host: entry.host) else { throw CancellationError() }
+            return .diagnoseAfterRetry(afterRetry)
+        }
+        return .diagnose
+    }
+}
+
 extension GlabService {
+    func matchesFailedJobs(_ expected: [Int], pipelineID: Int, projectID: Int, host: String) async throws -> Bool {
+        let jobs = try await fetchPipelineFailedJobs(projectID: projectID, pipelineID: pipelineID, host: host)
+        return GitLabPipelineJob.blockingFailureIDs(jobs) == expected
+    }
+
     func mergeWorkflowEvidence(
         projectID: Int, iid: Int, host: String, noteIDs: [Int] = [], jobID: Int? = nil
     ) async -> String {
