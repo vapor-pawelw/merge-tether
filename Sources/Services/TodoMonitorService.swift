@@ -640,9 +640,7 @@ final class TodoMonitorService {
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
         if failure == nil { await restorePrivateComments() }
         guard sessionEnabled, generation == connectionGeneration, !Task.isCancelled else { return }
-        if settings.onboardingCompleted, timer == nil, !glab.boardFilter.isEmpty {
-            // Read the new account immediately. When signed out, keep the timer
-            // for recovery without repeating the failed check in refreshInbox.
+        if settings.onboardingCompleted, timer == nil {
             if failure == nil { start() }
             else { restartTimer() }
         }
@@ -1595,6 +1593,13 @@ final class TodoMonitorService {
 
     // MARK: - Lifecycle
 
+    /// Until the CLI confirms a numeric account, a managed session has no source
+    /// selection. A transient failure can retry sign-in, never board work.
+    private var shouldRetryStartup: Bool {
+        settings.onboardingCompleted && glab.usesBoardSources && glab.boardAccount == nil
+            && lastError?.isTransientReadFailure == true
+    }
+
     func start() {
         guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
         Task { await refreshNow() }
@@ -1602,10 +1607,13 @@ final class TodoMonitorService {
     }
 
     func restartTimer() {
-        guard sessionEnabled, !glab.boardFilter.isEmpty else { return }
-        incomingReviewFilter.resume()
-        automaticRetryRuntimeStarted = true
-        wakeAutomaticRetries()
+        let hasSources = !glab.boardFilter.isEmpty
+        guard sessionEnabled, hasSources || shouldRetryStartup else { return }
+        if hasSources {
+            incomingReviewFilter.resume()
+            automaticRetryRuntimeStarted = true
+            wakeAutomaticRetries()
+        }
         timer?.invalidate()
         let interval = settings.refreshInterval.seconds
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
@@ -1614,7 +1622,7 @@ final class TodoMonitorService {
             }
         }
         if wakeObserver == nil, ApplicationLaunchMode.resolve(environment: ProcessInfo.processInfo.environment) == .application {
-            assistantLimitRecovery.start()
+            if hasSources { assistantLimitRecovery.start() }
             wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                 object: NSWorkspace.shared, queue: .main) { [weak self] _ in
                 Task { @MainActor in await self?.refreshAfterSystemWake() }
@@ -1701,6 +1709,11 @@ final class TodoMonitorService {
     }
 
     func refreshNow() async {
+        if timer != nil, shouldRetryStartup {
+            guard !Task.isCancelled else { return }
+            await checkConnection(onlyIfPending: true)
+            return
+        }
         repeat {
             guard sessionEnabled, !glab.boardFilter.isEmpty, !Task.isCancelled, todoStore.beginRefresh() else { return }
             refreshAfterLoad = false
@@ -2417,8 +2430,17 @@ final class TodoMonitorService {
         let generation = connectionGeneration
         isCheckingConnection = true
         defer { if generation == connectionGeneration { isCheckingConnection = false } }
-        guard await updateExecutable(using: locate), await recheckIntegration() == nil,
-              generation == connectionGeneration, sessionEnabled, signedIn, !Task.isCancelled else { return }
+        let recovering = timer != nil && shouldRetryStartup
+        guard await updateExecutable(using: locate) else { return }
+        let failure = await recheckIntegration(starting: recovering)
+        guard generation == connectionGeneration, sessionEnabled, !Task.isCancelled else { return }
+        if recovering {
+            // End the sign-in-only timer on success or an explicit sign-out.
+            // A selected account below will start its normal polling lifecycle.
+            guard timer != nil, failure?.isTransientReadFailure != true else { return }
+            stopTimer()
+        }
+        guard failure == nil, signedIn else { return }
         guard settings.onboardingCompleted, !glab.boardFilter.isEmpty else {
             await restorePrivateComments()
             return

@@ -15,7 +15,13 @@ struct GlabConnectionRecoveryTests {
         request.method == "GET" && request.arguments == todoArguments
     }
 
-    private func fixture(initiallyOffline: Bool = false,
+    enum StartupFailure: String, Sendable {
+        case status = "offline"
+        case identity = "identity-offline"
+        case signedOut = "signed-out"
+    }
+
+    private func fixture(initiallyOffline: Bool = false, managedStartup: StartupFailure? = nil,
                          _ body: (TodoMonitorService, InMemoryGitLab) async throws -> Void) async throws {
         let name = "GlabConnectionRecoveryTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -40,6 +46,8 @@ struct GlabConnectionRecoveryTests {
                 return InMemoryGitLab.output(gitlab.has("empty") ? "[]" : todoJSON)
             }
             if request.arguments == ["api", "/user", "--hostname", host] {
+                if gitlab.has("identity-offline") { return InMemoryGitLab.output(error: "network unavailable", code: 1) }
+                if gitlab.has("new-account") { return InMemoryGitLab.output(#"{"id":8,"username":"alice"}"#) }
                 return InMemoryGitLab.output(#"{"id":7,"username":"alice"}"#)
             }
             if request.arguments == ["api", "/merge_requests?scope=all&state=opened&reviewer_id=7&per_page=100", "--hostname", host, "--paginate"]
@@ -53,19 +61,139 @@ struct GlabConnectionRecoveryTests {
         }
         if initiallyOffline { gitlab.write("offline") }
         let glab = gitlab.service(host: host, username: "alice")
-        if initiallyOffline { glab.currentUsername = nil }
+        if let managedStartup { gitlab.write(managedStartup.rawValue) }
+        if initiallyOffline || managedStartup != nil { glab.currentUsername = nil }
         let settings = SettingsManager(defaults: defaults)
         settings.glabPath = glab.glabPath
         settings.resolvedHost = host
-        settings.onboardingCompleted = false
+        settings.onboardingCompleted = managedStartup != nil
+        if managedStartup != nil {
+            settings.gitLabEnabled = true
+            let account = BoardSourceAccount(provider: .gitLab, host: host, userID: 7, username: "alice")
+            settings.boardSourcesByAccount[account.id] = .all
+        }
         settings.automation.applyPreset(.manual, for: .codex)
         // Establish persisted startup policy before the monitor installs its change observer.
         settings.save()
-        let monitor = TodoMonitorService(settings: settings, glab: glab,
-            notifications: NotificationService(authorization: { .denied }, post: { _ in }))
+        let notifications = NotificationService(authorization: { .denied }, post: { _ in })
+        let connections = managedStartup.map { _ in
+            CodeHostConnections(settings: settings, gitLab: glab, notifications: notifications, start: false)
+        }
+        defer { withExtendedLifetime(connections) {} }
+        let monitor = connections?.gitLab ?? TodoMonitorService(settings: settings, glab: glab, notifications: notifications)
         defer { monitor.stopTimer() }
         await monitor.bootstrap()
         try await body(monitor, gitlab)
+    }
+
+    @Test(arguments: [StartupFailure.status, .identity], [false, true])
+    func managedStartupRecoversOnAPollOrWakeWithoutReactivation(_ failure: StartupFailure, wake: Bool) async throws {
+        try await fixture(managedStartup: failure) { monitor, gitlab in
+            try #require(monitor.lastError?.isTransientReadFailure == true && monitor.glab.boardFilter.isEmpty)
+            let startupReads = gitlab.requests.count
+            await monitor.refreshNow()
+            #expect(gitlab.requests.count > startupReads)
+            #expect(gitlab.requests.allSatisfy { $0.arguments.first != "api" || $0.endpoint == "/user" })
+            gitlab.remove(failure.rawValue)
+            if wake { await monitor.refreshAfterSystemWake() }
+            else { await monitor.refreshNow() }
+            #expect(monitor.signedIn && monitor.lastError == nil)
+            #expect(monitor.currentAccountTodos.map(\.id) == [401])
+            #expect(gitlab.requests.filter(isTodoRead).count == 1)
+        }
+    }
+
+    @Test func startupRecoveryUsesOnlyTheVerifiedAccountSelection() async throws {
+        try await fixture(managedStartup: .status) { monitor, gitlab in
+            gitlab.remove("offline")
+            gitlab.write("new-account")
+            await monitor.refreshAfterSystemWake()
+            #expect(monitor.glab.boardAccount?.userID == 8)
+            #expect(monitor.glab.boardFilter.isEmpty)
+            let reads = gitlab.requests.count
+            await monitor.refreshNow()
+            await monitor.refreshAfterSystemWake()
+            #expect(gitlab.requests.count == reads)
+            #expect(gitlab.requests.allSatisfy { $0.arguments.first != "api" || $0.endpoint == "/user" })
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func signedOutOrDisabledSessionsDoNotRetryInTheBackground(_ disable: Bool) async throws {
+        try await fixture(managedStartup: disable ? .status : .signedOut) { monitor, gitlab in
+            if disable {
+                let connections = try #require(monitor.connections)
+                await connections.setEnabled(false, for: .gitLab)
+            }
+            gitlab.remove("offline")
+            gitlab.remove("signed-out")
+            let reads = gitlab.requests.count
+            await monitor.refreshNow()
+            await monitor.refreshAfterSystemWake()
+            #expect(gitlab.requests.count == reads)
+            #expect(monitor.lastRefresh == nil)
+        }
+    }
+
+    @Test func disablingTheServiceDuringIdentityRecoveryPreventsBoardReads() async throws {
+        try await fixture(managedStartup: .status) { monitor, gitlab in
+            let connections = try #require(monitor.connections)
+            gitlab.remove("offline")
+            gitlab.beforeCommand = { request in
+                if request.endpoint == "/user" { await connections.setEnabled(false, for: .gitLab) }
+            }
+            await monitor.refreshAfterSystemWake()
+            #expect(!monitor.sessionEnabled && monitor.glab.boardAccount == nil)
+            let reads = gitlab.requests.count
+            await monitor.refreshAfterSystemWake()
+            #expect(gitlab.requests.count == reads)
+            #expect(gitlab.requests.allSatisfy { $0.arguments.first != "api" || $0.endpoint == "/user" })
+        }
+    }
+
+    @Test func gitHubConnectionFailureAtLaunchRetriesWithoutAnotherSignIn() async throws {
+        let suite = "GitHubStartup.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        github.host = "github.com"
+        let online = try await github.connect()
+        github.requested = []
+        github.additionalEndpoint = { endpoint, _, _ in
+            guard endpoint == "notifications?all=false&per_page=100" else { throw InMemoryGitHub.Failure.unexpected }
+            return [[]]
+        }
+        github.offline = true
+        let service = CodeHostService(provider: .gitHub) { tool, arguments, environment, timeout, authorization in
+            guard authorization == nil else { throw InMemoryGitHub.Failure.unexpected }
+            if github.offline {
+                #expect(arguments == ["api", "--hostname", "github.com", "user"])
+                return .init(stdout: Data(), stderr: "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", exitCode: 1)
+            }
+            return try await online.runCommand(tool, arguments: arguments, environment: environment, timeout: timeout)
+        }
+        service.githubState.draftDirectory = github.directory
+        let settings = SettingsManager(defaults: defaults)
+        settings.ghPath = online.executableURL
+        settings.gitHubHost = github.host
+        settings.gitHubEnabled = true
+        settings.onboardingCompleted = true
+        settings.automation.applyPreset(.manual, for: .codex)
+        let account = BoardSourceAccount(provider: .gitHub, host: github.host, userID: github.userID, username: github.login)
+        settings.boardSourcesByAccount[account.id] = .all
+        try #require(settings.save())
+        let connections = CodeHostConnections(settings: settings, gitHub: service, start: false)
+        let monitor = connections.gitHub
+        defer { monitor.stopTimer() }
+        await monitor.bootstrap()
+        try #require(monitor.lastError?.isTransientReadFailure == true && monitor.lastRefresh == nil)
+        github.offline = false
+        await monitor.refreshNow()
+        #expect(monitor.glab.boardAccount == account)
+        #expect(monitor.lastError == nil && monitor.lastRefresh != nil)
+        #expect(github.requested.filter { $0 == "notifications?all=false&per_page=100" }.count == 1)
+        #expect(github.operations.isEmpty)
     }
 
     @Test(arguments: [false, true])

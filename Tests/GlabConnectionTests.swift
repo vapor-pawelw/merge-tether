@@ -9,7 +9,8 @@ struct GlabConnectionTests {
     private let host = "gitlab.example.test"
 
     @Test(arguments: ["dial tcp lookup gitlab.example.test: i/o timeout", "no such host", "connection refused",
-                      "network is unreachable", "TLS handshake timeout", "context deadline exceeded"])
+                      "network is unreachable", "TLS handshake timeout", "context deadline exceeded",
+                      "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"])
     func transportFailuresOfferRetryWithoutSetupOrLogin(_ diagnostic: String) {
         let error = GlabError.classify(exitCode: 1, stderr: diagnostic)
         let presentation = GlabErrorPresentation(error: error)

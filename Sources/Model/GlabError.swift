@@ -27,6 +27,7 @@ enum CodeHostError: Error, Equatable, Sendable {
         let lower = stderr.lowercased()
         if lower.contains("dial tcp")
             || lower.contains("no such host")
+            || (lower.hasPrefix("error connecting to ") && lower.contains("check your internet connection"))
             || lower.contains("connection refused")
             || lower.contains("network is unreachable")
             || lower.contains("tls handshake")

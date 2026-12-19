@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- If you launch MergeTether offline, the Mac app retries the connection in the background and refreshes your selected repositories once it verifies the account.
 - On Mac, **Mark all read** leaves newer GitHub events unread when a thread changes while you’re clearing your inbox.
 - Retry a GitHub merge after a connection failure during the last checks. If the merge was sent and the reply was lost, MergeTether still prevents a duplicate request.
 - GitLab commit mentions no longer interrupt inbox refreshes. Group and account to-dos without a project stay outside the repository board.
