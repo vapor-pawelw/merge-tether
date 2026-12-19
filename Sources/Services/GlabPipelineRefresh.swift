@@ -94,11 +94,16 @@ extension GlabService {
             throw PipelineRefreshError.ownershipReserved
         }
         defer { try? detector.finishHandoff(for: reservation) }
+        let ownsClaim: @MainActor @Sendable () -> Bool = {
+            permitted() && detector.ownsExclusiveReservation(for: reservation)
+        }
 
         // Recheck after acquiring the lease; another route may have refreshed
         // the MR while the first evidence snapshot was being read.
         do {
-            _ = try await verifiedFailedPipeline(for: request, host: host, expectedUser: expectedUser)
+            _ = try await ReadOnlyAssessmentRetry.transient(isCurrent: ownsClaim) {
+                try await self.verifiedFailedPipeline(for: request, host: host, expectedUser: expectedUser)
+            }
             throw CancellationError()
         } catch GitLabPipelineEvidenceError.staleTarget(let latest) {
             guard EvidenceContext.sameHead(proof.targetHeadSHA, latest.targetHeadSHA), latest.user == proof.user,
@@ -106,10 +111,10 @@ extension GlabService {
                   configuration.scope.permits(latest.request, host: host, username: expectedUser.username)
             else { throw CancellationError() }
         }
-        guard permitted(), !settings.pipelineRefreshAttempts.contains(attempt) else { throw CancellationError() }
+        guard ownsClaim(), !settings.pipelineRefreshAttempts.contains(attempt) else { throw CancellationError() }
         guard settings.savePipelineRefreshAttempt(attempt) else { throw PipelineRefreshError.persistenceUnavailable }
-        guard permitted() else { throw CancellationError() }
-        let id = try await api.createReplacementPipeline(attempt, host: host, shouldProceed: permitted)
+        guard ownsClaim() else { throw CancellationError() }
+        let id = try await api.createReplacementPipeline(attempt, host: host, shouldProceed: ownsClaim)
         let user = try await fetchAuthenticatedUser(host: host, expectedUsername: expectedUser.username)
         let current = try await fetchMergeRequest(projectID: request.projectID, iid: request.iid, host: host)
         let sourceHead = try await fetchBranchHeadSHA(projectID: sourceProject, branch: request.sourceBranch, host: host)

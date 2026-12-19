@@ -25,6 +25,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - GitLab commit mentions no longer interrupt inbox refreshes. Group and account to-dos without a project stay outside the repository board.
 - Merges and merge-train retries now stop if a review thread reopens during the final checks, even when its text stays the same.
 - The verifier writes new explanations, questions and decision options in the Mac app’s language, including those shown on a paired iPhone or iPad. Changing the language leaves saved results untouched.
+- When authored and assigned lists overlap, a matching merge-queue observation on either list prevents an unintended repeat submission.
+- Temporary CI lookup errors under a held reservation can recover without taking a second reservation, repeating a write or starting another agent.
+- CI checks now retry temporary reads before a confirmed diagnosis, an old-claim assessment or a new failure after an infrastructure retry. The earlier retry receipt still prevents a second job retry.
+- Acknowledged CI to-dos stay queued when a temporary account, pipeline or branch lookup fails before the worker starts.
+- After a restart, a manually confirmed CI diagnosis that stopped during initial reads asks again once the same failed pipeline has been rechecked.
+- Workflow scans save queued work before advancing their checkpoints. Pauses, restarts and a full history preserve unstarted work, including CI waiting for another session to release its reservation.
+- A successful pipeline on the same commit now clears a stopped CI diagnosis started from a GitLab to-do. Review comments and unrelated failed work still hold automatic merge.
 - Details on iPhone and iPad now keep the GitHub pull request selected even when a GitLab request has the same project and request numbers.
 - On iPhone and iPad, compare business options, answer follow-up questions and manage saved decisions for your own merge requests. Choose whether to restart active work, or retry a paused check. The paired Mac keeps the answers private and verifies them against the live discussion.
 - When a worker stops, review its recovery plan on iPhone or iPad, retry normally, or discuss a manual step in an assistant app on your Mac.

@@ -51,12 +51,26 @@ extension CodeHostService {
 
     func fetchOwnedMergeRequests(userID: Int, host: String) async throws -> [ChangeRequest] {
         async let authored = fetchAuthoredMergeRequests(host: host)
-        async let assigned = fetchAssignedMergeRequests(userID: userID, host: host)
+        async let assigned = fetchAssignmentCandidates(userID: userID, host: host)
         // Workflow checkpoints are pruned on absence, so publish only a complete ownership list.
         let (authoredRequests, delegated) = try await (authored, assigned)
-        let created = authoredRequests.filter { $0.author.id == userID && owns($0, userID: userID) }
+        var created = authoredRequests.filter { $0.author.id == userID && owns($0, userID: userID) }
+        // Either list can be the sole witness to a short-lived merge queue. A
+        // duplicate can prevent a repeat submission, never confer ownership or
+        // replace the authored row's labels, assignees or branch information.
+        let queued = Set(delegated.lazy.filter {
+            $0.author.id == userID && $0.hasQueuedMerge && $0.sha.map(Self.isFullGitSHA) == true
+        }.map(MergeRequestDependencySummary.Context.init))
+        if !queued.isEmpty {
+            for index in created.indices where queued.contains(.init(created[index])) {
+                created[index].mergeWhenPipelineSucceeds = true
+            }
+        }
         let createdIDs = Set(created.map(\.mergeRequestID))
-        return created + delegated.filter { !createdIDs.contains($0.mergeRequestID) && owns($0, userID: userID) }
+        return created + delegated.filter { request in
+            !createdIDs.contains(request.mergeRequestID)
+                && request.assignees?.contains(where: { $0.id == userID }) == true && owns(request, userID: userID)
+        }
     }
 
     func markMergeRequestReady(

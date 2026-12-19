@@ -2270,3 +2270,115 @@ import Testing
     }
 
 }
+
+extension MergeRequestTodoRoutingTests {
+    private func setPipeline(_ status: String, in fixture: Fixture) throws {
+        let contents = try JSONSerialization.jsonObject(with: fixture.gitlab.data("mr"))
+        var request = try #require(contents as? [String: Any])
+        request["head_pipeline"] = ["id": 99, "project_id": 7, "status": status,
+            "sha": String(repeating: "a", count: 40), "ref": "feature"]
+        try JSONSerialization.data(withJSONObject: request).store(in: fixture.gitlab, as: "mr")
+    }
+
+    private func enablePipelineActions(_ fixture: Fixture) throws {
+        fixture.settings.automation.applyPreset(.full, for: .codex)
+        fixture.settings.automation.scope[target] = .active
+        fixture.settings.automation.workflowRules[.pipelineFailure].mode = .assistant
+        fixture.settings.glabPath = fixture.glab.glabPath
+        try #require(fixture.settings.save())
+        try setPipeline("failed", in: fixture)
+        let base = try #require(fixture.gitlab.handler)
+        fixture.gitlab.handler = { call in
+            if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output(self.target.host) }
+            if call.arguments == ["auth", "status"] { return InMemoryGitLab.output(error: "Logged in to \(self.target.host) as me") }
+            if call.endpoint == "/projects/7" { return InMemoryGitLab.output(#"{"default_branch":"main"}"#) }
+            if call.endpoint.contains("/merge_requests?") || call.endpoint.contains("/blocks?") || call.endpoint.contains("/diffs?") {
+                return InMemoryGitLab.output("[]")
+            }
+            return try await base(call)
+        }
+    }
+
+    @Test(arguments: [AssistantJobExecution.State.failed, .blocked], [true, false])
+    func routedDiagnosisFinishesAfterRestartAndOnlyGreenCIRetiresTheFailure(
+        _ result: AssistantJobExecution.State, green: Bool
+    ) async throws {
+        let f = try fixture(owned: true)
+        defer { f.cleanup() }
+        try enablePipelineActions(f)
+        let event = todo(action: .buildFailed, suffix: "/pipelines")
+        let detector = ExistingPipelineWorkDetector(directory: f.root.appending(path: "claims"))
+        let coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: f.defaults), execute: { _, _ in
+            if result == .failed { throw CocoaError(.fileReadUnknown) }
+            return .init(result: .init(status: .blocked, summary: "CI", blocker: "Still red"), output: "")
+        })
+        coordinator.onFinished = { job in
+            if let key = job.pipelineReservation { try? detector.finishHandoff(for: key) }
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true }, launcher: { intent, manual in
+            let reservation = try MergeRequestTodoRouter.reservePipeline(for: intent, manual: manual, detector: detector)
+            let handoff = try await AssistantAutomationRunner.launch(.codex, title: "CI", mergeRequestURL: intent.request.webURL,
+                prompt: AssistantAutomationRunner.TaskIntent.routedPipeline, workspace: "", access: .configuredTools,
+                work: .init(host: intent.target.host, projectID: 7, iid: 11), username: "me", settings: f.settings,
+                pipelineReservation: reservation, feedbackNoteIDs: intent.noteIDs.sorted(), feedbackTodos: intent.sourceEvents,
+                mrWorkflow: .followUp, manual: manual, jobCoordinator: coordinator, glab: f.glab.freshSession(), taskIntent: .pipelineDiagnosis)
+            return handoff.id
+        })
+        let accepted = await router.process([event], host: target.host, username: target.username, managed: [target])
+        try #require(accepted == [event.id])
+        await coordinator.waitForTermination()
+        let job = try #require(f.settings.assistantHandoffs.first)
+        try #require(job.feedbackTodos == [event.feedbackIdentity] && job.pipelineReservation != nil)
+        try #require(job.execution?.state == result && job.expectedHeadSHA == String(repeating: "a", count: 40))
+
+        if green { try setPipeline("success", in: f) }
+        let restored = SettingsManager(defaults: f.defaults)
+        let resumed = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { false })
+        await resumed.refreshCompletionEvidence(host: target.host, username: "me")
+        let intent = try #require(restored.mrActionIntents.first)
+        let live = try await f.glab.fetchMergeRequest(projectID: 7, iid: 11, host: target.host)
+        let unfinished = AssistantJobExecution.hasUnfinishedWork(in: restored.assistantHandoffs, for: job.key.work,
+            username: "me", currentRequest: live)
+
+        #expect(intent.state == (green ? .completed : .failed))
+        #expect(unfinished == !green)
+        #expect(restored.assistantHandoffs.map(\.execution?.state) == [result])
+        #expect(f.gitlab.requests.filter { $0.method != "GET" }.map(\.endpoint) == ["/todos/\(event.id)/mark_as_done"])
+    }
+}
+
+extension MergeRequestTodoRoutingTests {
+    @Test(arguments: ["/user", "/projects/7/pipelines/99", "/projects/7/repository/branches/feature"])
+    func acknowledgedPipelineIntentSurvivesATransientReadBeforeDispatch(_ endpoint: String) async throws {
+        let f = try fixture(owned: true)
+        defer { f.cleanup() }
+        try enablePipelineActions(f)
+        let event = todo(action: .buildFailed, suffix: "/pipelines")
+        let base = try #require(f.gitlab.handler)
+        var interrupted = false
+        f.gitlab.handler = { call in
+            if !interrupted, f.gitlab.has("acks"), call.method == "GET", call.endpoint == endpoint {
+                interrupted = true
+                return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+            }
+            return try await base(call)
+        }
+        var launches = 0
+        let launcher: MergeRequestTodoRouter.Launcher = { intent, manual in
+            #expect(!manual && intent.kind == .pipeline)
+            launches += 1
+            return UUID()
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true }, launcher: launcher)
+        let accepted = await router.process([event], host: target.host, username: target.username, managed: [target])
+        try #require(accepted == [event.id] && interrupted && launches == 0)
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.mrActionIntents.first?.state == .pending)
+        let restarted = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { true }, launcher: launcher)
+        _ = await restarted.process([], host: target.host, username: target.username, managed: [target])
+        _ = await restarted.process([], host: target.host, username: target.username, managed: [target])
+
+        #expect(launches == 1)
+        #expect(f.gitlab.requests.filter { $0.method != "GET" }.map(\.endpoint) == ["/todos/\(event.id)/mark_as_done"])
+    }
+}

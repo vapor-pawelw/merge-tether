@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 struct ExistingPipelineWorkDetector: Sendable {
-    struct Key: Codable, Sendable {
+    struct Key: Codable, Equatable, Sendable {
         let host: String
         let projectID: Int
         let mergeRequestIID: Int

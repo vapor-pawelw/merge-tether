@@ -61,7 +61,7 @@ protocol CodeHostProvider: Sendable {
         timeout: TimeInterval) async throws -> ReviewApprovalCounts
     func readAuthenticatedUser(host: String) async throws -> CodeHostUser
     func fetchAuthoredMergeRequests(host: String) async throws -> [ChangeRequest]
-    func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [ChangeRequest]
+    func fetchAssignmentCandidates(userID: Int, host: String) async throws -> [ChangeRequest]
     func markReady(_ current: ChangeRequest, host: String, shouldProceed: @escaping CodeHostAuthorization) async throws
     func fetchMergeRequestStackSnapshot(projectID: Int, host: String) async throws -> MergeRequestStackSnapshot
     func fetchMergeRequest(projectID: Int, iid: Int, host: String) async throws -> ChangeRequest
@@ -196,8 +196,8 @@ extension CodeHostService {
         try await api.fetchAuthoredMergeRequests(host: host)
     }
 
-    func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [ChangeRequest] {
-        try await api.fetchAssignedMergeRequests(userID: userID, host: host)
+    func fetchAssignmentCandidates(userID: Int, host: String) async throws -> [ChangeRequest] {
+        try await api.fetchAssignmentCandidates(userID: userID, host: host)
     }
 
     func fetchMergeRequestStackSnapshot(projectID: Int, host: String) async throws -> MergeRequestStackSnapshot {

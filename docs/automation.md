@@ -815,7 +815,17 @@ Remove only a reservation created by the current task. Trusted and Max check the
 
 New app-owned reservations record the exact installation, run, reservation token and process session. Startup may recover only a precisely matching known terminal run whose recorded app process is definitively dead; active, interrupted, unknown, reused-PID, foreign or suspicious filesystem entries remain held. Immutable pipeline receipts are retained. Legacy shared reservations and receipts remain read-only negative deduplication checks, never current proof of authority. There is no age-based expiry or automatic deletion of unknown locks.
 
-Before claiming an automatically detected failure, MergeTether can retry a failed read of the initial pipeline evidence. An exhausted read can resume the same workflow entry when GitLab recovers, including after restart. The retry ends before acquiring a reservation or requesting a new pipeline.
+### Workflow admission and recovery
+
+The monitor saves queued work before advancing the account's scan checkpoint. If a scan repeats, the same event ID maps to the existing entry. A persistence failure holds automatic execution. The 120-entry history limit can discard finished rows while keeping queued work, read failures, pending confirmations, temporary ownership waits and any evidence needed by an active claim assessment.
+
+The journal distinguishes queued work, initial reads and dispatch. A pause during initial reads keeps the entry for another eligibility check. On restart, an in-flight review needs its prepared job identity and execution evidence is reconciled first. Other in-flight work can resume only with a saved read checkpoint. An uncertain dispatch stays stopped. The app rechecks the signed-in account, MR head, scope and current rules before launch.
+
+An acknowledged CI to-do can wait for the next poll if a transient lookup fails before dispatch. Workflow reads can retry after 2 and 8 seconds, then wait 15 minutes for another check. Manual confirmation belongs to the current session. After a restart, the app checks that the same failed pipeline still needs work before asking again.
+
+The app records dispatch before taking ownership, requesting a replacement pipeline or starting a worker. While it holds the same exclusive reservation, it can repeat a transient evidence read within that attempt. Losing ownership or exhausting those reads ends the attempt. A retry or replacement POST is outside the read loop, including when its response is lost.
+
+A current successful source pipeline can retire a stopped diagnosis that came only from a build-failure to-do. The board, to-do reconciliation and merge gate retain independent failures and reviewer feedback. Historical worker results stay intact.
 
 ### Independent feedback and manual decisions
 

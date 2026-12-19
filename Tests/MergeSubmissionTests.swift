@@ -1456,3 +1456,58 @@ import Testing
         try await body(gitlab.service(host: host, username: user.username), gitlab, request)
     }
 }
+
+extension MergeSubmissionTests {
+    @Test(arguments: ["samePipeline", "newPipeline", "reviewComment"])
+    func greenSourcePipelineAllowsOneAutomaticMergeOnlyForPureCIDiagnoses(_ scenario: String) async throws {
+        try await fixture { glab, gitlab, request in
+            let suite = "MergeAfterCI.\(UUID())"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let settings = SettingsManager(defaults: defaults)
+            settings.onboardingCompleted = true
+            settings.notificationsEnabled = false
+            settings.automation.selectedAssistant = .codex
+            settings.automation.packageDecision = .enabled
+            settings.automation.autoMergeEnabled = true
+            let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 1, iid: 2)
+            let ci = Todo.FeedbackIdentity(id: 30, targetURL: request.webURL.appending(path: "pipelines"), actorID: 2,
+                action: .buildFailed, createdAt: .now, updatedAt: nil)
+            let comment = Todo.FeedbackIdentity(id: 31, targetURL: request.webURL, actorID: 2,
+                action: .mentioned, createdAt: .now, updatedAt: nil)
+            settings.assistantHandoffs = [.init(id: UUID(),
+                key: .init(assistant: .codex, work: work, username: "me", workspace: "", access: .gitLabRead),
+                title: "CI", prompt: "Diagnose pipeline", createdAt: .now, allowsPush: false,
+                pipelineReservation: .init(host: host, projectID: 1, mergeRequestIID: 2, pipelineID: scenario == "newPipeline" ? 3 : 4),
+                feedbackTodos: scenario == "reviewComment" ? [ci, comment] : [ci],
+                execution: .init(state: .blocked, finishedAt: .now), mergeRequestURL: request.webURL,
+                workflow: .followUp, expectedHeadSHA: request.sha, taskIntent: .pipelineDiagnosis)]
+            try #require(settings.save())
+            gitlab.write("ordinary-project")
+            gitlab.write("pipeline-success")
+            gitlab.write("outcome", "merged")
+            let base = try #require(gitlab.handler)
+            let head = try #require(request.sha)
+            gitlab.handler = { call in
+                let green: [String: Any] = ["id": 4, "status": "success", "project_id": 1, "sha": head, "ref": "feature"]
+                if call.endpoint == "/projects/1/pipelines/4" { return try InMemoryGitLab.json(green) }
+                let response = try await base(call)
+                guard call.endpoint == "/projects/1/merge_requests/2" else { return response }
+                var detail = try #require(JSONSerialization.jsonObject(with: response.stdout) as? [String: Any])
+                detail["head_pipeline"] = green
+                return try InMemoryGitLab.json(detail)
+            }
+
+            let restored = SettingsManager(defaults: defaults)
+            let monitor = AuthoredMergeRequestMonitor(settings: restored, glab: glab, canAutomate: { _ in true })
+            monitor.authorFeedbackAllowsMerge = { _, _, _ in true }
+            monitor.refreshIfNeeded()
+            while monitor.isLoading { await Task.yield() }
+
+            let writes = gitlab.requests.filter { $0.method != "GET" }
+            #expect(writes.map(\.endpoint) == (scenario == "reviewComment" ? [] : ["/projects/1/merge_requests/2/merge"]))
+            #expect(writes.allSatisfy { $0.method == "PUT" })
+            #expect(restored.assistantHandoffs.first?.execution?.state == .blocked)
+        }
+    }
+}

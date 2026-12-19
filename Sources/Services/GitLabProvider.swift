@@ -53,12 +53,11 @@ struct GitLabProvider: CodeHostProvider {
         try await boardRequests("scope=created_by_me&state=opened&with_merge_status_recheck=true&per_page=100", host: host)
     }
 
-    func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
+    func fetchAssignmentCandidates(userID: Int, host: String) async throws -> [GitLabMergeRequest] {
         guard userID > 0, service.ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
-        let assigned = try await boardRequests(
+        return try await boardRequests(
             "scope=all&state=opened&assignee_id=\(userID)&with_merge_status_recheck=true&per_page=100",
             host: host)
-        return assigned.filter { $0.assignees?.contains { $0.id == userID } == true }
     }
 
     func markReady(_ current: GitLabMergeRequest, host: String, shouldProceed: @escaping CodeHostAuthorization) async throws {
