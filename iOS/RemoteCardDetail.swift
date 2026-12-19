@@ -204,17 +204,18 @@ struct RemoteCardDetail: View {
         if boardCard != nil, model.supportsDetails {
             onRefreshActivity = { refreshActivity() }
         } else { onRefreshActivity = nil }
-        return RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
+        return RemoteDeadlineTimeline(nextChange: model.nextDetailChange(after:)) { now in
             let sendCommentChange: (RemoteCommentOriginRequest) -> Void = { request in
                 Task { await model.setCommentOrigin(request, card: card) }
             }
             let canChooseOrigin = model.canChooseCommentOrigin(for: card, now: now)
             let onCommentOrigin = model.commentOriginAction(for: card, now: now) == nil ? nil : sendCommentChange
+            let reading = activityReadInProgress(at: now)
             RemoteMRDetailContent(details: details, card: card, account: model.state.board?.account ?? "",
                 personalApproval: card.personalApprovalControl(model: model),
                 reviewerEditing: card.reviewerEditing(model: model),
-                onRefreshActivity: onRefreshActivity, activityReadInProgress: activityReadInProgress,
-                canRefreshActivity: !activityReadInProgress && model.state.pending == nil && model.connectionStatus(now: now) == .connected,
+                onRefreshActivity: onRefreshActivity, activityReadInProgress: reading,
+                canRefreshActivity: !reading && model.state.pending == nil && model.connectionStatus(now: now) == .connected,
                 onCommentOrigin: onCommentOrigin, onChooseCommentOrigin: canChooseOrigin ? sendCommentChange : nil,
                 commentEditingNotice: canChooseOrigin ? nil : commentEditingNotice(at: now),
                 commentEditingFailure: model.commentOriginFailure(for: card)?.title)
@@ -266,20 +267,20 @@ struct RemoteCardDetail: View {
         }
     }
 
-    private var activityReadInProgress: Bool {
-        model.isManuallyRefreshingContent || model.isSynchronizingDetails || model.detailState.isLoading()
+    private func activityReadInProgress(at now: Date) -> Bool {
+        model.isManuallyRefreshingContent || model.isSynchronizingDetails || model.detailState.isLoading(now: now)
     }
 
     private func refreshActivity() {
-        guard !activityReadInProgress, let card = boardCard else { return }
+        guard !activityReadInProgress(at: .now), let card = boardCard else { return }
         Task { await model.refreshDetailsFromGitLab(card: card) }
     }
 
     private var detailLoadingBanner: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        RemoteDeadlineTimeline(nextChange: model.nextDetailChange(after:)) { now in
             if boardCard != nil, model.supportsDetails, !model.isManuallyRefreshingContent,
-               model.connectionStatus(now: context.date) == .connected,
-               model.isSynchronizingDetails || model.detailState.isLoading(now: context.date) {
+               model.connectionStatus(now: now) == .connected,
+               model.isSynchronizingDetails || model.detailState.isLoading(now: now) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text(.RemoteDetail.remoteDetailLoading)
@@ -550,12 +551,11 @@ struct RemoteCardDetail: View {
     }
 
     private func detailReadStatus(_ loadedDetails: RemoteMRDetails?) -> some View {
-        // Each tick only reads cheap time-based state; the details were matched once by the caller.
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        RemoteDeadlineTimeline(nextChange: model.nextDetailChange(after:)) { now in
             VStack(alignment: .leading, spacing: 10) {
                 if boardCard == nil {
                     Text(.RemoteDetail.remoteDetailNoLongerCurrent).foregroundStyle(.orange)
-                } else if model.connectionStatus(now: context.date) != .connected {
+                } else if model.connectionStatus(now: now) != .connected {
                     Label(.RemoteDetail.remoteDetailCached, systemImage: "wifi.slash").foregroundStyle(.secondary)
                 } else if !model.supportsDetails {
                     Text(.RemoteDetail.remoteDetailUpdateMac).foregroundStyle(.secondary)
@@ -564,7 +564,7 @@ struct RemoteCardDetail: View {
                 } else if model.state.board?.partial == true {
                     Text(.Remote.remotePartial).foregroundStyle(.orange)
                 } else if loadedDetails == nil {
-                    if !model.isSynchronizingDetails, model.detailState.failure != nil || model.detailState.hasTimedOut(now: context.date) {
+                    if !model.isSynchronizingDetails, model.detailState.failure != nil || model.detailState.hasTimedOut(now: now) {
                         Text(.RemoteDetail.remoteDetailReadFailed)
                             .foregroundStyle(.orange)
                     }

@@ -697,11 +697,16 @@ import Testing
 
     @MainActor @Test func timeoutAndPartialReadNeverGrantCommandReadiness() throws {
         let board = board(), state = RemoteDetailState()
+        #expect(state.nextTimeChange(after: date) == nil)
         let request = try #require(state.begin(card: board.cards[0], board: board, now: date))
         #expect(state.isLoading(now: date))
+        let deadline = date.addingTimeInterval(45)
+        #expect(state.nextTimeChange(after: date) == deadline)
+        #expect(state.nextTimeChange(after: deadline) == nil)
         #expect(!state.isLoading(now: date.addingTimeInterval(46)))
         state.receive(.init(request: request, status: .unavailable), board: board)
         #expect(state.failure == .unavailable)
+        #expect(state.nextTimeChange(after: date) == nil)
         #expect(state.details(for: board.cards[0], board: board) == nil)
         let phone = RemotePhoneState()
         let challenge = phone.challenge(now: date)

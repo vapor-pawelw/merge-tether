@@ -236,6 +236,10 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     func nextConnectionChange(after now: Date) -> Date? {
         [state.nextTimeChange(after: now), connectingUntil > now ? connectingUntil : nil].compactMap { $0 }.min()
     }
+    /// An independent board refresh can extend the connection past the current detail read's deadline.
+    func nextDetailChange(after now: Date) -> Date? {
+        [nextConnectionChange(after: now), detailState.nextTimeChange(after: now)].compactMap { $0 }.min()
+    }
     /// Connecting, or connected while a snapshot is still awaited.
     func isLoadingBoard(now: Date = Date()) -> Bool {
         let status = connectionStatus(now: now)

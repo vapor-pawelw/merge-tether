@@ -999,6 +999,35 @@ import MergeTetherRemote
         #expect(model.state.result?.status == .uncertain)
     }
 
+    @Test func detailLoadDeadlineSurvivesABoardRefreshUntilTheResponseArrives() async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:42"
+        let capabilities = [RemoteMessage.detailsCapability, RemoteMessage.detailContextCapability]
+        model.connect()
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+        f.date += 8
+        await model.requestDetails(card: board.lanes[0].cards[0])
+        let request = try #require(model.detailState.pending)
+        let timeout = f.date.addingTimeInterval(45)
+        f.date += 17
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+        let connectionDeadline = f.date.addingTimeInterval(45)
+
+        #expect(model.nextConnectionChange(after: f.date) == connectionDeadline)
+        #expect(model.nextDetailChange(after: f.date) == timeout)
+        #expect(model.detailState.isLoading(now: timeout.addingTimeInterval(-1)))
+        #expect(model.detailState.hasTimedOut(now: timeout))
+        #expect(model.nextDetailChange(after: timeout) == connectionDeadline)
+
+        await f.transports[0].onMessage?(.init(type: .details,
+            detailResponse: .init(request: request, status: .current, details: .init(checkedAt: f.date))))
+        #expect(!model.detailState.isLoading(now: f.date))
+        #expect(model.nextDetailChange(after: f.date) == connectionDeadline)
+    }
+
     @Test func nextConnectionChangeIncludesTheConnectingDeadline() async throws {
         let fixture = try PhoneFixture(), model = fixture.model
         let start = fixture.date

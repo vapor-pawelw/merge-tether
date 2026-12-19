@@ -759,6 +759,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
     }
     public func isLoading(now: Date = Date()) -> Bool { pending != nil && now < deadline }
     public func hasTimedOut(now: Date = Date()) -> Bool { pending != nil && now >= deadline }
+    public func nextTimeChange(after now: Date) -> Date? { isLoading(now: now) ? deadline : nil }
     public func details(for card: RemoteCard, board: RemoteBoard) -> RemoteMRDetails? {
         guard let response, card.id == response.request.cardID, response.request.matches(board),
               board.card(id: card.id, matching: { $0 == card }) != nil else { return nil }

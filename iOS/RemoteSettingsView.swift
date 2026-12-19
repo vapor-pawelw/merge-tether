@@ -17,13 +17,14 @@ struct RemoteSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var now = Date.now
 
     var body: some View {
         NavigationStack {
             Form {
                 if route == .general {
-                    connectionSection
+                    RemoteDeadlineTimeline(nextChange: model.nextConnectionChange(after:)) { now in
+                        connectionSection(now: now)
+                    }
                     relaySection
                     draftRegenerationSection
                 }
@@ -41,21 +42,12 @@ struct RemoteSettingsView: View {
         .presentationDetents(route == .crashReporting && !dynamicTypeSize.isAccessibilitySize ? [.medium, .large] : [.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Color(uiColor: .systemGroupedBackground))
-        .task {
-            guard route == .general else { return }
-            while !Task.isCancelled {
-                now = .now
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            }
-        }
     }
 
-    private var connectionSection: some View {
+    private func connectionSection(now: Date) -> some View {
         let status = model.connectionStatus(now: now)
         return Section {
-            Label(status.title, systemImage: status.symbol)
-                .foregroundStyle(status == .connected ? Color.green : Color.secondary)
-                .accessibilityIdentifier("remote.settings.status")
+            status.label.accessibilityIdentifier("remote.settings.status")
 
             if model.paired {
                 Button { model.reconnect() } label: {
@@ -105,7 +97,8 @@ struct RemoteSettingsView: View {
                 Button { perform(.regenerateDrafts) } label: {
                     Label { Text(.DraftRegeneration.draftRegenerationAllAction) } icon: { CodingProviderIcon() }
                 }
-                .disabled(!model.draftRegenerationIsAvailable || !model.state.canAct(now: now))
+                .disabled(!model.draftRegenerationIsAvailable)
+                .modifier(RemoteActionAvailability(state: model.state))
                 .accessibilityIdentifier("draft-regeneration.all")
             }
         }

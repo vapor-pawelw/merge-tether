@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On iPhone and iPad, the board, settings and Details stop updating every second while idle. Details now track their own loading timeout across board refreshes.
 - Inbox on iPhone and iPad loads cards as you scroll. Large text gets more room, and VoiceOver reads the item count with the correct English and Polish plural forms.
 - Board cards on iPhone and iPad have larger action buttons. Large text fits with a column menu, scrollable notices and full card titles and warnings. iPad columns make better use of the screen width.
 - On iPhone and iPad, opening and updating Details does less work on large boards, including when paired with an older Mac.

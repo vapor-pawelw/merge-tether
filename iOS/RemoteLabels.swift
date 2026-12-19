@@ -171,6 +171,14 @@ extension RemotePhoneModel {
 }
 
 extension RemotePhoneConnectionStatus {
+    var label: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(self == .connected ? .green : .secondary)
+        }
+    }
+
     var title: LocalizedStringResource {
         switch self {
         case .unpaired: .Remote.remotePair

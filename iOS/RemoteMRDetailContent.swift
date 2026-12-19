@@ -552,8 +552,11 @@ private struct RemoteOriginResumeBanner: View {
     let onCommentOrigin: (RemoteCommentOriginRequest) -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let remaining = Int(resume.resumesAt.timeIntervalSince(context.date).rounded(.up))
+        RemoteDeadlineTimeline(nextChange: { now in
+            let seconds = resume.resumesAt.timeIntervalSince(now).rounded(.up)
+            return seconds > 0 ? resume.resumesAt.addingTimeInterval(1 - seconds) : nil
+        }) { now in
+            let remaining = Int(resume.resumesAt.timeIntervalSince(now).rounded(.up))
             if remaining > 0 {
                 VStack(alignment: .leading, spacing: 10) {
                     Label { Text(.RemoteDetail.remoteDetailOriginResume(resume.drafts)).font(.callout.weight(.medium)) } icon: {

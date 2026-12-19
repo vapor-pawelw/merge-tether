@@ -307,12 +307,7 @@ struct RemoteBoardView: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
                 layout {
                     HStack(spacing: 6) {
-                        Label {
-                            Text(status.title)
-                        } icon: {
-                            Image(systemName: status.symbol).foregroundStyle(status == .connected ? .green : .secondary)
-                        }
-                        .accessibilityIdentifier("remote.connection.status")
+                        status.label.accessibilityIdentifier("remote.connection.status")
                         if refreshing {
                             ProgressView().controlSize(.mini).frame(width: 16, height: 16)
                                 .accessibilityLabel(Text(.Remote.remoteRefreshData))
@@ -362,20 +357,15 @@ private struct RemoteCardCTAButton: View {
 // TimelineView inside ToolbarItem causes a continuous toolbar preference-update loop.
 private struct RemoteBoardRefreshButton: View {
     let model: RemotePhoneModel
-    @State private var now = Date()
 
     var body: some View {
-        Button { Task { await model.refreshContent(fromGitLab: true) } } label: {
-            Image(systemName: "arrow.clockwise")
-        }
-        .accessibilityLabel(Text(.Remote.remoteRefreshGitLabBoard))
-        .accessibilityIdentifier("remote.refresh")
-        .disabled(model.connectionStatus(now: now) != .connected || model.isManuallyRefreshingContent)
-        .task {
-            while !Task.isCancelled {
-                now = Date()
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+        RemoteDeadlineTimeline(nextChange: model.nextConnectionChange(after:)) { now in
+            Button { Task { await model.refreshContent(fromGitLab: true) } } label: {
+                Image(systemName: "arrow.clockwise")
             }
+            .accessibilityLabel(Text(.Remote.remoteRefreshGitLabBoard))
+            .accessibilityIdentifier("remote.refresh")
+            .disabled(model.connectionStatus(now: now) != .connected || model.isManuallyRefreshingContent)
         }
     }
 }
