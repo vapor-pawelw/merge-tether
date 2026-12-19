@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "draftPublication.emptyReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You have an empty pending review on GitHub. It blocks approval of this pull request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Na GitHubie masz pustą recenzję oczekującą na wysłanie. Blokuje ona zatwierdzenie tego PR-a."}}
+      }
+    },
+    "draftPublication.discardEmptyReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Discard empty review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odrzuć pustą recenzję"}}
+      }
+    },
+    "draftPublication.discardTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Discard this empty review on GitHub?"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odrzucić tę pustą recenzję na GitHubie?"}}
+      }
+    },
+    "draftPublication.discardMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "MergeTether will check that the review is still empty before deleting it. This action does not approve the pull request."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przed usunięciem MergeTether sprawdzi, czy recenzja nadal jest pusta. Ta czynność nie zatwierdza PR-a."}}
+      }
+    },
+    "draftPublication.discardFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn’t confirm that the review was discarded. Check your drafts on GitHub."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się potwierdzić odrzucenia recenzji. Sprawdź szkice na GitHubie."}}
+      }
+    },
     "draftPublication.confirmed.%lld.%lld": {
       "extractionState": "manual",
       "localizations": {

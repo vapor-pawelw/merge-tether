@@ -1,6 +1,26 @@
 import CryptoKit
 import Foundation
 
+/// A pending GitHub review may outlive its last comment. This is the exact
+/// review offered for manual discard, never an instruction to submit it.
+struct GitHubEmptyReview: Hashable, Sendable {
+    let host: String
+    let userID: Int
+    let accountRevision: UInt64
+    let requestID: ChangeRequestID
+    let pullID: String
+    let head: String
+    let base: String
+    let target: String
+    let reviewID: String
+    let updatedAt: String
+
+    func matches(_ request: ChangeRequest) -> Bool {
+        request.isOpen && request.mergeRequestID == requestID && request.github?.nodeID == pullID
+            && request.sha == head && request.diffRefs?.baseSHA == base && request.targetBranch == target
+    }
+}
+
 struct MergeRequestApprovalProgress: Equatable, Sendable {
     let completed: Int
     let required: Int
@@ -10,6 +30,7 @@ struct MergeRequestApprovalProgress: Equatable, Sendable {
     var approvalDates: [Int: Date] = [:]
     var currentApproverIDs: Set<Int>? = nil
     var userCanApprove: Bool? = nil
+    var emptyGitHubReview: GitHubEmptyReview?
     var isSatisfied: Bool { completed > 0 && (requirementsSatisfied ?? (required == 0 || completed >= required)) }
     init?(completed: Int, required: Int, approvedBy: [Todo.Author] = []) {
         guard required >= 0, completed >= 0 else { return nil }
@@ -88,6 +109,7 @@ struct ReviewApprovalCounts: Decodable, Sendable {
     private let iid: Int?
     private let approvedBy: [Approver]?
     let userCanApprove: Bool?
+    var emptyGitHubReview: GitHubEmptyReview?
 
     init(githubApprovals: [(Todo.Author, String?)], required: Int, satisfied: Bool, project: Int, number: Int, canApprove: Bool) {
         self.required = satisfied ? required : max(required, 1)
@@ -142,6 +164,7 @@ struct ReviewApprovalCounts: Decodable, Sendable {
         result?.requirementsSatisfied = remainingCount == 0
         result?.currentApproverIDs = approverIDs
         result?.userCanApprove = userCanApprove
+        result?.emptyGitHubReview = emptyGitHubReview
         for approver in approvedBy ?? [] {
             guard let date = MergeRequestReviewHistory.date(approver.approvedAt) else { continue }
             let previous = result?.approvalDates[approver.user.id] ?? .distantPast

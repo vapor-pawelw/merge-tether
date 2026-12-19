@@ -4,6 +4,131 @@ import Testing
 
 @MainActor
 struct GitHubDraftTests {
+    @Test(arguments: ["last-summary", "last-inline", "interrupted-inline", "earlier-head"])
+    func onlyAnExplicitDiscardReleasesAnEmptyPendingReview(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let previousOperation: String?
+        switch scenario {
+        case "interrupted-inline":
+            api.pendingReview = nil
+            api.stopAfter = "addPullRequestReview"
+            await #expect(throws: (any Error).self) {
+                _ = try await GitHubProvider(service: service).createDraft(
+                    .init(body: "A finding", path: "File.swift", line: 8, discussionID: nil),
+                    projectID: api.project, iid: api.iid, host: api.host, user: api.userID, expectedHead: api.head) { true }
+            }
+            api.offline = false
+            previousOperation = "addPullRequestReview"
+        case "earlier-head":
+            api.transformPull = { [unowned api] pull in
+                guard let id = api.pendingReview else { return }
+                var existing = api.review(id)
+                existing["commit"] = ["oid": String(repeating: "d", count: 40)]
+                pull["reviews"] = api.connection([existing])
+            }
+            previousOperation = nil
+        default:
+            if scenario == "last-summary" { api.summary = "Only summary" }
+            else { api.inline(67, "Only inline draft") }
+            let notes = try await api.drafts(service)
+            let draft = try #require(notes.first)
+            try await service.deleteDraftNote(projectID: api.project, iid: api.iid, draftID: try #require(draft.id),
+                                              host: api.host, expected: draft) { true }
+            previousOperation = scenario == "last-summary" ? "updatePullRequestReview" : "deletePullRequestReviewComment"
+        }
+        let remaining = try await api.drafts(service)
+        #expect(remaining.isEmpty && api.pendingReview != nil)
+        let before = try await service.fetchMergeRequestApprovalProgress(projectID: api.project, iid: api.iid, host: api.host)
+        #expect(before?.userCanApprove == false)
+        #expect(api.operations == [previousOperation].compactMap { $0 })
+        let review = try #require(before?.emptyGitHubReview)
+        try await service.discardEmptyGitHubReview(review) { true }
+        #expect(api.pendingReview == nil)
+        #expect(api.submitted.isEmpty && api.publishedReviews.isEmpty)
+        #expect(api.operations == [previousOperation].compactMap { $0 } + ["deletePullRequestReview"])
+        let after = try await service.fetchMergeRequestApprovalProgress(projectID: api.project, iid: api.iid, host: api.host)
+        #expect(after?.emptyGitHubReview == nil)
+        #expect(after?.userCanApprove == true)
+        try await service.approveMergeRequest(projectID: api.project, iid: api.iid, headSHA: api.head,
+                                              host: api.host, userID: api.userID) { true }
+        #expect(api.operations.last == "addPullRequestReview")
+    }
+
+    @Test(arguments: ["summary", "inline", "foreign", "ambiguous", "no-review", "recovering"])
+    func onlyASingleEmptyOwnReviewCanOfferDiscard(_ scenario: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        switch scenario {
+        case "summary": api.summary = " "
+        case "inline": api.inline(67, "Unpublished")
+        case "foreign":
+            var other = api.review(80)
+            other["author"] = ["login": "someone", "databaseId": 18] as InMemoryGitHub.JSON
+            let reviews = api.connection([other])
+            api.transformPull = { $0["reviews"] = reviews }
+        case "ambiguous":
+            let reviews = api.connection([api.review(80), api.review(81)])
+            api.transformPull = { $0["reviews"] = reviews }
+        case "no-review": api.pendingReview = nil
+        default: try installRecovery(for: api)
+        }
+        let progress = try await service.fetchMergeRequestApprovalProgress(projectID: api.project, iid: api.iid, host: api.host)
+        #expect(progress?.emptyGitHubReview == nil)
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test(arguments: ["summary", "inline", "replacement", "head", "base", "target", "account", "recovery", "cancelled", "lost-reply"])
+    func discardRechecksTheConfirmedReviewAfterAuthentication(_ change: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        let service = try await api.connect()
+        let progress = try await service.fetchMergeRequestApprovalProgress(projectID: api.project, iid: api.iid, host: api.host)
+        let review = try #require(progress?.emptyGitHubReview)
+        api.onRead = { [unowned api] path in
+            guard path == "user" else { return }
+            switch change {
+            case "summary": api.summary = "My new draft"
+            case "inline": api.inline(81, "My new draft")
+            case "replacement": api.pendingReview = 99
+            case "head": api.head = String(repeating: "d", count: 40)
+            case "base": api.base = String(repeating: "c", count: 40)
+            case "target": api.branch = "release"
+            case "account": api.userID += 1
+            case "recovery": try installRecovery(for: api)
+            case "lost-reply": api.stopAfter = "deletePullRequestReview"
+            default: break
+            }
+        }
+        await #expect(throws: (any Error).self) {
+            try await service.discardEmptyGitHubReview(review) { change != "cancelled" }
+        }
+        #expect(api.operations == (change == "lost-reply" ? ["deletePullRequestReview"] : []))
+        #expect(api.submitted.isEmpty && api.publishedReviews.isEmpty)
+        if change == "summary" { #expect(api.summary == "My new draft") }
+        if change == "inline" { #expect(api.pending.count == 1) }
+        if change == "replacement" { #expect(api.pendingReview == 99) }
+        if change == "recovery" { #expect(try api.store.load().transaction != nil) }
+        if change == "lost-reply" {
+            api.onRead = nil
+            api.offline = false
+            api.pendingReview = 99
+            await #expect(throws: (any Error).self) {
+                try await service.discardEmptyGitHubReview(review) { true }
+            }
+            #expect(api.pendingReview == 99 && api.operations == ["deletePullRequestReview"])
+        }
+    }
+
+    private func installRecovery(for api: InMemoryGitHub) throws {
+        var state = try api.store.load()
+        state.transaction = .init(pull: "pr13", review: "review80", head: api.head, base: api.base,
+                                  target: api.branch, selected: [], parked: [])
+        try api.store.save(state)
+    }
+
     @Test(arguments: [true, false])
     func readingAnInconsistentPendingReviewRetriesOnce(recoverable: Bool) async throws {
         let api = InMemoryGitHub()

@@ -1,5 +1,12 @@
 import Foundation
 
+extension CodeHostService {
+    func discardEmptyGitHubReview(_ review: GitHubEmptyReview, shouldProceed: @escaping CodeHostAuthorization) async throws {
+        guard let github = api as? GitHubProvider else { throw CancellationError() }
+        try await github.discardEmptyReview(review, shouldProceed: shouldProceed)
+    }
+}
+
 extension GitHubProvider {
     struct Mutation: Decodable {
         struct Result: Decodable {
@@ -38,6 +45,32 @@ extension GitHubProvider {
         let mutation: Mutation = try graphValue(result)
         guard mutation.operation.clientMutationId == identifier else { throw CodeHostError.decoding("Unconfirmed GitHub mutation") }
         return mutation.operation.record
+    }
+
+    /// Only the Mac confirmation can request this operation. Deleting a review
+    /// deletes all its comments, so recheck the complete conversation after auth.
+    fileprivate func discardEmptyReview(_ expected: GitHubEmptyReview, shouldProceed: @escaping Authorization) async throws {
+        let id = expected.requestID
+        let store = try draftStore(id.projectID, id.iid, expected.host)
+        let current: Authorization = {
+            self.service.accountRevision == expected.accountRevision && self.service.resolvedHost == expected.host
+                && self.service.authenticatedUserID == expected.userID && shouldProceed()
+        }
+        try await withDraftLock(store) {
+            guard current(), try store.load().transaction == nil else { throw CancellationError() }
+            let record = try await mutate("deletePullRequestReview",
+                input: ["pullRequestReviewId": expected.reviewID], host: expected.host,
+                returning: "record:pullRequestReview { id }", preflight: {
+                    let live = try await conversation(id.projectID, id.iid, expected.host)
+                    let state = try store.load()
+                    let pending = try live.pending(state)
+                    guard current(), state.transaction == nil, live.isOpen, live.pullID == expected.pullID,
+                          live.head == expected.head, live.base == expected.base, live.target == expected.target,
+                          pending.entries.isEmpty, let review = pending.review, review.id == expected.reviewID,
+                          review.updatedAt == expected.updatedAt else { throw CancellationError() }
+                }, shouldProceed: current)
+            guard record?.id == expected.reviewID else { throw CodeHostError.decoding("GitHub did not confirm review deletion") }
+        }
     }
 
     func drafts(_ project: Int, _ iid: Int, _ host: String, _ user: Int) async throws -> [ReviewDraft] {

@@ -29,6 +29,10 @@ extension GitHubProvider {
                 }
                 let nodes: [Event]
             }
+            let id: String
+            let state: String
+            let baseRefOid: String
+            let baseRefName: String
             let reviewRequests: Connection<Pull.ReviewRequest>
             let timelineItems: Requests
             let headRefOid: String
@@ -38,8 +42,9 @@ extension GitHubProvider {
             let latestOpinionatedReviews: Connection<Review>
             let reviews: Connection<Review>
         }
+        let revision = service.accountRevision
         let identity = """
-            headRefOid reviewDecision viewerDidAuthor
+            id state headRefOid baseRefOid baseRefName reviewDecision viewerDidAuthor
             reviewRequests(first:100) {
               totalCount pageInfo { hasNextPage endCursor }
               nodes { requestedReviewer { ... on User { databaseId login name avatarUrl } } }
@@ -76,8 +81,19 @@ extension GitHubProvider {
         let people = approved.compactMap { review in review.author.map { ($0.author, review.submittedAt) } }
         guard people.count == approved.count, Set(people.map { $0.0.id }).count == people.count,
               people.allSatisfy({ $0.0.id > 0 }) else { throw CodeHostError.decoding("Incomplete GitHub approval identities") }
-        let counts = ReviewApprovalCounts(githubApprovals: people, required: required, satisfied: satisfied,
-            project: projectID, number: iid, canApprove: !facts.viewerDidAuthor && !history.contains { $0.state == "PENDING" })
+        let pending = history.filter { $0.state == "PENDING" }
+        var counts = ReviewApprovalCounts(githubApprovals: people, required: required, satisfied: satisfied,
+            project: projectID, number: iid, canApprove: !facts.viewerDidAuthor && pending.isEmpty)
+        if pending.count == 1, let review = pending.first, review.body.isEmpty, review.comments.totalCount == 0,
+           !review.id.isEmpty, !review.updatedAt.isEmpty, facts.state == "OPEN", !facts.id.isEmpty,
+           !facts.baseRefName.isEmpty, CodeHostService.isFullGitSHA(facts.headRefOid), CodeHostService.isFullGitSHA(facts.baseRefOid),
+           revision == service.accountRevision, let store = try? draftStore(projectID, iid, host),
+           review.author?.databaseId == store.key.userID, !draftLocked(store),
+           let state = try? store.load(), state.transaction == nil {
+            counts.emptyGitHubReview = .init(host: host, userID: store.key.userID, accountRevision: revision,
+                requestID: .init(projectID: projectID, iid: iid), pullID: facts.id, head: facts.headRefOid,
+                base: facts.baseRefOid, target: facts.baseRefName, reviewID: review.id, updatedAt: review.updatedAt)
+        }
         var reviewers: [Int: ChangeReviewer] = [:]
         for review in history where review.state != "PENDING" {
             guard let actor = review.author, let authorID = actor.databaseId else { continue }
@@ -98,7 +114,7 @@ extension GitHubProvider {
             let user = WorkflowUser(id: person.id, username: person.username, name: person.name, avatarURL: person.avatarURL)
             reviewers[person.id] = .init(user: user, state: .unreviewed, createdAt: date)
         }
-        for review in history where review.state == "PENDING" {
+        for review in pending {
             guard let actor = review.author, let id = actor.databaseId, id == service.authenticatedUserID else { continue }
             reviewers[id] = .init(user: actor.workflowUser, state: .reviewStarted, createdAt: reviewers[id]?.createdAt)
         }
