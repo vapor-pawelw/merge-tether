@@ -85,7 +85,9 @@ struct RemoteCardDetail: View {
                     if let summary = current.businessDecisions {
                         RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
                     }
-                    draftSection(sections).id(RemoteDetailAnchor.destination(.drafts))
+                    if !sections.drafts.isEmpty {
+                        draftSection(sections).id(RemoteDetailAnchor.destination(.drafts))
+                    }
                     // Like the Mac detail, the decision and its controls lead; reference sections follow.
                     actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
                     if let shown { detailContent(shown) }
@@ -385,12 +387,12 @@ struct RemoteCardDetail: View {
         Task { await model.perform(card: confirmation.card, action: confirmation.action, argument: confirmation.argument) }
     }
 
-    @ViewBuilder
     private func draftSection(_ sections: RemoteCardSections) -> some View {
         let drafts = sections.drafts
-        if !drafts.isEmpty {
+        return RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
             let details = sections.details
             let actionCard = self.actionCard
+            let canAct = boardCard != nil && model.state.canAct(now: now)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
@@ -408,6 +410,7 @@ struct RemoteCardDetail: View {
                 if let card = boardCard, let publication = card.draftPublication,
                    let action = card.actions.first(where: { $0.id == RemoteDraftPublication.actionID }) {
                     draftPublicationControls(card: card, publication: publication, action: action)
+                        .disabled(!canAct)
                 }
                 ForEach(drafts) { draft in
                     let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
@@ -426,7 +429,7 @@ struct RemoteCardDetail: View {
                         extraContext: details?.draftContexts?[String(draft.id)],
                         proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
                         replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
-                        canAct: boardCard != nil && model.state.canAct(now: .now),
+                        canAct: canAct,
                         runningActionID: runningActionID,
                         onAction: showConfirmation, onRegenerate: regenerateDraftAction(draft))
                 }
@@ -437,7 +440,7 @@ struct RemoteCardDetail: View {
     private func draftPublicationControls(card: RemoteCard, publication: RemoteDraftPublication, action: RemoteAction) -> some View {
         let tokens = selectedDraftTokens ?? []
         let argument = publication.argument(selecting: tokens)
-        return ViewThatFits {
+        return ViewThatFits(in: .horizontal) {
             HStack {
                 clearDraftSelection
                 publishSelection(card, action: action, argument: argument, count: tokens.count)
@@ -447,12 +450,16 @@ struct RemoteCardDetail: View {
                 clearDraftSelection
             }
         }
-        .disabled(tokens.isEmpty || !model.state.canAct(now: .now))
+        .disabled(tokens.isEmpty)
     }
 
     private var clearDraftSelection: some View {
-        Button(.DraftPublication.draftPublicationClearSelection) { selectedDraftTokens = [] }
-            .buttonStyle(.borderless)
+        Button { selectedDraftTokens = [] } label: {
+            Text(.DraftPublication.draftPublicationClearSelection)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
     }
 
     private func publishSelection(_ card: RemoteCard, action: RemoteAction, argument: String?, count: Int) -> some View {
@@ -465,9 +472,11 @@ struct RemoteCardDetail: View {
         } label: {
             RemoteActionProgressLabel(running: runningActionID == action.id) {
                 Label(.DraftPublication.draftPublicationPublishSelected(count), systemImage: "paperplane")
+                    .frame(minHeight: 44)
             }
         }
         .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.roundedRectangle(radius: 12))
         .disabled(argument == nil)
         .accessibilityIdentifier("remote.publish-selection")
     }
@@ -496,6 +505,7 @@ struct RemoteCardDetail: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
+                .buttonBorderShape(.roundedRectangle(radius: 12))
                 .disabled(!model.draftRegenerationIsAvailable)
                 .accessibilityIdentifier("draft-regeneration.merge-request")
             }

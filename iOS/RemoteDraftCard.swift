@@ -16,47 +16,7 @@ struct RemoteDraftCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Label(.RemoteDetail.remoteDetailDraft, systemImage: "square.and.pencil")
-                    .font(.caption.weight(.medium)).foregroundStyle(.tint)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.08), in: Capsule())
-                Spacer(minLength: 0)
-                if let selection {
-                    Button { selection.wrappedValue.toggle() } label: {
-                        Image(systemName: selection.wrappedValue ? "checkmark.square.fill" : "square")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(.DraftPublication.draftPublicationSelect))
-                    .accessibilityAddTraits(selection.wrappedValue ? .isSelected : [])
-                    .accessibilityIdentifier("remote.select-draft.\(draft.id)")
-                    .disabled(!canAct)
-                    .discussionControl()
-                }
-                if let onRegenerate {
-                    Button(action: onRegenerate) {
-                        CodingProviderIcon().frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(.tint)
-                    .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationOneAction))
-                    .disabled(!canAct)
-                    .discussionControl()
-                    .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
-                }
-                if let ignoreFindingAction {
-                    let running = runningActionID == ignoreFindingAction.id
-                    Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
-                        RemoteActionProgressLabel(running: running) { Image(systemName: "trash") }
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel(Text(running ? .Remote.remoteRunning : .CommentReview.commentReviewIgnore))
-                    .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .disabled(!canAct)
-                    .discussionControl()
-                }
-            }
+            header
             if let recipients = draft.replyRecipients,
                let message = RemotePeopleMessage(.Board.boardReplyTo, people: recipients.map(PersonIdentity.init)) {
                 // A reply's thread ID means nothing to people; name who it answers instead.
@@ -136,6 +96,71 @@ struct RemoteDraftCard: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5) }
         .accessibilityIdentifier("remote.draft.\(draft.id)")
+    }
+
+    @ViewBuilder private var header: some View {
+        if selection == nil && onRegenerate == nil && ignoreFindingAction == nil {
+            draftBadge
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    draftBadge.fixedSize()
+                    Spacer(minLength: 0)
+                    draftActions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    draftBadge
+                    draftActions
+                }
+            }
+        }
+    }
+
+    private var draftBadge: some View {
+        Label(.RemoteDetail.remoteDetailDraft, systemImage: "square.and.pencil")
+            .font(.caption.weight(.medium)).foregroundStyle(.tint)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var draftActions: some View {
+        HStack(spacing: 8) {
+            if let selection {
+                Button { selection.wrappedValue.toggle() } label: {
+                    Image(systemName: selection.wrappedValue ? "checkmark.square.fill" : "square")
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(.DraftPublication.draftPublicationSelect))
+                .accessibilityAddTraits(selection.wrappedValue ? .isSelected : [])
+                .accessibilityIdentifier("remote.select-draft.\(draft.id)")
+                .disabled(!canAct)
+                .discussionControl()
+            }
+            if let onRegenerate {
+                Button(action: onRegenerate) {
+                    CodingProviderIcon().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(.tint)
+                .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationOneAction))
+                .disabled(!canAct)
+                .discussionControl()
+                .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
+            }
+            if let ignoreFindingAction {
+                let running = runningActionID == ignoreFindingAction.id
+                Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
+                    RemoteActionProgressLabel(running: running) { Image(systemName: "trash") }
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text(running ? .Remote.remoteRunning : .CommentReview.commentReviewIgnore))
+                .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .disabled(!canAct)
+                .discussionControl()
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     @ViewBuilder
