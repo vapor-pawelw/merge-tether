@@ -309,7 +309,6 @@ final class MergeWorkflowAutomation {
         Task {
             await monitor.poll(
                 glab: glab, host: host, user: user,
-                storeAdmissions: { self.admit($0, host: host, user: user) },
                 authored: authored,
                 enabled: rules.enabled, reviewSLA: Double(max(1, rules[.reviewWaiting].waitHours)) * 3600, trackedReviews: trackedReviews,
                 automationScope: observationScope, reviewHistory: settings.assistantHandoffs,
@@ -319,7 +318,7 @@ final class MergeWorkflowAutomation {
                         && self.settings.automation.hasAutomaticActionConsent && self.settings.automation.workflowRules == rules
                         && self.settings.effectiveAutomationScope == observationScope
                 },
-                deliver: { _ in } // The entire batch is already queued. Start once after the scan.
+                storeAdmissions: { self.admit($0, host: host, user: user) }
             )
             isPolling = false
             if let pending = pendingObservation {
@@ -476,11 +475,7 @@ final class MergeWorkflowAutomation {
             || canDiagnoseAfterInfrastructureRetry(entry, key: key)
     }
 
-    func receive(_ event: MergeWorkflowEvent, host: String, user: GitLabAuthenticatedUser) {
-        _ = admit([event], host: host, user: user)
-    }
-
-    private func admit(_ events: [MergeWorkflowEvent], host: String, user: GitLabAuthenticatedUser) -> Bool {
+    func admit(_ events: [MergeWorkflowEvent], host: String, user: GitLabAuthenticatedUser) -> Bool {
         var changed = false
         for event in events {
             guard let entry = admission(for: event, host: host, user: user) else { continue }

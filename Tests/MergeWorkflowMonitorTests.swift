@@ -12,7 +12,8 @@ struct MergeWorkflowMonitorTests {
         let key = "automation.mergeWorkflowBaselines.v1"
         let raw = Data("unsupported baseline history".utf8)
         defaults.set(raw, forKey: key)
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
         let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
@@ -22,7 +23,7 @@ struct MergeWorkflowMonitorTests {
         for _ in 0..<2 {
             let monitor = MergeWorkflowMonitor(defaults: defaults)
             await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events += $0; return true }
         }
 
         // then
@@ -34,35 +35,38 @@ struct MergeWorkflowMonitorTests {
 
     @Test func workflowEventsWaitForTheirBaselineWriteAndStayHeldAfterRestart() async throws {
         // given
-        let suite = "FailedWorkflowBaselineWrite.\(UUID())"
-        let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.rejectedKey = "automation.mergeWorkflowBaselines.v1"
-        let gitlab = persistenceGitLab()
-        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
-        let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
-            from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
-        var events: [MergeWorkflowEvent] = []
-        let monitor = MergeWorkflowMonitor(defaults: defaults)
+        let f = try PipelineFailureFixture()
+        defer { f.close() }
+        let key = "automation.mergeWorkflowBaselines.v1"
+        let defaults = try #require(PersistenceFaultDefaults(suiteName: f.suite))
+        defaults.rejectedKey = key
+        let state = SettingsManager(defaults: defaults)
+        let first = f.make(settings: state)
 
         // when
-        await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
-        defaults.rejectedKey = nil
-        let restarted = MergeWorkflowMonitor(defaults: defaults)
-        await restarted.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+        try await f.observe(first)
+        let queued = try #require(state.workflowActivity.first)
+        #expect(queued.state == .queued)
+        #expect(queued.event.jobID == f.failedJob.id)
+        #expect(!state.automaticActionsAllowed)
+        #expect(defaults.data(forKey: key) == nil)
+        #expect(f.starts == 0 && f.writes.isEmpty)
 
         // then
-        #expect(events.isEmpty)
-        #expect(!SettingsManager(defaults: defaults).automaticActionsAllowed)
+        let restored = SettingsManager(defaults: f.defaults)
+        #expect(restored.workflowActivity.map(\.id) == [queued.id])
+        try await f.observe(f.make(settings: restored))
+        #expect(restored.workflowActivity.map(\.state) == [.queued])
+        #expect(!restored.automaticActionsAllowed)
+        #expect(restored.assistantHandoffs.isEmpty)
+        #expect(f.starts == 0 && f.writes.isEmpty)
     }
 
-    private func persistenceGitLab() -> InMemoryGitLab {
+    private func pipelineGitLab(jobID: Int = 42) -> InMemoryGitLab {
         let gitlab = InMemoryGitLab()
         gitlab.handler = { call in
             if call.endpoint.contains("/pipelines/310/jobs") {
-                return InMemoryGitLab.output(#"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]"#)
+                return try InMemoryGitLab.json([["id": jobID, "status": "failed", "allow_failure": false, "failure_reason": "script_failure"]])
             }
             return try gitlab.unexpected(call)
         }
@@ -70,23 +74,12 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func pausedDraftFailureIsNotConsumedBeforeExplicitOptInEvenAcrossRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "DraftWorkflowPause.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          */pipelines/310/jobs*) printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed")
                 .replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#).utf8))
@@ -97,42 +90,27 @@ struct MergeWorkflowMonitorTests {
         var events: [MergeWorkflowEvent] = []
         let monitor = MergeWorkflowMonitor(defaults: defaults)
         await monitor.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events.append($0) }
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events += $0; return true }
         #expect(events.isEmpty)
         events.removeAll()
 
         scope.setEnabled(true, for: target, isDraft: true)
         let restarted = MergeWorkflowMonitor(defaults: defaults)
         await restarted.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events.append($0) }
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events += $0; return true }
         #expect(events.count == 1 && events.first?.mergeRequest.draft == true)
         await restarted.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events.append($0) }
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events += $0; return true }
         #expect(events.count == 1)
     }
 
     @Test func optingOutDuringWorkflowReadsPreservesThePendingEventForLaterOptIn() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "DraftWorkflowPolicyRace.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        cd "$(dirname "$0")"
-        case "$2" in
-          */pipelines/310/jobs*)
-            touch started
-            while [ ! -e release ]; do sleep 0.02; done
-            printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = pipelineGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed")
                 .replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#).utf8))
@@ -142,57 +120,41 @@ struct MergeWorkflowMonitorTests {
         let admittedScope = scope
         var events: [MergeWorkflowEvent] = []
         let monitor = MergeWorkflowMonitor(defaults: defaults)
-        let polling = Task {
-            await monitor.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: admittedScope,
-                isCurrent: { scope == admittedScope }) { events.append($0) }
+        gitlab.beforeCommand = { call in
+            if call.endpoint.contains("/pipelines/310/jobs") { scope.setEnabled(false, for: target, isDraft: true) }
         }
-        let started = directory.appending(path: "started")
-        for _ in 0..<500 where !FileManager.default.fileExists(atPath: started.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        scope.setEnabled(false, for: target, isDraft: true)
-        try Data().write(to: directory.appending(path: "release"))
-        await polling.value
-        #expect(FileManager.default.fileExists(atPath: started.path))
+        await monitor.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: admittedScope,
+            isCurrent: { scope == admittedScope }) { events += $0; return true }
+        #expect(scope != admittedScope)
         #expect(events.isEmpty)
-        events.removeAll()
+
+        gitlab.beforeCommand = nil
         scope.setEnabled(true, for: target, isDraft: true)
         let restarted = MergeWorkflowMonitor(defaults: defaults)
         await restarted.poll(glab: glab, host: target.host, user: .init(id: 1, username: target.username),
-            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events.append($0) }
+            authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200, automationScope: scope) { events += $0; return true }
         #expect(events.count == 1)
     }
 
     @Test func existingFailedPipelineIsDiscoveredOnFirstPollAndNotReplayedAfterRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "MergeWorkflowColdPipeline.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          */pipelines/310/jobs*) printf '%s' '[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]' ;;
-          *) exit 20 ;;
-        esac
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
         var events: [MergeWorkflowEvent] = []
-        for _ in 0..<2 {
+        for jobID in [42, 42, 43, 43] {
+            let gitlab = pipelineGitLab(jobID: jobID)
+            defer { gitlab.close() }
+            let glab = gitlab.service(host: "gitlab.example.test", username: "owner")
             let monitor = MergeWorkflowMonitor(defaults: defaults)
             await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-                               authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events += $0; return true }
+            #expect(events.map(\.jobID) == (jobID == 42 ? [42] : [42, 43]))
         }
-        #expect(events.count == 1)
-        #expect(events.first?.pipelineID == 310)
-        #expect(events.first?.jobID == 42)
+        #expect(events.allSatisfy { $0.pipelineID == 310 })
+        #expect(Set(events.map(\.identity)).count == 2)
     }
 
     @Test func currentApprovalDefersReviewUpdatesUntilGitLabResetsIt() async throws {
@@ -221,7 +183,8 @@ struct MergeWorkflowMonitorTests {
         var events: [MergeWorkflowEvent] = []
         func poll(_ monitor: MergeWorkflowMonitor) async {
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600) {
-                events.append($0)
+                events += $0
+                return true
             }
         }
         let monitor = MergeWorkflowMonitor(defaults: defaults)
@@ -244,27 +207,27 @@ struct MergeWorkflowMonitorTests {
         defer { fixture.cleanUp() }
         var events: [MergeWorkflowEvent] = []
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
         #expect(events.first?.kind == .reviewUpdate)
         #expect(events.first?.context.contains("discussion") == true)
         #expect(events.first?.reviewUpdateReasons == [.discussionsChanged])
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         let restarted = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 1)
 
         // Resolution changes do not invalidate the verdict's text or start another run.
         try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "\"resolved\":false", with: "\"resolved\":true"))
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 1)
         let edited = fixture.liveThreads.replacingOccurrences(of: "Other reviewer's condition", with: "Additional requirement")
         try fixture.write("threads", edited)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 2)
         #expect(Set(events.map(\.identity)).count == 2)
         try fixture.recordVerdict(threads: edited)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 2)
     }
 
@@ -275,14 +238,14 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: fixture.liveThreads)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
 
         // A rebase moves blob IDs and hunk offsets but keeps the MR's own changes.
         let rebased = String(repeating: "b", count: 40)
         try fixture.write("request", mergeRequest(13, sha: rebased, author: 2))
         try fixture.write("diff", "diff --git a/A b/A\nindex 3333333..4444444 100644\n@@ -10 +10,2 @@\n context\n+added line\n")
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
         let rebaseContext = try #require(events.last?.context)
         #expect(events.last?.reviewUpdateReasons == [.headChangedSameDiff])
@@ -295,7 +258,7 @@ struct MergeWorkflowMonitorTests {
         let changed = String(repeating: "c", count: 40)
         try fixture.write("request", mergeRequest(13, sha: changed, author: 2))
         try fixture.write("diff", "diff --git a/A b/A\n@@ -1 +1,3 @@\n context\n+added line\n+another line\n")
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 2)
         let incremental = try #require(events.last?.context)
         #expect(events.last?.reviewUpdateReasons == [.headChanged])
@@ -339,7 +302,7 @@ struct MergeWorkflowMonitorTests {
             let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: github.directory)
             var events: [MergeWorkflowEvent] = []
             await monitor.poll(glab: service, host: github.host, user: user, authored: [], enabled: [.reviewUpdate],
-                reviewSLA: 3600, reviewHistory: [run]) { events.append($0) }
+                reviewSLA: 3600, reviewHistory: [run]) { events += $0; return true }
             return events
         }
 
@@ -373,7 +336,7 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: original)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
 
         let changed = String(original.dropLast(3)) + #",{"id":102,"author":{"id":2},"system":false,"body":"I added a test"}]}]"#
@@ -384,7 +347,7 @@ struct MergeWorkflowMonitorTests {
         if update == "code-change" {
             try fixture.write("diff", "diff --git a/A b/A\n@@ -1 +1,2 @@\n context\n+new code\n")
         }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         let event = try #require(events.first)
         #expect(events.count == 1)
         #expect(event.noteIDs == [102])
@@ -408,10 +371,8 @@ struct MergeWorkflowMonitorTests {
         defer { fixture.cleanUp() }
         try fixture.recordVerdict(threads: fixture.liveThreads)
         func poll() async -> [MergeWorkflowEvent] {
-            var events: [MergeWorkflowEvent] = []
             let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-            await fixture.poll(monitor) { events.append($0) }
-            return events
+            return await fixture.poll(monitor)
         }
 
         #expect(await poll().isEmpty)
@@ -470,10 +431,8 @@ struct MergeWorkflowMonitorTests {
         defer { fixture.cleanUp() }
         try fixture.recordVerdict(threads: fixture.liveThreads)
         func poll() async -> [MergeWorkflowEvent] {
-            var events: [MergeWorkflowEvent] = []
             let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-            await fixture.poll(monitor) { events.append($0) }
-            return events
+            return await fixture.poll(monitor)
         }
         #expect(await poll().isEmpty)
         try fixture.write("request", mergeRequest(13, sha: reviewed, author: 2, target: "release"))
@@ -495,7 +454,7 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: fixture.liveThreads)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
 
         let target = change == "retarget" ? "release" : "parent"
         let request = mergeRequest(13, sha: head, author: 2, target: target)
@@ -504,7 +463,7 @@ struct MergeWorkflowMonitorTests {
         if change == "discussion" {
             try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "Other reviewer's condition", with: "New question"))
         }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         let event = try #require(events.first)
         let reason: ReviewLaunchReason = change == "retarget" ? .targetChanged :
             change == "metadata" ? .metadataChanged : .discussionsChanged
@@ -551,7 +510,7 @@ struct MergeWorkflowMonitorTests {
         func poll(_ history: [AssistantAutomationRunner.Handoff]) async {
             let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate],
-                reviewSLA: 3_600, reviewHistory: history) { events.append($0) }
+                reviewSLA: 3_600, reviewHistory: history) { events += $0; return true }
         }
         await poll([])
         #expect(events.isEmpty)
@@ -634,7 +593,8 @@ struct MergeWorkflowMonitorTests {
         func pollAfterRestart() async {
             let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3_600) {
-                events.append($0)
+                events += $0
+                return true
             }
         }
 
@@ -701,7 +661,8 @@ struct MergeWorkflowMonitorTests {
             var events: [MergeWorkflowEvent] = []
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate],
                 reviewSLA: 3_600, reviewHistory: SettingsManager(defaults: defaults).assistantHandoffs) {
-                events.append($0)
+                events += $0
+                return true
             }
             return events
         }
@@ -829,7 +790,8 @@ struct MergeWorkflowMonitorTests {
             var events: [MergeWorkflowEvent] = []
             let restored = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
             await restored.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600) {
-                events.append($0)
+                events += $0
+                return true
             }
             return events
         }
@@ -919,8 +881,8 @@ struct MergeWorkflowMonitorTests {
             let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
             var events: [MergeWorkflowEvent] = []
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3_600) {
-                events.append($0)
-                automation.receive($0, host: host, user: user)
+                events += $0
+                return automation.admit($0, host: host, user: user)
             }
             return events
         }
@@ -959,10 +921,10 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: fixture.liveThreads)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
         try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "Other reviewer's condition", with: "Additional requirement"))
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
         let context = try #require(events.last?.context)
         #expect(context.contains("new or edited since your review: 200."))
@@ -980,11 +942,11 @@ struct MergeWorkflowMonitorTests {
         }
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
         try fixture.write("threads", fixture.liveThreads)
         try fixture.write("drafts", "[]")
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
     }
 
@@ -998,14 +960,14 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: before)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
         let after = String(before.dropLast()) + """
             ,{"id":"new","notes":[{"id":300,"author":{"id":3},"system":false,"body":"Check the timeout","resolvable":true,"resolved":\(resolved)}]}]
             """
         try fixture.write("threads", after)
-        await fixture.poll(monitor) { events.append($0) }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
+        events += await fixture.poll(monitor)
         #expect(events.count == (resolved ? 0 : 1))
         if !resolved {
             #expect(events.first?.context.contains("new or edited since your review: 300.") == true)
@@ -1023,8 +985,8 @@ struct MergeWorkflowMonitorTests {
             host: "gitlab.example.test", projectID: 7, iid: 13, in: fixture.verdictDirectory)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
+        events += await fixture.poll(monitor)
         #expect(events.isEmpty)
     }
 
@@ -1035,30 +997,30 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: contextA)
         var events: [MergeWorkflowEvent] = []
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
 
         try fixture.recordVerdict(threads: fixture.liveThreads)
-        await fixture.poll(monitor) { events.append($0) }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
         try fixture.write("threads", contextA)
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 2)
 
         // A fresh manual review of A must permit a later A→B refresh, even though
         // head, note IDs, bodies and receipt fingerprint now repeat the first case.
         try fixture.recordVerdict(threads: contextA)
-        await fixture.poll(monitor) { events.append($0) }
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
+        events += await fixture.poll(monitor)
         let restarted = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 2)
         try fixture.write("threads", fixture.liveThreads)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 3)
         #expect(Set(events.map(\.identity)).count == 3)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 3)
     }
 
@@ -1069,22 +1031,22 @@ struct MergeWorkflowMonitorTests {
         try fixture.recordVerdict(threads: contextA)
         let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
         var events: [MergeWorkflowEvent] = []
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 1)
 
         // Each worker saves a fresh verdict, but the next discussion edit wins
         // the race before any poll can observe that verdict covering live text.
         try fixture.recordVerdict(threads: fixture.liveThreads)
         try fixture.write("threads", contextA)
-        await fixture.poll(monitor) { events.append($0) }
+        events += await fixture.poll(monitor)
         #expect(events.count == 2)
         try fixture.recordVerdict(threads: contextA)
         try fixture.write("threads", fixture.liveThreads)
         let restarted = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 3)
         #expect(Set(events.map(\.identity)).count == 3)
-        await fixture.poll(restarted) { events.append($0) }
+        events += await fixture.poll(restarted)
         #expect(events.count == 3)
     }
 
@@ -1137,10 +1099,16 @@ struct MergeWorkflowMonitorTests {
             try JSONEncoder().encode(verdict).write(to: file)
         }
 
-        func poll(_ monitor: MergeWorkflowMonitor, deliver: @MainActor (MergeWorkflowEvent) -> Void) async {
+        func poll(_ monitor: MergeWorkflowMonitor) async -> [MergeWorkflowEvent] {
+            var events: [MergeWorkflowEvent] = []
             await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
-                authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, deliver: deliver)
+                authored: [], enabled: [.reviewUpdate], reviewSLA: 3600) {
+                events += $0
+                return true
+            }
+            return events
         }
+
         func write(_ name: String, _ content: String) throws { try content.store(in: gitlab, as: name) }
         func cleanUp() {
             gitlab.close()
@@ -1164,9 +1132,6 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test func discoversNewEventsOnceAcrossPollsAndAppRestart() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "MergeWorkflowMonitorTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1178,30 +1143,28 @@ struct MergeWorkflowMonitorTests {
         let created = try #require(ISO8601DateFormatter().date(from: "2026-01-01T00:00:00Z"))
         let decoder = JSONDecoder()
         let selected = Set(MergeWorkflowTrigger.allCases)
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          *scope=all*reviewer_id=1*) file=assigned ;;
-          */11/discussions*) file=discussions ;;
-          */11/reviewers*) file=waiting ;;
-          */13/reviewers*) file=reviewer ;;
-          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
-          */pipelines/310/jobs*) file=jobs ;;
-          */merge_trains[?]*) file=train ;;
-          */merge_requests/12) file=parent ;;
-          */merge_requests/14) file=release ;;
-          /projects/7) file=project ;;
-          */blocks*|*/discussions*|*/reviewers*) printf '%s' '[]'; exit ;;
-          *) exit 20 ;;
-        esac
-        cat "${0%/*}/$file"
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: user.username)
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return try gitlab.response("assigned")
+            case let path where path.contains("/11/discussions?"): return try gitlab.response("discussions")
+            case let path where path.contains("/11/reviewers?"): return try gitlab.response("waiting")
+            case let path where path.contains("/13/reviewers?"): return try gitlab.response("reviewer")
+            case let path where path.hasSuffix("/approvals"): return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case let path where path.contains("/pipelines/310/jobs?"): return try gitlab.response("jobs")
+            case let path where path.contains("/merge_trains?"): return try gitlab.response("train")
+            case "/projects/7/merge_requests/12": return try gitlab.response("parent")
+            case "/projects/7/merge_requests/14": return try gitlab.response("release")
+            case "/projects/7": return try gitlab.response("project")
+            case let path where path.contains("/blocks?") || path.contains("/discussions?") || path.contains("/reviewers?"):
+                return InMemoryGitLab.output("[]")
+            default: return try gitlab.unexpected(call)
+            }
+        }
 
-        func fixture(_ name: String, _ json: String) throws { try write(json, to: directory.appending(path: name)) }
         let parentJSON = mergeRequest(12, sha: sha1, source: "parent", target: "main")
         let parent = try decoder.decode(GitLabMergeRequest.self, from: Data(parentJSON.utf8))
         let release = try decoder.decode(GitLabMergeRequest.self, from: Data(
@@ -1210,12 +1173,12 @@ struct MergeWorkflowMonitorTests {
         let ordinary = try decoder.decode(GitLabMergeRequest.self, from: Data(
             mergeRequest(15, sha: sha1, source: "ordinary", target: "main").utf8
         ))
-        try fixture("project", #"{"default_branch":"main"}"#)
-        try fixture("assigned", "[\(mergeRequest(13, sha: sha1, author: 2))]")
-        try fixture("reviewer", #"[{"user":{"id":1},"state":"reviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("waiting", #"[{"user":{"id":3},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("discussions", #"[{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false}]}]"#)
-        try fixture("train", #"[{"merge_request":{"iid":11,"project_id":7}}]"#)
+        gitlab.write("project", #"{"default_branch":"main"}"#)
+        gitlab.write("assigned", "[\(mergeRequest(13, sha: sha1, author: 2))]")
+        gitlab.write("reviewer", #"[{"user":{"id":1},"state":"reviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("waiting", #"[{"user":{"id":3},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("discussions", #"[{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false}]}]"#)
+        gitlab.write("train", #"[{"merge_request":{"iid":11,"project_id":7}}]"#)
 
         let running = mergeRequest(11, sha: sha1, pipeline: "running")
         let child = try decoder.decode(GitLabMergeRequest.self, from: Data(running.utf8))
@@ -1223,27 +1186,29 @@ struct MergeWorkflowMonitorTests {
         var delivered: [MergeWorkflowEvent] = []
         await monitor.poll(glab: glab, host: host, user: user, authored: [child, parent, release, ordinary],
                            enabled: selected, reviewSLA: 7_200, now: created.addingTimeInterval(3_600)) {
-            delivered.append($0)
+            delivered += $0
+            return true
         }
         #expect(delivered.isEmpty)
 
-        try fixture("assigned", "[\(mergeRequest(13, sha: sha2, author: 2))]")
-        try fixture("reviewer", #"[{"user":{"id":1},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
-        try fixture("discussions", """
+        gitlab.write("assigned", "[\(mergeRequest(13, sha: sha2, author: 2))]")
+        gitlab.write("reviewer", #"[{"user":{"id":1},"state":"unreviewed","created_at":"2026-01-01T00:00:00Z"}]"#)
+        gitlab.write("discussions", """
         [{"notes":[{"id":100,"author":{"id":3},"system":false,"resolvable":true,"resolved":false},
                    {"id":101,"author":{"id":3},"system":false,"resolvable":true,"resolved":false},
                    {"id":102,"author":{"id":1},"system":false,"resolvable":true,"resolved":false}]}]
         """)
-        try fixture("train", "[]")
-        try fixture("parent", mergeRequest(12, sha: sha1, source: "parent", target: "main", state: "merged"))
-        try fixture("release", mergeRequest(14, sha: sha1, source: "main", target: "release", state: "merged"))
-        try fixture("jobs", #"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"runner_system_failure"}]"#)
+        gitlab.write("train", "[]")
+        gitlab.write("parent", mergeRequest(12, sha: sha1, source: "parent", target: "main", state: "merged"))
+        gitlab.write("release", mergeRequest(14, sha: sha1, source: "main", target: "release", state: "merged"))
+        gitlab.write("jobs", #"[{"id":42,"status":"failed","allow_failure":false,"failure_reason":"runner_system_failure"}]"#)
         let blocked = mergeRequest(11, sha: sha1, blocker: "requested_changes", pipeline: "failed")
         let updated = try decoder.decode(GitLabMergeRequest.self, from: Data(blocked.utf8))
         let now = created.addingTimeInterval(10_800)
         await monitor.poll(glab: glab, host: host, user: user, authored: [updated, ordinary],
                            enabled: selected, reviewSLA: 7_200, now: now) {
-            delivered.append($0)
+            delivered += $0
+            return true
         }
         #expect(delivered.count == 6)
         #expect(Set(delivered.map(\.kind)) == selected)
@@ -1260,7 +1225,8 @@ struct MergeWorkflowMonitorTests {
         delivered.removeAll()
         await restarted.poll(glab: glab, host: host, user: user, authored: [updated, ordinary],
                              enabled: selected, reviewSLA: 7_200, now: now) {
-            delivered.append($0)
+            delivered += $0
+            return true
         }
         #expect(delivered.isEmpty)
     }
@@ -1283,10 +1249,6 @@ struct MergeWorkflowMonitorTests {
         "target_project_id":7,"target_branch":"\(target)","detailed_merge_status":"\(blocker)",
         "has_conflicts":false,"labels":[],"head_pipeline":\(head),"user":{"can_merge":true}}
         """
-    }
-
-    private func write(_ content: String, to url: URL) throws {
-        try Data(content.utf8).write(to: url)
     }
 
     @Test(arguments: [true, false])
@@ -1326,7 +1288,7 @@ struct MergeWorkflowMonitorTests {
         var events: [MergeWorkflowEvent] = []
         func poll(_ monitor: MergeWorkflowMonitor) async {
             await monitor.poll(glab: glab, host: host, user: user, authored: [],
-                enabled: [.reviewUpdate], reviewSLA: 3_600) { events.append($0) }
+                enabled: [.reviewUpdate], reviewSLA: 3_600) { events += $0; return true }
         }
 
         let monitor = MergeWorkflowMonitor(defaults: defaults)
@@ -1351,50 +1313,50 @@ struct MergeWorkflowMonitorTests {
     }
 
     @Test(arguments: [true, false]) func authorRepliesTriggerReReviewWithoutANewCommitAndSurviveRestart(assigned: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
         let suite = "AuthorReplyReReview.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = "gitlab.example.test"
         let user = GitLabAuthenticatedUser(id: 1, username: "owner")
         let request = mergeRequest(13, sha: String(repeating: "a", count: 40), author: 2)
-        try write(assigned ? "[\(request)]" : "[]", to: directory.appending(path: "assigned"))
-        try write(request, to: directory.appending(path: "request"))
-        try write(assigned ? #"[{"user":{"id":1},"state":"reviewed"}]"# : "[]", to: directory.appending(path: "reviewer"))
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: user.username)
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case let path where path.contains("reviewer_id=1"): return InMemoryGitLab.output(assigned ? "[\(request)]" : "[]")
+            case let path where path.contains("/reviewers?"):
+                return InMemoryGitLab.output(assigned ? #"[{"user":{"id":1},"state":"reviewed"}]"# : "[]")
+            case let path where path.hasSuffix("/approvals"): return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case let path where path.contains("/discussions?"): return try gitlab.response("threads")
+            case "/projects/7/merge_requests/13": return InMemoryGitLab.output(request)
+            default: return try gitlab.unexpected(call)
+            }
+        }
         let historical = #"{"id":"historical","notes":[{"id":90,"author":{"id":1},"system":false,"resolvable":true,"resolved":true},{"id":91,"author":{"id":2},"system":false,"resolvable":true,"resolved":true}]}"#
         let before = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false}]}]"#
         let after = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false},{"id":101,"author":{"id":2},"system":false}]}]"#
-        try write(before, to: directory.appending(path: "threads"))
-        let executable = directory.appending(path: "glab")
-        try write("""
-        #!/bin/sh
-        case "$2" in
-          *scope=all*reviewer_id=1*) file=assigned ;;
-          */reviewers*) file=reviewer ;;
-          */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
-          */discussions*) file=threads ;;
-          */merge_requests/13) file=request ;;
-          *) exit 1 ;;
-        esac
-        cat "${0%/*}/$file"
-        """, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        let glab = GlabService()
-        glab.glabPath = executable
+        gitlab.write("threads", before)
         let monitor = MergeWorkflowMonitor(defaults: defaults)
         var events: [MergeWorkflowEvent] = []
-        await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) { events.append($0) }
+        func poll(_ monitor: MergeWorkflowMonitor) async {
+            await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate],
+                reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) {
+                events += $0
+                return true
+            }
+        }
+        await poll(monitor)
         #expect(events.isEmpty)
-        try write(after, to: directory.appending(path: "threads"))
-        await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) { events.append($0) }
+        gitlab.write("threads", after)
+        await poll(monitor)
         #expect(events.count == 1)
         #expect(events.first?.kind == .reviewUpdate)
         #expect(events.first?.noteIDs == [101])
         events.removeAll()
         let restarted = MergeWorkflowMonitor(defaults: defaults)
-        await restarted.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, trackedReviews: [.init(host: host, projectID: 7, iid: 13)]) { events.append($0) }
+        await poll(restarted)
         #expect(events.isEmpty)
     }
 
@@ -1405,26 +1367,25 @@ extension MergeWorkflowMonitorTests {
         let suite = "WorkflowAdmissionWrite.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
         defer { gitlab.close() }
         let host = "gitlab.example.test"
         let glab = gitlab.service(host: host, username: "owner")
         let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
             from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
-        var attempted: [String] = []
-        var delivered: [String] = []
+        var attempted: [[String]] = []
 
-        for accepted in [false, true, true] {
+        for (accepted, attempts) in [(false, 1), (true, 2), (true, 2)] {
             let monitor = MergeWorkflowMonitor(defaults: defaults)
             await monitor.poll(glab: glab, host: host, user: .init(id: 1, username: "owner"),
-                storeAdmissions: { batch in
-                    attempted.append(contentsOf: batch.map(\.identity))
-                    return accepted
-                }, authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { delivered.append($0.identity) }
-            #expect(delivered.count == (accepted ? 1 : 0))
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { batch in
+                attempted.append(batch.map(\.identity))
+                return accepted
+            }
+            #expect(attempted.count == attempts)
         }
-        let id = try #require(delivered.first)
-        #expect(attempted == [id, id])
+        let id = try #require(attempted.first?.first)
+        #expect(attempted == [[id], [id]])
     }
 
     @Test func providerMonitorsPreserveOneAnothersCheckpointsAcrossRestart() async throws {
@@ -1434,7 +1395,7 @@ extension MergeWorkflowMonitorTests {
         let store = DurableSettingsStore(defaults: defaults)
         let first = MergeWorkflowMonitor(persistenceStore: store)
         let second = MergeWorkflowMonitor(persistenceStore: store)
-        let gitlab = persistenceGitLab()
+        let gitlab = pipelineGitLab()
         defer { gitlab.close() }
         var events: [String] = []
         func poll(_ monitor: MergeWorkflowMonitor, host: String) async throws {
@@ -1443,7 +1404,10 @@ extension MergeWorkflowMonitorTests {
                 .replacingOccurrences(of: "gitlab.example.test", with: host)
             let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
             await monitor.poll(glab: glab, host: host, user: .init(id: 1, username: "owner"),
-                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0.identity) }
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) {
+                events += $0.map(\.identity)
+                return true
+            }
         }
 
         try await poll(first, host: "gitlab.example.test")

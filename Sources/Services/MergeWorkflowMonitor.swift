@@ -140,7 +140,6 @@ final class MergeWorkflowMonitor {
 
     func poll(
         glab: GlabService, host: String, user: GitLabAuthenticatedUser,
-        storeAdmissions: @MainActor ([MergeWorkflowEvent]) -> Bool = { _ in true },
         authored: [GitLabMergeRequest], enabled: Set<MergeWorkflowTrigger>,
         reviewSLA: TimeInterval, now: Date = Date(),
         trackedReviews: Set<AssistantAutomationRunner.MergeRequestWork> = [],
@@ -148,7 +147,7 @@ final class MergeWorkflowMonitor {
         reviewHistory: [AssistantAutomationRunner.Handoff] = [],
         pendingReviewChecks: [MergeWorkflowEvent] = [],
         isCurrent: @MainActor () -> Bool = { true },
-        deliver: @MainActor (MergeWorkflowEvent) -> Void
+        storeAdmissions: @MainActor ([MergeWorkflowEvent]) -> Bool
     ) async {
         let boardFilter = glab.boardFilter
         guard !isPolling, !Task.isCancelled, isCurrent(), !boardFilter.isEmpty else { return }
@@ -242,7 +241,6 @@ final class MergeWorkflowMonitor {
             baselines = proposed
             baselineFingerprint = persistenceStore.savedFingerprint(forKey: Self.storageKey)
         }
-        for event in events { deliver(event) }
     }
 
     private func pipelineFailure(_ observation: Observation, snapshot: inout Snapshot) async -> MergeWorkflowEvent? {
