@@ -44,6 +44,43 @@ import MergeTetherRemote
         #expect(RemoteLaneRows(cards: [card, other]).positions != original)
     }
 
+    @Test(arguments: [CodeHost.gitLab, .gitHub])
+    func draftControlsMatchTheCountForUniqueNonemptyDraftsOnTheCurrentBoard(_ provider: CodeHost) async throws {
+        let f = try PhoneFixture(), model = f.model
+        let card = RemoteCard(id: provider.scopedCardID("mr:5:42"), title: "Test", project: "example/app", url: nil,
+            head: "abc", drafts: [
+                .init(id: 1, body: "First"), .init(id: 2, body: " \n\t"), .init(id: 3, body: "Duplicate"),
+                .init(id: 3, body: ""), .init(id: 0, body: "Invalid"), .init(id: 4, body: "Another")
+            ])
+        var board = f.board
+        board.lanes.append(.init(id: .reviewed, cards: [card]))
+        board.draftRegeneration = .init(card: .init(id: RemoteDraftRegenerationControl.cardID,
+            title: "", project: "", url: nil), count: 7)
+        let capability = [RemoteMessage.draftRegenerationCapability]
+        model.connect(); await model.refresh(); await f.reply(board: board)
+        #expect(model.draftRegenerationCount(for: .all) == 0)
+        #expect(model.draftRegenerationTargets(for: card.id) == nil)
+
+        await model.refresh(force: true); await f.reply(board: board, capabilities: capability)
+        let targets = try #require(model.draftRegenerationTargets(for: card.id))
+        #expect(targets.mergeRequest == .mergeRequest(projectID: 5, iid: 42))
+        #expect(model.draftRegenerationCount(for: targets.mergeRequest) == 2)
+        #expect(model.draftRegenerationCount(for: .all) == 7)
+        for id in 0...4 {
+            let scope = DraftRegenerationScope.draft(projectID: 5, iid: 42, draftID: id)
+            let eligible = id == 1 || id == 4
+            #expect(targets.draft(id) == (eligible ? scope : nil))
+            #expect(model.draftRegenerationCount(for: scope) == (eligible ? 1 : 0))
+        }
+
+        board.lanes[1].cards[0].head = nil
+        await model.refresh(force: true); await f.reply(board: board, capabilities: capability)
+        #expect(model.draftRegenerationTargets(for: card.id) == nil)
+        #expect(model.draftRegenerationCount(for: targets.mergeRequest) == 0)
+        #expect(await model.startDraftRegeneration(targets.mergeRequest, style: nil) == false)
+        #expect(f.transports[0].sent.compactMap(\.command).isEmpty)
+    }
+
     @Test func detailSectionsMatchAvailableDraftsAndControlsWhileReadingDetails() {
         var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app", url: nil,
             actions: [.init(id: "origin", kind: .setCommentOrigin, token: "1"),

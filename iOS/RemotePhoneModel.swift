@@ -78,6 +78,41 @@ struct RemoteCardSections {
     }
 }
 
+/// The request button and its draft rows share one eligibility check per snapshot.
+struct RemoteDraftRegenerationTargets {
+    private let projectID: Int
+    private let iid: Int
+    private let ids: Set<Int>
+
+    var mergeRequest: DraftRegenerationScope { .mergeRequest(projectID: projectID, iid: iid) }
+    var count: Int { ids.count }
+
+    func draft(_ id: Int) -> DraftRegenerationScope? {
+        ids.contains(id) ? .draft(projectID: projectID, iid: iid, draftID: id) : nil
+    }
+
+    init?(card: RemoteCard) {
+        let localID = card.localID
+        let parts = localID.split(separator: ":")
+        guard card.head != nil, parts.count == 3, parts[0] == "mr",
+              let projectID = Int(parts[1]), projectID > 0, let iid = Int(parts[2]), iid > 0,
+              localID == "mr:\(projectID):\(iid)" else { return nil }
+        var seen = Set<Int>(), eligible = Set<Int>()
+        for draft in card.drafts where draft.id > 0 {
+            // A duplicate is ambiguous even if only one copy has text.
+            if !seen.insert(draft.id).inserted {
+                eligible.remove(draft.id)
+            } else if !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                eligible.insert(draft.id)
+            }
+        }
+        guard !eligible.isEmpty else { return nil }
+        self.projectID = projectID
+        self.iid = iid
+        ids = eligible
+    }
+}
+
 @MainActor @Observable final class RemotePhoneModel {
     let relayConfiguration: RemoteRelayConfiguration
     private(set) var relayMismatch = false
@@ -1200,26 +1235,32 @@ struct RemoteCardSections {
 
     var draftRegenerationMergeRequestCount: Int { state.board?.draftRegeneration?.mergeRequestCount ?? 0 }
 
+    func draftRegenerationTargets(for cardID: RemoteCard.ID) -> RemoteDraftRegenerationTargets? {
+        guard supportsDraftRegeneration, let board = state.board, let control = board.draftRegeneration,
+              control.batch == nil, let card = board.card(id: cardID) else { return nil }
+        return RemoteDraftRegenerationTargets(card: card)
+    }
+
     func draftRegenerationCount(for scope: DraftRegenerationScope) -> Int {
         guard supportsDraftRegeneration, let board = state.board, let control = board.draftRegeneration else { return 0 }
         switch scope {
         case .all: return control.count
         case .mergeRequest(let projectID, let iid):
-            return regenerationDraftIDs(projectID: projectID, iid: iid, board: board).count
+            return regenerationTargets(projectID: projectID, iid: iid, board: board)?.count ?? 0
         case .draft(let projectID, let iid, let draftID):
-            return regenerationDraftIDs(projectID: projectID, iid: iid, board: board).contains(draftID) ? 1 : 0
+            return regenerationTargets(projectID: projectID, iid: iid, board: board)?.draft(draftID) != nil ? 1 : 0
         }
     }
 
-    private func regenerationDraftIDs(projectID: Int, iid: Int, board: RemoteBoard) -> Set<Int> {
-        guard let card = board.cards.first(where: { $0.localID == "mr:\(projectID):\(iid)" }),
-              card.head != nil else { return [] }
-        let grouped = Dictionary(grouping: card.drafts, by: \.id)
-        return Set(grouped.compactMap { id, drafts in
-            guard id > 0, drafts.count == 1,
-                  drafts.first?.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
-            return id
-        })
+    // Scopes from the sheet use local IDs. Recheck the latest board before submitting a command.
+    private func regenerationTargets(projectID: Int, iid: Int, board: RemoteBoard) -> RemoteDraftRegenerationTargets? {
+        let localID = "mr:\(projectID):\(iid)"
+        for lane in board.lanes {
+            if let index = lane.cards.indices.first(where: { lane.cards[$0].localID == localID }) {
+                return RemoteDraftRegenerationTargets(card: lane.cards[index])
+            }
+        }
+        return nil
     }
 
     func startDraftRegeneration(_ scope: DraftRegenerationScope, style: DraftRegenerationStyle?) async -> Bool {

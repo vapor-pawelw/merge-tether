@@ -86,7 +86,7 @@ struct RemoteCardDetail: View {
                         RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
                     }
                     if !sections.drafts.isEmpty {
-                        draftSection(sections).id(RemoteDetailAnchor.destination(.drafts))
+                        draftSection(sections)
                     }
                     // Like the Mac detail, the decision and its controls lead; reference sections follow.
                     actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
@@ -387,12 +387,15 @@ struct RemoteCardDetail: View {
         Task { await model.perform(card: confirmation.card, action: confirmation.action, argument: confirmation.argument) }
     }
 
+    @ViewBuilder
     private func draftSection(_ sections: RemoteCardSections) -> some View {
         let drafts = sections.drafts
-        return RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
-            let details = sections.details
-            let actionCard = self.actionCard
-            let canAct = boardCard != nil && model.state.canAct(now: now)
+        let details = sections.details
+        let actionCard = self.actionCard
+        let card = boardCard
+        let regeneration = model.draftRegenerationTargets(for: original.id)
+        RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
+            let canAct = card != nil && model.state.canAct(now: now)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
@@ -406,33 +409,38 @@ struct RemoteCardDetail: View {
                 Text(.RemoteDetail.remoteDetailPendingDraftsHelp)
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                draftRegenerationButton
-                if let card = boardCard, let publication = card.draftPublication,
+                draftRegenerationButton(regeneration)
+                if let card, let publication = card.draftPublication,
                    let action = card.actions.first(where: { $0.id == RemoteDraftPublication.actionID }) {
                     draftPublicationControls(card: card, publication: publication, action: action)
                         .disabled(!canAct)
                 }
-                ForEach(drafts) { draft in
-                    let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
-                    RemoteDraftCard(draft: draft,
-                        ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
-                        publishAction: actionCard?.draftPublication == nil
-                            ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,
-                        selection: entry.map { entry in
-                            Binding(get: { selectedDraftTokens?.contains(entry.token) == true }, set: { enabled in
-                                var tokens = selectedDraftTokens ?? []
-                                if enabled { tokens.insert(entry.token) }
-                                else { tokens.remove(entry.token) }
-                                selectedDraftTokens = tokens
-                            })
-                        },
-                        extraContext: details?.draftContexts?[String(draft.id)],
-                        proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
-                        replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
-                        canAct: canAct,
-                        runningActionID: runningActionID,
-                        onAction: showConfirmation, onRegenerate: regenerateDraftAction(draft))
-                }
+            }
+        }
+        .id(RemoteDetailAnchor.destination(.drafts))
+
+        // Keep rows in the parent lazy stack. A nested stack can move the scroll target as its height changes.
+        ForEach(drafts) { draft in
+            RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
+                let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
+                RemoteDraftCard(draft: draft,
+                    ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
+                    publishAction: actionCard?.draftPublication == nil
+                        ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,
+                    selection: entry.map { entry in
+                        Binding(get: { selectedDraftTokens?.contains(entry.token) == true }, set: { enabled in
+                            var tokens = selectedDraftTokens ?? []
+                            if enabled { tokens.insert(entry.token) }
+                            else { tokens.remove(entry.token) }
+                            selectedDraftTokens = tokens
+                        })
+                    },
+                    extraContext: details?.draftContexts?[String(draft.id)],
+                    proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
+                    replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
+                    canAct: card != nil && model.state.canAct(now: now),
+                    runningActionID: runningActionID,
+                    onAction: showConfirmation, onRegenerate: regenerateDraftAction(regeneration?.draft(draft.id)))
             }
         }
     }
@@ -481,42 +489,28 @@ struct RemoteCardDetail: View {
         .accessibilityIdentifier("remote.publish-selection")
     }
 
-    private var draftMergeRequest: (projectID: Int, iid: Int)? {
-        guard let card = boardCard else { return nil }
-        let parts = card.localID.split(separator: ":")
-        guard parts.count == 3, parts[0] == "mr", let projectID = Int(parts[1]), let iid = Int(parts[2]),
-              projectID > 0, iid > 0 else { return nil }
-        return (projectID, iid)
-    }
-
     @ViewBuilder
-    private var draftRegenerationButton: some View {
+    private func draftRegenerationButton(_ targets: RemoteDraftRegenerationTargets?) -> some View {
         if let phase = model.draftRegenerationBatch?.phase {
             Button { regenerationPresentation = .init(scope: nil) } label: {
                 Label { Text(phase.regenerationTitle) } icon: { CodingProviderIcon() }
                     .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-        } else if model.supportsDraftRegeneration, let target = draftMergeRequest {
-            let scope = DraftRegenerationScope.mergeRequest(projectID: target.projectID, iid: target.iid)
-            if model.draftRegenerationCount(for: scope) > 0 {
-                Button { regenerationPresentation = .init(scope: scope) } label: {
-                    Label { Text(.DraftRegeneration.draftRegenerationMrAction) } icon: { CodingProviderIcon() }
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.roundedRectangle(radius: 12))
-                .disabled(!model.draftRegenerationIsAvailable)
-                .accessibilityIdentifier("draft-regeneration.merge-request")
+        } else if let targets {
+            Button { regenerationPresentation = .init(scope: targets.mergeRequest) } label: {
+                Label { Text(.DraftRegeneration.draftRegenerationMrAction) } icon: { CodingProviderIcon() }
+                    .frame(minHeight: 44)
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .disabled(!model.draftRegenerationIsAvailable)
+            .accessibilityIdentifier("draft-regeneration.merge-request")
         }
     }
 
-    private func regenerateDraftAction(_ draft: RemoteDraft) -> (() -> Void)? {
-        guard model.supportsDraftRegeneration, model.draftRegenerationBatch == nil,
-              let target = draftMergeRequest else { return nil }
-        let scope = DraftRegenerationScope.draft(projectID: target.projectID, iid: target.iid, draftID: draft.id)
-        guard model.draftRegenerationCount(for: scope) > 0 else { return nil }
+    private func regenerateDraftAction(_ scope: DraftRegenerationScope?) -> (() -> Void)? {
+        guard let scope else { return nil }
         return {
             guard model.draftRegenerationIsAvailable else { return }
             regenerationPresentation = .init(scope: scope)
