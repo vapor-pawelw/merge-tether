@@ -16,7 +16,7 @@ import MergeTetherRemote
         harness.settings.automation.publicationMode = .disabled
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: "me", projectID: 1, iid: 2)
         try await completeSharedAuthorFeedback(harness)
-        try await harness.poll()
+        try await harness.pollAndWaitForAuthorFeedback()
         let displayed = try #require(harness.monitor.currentOpenItems.first)
         #expect(displayed.requiresCommentReview && displayed.canFinishCommentReview)
         #expect(displayed.manualReplies?.noteIDs == [40])
@@ -122,13 +122,7 @@ import MergeTetherRemote
             unconfirmed: evidence == "unconfirmed", requested: true, headSHA: evidence == "old-head" ? "older" : head)
 
         try await completeSharedAuthorFeedback(harness)
-        try await harness.poll()
-        let coordinator = try #require(harness.monitor.authorFeedbackCoordinator)
-        let deadline = ContinuousClock.now + .seconds(5)
-        while coordinator.status(projectID: 1, iid: 2)?.phase == .checking {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await harness.pollAndWaitForAuthorFeedback()
 
         let item = try #require(harness.monitor.currentOpenItems.first)
         let waiting = evidence == "pending" || evidence == "started"
@@ -657,6 +651,17 @@ import MergeTetherRemote
                 try await Task.sleep(for: .milliseconds(20))
             }
             try #require(!monitor.isLoading && !monitor.hasError)
+        }
+
+        // A refresh can start another feedback check that temporarily hides card actions.
+        func pollAndWaitForAuthorFeedback() async throws {
+            try await poll()
+            let coordinator = try #require(monitor.authorFeedbackCoordinator)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while coordinator.status(projectID: 1, iid: 2)?.phase == .checking {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
 
         func settleVerification() async throws {
