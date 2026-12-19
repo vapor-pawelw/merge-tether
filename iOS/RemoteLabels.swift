@@ -107,26 +107,70 @@ struct RemoteRestoredActionNotice: View {
     let model: RemotePhoneModel
 
     var body: some View {
-        if model.state.isRecoveringCommand || model.restoredActionResult != nil {
-            HStack(spacing: 12) {
-                if model.state.isRecoveringCommand {
-                    ProgressView { Text(.Remote.remoteCheckingPreviousAction) }
-                        .controlSize(.small)
-                } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.resultTitle)
-                        if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
+        if model.state.isRecoveringCommand {
+            ProgressView { Text(.Remote.remoteCheckingPreviousAction) }
+                .controlSize(.small)
+                .padding()
+                .accessibilityIdentifier("remote.restored-action-result")
+        } else if let result = model.restoredActionResult {
+            RemoteActionResultNotice(model: model, result: result)
+                .accessibilityIdentifier("remote.restored-action-result")
+        }
+    }
+}
+
+struct RemoteActionResultNotice: View {
+    let model: RemotePhoneModel
+    let result: RemoteCommandResult
+    @State private var failedAcknowledgement: UUID?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            HStack(alignment: .top, spacing: 10) {
+                statusIcon.font(.title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    if let message = result.message { Text(verbatim: message) }
+                    else { Text(model.resultTitle) }
+                    if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
+                    if result.status != .running {
+                        Text(failedAcknowledgement == result.id
+                             ? .RemoteDetail.remoteDetailAcknowledgementFailed : .RemoteDetail.remoteDetailActionsPaused)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Spacer(minLength: 0)
-                    Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
-                        .frame(minHeight: 44)
                 }
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.callout)
-            .padding(.horizontal, 16).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.bar)
-            .accessibilityIdentifier("remote.restored-action-result")
+            if result.status != .running {
+                Button(.RemoteDetail.remoteDetailAcknowledgeResult) {
+                    guard model.state.result?.id == result.id else { return }
+                    model.state.acknowledgeResult()
+                    if model.state.result?.id == result.id { failedAcknowledgement = result.id }
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
+                .fixedSize()
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder private var statusIcon: some View {
+        switch result.status {
+        case .running: ProgressView().controlSize(.small)
+        case .completed, .checked, .queued, .inTrain:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityHidden(true)
+        case .partial, .failed, .changed, .limit, .uncertain:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
         }
     }
 }

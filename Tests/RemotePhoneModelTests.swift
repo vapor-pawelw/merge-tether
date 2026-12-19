@@ -3,6 +3,43 @@ import Testing
 import MergeTetherRemote
 
 @MainActor @Suite struct RemotePhoneModelTests {
+    @Test func mergeResultAllowsLocalDraftSelectionButBlocksPublicationUntilAcknowledged() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let merge = RemoteAction(id: "enqueueMerge", kind: .enqueueMerge, token: "checked")
+        let publish = RemoteAction(id: RemoteDraftPublication.actionID, kind: .publish, token: "publication")
+        let token = String(repeating: "a", count: 64)
+        var board = f.board
+        var card = RemoteCard(id: "mr:1:2", title: "Retry", project: "example", url: nil,
+            drafts: [.init(id: 1, body: "Cover the retry")], actions: [merge, publish])
+        card.draftPublication = .init(drafts: [.init(id: 1, token: token, selectedByDefault: true)])
+        board.lanes[0].cards = [card]
+        model.connect(); await model.refresh(); await f.reply(board: board)
+        let transport = f.transports[0]
+        transport.onCommand = { command in
+            #expect(!model.canEditDraftSelection)
+            let status: RemoteCommandResult.Status = command.actionID == merge.id ? .inTrain : .completed
+            await transport.onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
+        }
+
+        await model.perform(card: card, action: merge)
+        await f.reply(board: board)
+        #expect(model.canEditDraftSelection)
+        let argument = try #require(card.draftPublication?.argument(selecting: [token]))
+        await model.perform(card: card, action: publish, argument: argument)
+        #expect(transport.sent.compactMap(\.command).map(\.actionID) == [merge.id])
+        #expect(model.state.result?.status == .inTrain && f.pendingRecovery != nil)
+        #expect(!model.state.canAct(now: f.date))
+
+        model.state.acknowledgeResult()
+        #expect(model.state.canAct(now: f.date) && f.pendingRecovery == nil)
+        #expect(transport.sent.compactMap(\.command).count == 1)
+
+        await model.perform(card: card, action: publish, argument: argument)
+        let commands = transport.sent.compactMap(\.command)
+        #expect(commands.map(\.actionID) == [merge.id, publish.id])
+        #expect(commands.last?.argument == argument)
+    }
+
     @Test(arguments: [RemoteCommandResult.Status.changed, .uncertain, .queued])
     func refreshesGitLabAfterAnUnresolvedMergeWithoutRepeatingTheCommand(_ status: RemoteCommandResult.Status) async throws {
         let f = try PhoneFixture(), model = f.model
@@ -1199,6 +1236,7 @@ import MergeTetherRemote
         await transport.onMessage?(.init(type: .snapshot, challenge: transport.sent.last?.challenge, board: board))
         #expect(model.connectionStatus(now: fixture.date) == .connected)
         #expect(!model.state.canAct(now: fixture.date))
+        #expect(!model.canEditDraftSelection)
     }
 
     @Test func transportFailureIsVisibleAndExplicitReconnectCanRecover() async throws {
@@ -1368,6 +1406,7 @@ import MergeTetherRemote
         await current.onMessage?(.init(type: .receiptResult, challenge: UUID(), result: .init(id: command.id, status: .completed)))
         #expect(restarted.state.result == nil)
         #expect(!restarted.state.canAct(now: fixture.date))
+        #expect(!restarted.canEditDraftSelection)
         await current.onMessage?(.init(type: .receiptResult, challenge: current.sent.last?.challenge, result: .init(id: command.id, status: .running)))
         #expect(restarted.state.result == nil)
         #expect(!restarted.state.canAct(now: fixture.date))
@@ -1381,6 +1420,8 @@ import MergeTetherRemote
         restarted.state.acknowledgeResult()
         #expect(restarted.state.result?.status == .completed)
         #expect(fixture.pendingRecovery != nil)
+        #expect(restarted.canEditDraftSelection)
+        #expect(!restarted.state.canAct(now: fixture.date))
         fixture.recoveryFailure = nil
         restarted.state.acknowledgeResult()
         #expect(restarted.state.result == nil)

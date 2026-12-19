@@ -323,7 +323,8 @@ separate Apple account requirements and is not provided by Cloudflare Free.
 
 Debug-only UI fixtures use `--remote-preview` (synthetic board),
 `--remote-preview-connecting`, `--remote-preview-offline` and `--remote-preview-failed`.
-They inject an in-memory pairing/transport and never open Keychain or the network.
+Use `--remote-preview-draft-selection` to check a limited preview with four selected drafts. In Details, choose **Set to auto-merge** under **Actions** to show the merge train result and try changing the local selection before acknowledging it.
+The fixtures inject an in-memory pairing/transport and never open Keychain or the network.
 The board fixture delays a manually reconnected snapshot to expose reconnect progress.
 `RemotePhoneModelTests` compiles the same iOS model into the isolated macOS test target;
 its memory transport and clock cover lifecycle, stale callbacks, trust changes and
@@ -387,7 +388,9 @@ is tied to the Mac's saved completion record. Existing v2 pairing remains valid.
 
 ### Refresh and open Details
 
-Pull down a board column or the Inbox list to get the latest data available on the Mac. The Mac's own schedule refreshes GitLab. Use the board toolbar arrow to refresh the whole GitLab board. In MR Details, use the toolbar arrow to refresh that MR. If board data is incomplete, this arrow refreshes the board so actions can become available again. Drag the sheet handle down to dismiss Details. Concurrent refresh requests share one operation. A terminal result for the phone's pending action, including a recovered receipt, requests the Mac's current board with a new challenge. A pre-action heartbeat cannot satisfy that request or overwrite its response. Results that need acknowledgement stay visible at the top of open Details. Actions are never replayed as part of refreshing.
+Pull down a board column or the Inbox list to get the latest data available on the Mac. The Mac's own schedule refreshes GitLab. Use the board toolbar arrow to refresh the whole GitLab board. In MR Details, use the toolbar arrow to refresh that MR. If board data is incomplete, this arrow refreshes the board so actions can become available again. Drag the sheet handle down to dismiss Details. Concurrent refresh requests share one operation. A terminal result for the phone's pending action, including a recovered receipt, requests the Mac's current board with a new challenge. A pre-action heartbeat cannot satisfy that request or overwrite its response. Actions are never replayed as part of refreshing.
+
+If a previous action's result appears at the top of Details, tap **Got it** to acknowledge it before sending another command to the Mac. You can still change which drafts are selected on the phone. Acknowledging a result never publishes anything. **Publish** asks you to confirm the selection, and the menu on each draft offers regeneration and dismissal when available. **Limited preview** means the Mac sent an excerpt of the discussion. It does not prevent publishing the drafts on a current, complete board.
 
 An outdated Details response reconciles with the board on the Mac and retries the detail read. During an action, the read waits for its result. Recovery is bounded to two automatic board reloads per failed read sequence. Use the Details toolbar arrow to retry after a failure. Existing details stay visible during background and manual refreshes, including failed refreshes, and are never carried across account or session changes. Manual refresh shows progress. Closing Details cancels its subscription and prevents subsequent board refreshes from reopening it.
 

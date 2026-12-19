@@ -205,19 +205,155 @@
         }
       }
     },
+    "remoteDetail.acknowledgeResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Got it"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rozumiem"
+          }
+        }
+      }
+    },
+    "remoteDetail.actionsPaused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acknowledge this result to resume actions."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Potwierdź wynik, aby odblokować akcje."
+          }
+        }
+      }
+    },
+    "remoteDetail.acknowledgementFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save your acknowledgement. Try again."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie udało się zapisać potwierdzenia. Spróbuj ponownie."
+          }
+        }
+      }
+    },
+    "remoteDetail.limitedPreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limited preview"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skrócony podgląd"
+          }
+        }
+      }
+    },
+    "remoteDetail.regenerateDrafts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Regenerate…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przegeneruj…"
+          }
+        }
+      }
+    },
+    "remoteDetail.selectAllDrafts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select all"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaznacz wszystkie"
+          }
+        }
+      }
+    },
+    "remoteDetail.clearDraftSelection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear selection"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Odznacz"
+          }
+        }
+      }
+    },
+    "remoteDetail.draftActions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft actions"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Działania na szkicu"
+          }
+        }
+      }
+    },
     "remoteDetail.pendingDrafts": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unpublished comments"
+            "value": "Comment drafts"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nieopublikowane komentarze"
+            "value": "Szkice komentarzy"
           }
         }
       }
@@ -228,13 +364,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These comments are private until they are published."
+            "value": "Private until published"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Te komentarze pozostają prywatne do czasu publikacji."
+            "value": "Prywatne do czasu publikacji"
           }
         }
       }

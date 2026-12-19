@@ -1079,6 +1079,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         }
     }
 
+    // Selection only changes the local draft tokens. Sending them still requires canAct and a fresh confirmation.
+    var canEditDraftSelection: Bool {
+        state.board?.partial == false && state.pending == nil && !state.isRecoveringCommand && state.result?.status != .running
+    }
+
     // MARK: - Draft regeneration
 
     var draftRegenerationIsAvailable: Bool {

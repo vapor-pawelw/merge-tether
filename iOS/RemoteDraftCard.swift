@@ -10,82 +10,46 @@ struct RemoteDraftCard: View {
     var proposedSolution = false
     var replyThread: RemoteDetailThread? = nil
     let canAct: Bool
+    var canSelect = false
     var runningActionID: String? = nil
     let onAction: (RemoteAction) -> Void
     var onRegenerate: (() -> Void)? = nil
 
+    @State private var showingContext = false
+
+    private var hasControls: Bool {
+        selection != nil || ignoreFindingAction != nil || onRegenerate != nil || publishAction != nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Label(.RemoteDetail.remoteDetailDraft, systemImage: "square.and.pencil")
-                    .font(.caption.weight(.medium)).foregroundStyle(.tint)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.08), in: Capsule())
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 10) {
+            if !hasControls { draftLabel }
+            HStack(spacing: 6) {
                 if let selection {
                     Button { selection.wrappedValue.toggle() } label: {
-                        Image(systemName: selection.wrappedValue ? "checkmark.square.fill" : "square")
-                            .frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: selection.wrappedValue ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .accessibilityLabel(Text(.DraftPublication.draftPublicationSelect))
                     .accessibilityAddTraits(selection.wrappedValue ? .isSelected : [])
                     .accessibilityIdentifier("remote.select-draft.\(draft.id)")
-                    .disabled(!canAct)
+                    .disabled(!canSelect)
                     .discussionControl()
+                    .padding(.leading, -10)
                 }
-                if let onRegenerate {
-                    Button(action: onRegenerate) {
-                        CodingProviderIcon().frame(minWidth: 44, minHeight: 44)
-                    }
-                    .buttonStyle(.plain).foregroundStyle(.tint)
-                    .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationOneAction))
-                    .disabled(!canAct)
-                    .discussionControl()
-                    .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
-                }
-                if let ignoreFindingAction {
-                    let running = runningActionID == ignoreFindingAction.id
-                    Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
-                        RemoteActionProgressLabel(running: running) { Image(systemName: "trash") }
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel(Text(running ? .Remote.remoteRunning : .CommentReview.commentReviewIgnore))
-                    .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .disabled(!canAct)
-                    .discussionControl()
+                draftContext
+                if ignoreFindingAction != nil || onRegenerate != nil {
+                    Spacer(minLength: 0)
+                    draftMenu.padding(.trailing, -10)
                 }
             }
-            if let recipients = draft.replyRecipients,
-               let message = RemotePeopleMessage(.Board.boardReplyTo, people: recipients.map(PersonIdentity.init)) {
-                // A reply's thread ID means nothing to people; name who it answers instead.
-                Label {
-                    PeopleMessageLabel(message: message)
-                } icon: {
-                    Image(systemName: "arrowshape.turn.up.left")
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("remote.draft-recipients.\(draft.id)")
-            } else if let context = draft.context, !context.isEmpty {
-                DisclosureGroup {
-                    Text(verbatim: context).font(.caption.monospaced())
-                        .foregroundStyle(.secondary).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 6)
-                } label: {
-                    Label {
-                        Text(verbatim: context.split(separator: "/").last.map(String.init) ?? context)
-                            .lineLimit(1).truncationMode(.middle)
-                    } icon: { Image(systemName: "text.alignleft") }
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .discussionControl()
-                    .accessibilityLabel(Text(.RemoteDetail.remoteDetailContext) + Text(verbatim: ": " + context))
-                }
-                .tint(.secondary)
-                .accessibilityIdentifier("remote.draft-context.\(draft.id)")
+            if showingContext, let context = draft.context {
+                Text(verbatim: context).font(.caption.monospaced())
+                    .foregroundStyle(.secondary).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let replyThread, !replyThread.notes.isEmpty {
                 RemoteDraftReplyContext(thread: replyThread)
@@ -136,6 +100,70 @@ struct RemoteDraftCard: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5) }
         .accessibilityIdentifier("remote.draft.\(draft.id)")
+    }
+
+    private var draftLabel: some View {
+        Label(.RemoteDetail.remoteDetailDraft, systemImage: "square.and.pencil")
+            .font(.caption.weight(.medium)).foregroundStyle(.tint)
+    }
+
+    @ViewBuilder private var draftContext: some View {
+        if let recipients = draft.replyRecipients,
+           let message = RemotePeopleMessage(.Board.boardReplyTo, people: recipients.map(PersonIdentity.init)) {
+            Label { PeopleMessageLabel(message: message) } icon: { Image(systemName: "arrowshape.turn.up.left") }
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("remote.draft-recipients.\(draft.id)")
+        } else if let context = draft.context, !context.isEmpty {
+            let filename = context.split(separator: "/").last.map(String.init) ?? context
+            if filename == context {
+                Text(verbatim: context).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("remote.draft-context.\(draft.id)")
+            } else {
+                Button { showingContext.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Text(verbatim: filename).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: showingContext ? "chevron.up" : "chevron.down").imageScale(.small)
+                    }
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(.RemoteDetail.remoteDetailContext) + Text(verbatim: ": " + context))
+                .accessibilityIdentifier("remote.draft-context.\(draft.id)")
+                .discussionControl()
+            }
+        } else if hasControls {
+            draftLabel
+        }
+    }
+
+    private var draftMenu: some View {
+        let running = runningActionID != nil && runningActionID == ignoreFindingAction?.id
+        return Menu {
+            if let onRegenerate {
+                Button(action: onRegenerate) {
+                    Label(.DraftRegeneration.draftRegenerationOneAction, systemImage: "arrow.triangle.2.circlepath")
+                }
+                .accessibilityIdentifier("draft-regeneration.draft.\(draft.id)")
+            }
+            if let ignoreFindingAction {
+                Button(role: .destructive) { onAction(ignoreFindingAction) } label: {
+                    Label(.CommentReview.commentReviewIgnore, systemImage: "trash")
+                }
+                .accessibilityIdentifier("remote.ignore-draft.\(draft.id)")
+            }
+        } label: {
+            Group {
+                if running { ProgressView().controlSize(.small) }
+                else { Image(systemName: "ellipsis").font(.body.weight(.semibold)) }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(running ? .Remote.remoteRunning : .RemoteDetail.remoteDetailDraftActions))
+        .disabled(!canAct)
+        .discussionControl()
     }
 
     @ViewBuilder
