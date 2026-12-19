@@ -49,7 +49,7 @@ struct RemoteWorkflowConfirmation: Identifiable {
 
 struct RemoteWorkflowConfirmationSheet: View {
     let confirmation: RemoteWorkflowConfirmation
-    let onAccept: (Bool) -> Void
+    let onAccept: (RemoteWorkflowConfirmation, Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var remember = false
 
@@ -58,7 +58,23 @@ struct RemoteWorkflowConfirmationSheet: View {
             confirmation.title.font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    confirmation.message.foregroundStyle(.secondary)
+                    confirmation.message.foregroundStyle(.secondary).textSelection(.enabled)
+                    if let recovery = confirmation.action.jobRecovery {
+                        if !recovery.destinations.isEmpty {
+                            Menu {
+                                ForEach(recovery.destinations) { destination in
+                                    Button { choose(destination.argument) } label: { Text(verbatim: destination.title) }
+                                }
+                            } label: {
+                                Label(.RemoteDetail.remoteDetailDiscussOnMac, systemImage: "bubble.left.and.bubble.right")
+                                    .frame(minHeight: 44)
+                            }
+                        }
+                        if let url = confirmation.card.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                            Link(destination: url) { Label(.Remote.remoteOpen, systemImage: "arrow.up.right.square") }
+                                .frame(minHeight: 44)
+                        }
+                    }
                     ForEach(Array(confirmation.warnings.enumerated()), id: \.offset) { _, warning in
                         Label { Text(verbatim: warning) } icon: { Image(systemName: "exclamationmark.triangle") }
                             .foregroundStyle(.orange)
@@ -77,14 +93,40 @@ struct RemoteWorkflowConfirmationSheet: View {
                 .accessibilityAddTraits(remember ? .isSelected : [])
                 .accessibilityIdentifier("remote.confirmation.remember")
             }
-            ViewThatFits {
-                HStack { cancel; accept }
-                VStack { accept; cancel }
+            if let recovery = confirmation.action.jobRecovery {
+                Button { choose(RemoteJobRecovery.suggested) } label: {
+                    Text(verbatim: recovery.acceptTitle).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .accessibilityIdentifier("remote.recovery.accept")
+                ViewThatFits {
+                    HStack { cancel; normalRetry(recovery) }
+                    VStack { normalRetry(recovery); cancel }
+                }
+            } else {
+                ViewThatFits {
+                    HStack { cancel; accept }
+                    VStack { accept; cancel }
+                }
             }
         }
         .padding(24)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(confirmation.action.jobRecovery == nil ? [.medium, .large] : [.large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func choose(_ argument: String) {
+        var request = confirmation
+        request.argument = argument
+        onAccept(request, false)
+    }
+
+    private func normalRetry(_ recovery: RemoteJobRecovery) -> some View {
+        Button { choose(RemoteJobRecovery.normal) } label: {
+            Text(verbatim: recovery.normalTitle).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered).controlSize(.large)
+        .accessibilityIdentifier("remote.recovery.normal")
     }
 
     private var cancel: some View {
@@ -93,7 +135,7 @@ struct RemoteWorkflowConfirmationSheet: View {
     }
 
     private var accept: some View {
-        Button { onAccept(remember) } label: {
+        Button { onAccept(confirmation, remember) } label: {
             RemoteActionLabel(action: confirmation.action, title: confirmation.title).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent).controlSize(.large)

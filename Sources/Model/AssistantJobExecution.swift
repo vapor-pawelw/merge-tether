@@ -211,6 +211,29 @@ struct AssistantJobRecovery: Codable, Equatable, Sendable {
         }
     }
 
+    func confirmationText(job: AssistantAutomationRunner.Handoff, request: GitLabMergeRequest?,
+                          manual: AssistantRecoveryInstructions?) -> String {
+        var paragraphs = [manual?.prerequisite ?? plan, String(localized: confirmationEffect)]
+        if action == .skipCheckstyleOnce {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleRisk))
+            if job.allowsPush, let branch = request?.sourceBranch {
+                paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPushToBranch(branch)))
+            } else if job.allowsPush {
+                paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPush))
+            } else {
+                paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryLocal))
+            }
+        }
+        if manual != nil {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryNormalEffect(
+                String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))))
+        }
+        if let risk {
+            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryRisk) + "\n" + risk)
+        }
+        return paragraphs.joined(separator: "\n\n")
+    }
+
     var confirmationEffect: LocalizedStringResource {
         switch action {
         case .skipCheckstyleOnce: .AssistantJobs.assistantJobsRecoveryCheckstyleCommand(Self.checkstyleCommand)
@@ -300,21 +323,25 @@ struct AssistantRecoveryInstructions {
         }
     }
 
-    func discussionContext(for job: AssistantAutomationRunner.Handoff, recovery: AssistantJobRecovery) -> AssistantLaunchContext? {
-        guard recovery.action == .manualSteps, let requestURL else { return nil }
+    static func sharedText(_ value: String, for job: AssistantAutomationRunner.Handoff) -> String {
         let privatePaths = [job.execution?.workingDirectory, job.key.workspace]
             .compactMap { $0 }
             .filter { $0.hasPrefix("/") && $0.count > 1 }
             .sorted { $0.count > $1.count }
+        return privatePaths.reduce(GlabService.redactWorkflowEvidence(value)) {
+            $0.replacingOccurrences(of: $1, with: "[local path]")
+        }
+    }
+
+    func discussionContext(for job: AssistantAutomationRunner.Handoff, recovery: AssistantJobRecovery) -> AssistantLaunchContext? {
+        guard recovery.action == .manualSteps, let requestURL else { return nil }
         let observations = [
             ("Reported blocker", job.execution?.blocker),
             ("Suggested prerequisite", prerequisite),
             ("Reported risk", recovery.risk)
         ].compactMap { label, value -> String? in
             guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let clean = privatePaths.reduce(GlabService.redactWorkflowEvidence(value)) {
-                $0.replacingOccurrences(of: $1, with: "[local path]")
-            }
+            let clean = Self.sharedText(value, for: job)
             return "\(label): \(String(reflecting: String(clean.prefix(1_000))))"
         }
         let message = """

@@ -614,6 +614,30 @@ import MergeTetherRemote
             codingProvider: effect.requiresCodingAssistant ? monitor.settings.automation.selectedAssistant?.rawValue : nil)
     }
 
+    static func offerRecovery(on card: inout RemoteCard, job: AssistantAutomationRunner.Handoff,
+                              recovery: AssistantJobRecovery, request: GitLabMergeRequest?,
+                              destinations: [AssistantContextLauncher.Destination]) {
+        guard let index = card.actions.firstIndex(where: { $0.kind == .retryJob && $0.id == "job:\(job.id)" }) else { return }
+        let manual = recovery.action == .manualSteps ? AssistantRecoveryInstructions(recovery: recovery, job: job) : nil
+        let text = recovery.confirmationText(job: job, request: request, manual: manual)
+        var action = card.actions[index]
+        action.label = String(localized: recovery.actionTitle)
+        action.confirmationText = [AssistantRecoveryInstructions.sharedText(text, for: job), action.confirmationText]
+            .compactMap { $0 }.joined(separator: "\n\n")
+        action.requiresExplicitConfirmation = true
+        action.jobRecovery = .init(acceptTitle: String(localized: recovery.acceptTitle),
+            normalTitle: String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally),
+            destinations: manual?.requestURL == nil ? [] : destinations.map { .init(id: $0.rawValue, title: String(localized: $0.label)) })
+        // Bind the live prerequisite, push destination and retry permissions to this confirmation.
+        guard let token = try? RemoteDigest.token(action) else {
+            card.removeActions { $0.id == action.id }
+            return
+        }
+        action.token = token
+        card.actions[index] = action
+        if card.primaryCTA?.actionID == action.id { card.primaryCTA?.title = String(localized: recovery.actionTitle) }
+    }
+
     private static func jobRetryToken(_ job: AssistantAutomationRunner.Handoff, item: MergeRequestAttentionMonitor.Item,
                                       account: String, configuration: AutomationSettings, publication: String,
                                       failedFollowUp: MRHumanAction.FailedFollowUp?) throws -> String {

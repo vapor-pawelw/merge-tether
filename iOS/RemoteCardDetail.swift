@@ -163,9 +163,9 @@ struct RemoteCardDetail: View {
                 else { Text(.Remote.remoteConfirmHelp) }
             }
             .sheet(item: $workflowConfirmation) { confirmation in
-                RemoteWorkflowConfirmationSheet(confirmation: confirmation) { remember in
+                RemoteWorkflowConfirmationSheet(confirmation: confirmation) { request, remember in
                     workflowConfirmation = nil
-                    acceptWorkflow(confirmation, remember: remember)
+                    acceptWorkflow(request, remember: remember)
                 }
             }
             .sheet(item: $regenerationPresentation) { model.draftRegenerationSheet($0) }

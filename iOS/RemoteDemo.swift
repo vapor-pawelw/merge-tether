@@ -8,12 +8,14 @@ import MergeTetherRemote
         let staleDetails = arguments.contains("--remote-preview-stale-details")
         let draftPreview = arguments.contains("--remote-preview-draft") || staleDetails
         let regenerationPreview = arguments.contains("--remote-preview-draft-regeneration")
+        let recoveryPreview = arguments.contains("--remote-preview-recovery")
         let manualDecisionPreview = arguments.contains("--remote-preview-manual-decision")
         let approvalPreview = arguments.contains("--remote-preview-approvals") || arguments.contains("--remote-preview-approval-reset")
         let slowResponses = arguments.contains("--remote-preview-slow")
-        let boardPreview = arguments.contains("--remote-preview") || draftPreview || regenerationPreview || approvalPreview || manualDecisionPreview || slowResponses
+        let boardPreview = arguments.contains("--remote-preview") || draftPreview || regenerationPreview || approvalPreview || manualDecisionPreview || recoveryPreview || slowResponses
         let previewBoard: RemoteBoard
-        if regenerationPreview { previewBoard = regenerationBoard }
+        if recoveryPreview { previewBoard = recoveryBoard }
+        else if regenerationPreview { previewBoard = regenerationBoard }
         else if draftPreview { previewBoard = draftBoard }
         else if approvalPreview || manualDecisionPreview { previewBoard = approvalBoard(reset: arguments.contains("--remote-preview-approval-reset")) }
         else { previewBoard = board }
@@ -32,6 +34,30 @@ import MergeTetherRemote
         }, now: { Date().addingTimeInterval(offline ? -46 : 0) })
         if boardPreview { model.state.receive(.init(type: .snapshot, challenge: model.state.challenge(), board: previewBoard)) }
         return model
+    }
+
+    private static var recoveryBoard: RemoteBoard {
+        var preview = board
+        var card = preview.lanes[0].cards[0]
+        card.drafts = []
+        card.detail = "A release note is missing from the MR description."
+        var retry = RemoteAction(id: "job:preview", kind: .retryJob, token: "retry",
+            confirmationText: "Save the release note in the description and check that it appears on the MR.\n\nThe agent will check again before resuming the task.",
+            label: "Complete a manual step", requiresExplicitConfirmation: true)
+        retry.jobRecovery = .init(acceptTitle: "I’ve done it. Check again", normalTitle: "Retry normally",
+            destinations: [.init(id: "t3Code", title: "T3 Code")])
+        card.actions = [retry]
+        card.primaryCTA = .init(title: retry.label!, destination: .actions, actionID: retry.id)
+        var reply = preview.lanes[0].cards[1]
+        reply.manualReplyNoteID = 19
+        reply.detail = "Reply to the reviewer’s question in the discussion."
+        let label = String(localized: .CommentReview.commentReviewRepliedContinue)
+        reply.actions = [.init(id: "finishCommentReview", kind: .finishCommentReview, token: "reply",
+            confirmationText: String(localized: .CommentReview.commentReviewReplyConfirmation), label: label,
+            confirmationID: "finishCommentReview.manual-replies")]
+        reply.primaryCTA = .init(title: label, destination: .actions, actionID: "finishCommentReview")
+        preview.lanes = [.init(id: .own, cards: [card, reply])]
+        return preview
     }
 
     private static var regenerationBoard: RemoteBoard {

@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "remoteDetail.discussOnMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discuss with an agent on Mac"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Omów z agentem na Macu"
+          }
+        }
+      }
+    },
     "remoteDetail.approvedWithOpenFindings": {
       "extractionState": "manual",
       "localizations": {

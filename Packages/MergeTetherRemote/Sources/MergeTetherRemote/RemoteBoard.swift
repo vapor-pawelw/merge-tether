@@ -22,6 +22,37 @@ public enum RemoteActionKind: String, Codable, Sendable { case publish, approve,
     case startDraftRegeneration, applyDraftRegeneration, discardDraftRegeneration
 }
 
+/// The Mac keeps the worker instructions and resolves this choice against the current job.
+public struct RemoteJobRecovery: Codable, Equatable, Sendable {
+    public struct Destination: Codable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public init(id: String, title: String) { self.id = id; self.title = title }
+        public var argument: String { "discuss:" + id }
+    }
+
+    public enum Choice: Equatable, Sendable { case suggested, normal, discuss(String) }
+    public static let suggested = "suggested"
+    public static let normal = "normal"
+    public let acceptTitle: String
+    public let normalTitle: String
+    public let destinations: [Destination]
+
+    public init(acceptTitle: String, normalTitle: String, destinations: [Destination]) {
+        self.acceptTitle = acceptTitle
+        self.normalTitle = normalTitle
+        self.destinations = destinations
+    }
+
+    public func choice(for argument: String?) -> Choice? {
+        switch argument {
+        case Self.suggested: .suggested
+        case Self.normal: .normal
+        default: destinations.first { $0.argument == argument }.map { .discuss($0.id) }
+        }
+    }
+}
+
 public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
     public static let commentOriginID = "commentOrigin"
     public static let reviewSeenID = "reviewSeen"
@@ -39,6 +70,7 @@ public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
     public var codingProvider: String?
     /// Older phones cannot distinguish a mandatory prompt from a remembered one.
     public var requiresExplicitConfirmation: Bool?
+    public var jobRecovery: RemoteJobRecovery?
     public init(id: String, kind: RemoteActionKind, token: String, confirmationText: String? = nil,
                 label: String? = nil, confirmationID: String? = nil, codingProvider: String? = nil,
                 requiresExplicitConfirmation: Bool? = nil) {
@@ -49,7 +81,7 @@ public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
     }
 
     public var suppressibleConfirmationID: String? {
-        guard requiresExplicitConfirmation != true else { return nil }
+        guard requiresExplicitConfirmation != true, jobRecovery == nil else { return nil }
         return switch kind {
         case .prepare, .retryJob, .verify:
             confirmationID ?? "\(kind.rawValue).\(id)"
@@ -528,6 +560,7 @@ public struct RemoteCommandResult: Codable, Equatable, Sendable {
 public struct RemoteMessage: Codable, Sendable {
     public static let mergeActionsCapability = "merge-actions-v1"
     public static let commentReviewCapability = "comment-review-v1"
+    public static let jobRecoveryCapability = "job-recovery-v1"
     public static let commentWorkflowsCapability = "comment-workflows-v1"
     public static let detailsCapability = "mr-details-v1"
     public static let detailContextCapability = "detail-context-v1"

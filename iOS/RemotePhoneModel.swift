@@ -501,7 +501,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                            RemoteMessage.cardActionsCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
                            RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability,
                            RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability,
-                           RemoteMessage.commentWorkflowsCapability],
+                           RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability],
             refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
                 .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {

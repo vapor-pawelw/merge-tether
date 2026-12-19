@@ -58,6 +58,10 @@ public extension RemoteCard {
 
     func offers(_ action: RemoteAction, shownOn other: RemoteCard, argument: String?) -> Bool {
         guard commandActions.contains(action) else { return false }
+        if action.kind == .retryJob {
+            guard let recovery = action.jobRecovery else { return argument == nil && hasSameActionContext(as: other) }
+            return recovery.choice(for: argument) != nil && hasSameActionContext(as: other)
+        }
         if action.id == RemoteDraftPublication.actionID {
             return hasSameRequest(as: other) && draftPublication?.selectedIDs(argument: argument) != nil
         }

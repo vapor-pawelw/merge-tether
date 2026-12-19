@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import MergeTetherRemote
 @testable import MergeTether
 
 @MainActor
@@ -28,6 +29,41 @@ struct MRHumanActionTests {
         #expect(action.explanation == business.consequence)
         #expect(action.retryJob == nil)
         #expect(RemoteBoardAdapter.ignorableSuggestions(item).isEmpty)
+    }
+
+    @Test func phoneRecoveryBindsThePlanAndShowsOnlyShareableInstructions() throws {
+        let path = "/private/fixture-workspace"
+        var job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: "gitlab.example.test", projectID: 1, iid: 2), username: "author",
+            workspace: path, access: .gitLabRead), title: "Worker", prompt: "Private task prompt",
+            createdAt: .distantPast, allowsPush: false)
+        job.mergeRequestURL = URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")
+        let retry = RemoteAction(id: "job:\(job.id)", kind: .retryJob, token: "original",
+            confirmationText: "Review publication policy")
+        let original = RemoteCard(id: "mr:1:2", title: job.title, project: "group/repo", url: job.mergeRequestURL,
+            actions: [retry], primaryCTA: .init(title: "Retry", destination: .actions, actionID: retry.id))
+        func projected(_ kind: String, _ plan: String) -> RemoteCard {
+            var card = original
+            RemoteBoardAdapter.offerRecovery(on: &card, job: job, recovery:
+                .init(kind: kind, title: "Plan", plan: plan, risk: "Check \(path) first."),
+                request: nil, destinations: [.t3Code])
+            return card
+        }
+
+        let manual = projected("manualSteps", "Start Docker in \(path).")
+        let action = try #require(manual.actions.first)
+        #expect(action.token != retry.token && action.requiresExplicitConfirmation == true)
+        #expect(action.confirmationText?.contains("Start Docker") == true)
+        #expect(action.confirmationText?.contains("Review publication policy") == true)
+        #expect(action.label == manual.primaryCTA?.title)
+        #expect(action.jobRecovery?.destinations.map(\.id) == ["t3Code"])
+        let wire = String(decoding: try JSONEncoder().encode(manual), as: UTF8.self)
+        #expect(!wire.contains("fixture-workspace") && !wire.contains("Private task prompt"))
+        #expect(projected("manualSteps", "Check another prerequisite.").actions.first?.token != action.token)
+        let exception = projected("skipCheckstyleOnce", "Verify the merge.").actions.first
+        #expect(exception?.jobRecovery?.destinations.isEmpty == true)
+        #expect(exception?.confirmationText?.contains(AssistantJobRecovery.checkstyleCommand) == true)
+        #expect(exception?.confirmationText?.contains(String(localized: .AssistantJobs.assistantJobsRecoveryLocal)) == true)
     }
 
     @Test func onlyTheManualCompletionChoiceCarriesTheRecoveryPlan() {

@@ -60,6 +60,7 @@ extension RemoteConnection: RemoteHostTransport {}
     @ObservationIgnored private var reviewerSearchTask: Task<Void, Never>?
     private var phoneSupportsCommentOrigins = false
     private var phoneSupportsCommentWorkflows = false
+    private var phoneSupportsJobRecovery = false
     private var phoneSupportsMarkReady = false
     private var phoneSupportsDraftFindingDismissal = false
     private var phoneSupportsMRBoardActions = false
@@ -77,7 +78,7 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
         RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability,
-        RemoteMessage.ownHideCapability, RemoteMessage.commentWorkflowsCapability
+        RemoteMessage.ownHideCapability, RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -233,6 +234,7 @@ extension RemoteConnection: RemoteHostTransport {}
         reviewerSearchTask?.cancel(); reviewerSearchTask = nil
         phoneSupportsCommentOrigins = false
         phoneSupportsCommentWorkflows = false
+        phoneSupportsJobRecovery = false
         phoneSupportsMarkReady = false
         phoneSupportsDraftFindingDismissal = false
         phoneSupportsMRBoardActions = false
@@ -337,6 +339,7 @@ extension RemoteConnection: RemoteHostTransport {}
             avatarTask?.cancel(); avatarTask = nil; snapshotChallenge = challenge
             boardReadyTask?.cancel(); boardReadyTask = nil
             phoneSupportsCommentReview = message.capabilities?.contains(RemoteMessage.commentReviewCapability) == true
+            phoneSupportsJobRecovery = message.capabilities?.contains(RemoteMessage.jobRecoveryCapability) == true
             phoneSupportsCommentWorkflows = message.capabilities?.contains(RemoteMessage.commentWorkflowsCapability) == true
             phoneSupportsMergeActions = message.capabilities?.contains(RemoteMessage.mergeActionsCapability) == true
             phoneSupportsDetails = message.capabilities?.contains(RemoteMessage.detailsCapability) == true
@@ -869,6 +872,19 @@ extension RemoteConnection: RemoteHostTransport {}
             let available = AssistantContextLauncher.availableDestinations()
             let ordered = available.filter { $0 == preferred } + available.filter { $0 != preferred }
             board.cardAssistants = ordered.compactMap { RemoteCardAssistant(rawValue: $0.rawValue) }
+            if phoneSupportsJobRecovery, !board.partial {
+                for lane in board.lanes.indices {
+                    for index in board.lanes[lane].cards.indices {
+                        let card = board.lanes[lane].cards[index]
+                        guard let retry = card.actions.first(where: { $0.kind == .retryJob }),
+                              let owner = context.owner(of: card.id),
+                              let job = owner.assistantHandoffs.first(where: { "job:\($0.id)" == retry.id }),
+                              let recovery = owner.recoverySuggestion(for: job) else { continue }
+                        RemoteBoardAdapter.offerRecovery(on: &board.lanes[lane].cards[index], job: job, recovery: recovery,
+                            request: owner.currentRequest(for: job), destinations: ordered)
+                    }
+                }
+            }
         }
         if !board.partial, !resolutionPreviews.isEmpty {
             for lane in board.lanes.indices {
@@ -1043,7 +1059,27 @@ extension RemoteConnection: RemoteHostTransport {}
             return monitor.currentMRTodoIntents.first(where: { $0.id == id })?.state == .failed ? .failed : .completed
         }
         if action.kind == .retryJob, let id = UUID(uuidString: String(action.id.dropFirst(4))) {
-            switch await monitor.retryAssistantJob(id) {
+            var plan: AssistantJobRecovery?
+            if let options = action.jobRecovery {
+                guard phoneSupportsJobRecovery, let choice = options.choice(for: argument),
+                      let job = monitor.assistantHandoffs.first(where: { $0.id == id }),
+                      let current = monitor.recoverySuggestion(for: job) else { return .changed }
+                switch choice {
+                case .normal: break
+                case .suggested: plan = current
+                case .discuss(let raw):
+                    guard let destination = AssistantContextLauncher.Destination(rawValue: raw),
+                          AssistantContextLauncher.availableDestinations().contains(destination),
+                          let context = AssistantRecoveryInstructions(recovery: current, job: job)
+                            .discussionContext(for: job, recovery: current) else { return .changed }
+                    do {
+                        try await AssistantContextLauncher.open(destination, context: context,
+                            workspace: monitor.settings.automation.assistantWorkspace, message: context.initialMessage ?? "")
+                        return .completed
+                    } catch { return .failed }
+                }
+            } else if argument != nil { return .changed }
+            switch await monitor.retryAssistantJob(id, recovery: plan) {
             case .queued, .obsolete: return .completed
             case .unavailable: return .changed
             case .failed: return .failed

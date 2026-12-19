@@ -3,6 +3,26 @@ import Testing
 @testable import MergeTetherRemote
 
 struct MRActionConfirmationPreferencesTests {
+    @Test func recoveryRequiresAFreshExplicitChoiceEvenWhenRetryWasRemembered() throws {
+        var action = RemoteAction(id: "job:1", kind: .retryJob, token: "job", confirmationID: "retryRun.review")
+        let initial = RemoteCard(id: "mr:1:2", title: "Review", project: "g/p", url: nil, actions: [action])
+        #expect(initial.offers(action, shownOn: initial, argument: nil))
+        #expect(!initial.offers(action, shownOn: initial, argument: RemoteJobRecovery.suggested))
+        action.jobRecovery = .init(acceptTitle: "Done", normalTitle: "Retry",
+            destinations: [.init(id: "t3Code", title: "T3 Code")])
+        var card = initial
+        card.actions = [action]
+        let current = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(action.suppressibleConfirmationID == nil)
+        #expect(!current.offers(action, shownOn: card, argument: nil))
+        #expect(!current.offers(action, shownOn: card, argument: "discuss:codexCLI"))
+        #expect(!current.offers(action, shownOn: card, argument: "use another plan"))
+        #expect(current.offers(action, shownOn: card, argument: RemoteJobRecovery.suggested))
+        #expect(current.offers(action, shownOn: card, argument: RemoteJobRecovery.normal))
+        #expect(current.offers(action, shownOn: card, argument: "discuss:t3Code"))
+        #expect(!initial.offers(action, shownOn: card, argument: RemoteJobRecovery.suggested))
+    }
+
     @Test func finishingDraftReviewDoesNotConfirmThatTheOwnerReplied() {
         let drafts = RemoteAction(id: "finishCommentReview", kind: .finishCommentReview, token: "drafts")
         let reply = RemoteAction(id: drafts.id, kind: drafts.kind, token: "reply",

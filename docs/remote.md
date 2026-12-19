@@ -330,6 +330,13 @@ pending-command safety without a live relay or GitLab.
 
 ### Merge action capabilities
 
+`job-recovery-v1` lets the phone show the same prerequisite, risk and push
+scope as the Mac before retrying a stopped worker. Each suggested or normal
+retry requires a new choice, even if ordinary retry prompts were suppressed.
+For a manual step, choosing an available conversation app opens a discussion
+on the Mac without retrying the worker. The phone sends only a choice. The
+Mac rechecks the job and constructs the instructions from the current run.
+
 `comment-workflows-v1` adds **Open feedback** to cards and Details when the
 agent is waiting for your own reply. The link opens the original GitLab or
 GitHub comment. **I’ve replied. Continue** has a separate confirmation preference

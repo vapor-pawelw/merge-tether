@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- When a worker stops, review its recovery plan on iPhone or iPad, retry normally, or discuss a manual step in an assistant app on your Mac.
 - On iPhone and iPad, open the feedback that needs your reply directly from the card or Details. **I’ve replied. Continue** has its own confirmation preference. Turning off agent comments also hides automatic publication controls on cached discussions.
 - Keep the Mac board responsive while saving inbox changes, hidden request details and review checkpoints during a refresh.
 - Preview long descriptions and comments on Mac, iPhone and iPad without waiting for the full text to finish formatting.

@@ -356,20 +356,8 @@ private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: Ass
     alert.alertStyle = skipsCheckstyle || recovery.risk != nil ? .warning : .informational
     alert.messageText = String(localized: recovery.actionTitle)
     let manual = recovery.action == .manualSteps ? AssistantRecoveryInstructions(recovery: recovery, job: job) : nil
-    var paragraphs = [manual?.prerequisite ?? recovery.plan, String(localized: recovery.confirmationEffect)]
-    if skipsCheckstyle {
-        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryCheckstyleRisk))
-        if job.allowsPush, let branch = request?.sourceBranch {
-            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPushToBranch(branch)))
-        } else if job.allowsPush {
-            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryPush))
-        } else {
-            paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryLocal))
-        }
-    }
+    alert.informativeText = recovery.confirmationText(job: job, request: request, manual: manual)
     if let manual {
-        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryNormalEffect(
-            String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))))
         let discussion = manual.discussionContext(for: job, recovery: recovery)
         if manual.requestURL != nil || manual.runFilesURL != nil {
             let links = NSHostingView(rootView: HStack(spacing: 8) {
@@ -398,10 +386,6 @@ private func confirmAssistantRecovery(_ recovery: AssistantJobRecovery, job: Ass
             alert.accessoryView = links
         }
     }
-    if let risk = recovery.risk {
-        paragraphs.append(String(localized: .AssistantJobs.assistantJobsRecoveryRisk) + "\n" + risk)
-    }
-    alert.informativeText = paragraphs.joined(separator: "\n\n")
     alert.addButton(withTitle: String(localized: recovery.acceptTitle)).keyEquivalent = ""
     alert.addButton(withTitle: String(localized: .Menu.menuScopeCancel)).keyEquivalent = "\r"
     alert.addButton(withTitle: String(localized: .AssistantJobs.assistantJobsRecoveryRetryNormally))
