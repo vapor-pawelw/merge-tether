@@ -272,6 +272,10 @@ private struct RemoteCardAutomationPanel: View {
                         }
                     } header: {
                         Text(.RemoteCardActions.remoteCardActionsThisMR)
+                    } footer: {
+                        if current?.agentCommentsDisabled == true {
+                            Text(.PublicationPolicy.publicationDisabledHelp)
+                        }
                     }
                     .disabled(!canEdit)
 

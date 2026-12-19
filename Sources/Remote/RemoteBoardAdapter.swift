@@ -167,6 +167,7 @@ import MergeTetherRemote
             project: item.url.gitLabProjectPath, url: item.url,
             head: item.mergeRequest?.sha, detail: detail(item), drafts: drafts)
         card.contextRevision = item.mergeRequest.flatMap(contextRevision)
+        if item.drafts.isEmpty { card.manualReplyNoteID = item.manualReplies?.noteIDs.min() }
         card.dependencies = .init(summary: item.dependencies, projectID: item.id.projectID)
         let offers = confirmations ?? .init(evidence: item, offersPublishShortcut: true)
         var kinds = extraActions.filter { $0 != .verify }
@@ -212,7 +213,8 @@ import MergeTetherRemote
                 if kind == .finishCommentReview, let detail = item.commentReviewConfirmation {
                     return RemoteAction(id: raw, kind: kind, token: token,
                         confirmationText: MRActionCTA.finishCommentReview.confirmationMessage(detail: detail),
-                        label: String(localized: item.commentReviewTitle))
+                        label: String(localized: item.commentReviewTitle),
+                        confirmationID: MRActionCTA.finishCommentReview.confirmationID(variant: "manual-replies"))
                 }
                 let effect: MRActionCTA? = switch kind {
                 case .finishCommentReview: .finishCommentReview
@@ -468,6 +470,9 @@ import MergeTetherRemote
                     card.detail = [card.detail, String(localized: notice.localizedMessage)].filter { !$0.isEmpty }.joined(separator: "\n\n")
                 }
                 card.orderGroup = orderGroups[card.id]
+                if card.id.hasPrefix("mr:"), monitor.settings.automation.publicationMode == .disabled {
+                    card.agentCommentsDisabled = true
+                }
                 if includesCardActions {
                     RemoteCardActionContext(card: card, board: board, monitor: monitor)?.project(&card, includesOwnHide: includesOwnHide)
                 }

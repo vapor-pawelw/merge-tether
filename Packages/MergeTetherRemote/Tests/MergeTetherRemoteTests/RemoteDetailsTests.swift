@@ -3,6 +3,23 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct RemoteDetailsTests {
+    @MainActor @Test func disablingAgentCommentsHidesCachedThreadPreferencesButKeepsAuthorship() throws {
+        var board = board()
+        let state = RemoteDetailState()
+        let request = try #require(state.begin(card: board.cards[0], board: board, now: date))
+        var thread = RemoteDetailThread(id: "thread", state: .open, notes: [
+            .init(id: "1", author: "Reviewer", body: "Please check", origin: .human)
+        ])
+        thread.publicationPreference = .on
+        state.receive(.init(request: request, status: .current, details: .init(checkedAt: date, threads: [thread])), board: board)
+        #expect(state.displayedDetails(for: board.cards[0], board: board)?.threads?.first?.publicationPreference == .on)
+        board.lanes[0].cards[0].agentCommentsDisabled = true
+        let cached = try #require(state.displayedDetails(for: board.cards[0], board: board)?.threads?.first)
+        #expect(cached.publicationPreference == nil)
+        #expect(cached.notes.first?.origin == .human)
+        #expect(!request.matches(board))
+    }
+
     @Test func reviewerEditingRequiresACompatiblePhoneAndPreservesOtherActions() {
         var board = board()
         let edit = RemoteAction(id: "editReviewers", kind: .editReviewers, token: "edit")

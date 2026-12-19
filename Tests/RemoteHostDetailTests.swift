@@ -810,6 +810,28 @@ import MergeTetherRemote
         #expect(f.readerCount == 1 && f.gitlab.requests.count == reads)
     }
 
+    @Test func disabledAgentCommentsKeepAuthorshipAvailableAndRejectStalePublicationChanges() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let capabilities = [RemoteMessage.commentWorkflowsCapability]
+        let board = try await f.board(commentOrigins: true, extraCapabilities: capabilities)
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.actions.first { $0.kind == .setCommentOrigin })
+        let detail = try RemoteDetailRequest(card: card, board: board, presentationIndependent: true)
+        f.monitor.settings.automation.publicationMode = .disabled
+        let updated = try await f.board(commentOrigins: true, extraCapabilities: capabilities)
+        let current = try #require(updated.cards.first { $0.id == card.id })
+        #expect(current.agentCommentsDisabled == true)
+        #expect(current.actions.contains { $0.kind == .setCommentOrigin })
+        #expect(!detail.matches(updated))
+        let change = RemoteCommentOriginRequest(operation: .setThreadPublication,
+            threadPublication: .init(discussionID: "thread", expected: .default, preference: .on))
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account, cardID: card.id,
+            actionID: action.id, token: action.token, argument: change.argument)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.last(where: { $0.type == .result })?.result?.status == .changed)
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func phoneThreadPublicationChangesValidateTheLiveThreadAndExpectedPreference() async throws {
         let f = try Fixture(); defer { f.clean() }
         let previous = try #require(f.gitlab.handler)

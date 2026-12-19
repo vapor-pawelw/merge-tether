@@ -130,6 +130,7 @@ let project = Project(
                         "Resources/BoardActivity.xcstrings",
                         "Resources/MRHumanAction.xcstrings", "Resources/AuthorFeedback.xcstrings", "Resources/MRDependencies.xcstrings",
                         "Resources/CommentReview.xcstrings", "Resources/CommentAuthorship.xcstrings", "Resources/DraftPublication.xcstrings",
+                        "Resources/PublicationPolicy.xcstrings",
                         "Resources/FeedbackSuggestions.xcstrings", "Resources/DraftRegeneration.xcstrings",
                         "Resources/ActionEffects.xcstrings", "Resources/CommandCenter.xcstrings",
                         "Resources/AgentExplanation.xcstrings",

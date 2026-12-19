@@ -330,6 +330,15 @@ pending-command safety without a live relay or GitLab.
 
 ### Merge action capabilities
 
+`comment-workflows-v1` adds **Open feedback** to cards and Details when the
+agent is waiting for your own reply. The link opens the original GitLab or
+GitHub comment. **I’ve replied. Continue** has a separate confirmation preference
+from **Finish comment review**. The Mac checks the reply checkpoint and sends
+no comment. A phone that only supports mandatory prompts always asks. Earlier
+phones leave this confirmation to the Mac. Turning off agent comments hides
+thread publication choices, including on cached discussions. You can still
+classify comments and publish existing drafts yourself.
+
 Within cryptographic protocol v2, `merge-actions-v1` names the independent action capability. Advertising it enables explicit merge, supported auto-merge/train requests and bounded thread-resolution previews. Host-side live guards remain authoritative. Queued and in-train results do not claim a finished merge. A v2 client without this capability receives snapshots with these action cases filtered out; native v1 pairing is unsupported.
 
 `mr-controls-v1` follows the same rule for `publishDraft`, `runReview`, `stopJob`, `ignoreSuggestion` and `restoreSuggestion`: clients that do not advertise it never receive those cases. Actions may carry an additive `label` for per-item buttons.

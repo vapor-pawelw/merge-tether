@@ -399,7 +399,7 @@ struct RemoteCardView: View {
     }
     private var hasCardActions: Bool {
         primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
-            || !additionalCTAs.isEmpty
+            || !additionalCTAs.isEmpty || card.manualReplyURL != nil
     }
     private var activationTitle: LocalizedStringResource {
         actionsModel != nil && card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
@@ -456,6 +456,10 @@ struct RemoteCardView: View {
 
     @ViewBuilder
     private var cardActions: some View {
+        if let url = card.manualReplyURL {
+            Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
+                .accessibilityIdentifier("remote.open-feedback.\(card.id)")
+        }
         if let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
         if let action = inlineApproval, let actionsModel {
             RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,

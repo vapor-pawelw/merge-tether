@@ -3,6 +3,17 @@ import Testing
 @testable import MergeTetherRemote
 
 struct MRActionConfirmationPreferencesTests {
+    @Test func finishingDraftReviewDoesNotConfirmThatTheOwnerReplied() {
+        let drafts = RemoteAction(id: "finishCommentReview", kind: .finishCommentReview, token: "drafts")
+        let reply = RemoteAction(id: drafts.id, kind: drafts.kind, token: "reply",
+            label: "I’ve replied. Continue", confirmationID: "finishCommentReview.manual-replies")
+        #expect(drafts.suppressibleConfirmationID == "finishCommentReview")
+        #expect(reply.suppressibleConfirmationID == "finishCommentReview.manual-replies")
+        var olderMac = reply
+        olderMac.confirmationID = nil
+        #expect(olderMac.suppressibleConfirmationID != drafts.suppressibleConfirmationID)
+    }
+
     @Test func remembersOnlyTheAcceptedActionWhenRequested() throws {
         let name = "MRActionConfirmationPreferencesTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))

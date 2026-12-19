@@ -500,7 +500,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                            RemoteMessage.reviewerEditingCapability, RemoteMessage.reviewerBatchCapability,
                            RemoteMessage.cardActionsCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
                            RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability,
-                           RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability],
+                           RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability,
+                           RemoteMessage.commentWorkflowsCapability],
             refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
                 .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {
@@ -792,6 +793,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     }
 
     func setCommentOrigin(_ request: RemoteCommentOriginRequest, card: RemoteCard) async {
+        if request.operation == .setThreadPublication,
+           state.board?.cards.first(where: { $0.id == card.id })?.agentCommentsDisabled == true { return }
         if request.operation != .set {
             guard let action = commentOriginAction(for: card, now: now()), let argument = request.argument else { return }
             await perform(card: card, action: action, argument: argument)

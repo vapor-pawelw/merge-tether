@@ -502,8 +502,12 @@ struct RemoteCardDetail: View {
     private func actionSection(_ recovery: RemoteFollowUpRecovery?) -> some View {
         let recoveryActions = recovery?.orderedActions(in: actionCard?.actions ?? []) ?? []
         let actions = buttonActions.filter { !recoveryActions.contains($0) }
-        if recovery != nil || !actions.isEmpty {
+        if recovery != nil || !actions.isEmpty || current.manualReplyURL != nil {
             VStack(alignment: .leading, spacing: 12) {
+                if let url = current.manualReplyURL {
+                    Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
+                        .frame(minHeight: 44)
+                }
                 if let recovery {
                     RemoteFollowUpRecoverySection(recovery: recovery, actions: recoveryActions,
                         runningActionID: runningActionID, state: model.state, onAction: showConfirmation)

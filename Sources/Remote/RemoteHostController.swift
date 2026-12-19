@@ -59,6 +59,7 @@ extension RemoteConnection: RemoteHostTransport {}
     private var phoneSupportsReviewerBatches = false
     @ObservationIgnored private var reviewerSearchTask: Task<Void, Never>?
     private var phoneSupportsCommentOrigins = false
+    private var phoneSupportsCommentWorkflows = false
     private var phoneSupportsMarkReady = false
     private var phoneSupportsDraftFindingDismissal = false
     private var phoneSupportsMRBoardActions = false
@@ -76,7 +77,7 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
         RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability,
-        RemoteMessage.ownHideCapability
+        RemoteMessage.ownHideCapability, RemoteMessage.commentWorkflowsCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -231,6 +232,7 @@ extension RemoteConnection: RemoteHostTransport {}
         phoneSupportsReviewerBatches = false
         reviewerSearchTask?.cancel(); reviewerSearchTask = nil
         phoneSupportsCommentOrigins = false
+        phoneSupportsCommentWorkflows = false
         phoneSupportsMarkReady = false
         phoneSupportsDraftFindingDismissal = false
         phoneSupportsMRBoardActions = false
@@ -335,6 +337,7 @@ extension RemoteConnection: RemoteHostTransport {}
             avatarTask?.cancel(); avatarTask = nil; snapshotChallenge = challenge
             boardReadyTask?.cancel(); boardReadyTask = nil
             phoneSupportsCommentReview = message.capabilities?.contains(RemoteMessage.commentReviewCapability) == true
+            phoneSupportsCommentWorkflows = message.capabilities?.contains(RemoteMessage.commentWorkflowsCapability) == true
             phoneSupportsMergeActions = message.capabilities?.contains(RemoteMessage.mergeActionsCapability) == true
             phoneSupportsDetails = message.capabilities?.contains(RemoteMessage.detailsCapability) == true
             phoneSupportsDetailAvatars = phoneSupportsDetails && message.capabilities?.contains(RemoteMessage.detailAvatarsCapability) == true
@@ -887,7 +890,8 @@ extension RemoteConnection: RemoteHostTransport {}
             supportsPersonalApproval: phoneSupportsPersonalApproval, supportsReviewerEditing: phoneSupportsReviewerEditing,
             supportsCardActions: phoneSupportsCardActions, supportsReviewBoard: phoneSupportsReviewBoard,
             supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal,
-            supportsAgentContext: phoneSupportsAgentContext, supportsDraftSelection: phoneSupportsDraftSelection)
+            supportsAgentContext: phoneSupportsAgentContext, supportsDraftSelection: phoneSupportsDraftSelection,
+            supportsCommentWorkflows: phoneSupportsCommentWorkflows)
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {

@@ -55,7 +55,10 @@ public struct RemoteAction: Codable, Equatable, Identifiable, Sendable {
             confirmationID ?? "\(kind.rawValue).\(id)"
         case .runReview:
             confirmationID ?? confirmationText.map { "\(kind.rawValue).\($0)" }
-        case .finishCommentReview, .publish, .markReady, .handoff, .reReview, .merge, .enqueueMerge,
+        case .finishCommentReview:
+            // Before variant IDs, only the manual-reply checkpoint supplied its own label.
+            confirmationID ?? (label == nil ? kind.rawValue : "\(kind.rawValue).manual-replies")
+        case .publish, .markReady, .handoff, .reReview, .merge, .enqueueMerge,
              .checkThreads, .resolveThreads:
             kind.rawValue
         default:
@@ -365,6 +368,13 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
     public var boardTraits: RemoteBoardCardTraits?
     public var draftPublication: RemoteDraftPublication?
     public var draftPreparationWarning: String?
+    public var manualReplyNoteID: Int?
+    public var agentCommentsDisabled: Bool?
+    public var manualReplyURL: URL? {
+        guard let manualReplyNoteID, let url, ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+              url.host != nil, url.user == nil, url.password == nil else { return nil }
+        return url.reviewNoteURL(manualReplyNoteID) ?? url
+    }
     public init(id: String, title: String, project: String, url: URL?, head: String? = nil,
                 detail: String = "", drafts: [RemoteDraft] = [], actions: [RemoteAction] = [],
                 needsAttention: Bool? = nil, mergeRequestIID: Int? = nil, primaryCTA: RemoteCardCTA? = nil,
@@ -518,6 +528,7 @@ public struct RemoteCommandResult: Codable, Equatable, Sendable {
 public struct RemoteMessage: Codable, Sendable {
     public static let mergeActionsCapability = "merge-actions-v1"
     public static let commentReviewCapability = "comment-review-v1"
+    public static let commentWorkflowsCapability = "comment-workflows-v1"
     public static let detailsCapability = "mr-details-v1"
     public static let detailContextCapability = "detail-context-v1"
     public static let detailPreviewCapability = "detail-preview-v1"
@@ -685,7 +696,7 @@ extension RemoteBoard {
                           supportsReviewerEditing: Bool = false, supportsCardActions: Bool = false,
                           supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false,
                           supportsDraftFindingDismissal: Bool = false, supportsAgentContext: Bool = false,
-                          supportsDraftSelection: Bool = false) -> Self {
+                          supportsDraftSelection: Bool = false, supportsCommentWorkflows: Bool = false) -> Self {
         var compatible = self
         if !supportsDraftRegeneration { compatible.draftRegeneration = nil }
         if !supportsCardActions { compatible.cardAssistants = nil }
@@ -693,6 +704,20 @@ extension RemoteBoard {
         for lane in compatible.lanes.indices {
             for card in compatible.lanes[lane].cards.indices {
                 var projected = compatible.lanes[lane].cards[card]
+                if !supportsCommentWorkflows {
+                    if projected.manualReplyNoteID != nil {
+                        // Older phones share the saved preference with ordinary draft review.
+                        if supportsDraftSelection {
+                            for index in projected.actions.indices where projected.actions[index].kind == .finishCommentReview {
+                                projected.actions[index].requiresExplicitConfirmation = true
+                            }
+                        } else {
+                            projected.removeActions { $0.kind == .finishCommentReview }
+                        }
+                    }
+                    projected.manualReplyNoteID = nil
+                    projected.agentCommentsDisabled = nil
+                }
                 if !supportsDraftSelection { projected.draftPublication = nil }
                 if !supportsAgentContext || !supportsCardActions { projected.hasAgentContext = nil }
                 if !supportsCardActions {

@@ -31,10 +31,13 @@ import MergeTetherRemote
         let action = try #require(card.actions.first { $0.kind == .finishCommentReview })
         #expect(action.label == title)
         #expect(card.primaryCTA?.title == title)
+        #expect(card.manualReplyURL == displayed.manualReplyURL)
+        #expect(action.suppressibleConfirmationID == MRActionCTA.finishCommentReview.confirmationID(variant: "manual-replies"))
         #expect(action.confirmationText?.contains(String(localized: .CommentReview.commentReviewReplyConfirmation)) == true)
         var ordinary = displayed
         ordinary.manualReplies = nil
         let generic = RemoteBoardAdapter.card(ordinary, account: "me@host")
+        #expect(generic.manualReplyURL == nil)
         #expect(generic.actions.first { $0.kind == .finishCommentReview }?.token != action.token)
         #expect(harness.log("publish.log").isEmpty && harness.log("re-review.log").isEmpty)
         #expect(SettingsManager(defaults: harness.defaults).pendingCommentReviews.contains(target))

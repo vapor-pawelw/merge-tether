@@ -3,6 +3,25 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func manualReplyLinksUseTheOriginalServiceAndDoNotBypassLegacyConfirmation() throws {
+        let action = RemoteAction(id: "finishCommentReview", kind: .finishCommentReview, token: "current",
+            label: "I’ve replied. Continue", confirmationID: "finishCommentReview.manual-replies")
+        var card = RemoteCard(id: "mr:1:2:gh", title: "PR", project: "g/p", url: URL(string: "https://github.com/g/p/pull/2"),
+            actions: [action], primaryCTA: .init(title: "Continue", destination: .actions, actionID: action.id))
+        card.manualReplyNoteID = GitHubCommentKind.inline.noteID(75)
+        card.agentCommentsDisabled = true
+        let board = RemoteBoard(hostSession: UUID(), account: "me@host", lanes: [.init(id: .own, cards: [card])])
+        let current = board.forClient(supportsCommentReview: true, supportsCommentWorkflows: true)
+        let decoded = try JSONDecoder().decode(RemoteBoard.self, from: JSONEncoder().encode(current))
+        #expect(decoded.cards[0].manualReplyURL?.absoluteString == "https://github.com/g/p/pull/2#discussion_r75")
+        #expect(decoded.cards[0].agentCommentsDisabled == true)
+        let previous = board.forClient(supportsCommentReview: true, supportsDraftSelection: true)
+        #expect(previous.cards[0].manualReplyURL == nil && previous.cards[0].agentCommentsDisabled == nil)
+        #expect(previous.cards[0].actions.first?.requiresExplicitConfirmation == true)
+        let legacy = board.forClient(supportsCommentReview: true)
+        #expect(legacy.cards[0].actions.isEmpty && legacy.cards[0].primaryCTA == nil)
+    }
+
     @Test func compatibilityDropsUnsupportedActionsAndTheirButtons() {
         let merge = RemoteAction(id: "merge", kind: .merge, token: "merge")
         let stop = RemoteAction(id: "stopJob:1", kind: .stopJob, token: "stop")

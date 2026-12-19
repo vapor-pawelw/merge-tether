@@ -773,6 +773,11 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
             _ = apply(commentChoice.choice, to: &details)
         }
         for choice in choices { _ = apply(choice, to: &details) }
+        if card.agentCommentsDisabled == true {
+            for index in details.threads?.indices ?? 0..<0 {
+                details.threads?[index].publicationPreference = nil
+            }
+        }
         return details
     }
 
