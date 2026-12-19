@@ -23,6 +23,7 @@ struct RemoteCardDetail: View {
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @State private var agentContextEditor: RemoteAgentContextTarget?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var boardCard: RemoteCard? { model.state.board?.card(id: original.id) }
     private var current: RemoteCard { boardCard ?? original }
     private var actionCard: RemoteCard? {
@@ -379,22 +380,7 @@ struct RemoteCardDetail: View {
         RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
             let canAct = card != nil && model.state.canAct(now: now)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
-                            Text(drafts.count, format: .number)
-                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isHeader)
-                        Label(.RemoteDetail.remoteDetailPendingDraftsHelp, systemImage: "lock")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    draftRegenerationButton(regeneration)
-                }
+                draftHeader(count: drafts.count, regeneration: regeneration)
                 if let card, let publication = card.draftPublication,
                    let action = card.actions.first(where: { $0.id == RemoteDraftPublication.actionID }) {
                     draftPublicationControls(card: card, publication: publication, action: action, canAct: canAct)
@@ -427,6 +413,32 @@ struct RemoteCardDetail: View {
                         onAction: showConfirmation, onRegenerate: regenerateDraftAction(regeneration?.draft(draft.id)))
                 }
             }
+        }
+    }
+
+    private func draftHeader(count: Int, regeneration: RemoteDraftRegenerationTargets?) -> some View {
+        let heading = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
+                .lineLimit(2).minimumScaleFactor(0.85)
+            Text(count, format: .number)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        let help = Label(.RemoteDetail.remoteDetailPendingDraftsHelp, systemImage: "lock")
+            .font(.caption).foregroundStyle(.secondary)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            VStack(alignment: .leading, spacing: 4) {
+                heading
+                help
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
+            draftRegenerationButton(regeneration)
         }
     }
 
@@ -472,9 +484,13 @@ struct RemoteCardDetail: View {
                 argument: argument, selectionCount: count, warnings: warnings)
         } label: {
             RemoteActionProgressLabel(running: runningActionID == action.id) {
-                Label(count == 0 ? .RemoteCardActions.remoteCardActionsPublication
-                                 : .DraftPublication.draftPublicationPublishSelected(count), systemImage: "paperplane")
-                    .frame(minHeight: 44)
+                let title = Text(count == 0 ? .RemoteCardActions.remoteCardActionsPublication
+                                            : .DraftPublication.draftPublicationPublishSelected(count))
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize { title }
+                    else { Label { title } icon: { Image(systemName: "paperplane") } }
+                }
+                .frame(minHeight: 44)
             }
         }
         .buttonStyle(.borderedProminent)
@@ -495,7 +511,11 @@ struct RemoteCardDetail: View {
             Button { regenerationPresentation = .init(scope: targets.mergeRequest) } label: {
                 ViewThatFits(in: .horizontal) {
                     Label(.RemoteDetail.remoteDetailRegenerateDrafts, systemImage: "arrow.triangle.2.circlepath")
-                    Image(systemName: "arrow.triangle.2.circlepath")
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Text(.RemoteDetail.remoteDetailRegenerateDrafts)
+                    } else {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                    }
                 }
                 .font(.subheadline.weight(.medium))
                 .frame(minWidth: 44, minHeight: 44)
