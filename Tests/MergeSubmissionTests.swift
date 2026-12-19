@@ -120,6 +120,39 @@ import Testing
         }
     }
 
+    @Test(arguments: [false, true])
+    func githubMergeRechecksThreadResolutionBeforeWriting(_ reopened: Bool) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.pendingReview = nil
+        api.inline(67, "Check this before merging", submitted: true)
+        api.threads[0]["isResolved"] = true
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        let policy = try await service.fetchMergeActionPolicy(projectID: api.project, host: api.host, request: request)
+        let discussions = try await service.fetchMergeRequestDiscussions(projectID: api.project, iid: api.iid, host: api.host)
+        try #require(ReviewDiscussion.allConfirmedResolved(discussions))
+        let fingerprint = try #require(ReviewVerdict.fingerprint(discussions))
+        if reopened { api.threads[0]["isResolved"] = false }
+
+        @MainActor func submit() async throws -> MergeSubmissionState {
+            try await service.mergeMergeRequest(projectID: api.project, iid: api.iid, headSHA: api.head,
+                host: api.host, expectedUser: .init(id: api.userID, username: api.login),
+                expectedContext: .init(request), expectedDiscussionFingerprint: fingerprint,
+                expectedSemanticContextFingerprint: request.semanticContextFingerprint,
+                action: .mergeNow, expectedPolicy: policy) { true }
+        }
+
+        if reopened {
+            await #expect(throws: CancellationError.self) { _ = try await submit() }
+            #expect(api.operations.isEmpty)
+        } else {
+            #expect(try await submit() == .merged)
+            #expect(api.operations == ["mergePullRequest"])
+        }
+    }
+
     @Test func omittedDiscussionExpectationAllowsSubmissionWithDifferentDiscussions() async throws {
         try await fixture { glab, gitlab, request in
             gitlab.write("drift", "newFeedback")
@@ -366,7 +399,7 @@ import Testing
                       "same-head", "manual-removal", "canceled-train-pipeline", "unconfirmed", "wrong-head",
                       "already-queued", "queue-during-preflight", "queue-recheck-fails", "late-queue",
                       "queue-disappeared", "queue-in-summary", "same-head-requeued",
-                      "concurrent-cancel", "late-cancel", "pipeline-restarted", "stale-live-branch",
+                      "concurrent-cancel", "late-cancel", "reopened-thread", "pipeline-restarted", "stale-live-branch",
                       "unreadable-history", "unapproved", "clock-skew", "manual"])
     func aFailedTrainPipelineReleasesOnlyAVerifiedReplacementRevision(_ scenario: String) async throws {
         try await fixture { glab, gitlab, request in
@@ -451,6 +484,11 @@ import Testing
                     if scenario == "late-cancel" {
                         notes.append(["id": 10, "system": true, "resolvable": false, "author": ["id": 3],
                             "body": "assigned to @me"])
+                    }
+                    if scenario == "reopened-thread" {
+                        let review: [String: Any] = ["id": 6, "system": false, "resolvable": true, "author": ["id": 7],
+                            "body": "Check the fix", "resolved": discussionReadsAfterVerification < 3]
+                        return try InMemoryGitLab.json([["id": "train", "notes": notes], ["id": "review", "notes": [review]]])
                     }
                     return try InMemoryGitLab.json([["id": "train", "notes": notes]])
                 }

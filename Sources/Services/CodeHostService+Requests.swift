@@ -235,6 +235,8 @@ extension CodeHostService {
             semanticContext: expectedSemanticContextFingerprint.map(SemanticContextDigest.init)
         )
         func matchesSubmissionEvidence(_ live: ChangeRequest, discussions: [ReviewDiscussion]) -> Bool {
+            // Reopening a thread preserves the review content digest but blocks a merge.
+            guard ReviewDiscussion.allConfirmedResolved(discussions) else { return false }
             let observed = EvidenceContext(
                 discussionContent: expectedEvidence.discussionContent == nil ? nil : ReviewVerdict.discussionContentDigest(discussions),
                 semanticContext: expectedEvidence.semanticContext == nil ? nil : live.semanticContextDigest
