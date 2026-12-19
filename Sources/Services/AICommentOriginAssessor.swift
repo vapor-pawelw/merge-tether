@@ -60,8 +60,8 @@ enum AICommentOriginAssessor {
         by name or nickname, suggest talking or a call, or say something personal to them. Ordinary findings, change
         requests and questions about the code that a reply can answer from the merge request stay false, even when
         phrased with "you". Judge comments in any language. When unsure, use true. This is independent of whether the
-        comment is AI-assisted. For true, explain in addressReason in at most 200 characters, in the comment's language;
-        otherwise set addressReason to null.
+        comment is AI-assisted. For true, explain in addressReason in at most 200 characters. Otherwise set it to null.
+        Write evidence and addressReason in \(AgentExplanation.language()). Preserve verbatim excerpts exactly.
         """
     }
 

@@ -11,10 +11,6 @@ extension AutomationSettings {
 
 /// Shared only by the author feedback verifier and the author fixing the selected notes.
 enum BusinessDecisionInstructions {
-    static var language: String {
-        Bundle.main.preferredLocalizations.first?.hasPrefix("pl") == true ? "Polish" : "English"
-    }
-
     static var assessment: String {
         """
         Before fixing feedback, separate the observed problem, requested outcome and proposed remedies.
@@ -35,7 +31,7 @@ enum BusinessDecisionInstructions {
         contract) or waives an explicit acceptance criterion, or two valid solutions depend on an unsettled
         product rule, pause ONLY the dependent action before changing behavior. Do not silently drop a criterion.
         Continue independent corrections. Ask one concrete product question, understandable without the code.
-        Write all fields of this business decision in \(language). Use short plain text. Separate verified facts
+        Write all fields of this business decision in \(AgentExplanation.language()). Use short plain text. Separate verified facts
         from unknowns. Name the affected users, exact requirement, and a one-sentence consequence.
         Use requirement for the original criterion, baselineOutcome for what users could complete before
         the MR, and ruleAuthority for the binding source or explicit owner decision requiring the proposed
@@ -75,8 +71,8 @@ enum BusinessDecisionInstructions {
         an unapproved exception, return the product comparison even when the reported symptom is fixed.
         A reply explaining an implementation is not owner approval for changing the acceptance criteria.
         Ask just one question per step. Put a conditional question only on the option that needs it.
-        For business decisions, write this note's reason and summary in \(language) even when other notes use
-        English. Describe any changed requirement or conflicting rule in language the owner can understand.
+        For business decisions, write this note's reason and summary in \(AgentExplanation.language()).
+        Describe any changed requirement or conflicting rule in language the owner can understand.
         The source note must not also generate a codeReviewRequest. For other essential external evidence
         use the ordinary manualDecision with business null. Neither kind is an ignored suggestion.
         """

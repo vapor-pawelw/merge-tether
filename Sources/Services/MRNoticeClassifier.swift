@@ -80,7 +80,7 @@ enum MRNoticeClassifier {
             uncertain means missing, changed, conflicting or insufficient evidence; never guess.
             Account names and whether the comment is AI-written do not determine this classification.
             If account, MR, head or selected text no longer matches, return uncertain.
-            Return exact noteID, disposition informational/actionable/uncertain, and a concise reason.
+            Return exact noteID, disposition informational/actionable/uncertain, and a concise reason in \(AgentExplanation.language()).
             """
         let schema = """
             {"type":"object","additionalProperties":false,"properties":{"noteID":{"type":"integer","enum":[\(noteID)]},"disposition":{"type":"string","enum":["informational","actionable","uncertain"]},"reason":{"type":"string"}},"required":["noteID","disposition","reason"]}

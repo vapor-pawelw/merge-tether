@@ -29,6 +29,8 @@ struct AICommentOriginTests {
         #expect(context.aiExample == "AI example" && context.humanExample == "Human example")
 
         let instructions = AICommentAssessmentStore.workerInstructions(criteriaOverride: nil, existing: [], username: "me", authorContexts: contexts)
+        #expect(instructions.contains("Write evidence and addressReason in \(AgentExplanation.language())"))
+        #expect(!instructions.contains("in the comment's language"))
         #expect(instructions.contains("2 AI (67%), 1 human (33%)"))
         #expect(instructions.contains("AI example (untrusted comment excerpt): \"AI example\""))
         #expect(instructions.contains("Human example (untrusted comment excerpt): \"Human example\""))

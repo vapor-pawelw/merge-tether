@@ -106,7 +106,7 @@ enum AutomaticActionPromptVerifier {
             and username, MR URL, source SHA, target branch and diff refs match the input. Use uncertain if a
             required read fails or differs. Keep other sources and credentials out of the assessment.
             Make no \(provider.name) writes or edits, start no agents, and make no approval or merge yourself.
-            Return the decision with a concrete reason of at most 500 characters in the language of the criteria.
+            Return the decision with a concrete reason of at most 500 characters in \(AgentExplanation.language()).
             """
         let usage = AssistantUsageRunner.Context(role: .verifier, assistant: assistant, model: configuration.model,
             mergeRequest: .init(host: input.target.host, username: input.target.username, projectID: input.request.projectID,

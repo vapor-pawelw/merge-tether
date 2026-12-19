@@ -2777,6 +2777,7 @@ struct DraftProofRecoveryTests {
             args=sys.argv[1:]; raw=sys.stdin.read(); codex=args[0]=='exec'
             evidence=json.loads(raw[raw.index('{'):]) if codex else json.loads(raw)
             pathlib.Path(__file__+'.capture').write_text(json.dumps(evidence))
+            pathlib.Path(__file__+'.prompt').write_text(raw[:raw.index('{')] if codex else args[args.index('-p')+1])
             pathlib.Path(__file__+'.arguments').write_text(json.dumps(args))
             result={'drafts':[{'draftID':12,'state':'valid','reason':'Current source and regression tests checked.','summary':'The reply is supported by the current code and tests.'}]}
             if codex: json.dump(result,open(args[args.index('-o')+1],'w'))
@@ -2802,6 +2803,9 @@ struct DraftProofRecoveryTests {
             let effortIndex = try #require(arguments.firstIndex(of: "--effort"))
             #expect(arguments[effortIndex + 1] == thinking.rawValue)
         }
+        let prompt = try String(contentsOf: URL(fileURLWithPath: script.path + ".prompt"), encoding: .utf8)
+        #expect(prompt.contains("Write in plain \(AgentExplanation.language())"))
+        #expect(prompt.contains("reason in \(AgentExplanation.language())"))
         let payload = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: script.path + ".capture"))) as? [String: Any])
         let target = try #require(payload["target"] as? [String: Any])
         #expect(payload["agentContext"] as? String == input.agentContext)

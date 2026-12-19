@@ -148,8 +148,8 @@ enum DraftProofRecoveryVerifier {
             external note in its own discussion. Use that note's live ID. The response and verified current
             evidence must leave no part of that note's request unanswered. Use null for clarifications,
             partial replies, multiple addressed notes, or missing or ambiguous evidence.
-            Use invalid/uncertain for any unsupported part; do not repair or rewrite drafts. Give a concise English
-            reason (at most 1200 characters) naming the inspected source/test or precise missing evidence so a human
+            Use invalid/uncertain for any unsupported part; do not repair or rewrite drafts. Give a concise
+            reason in \(AgentExplanation.language()) (at most 1200 characters) naming the inspected source/test or precise missing evidence so a human
             can decide the next step. Return exactly one result for each supplied draft ID, no duplicates.
             """
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

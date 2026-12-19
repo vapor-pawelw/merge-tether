@@ -392,8 +392,8 @@ enum AssistantJobExecutor {
             Include the MR link, actions, verification and remaining blockers in summary. Do not claim private drafts were saved unless re-fetched.
             \(AgentExplanation.instructions(for: "blocker"))
             Keep the detailed run evidence and completed actions in summary and the transcript.
-            For a blocked result, set blocker to one concise English sentence naming the exact stopped
-            step and its actual cause, so the MR card explains why automatic progress stopped.
+            For a blocked result, set blocker to one concise sentence naming the exact stopped step and its actual cause.
+            Write recovery title, plan and risk in \(AgentExplanation.language()). Preserve commands and paths exactly.
             Do not use a generic status such as "blocked" as the explanation. For succeeded, set blocker to null.
             Set recovery to null unless a blocked run has a concrete solution that the ordinary retry would miss.
             When useful, provide {kind,title,plan,risk}. Use a short title of at most three words and 36 characters.

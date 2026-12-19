@@ -4,6 +4,13 @@ import Testing
 
 @Suite("Headless re-review verification")
 struct ReReviewVerifierTests {
+    @Test func verifierUsesTheAppLocalizationRegardlessOfRegion() {
+        #expect(AgentExplanation.language(for: "pl") == "Polish")
+        #expect(AgentExplanation.language(for: "pl-US") == "Polish")
+        #expect(AgentExplanation.language(for: "en_PL") == "English")
+        #expect(AgentExplanation.language(for: nil) == "English")
+    }
+
     @Test(arguments: AutomationAssistant.allCases, [true, false])
     func verifierCanOnlyApplyTheSuppliedAnswerToItsOwnNote(_ assistant: AutomationAssistant, correct: Bool) async throws {
         // given
@@ -128,7 +135,12 @@ struct ReReviewVerifierTests {
         #expect(prompt.contains("original acceptance criteria"))
         #expect(prompt.contains("unapproved exception"))
         #expect(prompt.contains("ruleAuthority"))
-        #expect(prompt.contains("For business decisions, write this note's reason and summary in \(BusinessDecisionInstructions.language)"))
+        let language = AgentExplanation.language()
+        #expect(prompt.contains("For business decisions, write this note's reason and summary in \(language)"))
+        #expect(prompt.contains("Write all reasons, summaries, code questions and manual decision fields in \(language)"))
+        #expect(prompt.contains("Write in plain \(language)"))
+        #expect(prompt.contains("Preserve sourceQuote"))
+        #expect(!prompt.contains("Use English for the reason"))
 
         guard business else { return }
         // A request from the sheet sees the full discussion and returns just the requested

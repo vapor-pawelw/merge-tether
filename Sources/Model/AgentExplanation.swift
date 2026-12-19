@@ -4,6 +4,10 @@ import Foundation
 enum AgentExplanation {
     static let maximumLength = 200
 
+    static func language(for localization: String? = Bundle.main.preferredLocalizations.first) -> String {
+        localization?.hasPrefix("pl") == true ? "Polish" : "English"
+    }
+
     static func summary(_ text: String?) -> String? {
         guard let text else { return nil }
         let normalized = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -13,7 +17,7 @@ enum AgentExplanation {
     static func instructions(for field: String) -> String {
         """
         The \(field) field is a human-facing explanation in an attention card, not a verification log.
-        Write plain English, ideally about 20 words and at most 200 characters, in one or two short sentences.
+        Write in plain \(language()), ideally about 20 words and at most 200 characters, in one or two short sentences.
         Lead with the specific unresolved issue or missing evidence, then the supported next step and who owns it.
         Distinguish work the configured assistant can research, explain or fix from an external decision only a person can supply.
         Do not assign routine research, code corrections or verification to the user, or invent a human decision from uncertainty alone.

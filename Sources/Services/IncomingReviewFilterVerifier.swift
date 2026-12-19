@@ -117,7 +117,7 @@ enum IncomingReviewFilterVerifier {
             restricted to the supplied account and exact MRs. Confirm the signed-in username and each relevant
             MR's URL and source head before using live evidence. Read an omitted description if needed.
             Do not write to \(provider.name), edit files, start agents, or perform a review. Return one result per supplied
-            ID, with a concise reason in the language of the user's criteria (maximum 300 characters).
+            ID, with a concise reason in \(AgentExplanation.language()) (maximum 300 characters).
             """
         let ids = evidence.map(\.id.uuidString)
         let idEnum = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)

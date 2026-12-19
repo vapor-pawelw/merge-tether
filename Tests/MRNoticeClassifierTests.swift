@@ -142,6 +142,7 @@ struct MRNoticeClassifierTests {
         let captured = try String(contentsOf: fixture.directory.appending(path: "capture"), encoding: .utf8)
         #expect(captured.contains("gitlab.example.test"))
         #expect(captured.contains("Wait for the author"))
+        #expect(captured.contains("a concise reason in \(AgentExplanation.language())"))
     }
 
     @Test func aDifferentSelectedNoteCannotAuthorizeAcknowledgement() async throws {

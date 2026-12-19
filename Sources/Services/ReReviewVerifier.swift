@@ -451,7 +451,7 @@ enum ReReviewVerifier {
             of that source body as sourceQuote, and ask one bounded code question. The quote identifies
             context; for potentialDefect it does NOT imply the reviewer requested this extra correction.
             Include the observed code evidence and the missing technical fact in question, with a short
-            plain-English summary. Do not scan for unrelated issues or request a general code review.
+            plain-language summary. Do not scan for unrelated issues or request a general code review.
             No request for missing replies, unavailable tools, generic lack of proof, reviewer acceptance
             or external business decisions. Do not re-raise a source with an active ignored suggestion.
             Return null or [] when no qualifying code question remains.
@@ -479,7 +479,8 @@ enum ReReviewVerifier {
             Use all supplied conversations for related findings, replies and acceptance. The app combines the
             results for this MR. Return verdicts and code questions only for assessmentNoteIDs.
             Return its exact noteID, state and a concise reason (at most 600 characters).
-            Use English for the reason except where a business decision specifies the owner's language.
+            Write all reasons, summaries, code questions and manual decision fields in \(AgentExplanation.language()).
+            Preserve sourceQuote, identifiers, enum values, URLs, paths and quoted evidence exactly.
             First determine whether the note contains an actionable expectation after reading its complete
             thread: a requested change, question, expected answer or outstanding condition. An actionable
             expectation can be prose, a question or a condition; it need not be a bullet point or an explicit bug.
@@ -606,7 +607,7 @@ enum ReReviewVerifier {
             and sources already checked. question asks for the specific human decision/evidence needed.
             mergeImpact explains why this concern remains open and whether it holds automatic merge;
             other independent corrections must continue. Do not request credentials or invent evidence.
-            For external evidence use complete plain English. Do not use a short blocker or summary as context.
+            For external evidence use complete sentences. Do not use a short blocker or summary as context.
             \(BusinessDecisionInstructions.verifier)
             \(input.comparisonOnly ? "The owner asked for options for this question only. All other comments provide context. Return only the requested note with the current comparison if a business decision is still needed." : "")
             \(choices.isEmpty ? "" : BusinessDecisionInstructions.validateAnswer)
