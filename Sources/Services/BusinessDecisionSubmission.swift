@@ -148,7 +148,8 @@ struct BusinessDecisionSubmission {
         let owed = result.assessment.missingPublishedReplyNoteIDs(in: live.discussions, authorID: live.user.id,
             excludedReplyAuthorIDs: settings.reviewParticipationPreferences.excludedIDs(host: target.host, username: live.user.username))
         return .init(request: live.request, decision: confirmed,
-                     needsWork: result.assessment.automaticWorkNoteIDs.contains(record.noteID) || owed.contains(record.noteID))
+                     needsWork: result.assessment.automaticWorkNoteIDs.contains(record.noteID)
+                        || (settings.automation.publicationMode != .disabled && owed.contains(record.noteID)))
     }
 
     func replace(_ previous: BusinessDecisionRecord, with updated: BusinessDecisionRecord?) throws {

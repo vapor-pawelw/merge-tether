@@ -160,6 +160,28 @@ struct MRFeedbackLaunchCoordinatorTests {
         #expect(restarted.pendingBusinessNotes(for: Fixture.target).isEmpty)
     }
 
+    @Test(arguments: [false, true], [ReReviewAssessment.Note.State.addressed, .blocking])
+    func aSavedDecisionOnlyQueuesReplyWorkWhenAgentCommentsAreEnabled(_ commentsEnabled: Bool,
+                                                                      _ state: ReReviewAssessment.Note.State) async throws {
+        let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
+        f.settings.onAutomationChanged = nil
+        f.settings.automation.publicationMode = commentsEnabled ? .manual : .disabled
+        let question = try f.productQuestion()
+        var choice = BusinessDecision.Selection()
+        choice.choice = .option(0)
+        try f.owner.saveDecision(question, selection: choice)
+        let saved = try #require(f.settings.storedBusinessDecisions(for: Fixture.target).first)
+        let submission = try BusinessDecisionSubmission(saved, settings: f.settings, glab: f.glab)
+
+        let verified = try await submission.check { input, _, _ in
+            let decision = try #require(input.businessDecisions.first)
+            return .init(notes: [.init(noteID: 20, state: state, reason: "Guest renewal.",
+                                       appliedBusinessDecisionID: decision.id)])
+        }
+
+        #expect(verified.needsWork == (commentsEnabled || state == .blocking))
+    }
+
     @Test(arguments: ["current", "newHead", "done", "closed", "changedNote", "failure", "inconclusive", "conflict", "permissions", "otherAccount"])
     func aDeferredAnswerOnlyResumesItsOwnOutstandingWork(_ scenario: String) async throws {
         let f = try Fixture(automationEnabled: false); defer { f.cleanup() }
