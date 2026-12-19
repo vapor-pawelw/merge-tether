@@ -3,18 +3,9 @@ import Foundation
 /// A comparison or answer applies only to the exact sheet, source note and account the owner saw.
 @MainActor
 struct BusinessDecisionSubmission {
-    enum Error: Swift.Error, Equatable {
-        case incomplete, busy, stale, unavailable, noOptions, comparisonUnavailable
-    }
-
-    struct Activity: Swift.Error, Equatable, Identifiable {
-        let id: String
-    }
-
-    struct Confirmation {
-        let activity: Activity
-        let restart: Bool
-    }
+    typealias Error = BusinessDecision.SubmissionError
+    typealias Activity = BusinessDecision.Activity
+    typealias Confirmation = BusinessDecision.Confirmation
 
     struct Verified: Sendable {
         let request: GitLabMergeRequest

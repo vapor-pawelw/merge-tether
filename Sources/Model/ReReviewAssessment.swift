@@ -24,21 +24,7 @@ struct ReReviewAssessment: Codable, Sendable {
     }
 
     struct Note: Codable, Sendable {
-        struct ManualDecision: Codable, Equatable, Sendable {
-            let context: String
-            let verifiedFacts: String
-            let missingEvidence: String
-            let question: String
-            let mergeImpact: String
-            var business: BusinessDecision? = nil
-
-            var isValid: Bool {
-                business?.isValid != false && [(context, 2_000), (verifiedFacts, 2_000), (missingEvidence, 2_000),
-                 (question, 1_000), (mergeImpact, 1_000)].allSatisfy {
-                    !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.0.count <= $0.1
-                }
-            }
-        }
+        typealias ManualDecision = BusinessDecision.Question
         struct ReviewerOptOut: Codable, Sendable {
             let sourceQuote: String
         }

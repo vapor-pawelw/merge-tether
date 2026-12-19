@@ -244,22 +244,6 @@ private struct SavedBusinessDecisions: View {
     }
 }
 
-struct BusinessDecisionHeading: View {
-    let pending: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Label {
-            Text(pending ? .BusinessDecisions.decisionRequired : .BusinessDecisions.decisionSaved)
-        } icon: {
-            Image(systemName: pending ? "arrow.triangle.branch" : "checkmark.circle.fill")
-        }
-        .foregroundStyle(pending ? (scheme == .dark ? Color.yellow : Color(red: 0.53, green: 0.28, blue: 0.03)) : Color.primary)
-        .font(.headline)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
 extension BusinessDecisionRecord {
     var actionLabel: LocalizedStringResource {
         guard isPending else { return .BusinessDecisions.decisionEdit }

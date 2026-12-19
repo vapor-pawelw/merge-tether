@@ -16,13 +16,6 @@ struct BusinessDecision: Codable, Equatable, Sendable {
                 && BusinessDecision.valid(nextStep, 600) && (recommendation.map { BusinessDecision.valid($0, 500) } ?? true)
                 && (followUpQuestion.map { BusinessDecision.valid($0, 400) } ?? true)
         }
-
-        fileprivate var redacted: Self {
-            let clean = GlabService.redactWorkflowEvidence
-            return .init(title: clean(title), outcome: clean(outcome), tradeOff: clean(tradeOff),
-                scope: clean(scope), nextStep: clean(nextStep), recommendation: recommendation.map(clean),
-                followUpQuestion: followUpQuestion.map(clean))
-        }
     }
 
     struct Source: Codable, Equatable, Sendable {
@@ -79,21 +72,6 @@ struct BusinessDecision: Codable, Equatable, Sendable {
                     && (option.recommendation?.count ?? 0) <= 500 && (option.followUpQuestion?.count ?? 0) <= 400
             }
     }
-
-    var redacted: Self {
-        let clean = GlabService.redactWorkflowEvidence
-        return .init(requirement: clean(requirement), consequence: clean(consequence), options: options.map(\.redacted),
-            sources: sources.map { .init(title: clean($0.title), url: $0.link.map { clean($0.absoluteString) }) },
-            baselineOutcome: baselineOutcome.map(clean), ruleAuthority: ruleAuthority.map(clean))
-    }
-}
-
-extension ReReviewAssessment.Note.ManualDecision {
-    var redacted: Self {
-        let clean = GlabService.redactWorkflowEvidence
-        return .init(context: clean(context), verifiedFacts: clean(verifiedFacts), missingEvidence: clean(missingEvidence),
-                     question: clean(question), mergeImpact: clean(mergeImpact), business: business?.redacted)
-    }
 }
 
 extension BusinessDecision {
@@ -121,10 +99,6 @@ extension BusinessDecision {
                 if option.followUpQuestion == nil { return detail == nil }
             }
             return detail.map { BusinessDecision.valid($0, Selection.maximumLength) } ?? false
-        }
-
-        var redacted: Self {
-            .init(option: option?.redacted, detail: detail.map(GlabService.redactWorkflowEvidence))
         }
     }
 
@@ -155,5 +129,101 @@ extension BusinessDecision {
             let answer = Answer(option: option, detail: detail)
             return answer.isComplete(for: decision) ? answer : nil
         }
+    }
+}
+
+extension BusinessDecision {
+    struct Question: Codable, Equatable, Sendable {
+        let context: String
+        let verifiedFacts: String
+        let missingEvidence: String
+        let question: String
+        let mergeImpact: String
+        var business: BusinessDecision? = nil
+
+        var isValid: Bool {
+            business?.isValid != false && [(context, 2_000), (verifiedFacts, 2_000), (missingEvidence, 2_000),
+             (question, 1_000), (mergeImpact, 1_000)].allSatisfy {
+                !$0.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.0.count <= $0.1
+            }
+        }
+    }
+
+    struct Change: Codable, Equatable, Sendable {
+        let previousRequirement: String
+        let previousQuestion: String
+        let previousSource: String
+        let previousChoice: String?
+        let reason: String
+    }
+
+    enum SubmissionError: Swift.Error, Equatable {
+        case incomplete, busy, stale, unavailable, noOptions, comparisonUnavailable
+    }
+
+    struct Activity: Swift.Error, Equatable, Identifiable {
+        let id: String
+    }
+
+    struct Confirmation {
+        let activity: Activity
+        let restart: Bool
+    }
+}
+
+/// The editor only needs presentation data. Ownership, revisions and execution permissions stay on the Mac.
+protocol BusinessDecisionEditing: Identifiable, Sendable where ID == UUID {
+    var question: BusinessDecision.Question { get }
+    var answer: BusinessDecision.Answer? { get }
+    var change: BusinessDecision.Change? { get }
+    var requestURL: URL { get }
+    var requestLabel: String { get }
+    var noteID: Int { get }
+    var excerpt: String { get }
+    var canVerify: Bool { get }
+    var isPending: Bool { get }
+    var isContextOnly: Bool { get }
+}
+
+extension BusinessDecisionEditing {
+    var needsComparison: Bool {
+        isPending && question.business?.availableOptions.isEmpty == true
+    }
+
+    /// Earlier releases kept the old question after withdrawing the options on changed
+    /// evidence. Keep it as history, never as the premise of a new written answer.
+    var hasPreviousQuestionOnly: Bool {
+        guard answer == nil, let change, let business = question.business else { return false }
+        return business.options.isEmpty && change.previousQuestion == question.question
+            && change.previousRequirement == business.requirement
+    }
+
+    var currentQuestion: BusinessDecision.Question {
+        guard hasPreviousQuestionOnly, let change else { return question }
+        let title = String(localized: .BusinessDecisions.decisionCurrentQuestion)
+        let guidance = String(localized: .BusinessDecisions.decisionReviewChange)
+        let latest = change.reason.isEmpty ? guidance : change.reason
+        return .init(context: guidance, verifiedFacts: latest, missingEvidence: guidance,
+            question: title, mergeImpact: String(localized: .BusinessDecisions.decisionCurrentImpact),
+            business: .init(requirement: title, consequence: String(latest.prefix(300)), options: [], sources: []))
+    }
+
+    /// Only a complete user answer may prefill the editor. Recommendations never select a choice.
+    var savedSelection: BusinessDecision.Selection {
+        var selection = BusinessDecision.Selection()
+        guard !isPending, let answer, let business = question.business else { return selection }
+        if let option = answer.option, let index = business.availableOptions.firstIndex(of: option) {
+            selection.choice = .option(index)
+        } else if !business.availableOptions.isEmpty {
+            selection.choice = .custom
+        }
+        if let detail = answer.detail { selection.text = detail }
+        return selection
+    }
+
+    func newAnswer(for selection: BusinessDecision.Selection) -> BusinessDecision.Answer? {
+        guard canVerify, question.isValid, let business = question.business, let answer = selection.answer(for: business),
+              answer != self.answer else { return nil }
+        return answer
     }
 }

@@ -1,25 +1,26 @@
 import SwiftUI
 import MergeTetherRemote
 
-struct BusinessDecisionSheet: View {
+struct BusinessDecisionSheet<Record: BusinessDecisionEditing>: View {
     enum Step { case choice, answer }
 
-    let requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)?
-    let submit: @MainActor (BusinessDecisionRecord, BusinessDecision.Selection, BusinessDecisionSubmission.Confirmation?) throws -> Void
+    let requestOptions: (@MainActor () async throws -> Record)?
+    let submit: @MainActor (Record, BusinessDecision.Selection, BusinessDecision.Confirmation?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var record: BusinessDecisionRecord
+    @State private var record: Record
     @State private var selection: BusinessDecision.Selection
     @State private var step: Step
     @FocusState private var writing: Bool
     @State private var expanded: Bool
-    @State private var activity: BusinessDecisionSubmission.Activity?
+    @State private var activity: BusinessDecision.Activity?
     @State private var comparing = false
-    @State private var error: BusinessDecisionSubmission.Error?
+    @State private var saving = false
+    @State private var error: BusinessDecision.SubmissionError?
 
-    init(record: BusinessDecisionRecord, selection: BusinessDecision.Selection? = nil, step: Step = .choice, expanded: Bool = false,
-         activity: BusinessDecisionSubmission.Activity? = nil,
-         requestOptions: (@MainActor () async throws -> BusinessDecisionRecord)? = nil,
-         submit: @escaping @MainActor (BusinessDecisionRecord, BusinessDecision.Selection, BusinessDecisionSubmission.Confirmation?) throws -> Void) {
+    init(record: Record, selection: BusinessDecision.Selection? = nil, step: Step = .choice, expanded: Bool = false,
+         activity: BusinessDecision.Activity? = nil,
+         requestOptions: (@MainActor () async throws -> Record)? = nil,
+         submit: @escaping @MainActor (Record, BusinessDecision.Selection, BusinessDecision.Confirmation?) async throws -> Void) {
         self.requestOptions = requestOptions
         _activity = State(initialValue: activity)
         self.submit = submit
@@ -60,7 +61,15 @@ struct BusinessDecisionSheet: View {
                 footer
             }
         }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+        .overlay { if saving { ProgressView().controlSize(.large) } }
+        #if os(macOS)
         .frame(minWidth: 380, idealWidth: 808, minHeight: 420, idealHeight: activity == nil ? 764 : 440)
+        #else
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        #endif
         .onChange(of: selection) { if error != .stale { error = nil } }
         .task(id: comparing) {
             guard comparing, let requestOptions else { return }
@@ -68,7 +77,7 @@ struct BusinessDecisionSheet: View {
             do {
                 record = try await requestOptions()
                 expanded = false
-            } catch let failure as BusinessDecisionSubmission.Error {
+            } catch let failure as BusinessDecision.SubmissionError {
                 error = failure
             } catch is CancellationError {
                 if !Task.isCancelled { error = .stale }
@@ -96,7 +105,7 @@ struct BusinessDecisionSheet: View {
                     fact(.BusinessDecisions.decisionPrevious, [
                         change.previousQuestion != record.question.question ? change.previousQuestion : nil,
                         change.previousRequirement != record.question.business?.requirement ? change.previousRequirement : nil,
-                        change.previousSource != record.evidence.excerpt ? change.previousSource : nil,
+                        change.previousSource != record.excerpt ? change.previousSource : nil,
                         change.previousChoice
                     ].compactMap { $0 }.joined(separator: "\n"))
                 }
@@ -119,10 +128,9 @@ struct BusinessDecisionSheet: View {
     }
 
     private var requestLink: some View {
-        let request = record.evidence.request
-        return Link(destination: request.url) {
+        Link(destination: record.requestURL) {
             Label {
-                Text(verbatim: "\(request.url.gitLabProjectPath) \(request.url.requestReference(request.iid))")
+                Text(verbatim: record.requestLabel)
                     .lineLimit(1).truncationMode(.middle)
             } icon: { Image(systemName: "arrow.up.right.square") }
         }
@@ -168,7 +176,7 @@ struct BusinessDecisionSheet: View {
                 ProgressView().controlSize(.small)
                 Text(.BusinessDecisions.decisionComparing)
             }
-        } else if requestOptions != nil, record.needsComparison, record.evidence.canVerify, record.answer == nil {
+        } else if requestOptions != nil, record.needsComparison, record.canVerify, record.answer == nil {
             Button(.BusinessDecisions.decisionRequestOptions) {
                 error = nil
                 comparing = true
@@ -260,12 +268,12 @@ struct BusinessDecisionSheet: View {
     private var evidence: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 10) {
-                if let url = record.evidence.request.url.reviewNoteURL(record.noteID) {
+                if let url = record.requestURL.reviewNoteURL(record.noteID) {
                     Link(destination: url) {
                         Label { Text(.BusinessDecisions.decisionSource) } icon: { Image(systemName: "arrow.up.right.square") }
                     }
                 }
-                Text(verbatim: record.evidence.excerpt)
+                Text(verbatim: record.excerpt)
                 if record.hasPreviousQuestionOnly {
                     fact(.BusinessDecisions.decisionPrevious, record.question.question)
                     Text(verbatim: record.question.context)
@@ -311,7 +319,7 @@ struct BusinessDecisionSheet: View {
             if let error {
                 Label { errorMessage(error) } icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !record.evidence.canVerify {
+            } else if !record.canVerify {
                 Text(.BusinessDecisions.decisionNoBase).foregroundStyle(.secondary)
             } else if step == .answer, selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(.BusinessDecisions.decisionAnswerRequired).foregroundStyle(.secondary)
@@ -365,20 +373,25 @@ struct BusinessDecisionSheet: View {
         .disabled(comparing || error == .stale || record.newAnswer(for: selection) == nil)
     }
 
-    private func save(_ confirmation: BusinessDecisionSubmission.Confirmation? = nil) {
-        guard !comparing, record.newAnswer(for: selection) != nil else { return }
-        activity = nil
+    private func save(_ confirmation: BusinessDecision.Confirmation? = nil) {
+        guard !saving, !comparing, record.newAnswer(for: selection) != nil else { return }
+        saving = true
         error = nil
-        do {
-            try submit(record, selection, confirmation)
-            dismiss()
-        } catch let current as BusinessDecisionSubmission.Activity {
-            writing = false
-            activity = current
-        } catch let failure as BusinessDecisionSubmission.Error {
-            error = failure
-        } catch {
-            self.error = .unavailable
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                try await submit(record, selection, confirmation)
+                dismiss()
+            } catch let current as BusinessDecision.Activity {
+                writing = false
+                activity = current
+            } catch let failure as BusinessDecision.SubmissionError {
+                activity = nil
+                error = failure
+            } catch {
+                activity = nil
+                self.error = .unavailable
+            }
         }
     }
 
@@ -409,7 +422,7 @@ struct BusinessDecisionSheet: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func restartFooter(_ activity: BusinessDecisionSubmission.Activity) -> some View {
+    private func restartFooter(_ activity: BusinessDecision.Activity) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack { restartButtons(activity) }
             VStack(alignment: .trailing) { restartButtons(activity) }
@@ -417,7 +430,7 @@ struct BusinessDecisionSheet: View {
         .padding(.horizontal, 20).padding(.vertical, 14)
     }
 
-    @ViewBuilder private func restartButtons(_ activity: BusinessDecisionSubmission.Activity) -> some View {
+    @ViewBuilder private func restartButtons(_ activity: BusinessDecision.Activity) -> some View {
         Button(.BusinessDecisions.decisionBack, role: .cancel) { self.activity = nil }
             .keyboardShortcut(.cancelAction)
         Spacer(minLength: 8)
@@ -426,7 +439,7 @@ struct BusinessDecisionSheet: View {
             .buttonStyle(.borderedProminent)
     }
 
-    private func errorMessage(_ issue: BusinessDecisionSubmission.Error) -> Text {
+    private func errorMessage(_ issue: BusinessDecision.SubmissionError) -> Text {
         switch issue {
         case .incomplete: Text(.BusinessDecisions.decisionInvalid)
         case .noOptions: Text(.BusinessDecisions.decisionNoOptions)
@@ -455,12 +468,20 @@ private struct BusinessOptionCard: View {
     let choose: () -> Void
     @State private var hovered = false
 
+    private var optionBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .controlBackgroundColor)
+        #else
+        Color(uiColor: .secondarySystemBackground)
+        #endif
+    }
+
     var body: some View {
         Button(action: choose) {
             BusinessOptionDetails(option: option, index: index, selected: selected)
                 .padding(14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(selected ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor),
+                .background(selected ? Color.accentColor.opacity(0.08) : optionBackground,
                             in: .rect(cornerRadius: 12))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(
@@ -530,5 +551,21 @@ private struct BusinessOptionDetails: View {
             Text(label).font(.subheadline.weight(.medium)).foregroundStyle(.primary.opacity(0.7))
             Text(verbatim: text).fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+struct BusinessDecisionHeading: View {
+    let pending: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Label {
+            Text(pending ? .BusinessDecisions.decisionRequired : .BusinessDecisions.decisionSaved)
+        } icon: {
+            Image(systemName: pending ? "arrow.triangle.branch" : "checkmark.circle.fill")
+        }
+        .foregroundStyle(pending ? (scheme == .dark ? Color.yellow : Color(red: 0.53, green: 0.28, blue: 0.03)) : Color.primary)
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
     }
 }

@@ -1,8 +1,14 @@
 import Foundation
 
 /// Local to one authenticated account. The answer stays out of stored job prompts, the journal and MR text.
-struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
-    typealias Question = ReReviewAssessment.Note.ManualDecision
+struct BusinessDecisionRecord: Codable, Equatable, BusinessDecisionEditing {
+    typealias Question = BusinessDecision.Question
+    typealias Change = BusinessDecision.Change
+
+    var canVerify: Bool { evidence.canVerify }
+    var excerpt: String { evidence.excerpt }
+    var requestURL: URL { evidence.request.url }
+    var requestLabel: String { "\(requestURL.gitLabProjectPath) \(requestURL.requestReference(evidence.request.iid))" }
 
     struct Evidence: Codable, Equatable, Sendable {
         let request: MergeRequestDependencySummary.Context
@@ -75,14 +81,6 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         let rechecking: Bool
     }
 
-    struct Change: Codable, Equatable, Sendable {
-        let previousRequirement: String
-        let previousQuestion: String
-        let previousSource: String
-        let previousChoice: String?
-        let reason: String
-    }
-
     /// A saved rule is private context immediately. It cannot authorize work or a
     /// reply until the queue checks the live MR with the original permissions.
     struct DeferredCheck: Codable, Equatable, Sendable {
@@ -106,28 +104,6 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     var sourceResolved: Bool?
     var isContextOnly: Bool { sourceResolved == true }
     var noteID: Int { evidence.noteID }
-    var needsComparison: Bool {
-        isPending && question.business?.availableOptions.isEmpty == true
-    }
-
-    /// Earlier releases kept the old question after withdrawing the options on changed
-    /// evidence. Keep it as history, never as the premise of a new written answer.
-    var hasPreviousQuestionOnly: Bool {
-        guard answer == nil, let change, let business = question.business else { return false }
-        return business.options.isEmpty && change.previousQuestion == question.question
-            && change.previousRequirement == business.requirement
-    }
-
-    var currentQuestion: Question {
-        guard hasPreviousQuestionOnly, let change else { return question }
-        let title = String(localized: .BusinessDecisions.decisionCurrentQuestion)
-        let guidance = String(localized: .BusinessDecisions.decisionReviewChange)
-        let latest = change.reason.isEmpty ? guidance : change.reason
-        return .init(context: guidance, verifiedFacts: latest, missingEvidence: guidance,
-            question: title, mergeImpact: String(localized: .BusinessDecisions.decisionCurrentImpact),
-            business: .init(requirement: title, consequence: String(latest.prefix(300)), options: [], sources: []))
-    }
-
     var needsScopeReview: Bool {
         guard answer == nil, let business = question.business else { return false }
         return business.baselineOutcome == nil || business.availableOptions.isEmpty
@@ -150,25 +126,6 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         self.change = change
     }
 
-    /// Only a complete user answer may prefill the editor. Recommendations never select a choice.
-    var savedSelection: BusinessDecision.Selection {
-        var selection = BusinessDecision.Selection()
-        guard !isPending, let answer, let business = question.business else { return selection }
-        if let option = answer.option, let index = business.availableOptions.firstIndex(of: option) {
-            selection.choice = .option(index)
-        } else if !business.availableOptions.isEmpty {
-            selection.choice = .custom
-        }
-        if let detail = answer.detail { selection.text = detail }
-        return selection
-    }
-
-    func newAnswer(for selection: BusinessDecision.Selection) -> BusinessDecision.Answer? {
-        guard evidence.canVerify, question.isValid, let business = question.business, let answer = selection.answer(for: business),
-              answer != self.answer else { return nil }
-        return answer
-    }
-
     func answering(_ selection: BusinessDecision.Selection) -> Self? {
         guard let answer = newAnswer(for: selection) else { return nil }
         var updated = Self(key: key, question: currentQuestion, evidence: evidence, answer: answer)
@@ -189,5 +146,37 @@ struct BusinessDecisionRecord: Codable, Equatable, Identifiable, Sendable {
         return .init(previousRequirement: question.business?.requirement ?? "", previousQuestion: question.question,
               previousSource: evidence.excerpt, previousChoice: previous.isEmpty ? nil : previous,
               reason: String(GlabService.redactWorkflowEvidence(reason).prefix(600)))
+    }
+}
+
+extension BusinessDecision.Option {
+    fileprivate var redacted: Self {
+        let clean = GlabService.redactWorkflowEvidence
+        return .init(title: clean(title), outcome: clean(outcome), tradeOff: clean(tradeOff),
+            scope: clean(scope), nextStep: clean(nextStep), recommendation: recommendation.map(clean),
+            followUpQuestion: followUpQuestion.map(clean))
+    }
+}
+
+extension BusinessDecision {
+    var redacted: Self {
+        let clean = GlabService.redactWorkflowEvidence
+        return .init(requirement: clean(requirement), consequence: clean(consequence), options: options.map(\.redacted),
+            sources: sources.map { .init(title: clean($0.title), url: $0.link.map { clean($0.absoluteString) }) },
+            baselineOutcome: baselineOutcome.map(clean), ruleAuthority: ruleAuthority.map(clean))
+    }
+}
+
+extension BusinessDecision.Question {
+    var redacted: Self {
+        let clean = GlabService.redactWorkflowEvidence
+        return .init(context: clean(context), verifiedFacts: clean(verifiedFacts), missingEvidence: clean(missingEvidence),
+                     question: clean(question), mergeImpact: clean(mergeImpact), business: business?.redacted)
+    }
+}
+
+extension BusinessDecision.Answer {
+    var redacted: Self {
+        .init(option: option?.redacted, detail: detail.map(GlabService.redactWorkflowEvidence))
     }
 }
