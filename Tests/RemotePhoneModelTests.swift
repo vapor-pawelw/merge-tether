@@ -16,9 +16,10 @@ import MergeTetherRemote
         var idle = RemoteCard(id: "idle", title: "", project: "", url: nil)
         idle.orderGroup = paused
         idle.boardTraits = .init(needsAttention: false, isNew: false, isInactive: true)
-        var automated = RemoteCard(id: "active", title: "", project: "", url: nil)
-        automated.orderGroup = try #require(RemoteBoardOrderGroup(lane: .reviewed, automationEnabled: true,
+        let active = try #require(RemoteBoardOrderGroup(lane: .reviewed, automationEnabled: true,
             pinned: false, cardIDs: ["active"]))
+        var automated = RemoteCard(id: "active", title: "", project: "", url: nil)
+        automated.orderGroup = active
 
         let rows = RemoteLaneRows(cards: [promoted, automated, legacy, idle])
         #expect(rows.positions.map(\.id) == ["new", "active", "legacy", "idle"])
@@ -109,8 +110,8 @@ import MergeTetherRemote
     }
 
     @Test func detailSectionsKeepManualRepliesAndRecoveryReachableWithoutOtherActions() throws {
-        var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app",
-            url: try #require(URL(string: "https://gitlab.example.org/example/app/-/merge_requests/42")))
+        let url = try #require(URL(string: "https://gitlab.example.org/example/app/-/merge_requests/42"))
+        var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app", url: url)
         card.manualReplyNoteID = 5
         let manual = RemoteCardSections(card: card, actionCard: card, details: nil)
         #expect(manual.hasActions)
