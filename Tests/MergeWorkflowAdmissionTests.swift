@@ -18,12 +18,7 @@ struct MergeWorkflowAdmissionTests {
 
     private func drain(_ automation: MergeWorkflowAutomation, coordinator: AssistantJobCoordinator) async throws {
         automation.startNext()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while automation.hasActiveWork, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(!automation.hasActiveWork)
-        await coordinator.waitForTermination()
+        try await automation.waitForAdmissions(including: coordinator)
     }
 
     enum Interruption: CaseIterable { case queued, pause, unrelatedRule, obsolete }

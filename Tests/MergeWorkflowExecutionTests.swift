@@ -432,7 +432,7 @@ import Testing
         automation.cancelWork(for: [target])
         held?.resume()
         held = nil
-        while automation.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try await automation.waitForAdmissions()
         #expect(!automation.hasActiveWork && settings.assistantHandoffs.isEmpty)
         #expect(automation.entries.last?.state == .skipped)
         #expect(automation.entries.last?.event.reviewUpdateReasons != [.noRelevantChanges])
@@ -997,15 +997,11 @@ import Testing
                 await Task.yield()
             })
         }
-        func settle(_ automation: MergeWorkflowAutomation) async throws {
-            let deadline = ContinuousClock.now + .seconds(3)
-            while automation.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        }
         let automation = make(settings)
         automation.receive(.init(kind: .newDiscussion, mergeRequest: request, identity: "feedback-42",
             context: "New discussion", noteIDs: [42]), host: stored.host, user: stored.user)
         automation.startNext()
-        try await settle(automation)
+        try await automation.waitForAdmissions()
         #expect(settings.assistantHandoffs.isEmpty)
         if failure == "switch-account" {
             #expect(errors == 1)
@@ -1020,7 +1016,7 @@ import Testing
         try #require(resumed.hasReadOnlyFailure(for: request))
         gitlab.write("recovered")
         resumed.retryReadOnlyFailures()
-        try await settle(resumed)
+        try await resumed.waitForAdmissions()
         #expect(resumed.entries.map(\.state) == [.skipped])
         #expect(!resumed.hasReadOnlyFailure(for: request))
         #expect(restored.assistantHandoffs.isEmpty)
@@ -1145,17 +1141,10 @@ import Testing
             MergeWorkflowAutomation(settings: state, glab: glab, jobCoordinator: coordinator,
                 retryWait: { _ in await Task.yield() }, now: { clock.date })
         }
-        func settle(_ automation: MergeWorkflowAutomation) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
-            while automation.entries.first.map({ [.queued, .running, .waitingForAssistant].contains($0.state) }) == true,
-                  ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        }
         let initial = automation(for: settings)
         initial.receive(event, host: host, user: user)
         initial.startNext()
-        try await settle(initial)
+        try await initial.waitForAdmissions(including: coordinator)
 
         if exhaustsRetries {
             #expect(detailReads == 4)
@@ -1169,14 +1158,13 @@ import Testing
             available = true
             clock.date = clock.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
             restarted.startNext()
-            try await settle(restarted)
+            try await restarted.waitForAdmissions(including: coordinator)
             #expect(restarted.entries.first?.state == .completed)
             #expect(restored.assistantHandoffs.map(\.expectedHeadSHA) == [head])
         } else {
             #expect(initial.entries.first?.state == .completed)
             #expect(settings.assistantHandoffs.map(\.expectedHeadSHA) == [head])
         }
-        await coordinator.waitForTermination()
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
@@ -1227,17 +1215,10 @@ import Testing
             MergeWorkflowAutomation(settings: state, glab: glab, jobCoordinator: coordinator,
                 retryWait: { _ in await Task.yield() }, now: { clock.date })
         }
-        @MainActor func settle(_ automation: MergeWorkflowAutomation) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
-            while automation.entries.first.map({ [.queued, .running, .waitingForAssistant].contains($0.state) }) == true {
-                try #require(ContinuousClock.now < deadline)
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        }
         let initial = make(settings)
         initial.receive(event, host: host, user: user)
         initial.startNext()
-        try await settle(initial)
+        try await initial.waitForAdmissions(including: coordinator)
         #expect(failures > 0)
         #expect(initial.hasReadOnlyFailure(for: request) == (failure != "wrong-account"))
         #expect(settings.assistantHandoffs.isEmpty)
@@ -1250,8 +1231,7 @@ import Testing
         #expect(restarted.entries.first?.state == .failed)
         clock.date = clock.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
         restarted.startNext()
-        try await settle(restarted)
-        await coordinator.waitForTermination()
+        try await restarted.waitForAdmissions(including: coordinator)
         #expect(restarted.entries.map(\.id) == [event.identity])
         if failure == "wrong-account" {
             #expect(restarted.entries.first?.state == .failed)
@@ -1307,16 +1287,11 @@ import Testing
                     await Task.yield()
                 }, now: { clock.date })
         }
-        func settle(_ automation: MergeWorkflowAutomation) async throws {
-            for _ in 0..<500 where automation.entries.first.map({ [.queued, .running].contains($0.state) }) == true {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-        }
         func reads() -> String { gitlab.text("reads") }
         let automation = make(settings)
         automation.receive(event, host: original.host, user: original.user)
         automation.startNext()
-        try await settle(automation)
+        try await automation.waitForAdmissions()
         if recovery == "account-change" {
             #expect(reads() == "x")
             #expect(automation.entries.first?.state == .skipped)
@@ -1343,7 +1318,7 @@ import Testing
             clock.date = clock.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
             restored.startNext()
         } else { restored.retryReadOnlyFailures() }
-        try await settle(restored)
+        try await restored.waitForAdmissions()
         #expect(reads() == "xxxx")
         // The new source head invalidates this old event before any action can be entered.
         #expect(restored.entries.first?.state == .skipped)
@@ -1822,8 +1797,7 @@ import Testing
         restored.automation.workflowRules[.reviewUpdate].mode = .off
         let resumed = MergeWorkflowAutomation(settings: restored, glab: glab)
         resumed.startNext()
-        let deadline = ContinuousClock.now + .seconds(3)
-        while resumed.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try await resumed.waitForAdmissions()
         #expect(resumed.entries.first?.state == .skipped)
         #expect(gitlab.requests.map(\.endpoint) == ["/user", "/projects/7/merge_requests/11"])
         #expect(restored.assistantHandoffs.isEmpty)
@@ -1981,17 +1955,9 @@ import Testing
             .init(result: .init(status: .succeeded, summary: "Review fixture"), output: "")
         })
         let original = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: originalCoordinator)
-        @MainActor func settle(_ automation: MergeWorkflowAutomation) async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
-            while automation.entries.first.map({ [.queued, .running, .waitingForAssistant].contains($0.state) }) == true {
-                try #require(ContinuousClock.now < deadline)
-                try await Task.sleep(for: .milliseconds(5))
-            }
-        }
         original.receive(event, host: host, user: user)
         original.startNext()
-        try await settle(original)
-        await originalCoordinator.waitForTermination()
+        try await original.waitForAdmissions(including: originalCoordinator)
         #expect(original.entries.first?.state == .completed)
         let originalRun = try #require(settings.assistantHandoffs.first)
         var restartSnapshot = try #require(preparation)
@@ -2017,8 +1983,7 @@ import Testing
         let resumed = MergeWorkflowAutomation(settings: restored, glab: glab, jobCoordinator: resumedCoordinator)
         let requestsBeforeResume = gitlab.requests.count
         resumed.startNext()
-        try await settle(resumed)
-        await resumedCoordinator.waitForTermination()
+        try await resumed.waitForAdmissions(including: resumedCoordinator)
 
         if scenario == "changed-head" || scenario == "changed-account" {
             #expect(resumed.entries.first?.state == .skipped)

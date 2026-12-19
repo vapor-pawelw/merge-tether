@@ -130,12 +130,6 @@ final class PipelineFailureFixture {
     }
 
     func drain(_ automation: MergeWorkflowAutomation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while automation.isPolling || automation.hasActiveWork, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        try #require(!automation.isPolling)
-        try #require(!automation.hasActiveWork)
-        await coordinator.waitForTermination()
+        try await automation.waitForAdmissions(including: coordinator)
     }
 }
