@@ -6,10 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- Use **Enable auto-reply** to control whether the agent drafts review findings and replies. With it off, the agent can still fix feedback and pause for you to respond. Choose **I’ve replied. Continue** to resume.
+- Use **Enable agent comments** to control whether the agent drafts review findings and replies. With it off, the agent can still fix feedback and pause for you to respond. Choose **I’ve replied. Continue** to resume.
 - Turn on **Publish all** to bypass account rules and publication filters. Turn it off to choose which replies and review findings to publish automatically. Each account shows the default for both choices.
-- Choose whether replies in other reviewers’ threads can go public whenever auto-reply is on. The agent can still draft corrections with this permission off.
-- VoiceOver identifies **Enable auto-reply** by name in both states.
+- Choose whether replies in other reviewers’ threads can go public when agent comments are enabled. The agent can still draft corrections with this permission off.
+- VoiceOver identifies **Enable agent comments** by name in both states.
 - Use the same **Bot** checkbox for new and existing accounts. Uncheck it to keep the account and its reply settings, or use the trash icon to remove the rule. Choose **Apply Changes** to save.
 - Click anywhere on a disclosure row in Mac settings to expand or collapse it. Workflow mode menus still open independently.
 - Skip unnecessary code reviews after a clean rebase or base-branch merge on GitLab and GitHub. When the surrounding code changes, the configured verifier can point the reviewer to specific files and lines. The Event log explains skipped reviews.

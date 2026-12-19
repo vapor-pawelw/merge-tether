@@ -55,7 +55,7 @@ The board works without a coding agent. To run agent actions or automation, sele
 
 - **When you’re reviewing**, the agent can review the diff, save findings as private review drafts, and revisit them when new commits or replies arrive. Open the drafts alongside the original discussion and publish the comments you choose.
 - **When it’s your MR**, the agent can implement and test a fix in an isolated Git worktree. If push is enabled, it checks that the expected code is on the remote branch before drafting a reply that says the fix is in. Failed pipelines and merge conflicts can also become agent tasks.
-- **When you want to reply yourself**, turn off **Enable auto-reply** under **Automation → Comments**. The agent can still verify and fix feedback. Findings stay in the run summary. When a reply is due, open the feedback, respond and choose **I’ve replied. Continue**. [Comment settings and account rules](docs/automation.md#the-human-checkpoint).
+- **When you want to reply yourself**, turn off **Enable agent comments** under **Automation → Comments**. The agent can still verify and fix feedback. Findings stay in the run summary. When a reply is due, open the feedback, respond and choose **I’ve replied. Continue**. [Comment settings and account rules](docs/automation.md#the-human-checkpoint).
 
 Turn on **Enable merge request automation** in Settings, choose a profile as a starting point, then set the scope for your repositories and individual MRs. The profile and permissions apply to both services. Only selected board sources trigger new automation and notifications. The service filter in the toolbar changes the view without pausing background work. With automation off you can still start reviews and take actions manually.
 
