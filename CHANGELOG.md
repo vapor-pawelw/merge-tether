@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On iPhone and iPad, the board waits for the connection to be ready and keeps its refresh schedule after a brief interruption, avoiding duplicate requests.
 - On iPhone and iPad, refreshing the board prepares each column in one pass and skips rebuilding unchanged cards when only the last update time changes.
 - On iPhone and iPad, card headers wrap long names and repository references around the available actions. Drafts and hidden cards have clearer text, and Restore stays within the card at large text sizes.
 - Loading profile pictures on iPhone and iPad now reuses the board’s list of people and avoids redrawing unchanged avatars as other pictures arrive.

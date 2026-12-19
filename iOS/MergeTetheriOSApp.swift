@@ -30,10 +30,7 @@ import SwiftUI
                 }
                 .task(id: phase) {
                     guard phase == .active else { return }
-                    while !Task.isCancelled {
-                        await model.refresh()
-                        do { try await Task.sleep(for: .seconds(25)) } catch { return }
-                    }
+                    await model.refreshWhileActive()
                 }
         }
     }

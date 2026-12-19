@@ -97,8 +97,12 @@ import Observation
     }
     public func isConnected(now: Date = Date()) -> Bool { now < connectedUntil }
     public func isRefreshing(now: Date = Date()) -> Bool { expected != nil && now < challengeUntil }
+    /// Renew before the snapshot expires. An outstanding request can only be retried after its own deadline.
+    public var nextRefreshDate: Date {
+        expected == nil ? validUntil.addingTimeInterval(-20) : challengeUntil
+    }
     public func needsRefresh(now: Date = Date()) -> Bool {
-        expected == nil && now >= validUntil.addingTimeInterval(-20)
+        expected == nil && now >= nextRefreshDate
     }
     @discardableResult public func refreshFailed(challenge: UUID? = nil) -> Bool {
         if let challenge, expected != challenge { return false }

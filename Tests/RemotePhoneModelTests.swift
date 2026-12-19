@@ -1248,6 +1248,58 @@ import MergeTetherRemote
         #expect(fixture.transports[1].sent.isEmpty)
     }
 
+    @Test func activationWaitsForTransportAndKeepsTheRefreshCadenceAfterAnEarlyReply() async throws {
+        let fixture = try PhoneFixture(), model = fixture.model
+        model.sceneChanged(.active)
+        let transport = try #require(fixture.transports.first)
+        await model.refreshWhileActive { delay in
+            #expect(delay == .seconds(25))
+            throw CancellationError()
+        }
+        #expect(transport.sent.count == 0)
+
+        transport.onStatus?(true, false)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(transport.sent.map(\.type) == [.hello])
+        await fixture.reply()
+        model.sceneChanged(.inactive)
+        fixture.date.addTimeInterval(6)
+        model.sceneChanged(.active)
+        var delays: [Duration] = []
+        await model.refreshWhileActive { delay in
+            delays.append(delay)
+            if delays.count == 1 {
+                #expect(transport.sent.count == 1)
+                fixture.date.addTimeInterval(19)
+            } else { throw CancellationError() }
+        }
+        #expect(delays == [.seconds(19), .seconds(25)])
+        #expect(transport.sent.map(\.type) == [.hello, .hello])
+    }
+
+    @Test func activationRenewsAnOverdueBoardAndRetriesAnExpiredRequest() async throws {
+        let fixture = try PhoneFixture(), model = fixture.model
+        model.sceneChanged(.active)
+        let transport = try #require(fixture.transports.first)
+        await model.refresh()
+        await fixture.reply()
+        fixture.date.addTimeInterval(30)
+        await model.refreshWhileActive { _ in throw CancellationError() }
+        #expect(transport.sent.count == 2)
+
+        fixture.date.addTimeInterval(40)
+        await model.refreshWhileActive { delay in
+            #expect(delay == .seconds(5))
+            throw CancellationError()
+        }
+        #expect(transport.sent.count == 2)
+        fixture.date.addTimeInterval(5)
+        await model.refreshWhileActive { _ in throw CancellationError() }
+        try #require(transport.sent.count == 3)
+        #expect(transport.sent[1].challenge != transport.sent.last?.challenge)
+    }
+
     @Test func briefInactivityKeepsTheConnectionAndCommandInFlightWhileBackgroundDisconnects() async throws {
         let fixture = try PhoneFixture(), model = fixture.model
         model.sceneChanged(.active); await model.refresh(); await fixture.reply()

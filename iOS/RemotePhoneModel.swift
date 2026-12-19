@@ -330,6 +330,21 @@ struct RemoteCardSections {
         }
     }
 
+    func refreshWhileActive(sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
+        let interval = Duration.seconds(25)
+        let date = now()
+        // The transport requests the initial board when ready. After brief inactivity, keep the old deadline.
+        let delay = connection == nil || connectionStatus(now: date) == .connecting
+            ? interval : min(interval, .seconds(state.nextRefreshDate.timeIntervalSince(date)))
+        do {
+            if delay > .zero { try await sleep(delay) }
+            while !Task.isCancelled {
+                await refresh()
+                try await sleep(interval)
+            }
+        } catch { return }
+    }
+
     func connect() {
         guard connection == nil, let pairing, relayConfiguration.accepts(origin: pairing.origin) else { return }
         connectingUntil = now().addingTimeInterval(45); connectionFailed = false; error = false
