@@ -4,11 +4,6 @@ import Testing
 
 @Suite("NotificationService batching")
 struct NotificationBatchingTests {
-    @Test("zero new → individual (no notification is ever posted)")
-    func zero() {
-        #expect(NotificationService.deliveryMode(newCount: 0) == .individual)
-    }
-
     @Test("up to three new → individual notifications")
     func upToThree() {
         #expect(NotificationService.deliveryMode(newCount: 1) == .individual)

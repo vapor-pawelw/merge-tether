@@ -576,7 +576,8 @@ else: sys.exit('unexpected gh fixture call: ' + repr(a))
     def calls(self, tool):
         return [json.loads(line) for line in (self.root / f"{tool}-calls.jsonl").read_text().splitlines()]
 
-    def test_success_requires_workflow_and_all_release_assets(self):
+    def test_success_requires_workflow_and_all_versioned_release_assets(self):
+        self.env["ASSETS"] = "MergeTether-9.8.7.dmg,MergeTether-9.8.7.zip"
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(["push", "origin", "main"], self.calls("git"))
@@ -628,12 +629,6 @@ else: sys.exit('unexpected gh fixture call: ' + repr(a))
         result = self.publish()
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("Release complete.", result.stdout)
-
-    def test_versioned_assets_remain_supported(self):
-        self.env["ASSETS"] = "MergeTether-9.8.7.dmg,MergeTether-9.8.7.zip"
-        result = self.publish()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Release complete.", result.stdout)
 
     def test_stable_mac_assets_remain_supported(self):
         self.env["ASSETS"] = "MergeTether.dmg,MergeTether.zip"

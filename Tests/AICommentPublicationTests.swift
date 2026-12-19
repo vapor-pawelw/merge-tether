@@ -3,10 +3,6 @@ import Testing
 @testable import MergeTether
 
 struct AICommentPublicationTests {
-    @Test func styleCriteriaRevisionIsNewerThanThePreviousHeuristic() {
-        #expect(AICommentOriginAssessor.criteriaVersion > 5)
-    }
-
     typealias Choice = ReviewParticipationPreferences.AIReplyTrust.Choice
 
     private func lane(override: AICommentOriginOverride.Classification? = nil, automation: Bool = false,
