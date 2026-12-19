@@ -6,22 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- On iPhone and iPad, long action results scroll within the notice so the acknowledgement button and the screen behind it stay within reach.
-- After a manual refresh on iPhone or iPad, the next scheduled update uses the new deadline so it won’t immediately request the same board again.
-- On large boards, iPhone and iPad now check individual actions, reviewer searches and edits without copying every card.
-- On iPhone and iPad, long draft lists open at the first comment and load more as you scroll, including replies inside discussions. Regeneration buttons share a single check of the available drafts.
+- Large boards on iPhone and iPad skip redraws of unchanged cards and avatars. Opening Details and checking actions no longer require a copy of every card.
+- On iPhone and iPad, starting the app, returning after a brief interruption or refreshing manually no longer triggers duplicate board requests. Idle screens update at connection and loading deadlines, including when a board refresh overlaps a detail request.
+- Board actions on iPhone and iPad are easier to tap. With large text, notices scroll, titles and names wrap, and the column picker and Restore button stay within reach. iPad columns use the available width evenly.
+- Inbox and draft lists on iPhone and iPad load cards as you scroll, including draft replies inside discussions. VoiceOver reads inbox counts in English and Polish, and draft counts use the correct plural forms.
+- In Details on iPhone and iPad, the section menu lists available sections and jumps to their headings even in long conversations. Status labels and comment controls fit at larger text sizes. Tap a file name to read or copy the full path and line number.
 - On iPhone and iPad, large text has more room for draft headings, counts and publication buttons. Publication and regeneration controls turn off when the board expires.
-- On iPhone and iPad, long names, dates, status labels and comment menus fit within discussions and draft replies. Draft counts use the correct plural forms. Tap a file name to read and copy the full path, including the line number.
-- On iPhone and iPad, the board waits for the connection to be ready and keeps its refresh schedule after a brief interruption, avoiding duplicate requests.
-- On iPhone and iPad, refreshing the board prepares each column in one pass and skips rebuilding unchanged cards when only the last update time changes.
-- On iPhone and iPad, card headers wrap long names and repository references around the available actions. Drafts and hidden cards have clearer text, and Restore stays within the card at large text sizes.
-- Loading profile pictures on iPhone and iPad now reuses the board’s list of people and avoids redrawing unchanged avatars as other pictures arrive.
-- The section menu in Details on iPhone and iPad now opens Discussions at the right position and only lists sections available on the card.
 - Reviewer search on iPhone and iPad shows results as soon as they arrive and drops replies for superseded queries or changed cards.
-- On iPhone and iPad, the board, settings and Details stop updating every second while idle. Details now track their own loading timeout across board refreshes.
-- Inbox on iPhone and iPad loads cards as you scroll. Large text gets more room, and VoiceOver reads the item count with the correct English and Polish plural forms.
-- Board cards on iPhone and iPad have larger action buttons. Large text fits with a column menu, scrollable notices and full card titles and warnings. iPad columns make better use of the screen width.
-- On iPhone and iPad, opening and updating Details does less work on large boards, including when paired with an older Mac.
+- On iPhone and iPad, long action results scroll within the notice so you can still reach the acknowledgement button and keep reading the screen below.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.
 - On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.
 - In pull request details on Mac, you can discard an empty pending GitHub review that blocks approval. MergeTether checks for new drafts before discarding it.
