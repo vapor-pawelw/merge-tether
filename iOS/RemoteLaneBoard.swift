@@ -192,9 +192,11 @@ private struct RemoteLaneView<Notices: View>: View {
             if showsHeader {
                 HStack(spacing: 12) {
                     lane.id.fittedTitle(cards.count).font(.headline)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("remote.lane.header.\(lane.id.rawValue)")
-                    Spacer()
                     RemoteLaneFilterMenu(lane: lane.id, selection: $filter, supportsReviewBoard: supportsReviewBoard)
                 }
             }
@@ -253,7 +255,7 @@ private struct RemoteLaneView<Notices: View>: View {
                     HStack(spacing: 8) {
                         Image(systemName: hiddenExpanded ? "chevron.down" : "chevron.right")
                             .accessibilityHidden(true)
-                        Text(.BoardActivity.hiddenSection(hiddenCards.count)).monospacedDigit()
+                        Text(.BoardActivity.hiddenSection(hiddenCards.count)).monospacedDigit().layoutPriority(1)
                         Rectangle().fill(.secondary.opacity(0.2)).frame(height: 1).accessibilityHidden(true)
                     }
                     .font(.caption.weight(.semibold))

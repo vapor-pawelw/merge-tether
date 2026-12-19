@@ -78,6 +78,7 @@ struct PersonLabel: View {
     var fallback: Text? = nil
     var contentOpacity = 1.0
     var showsViewerSuffix = false
+    var nameLineLimit: Int? = 1
 
     @Environment(\.gitLabPersonSourceURL) private var sourceURL
     @Environment(\.gitLabViewerUsername) private var viewerUsername
@@ -109,7 +110,8 @@ struct PersonLabel: View {
     private func content(_ name: String) -> some View {
         HStack(spacing: 5) {
             if showsAvatar { PersonAvatar(url: person.avatarURL, size: avatarSize, initials: person.initials).accessibilityHidden(true) }
-            Text(verbatim: showsHandleWhenUnnamed ? person.messageName ?? name : name).lineLimit(1)
+            Text(verbatim: showsHandleWhenUnnamed ? person.messageName ?? name : name)
+                .lineLimit(nameLineLimit).multilineTextAlignment(.leading)
         }
         .opacity(contentOpacity)
     }

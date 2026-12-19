@@ -422,7 +422,7 @@ struct RemoteCardView: View {
     private var isDraft: Bool { card.presentation?.showsDraftStyle == true }
     private var showsDraftStyle: Bool { !expanded && isDraft }
     static let dimmedOpacity = 0.5
-    private var contentOpacity: Double { showsDraftStyle ? Self.dimmedOpacity : 1 }
+    private var surfaceOpacity: Double { showsDraftStyle ? Self.dimmedOpacity : 1 }
     private var draftBadgeTint: Color {
         colorScheme == .dark
             ? Color(red: 0.79, green: 0.70, blue: 0.92)
@@ -477,7 +477,7 @@ struct RemoteCardView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(contentOpacity),
+        .background(Color(uiColor: .secondarySystemGroupedBackground).opacity(surfaceOpacity),
                     in: RoundedRectangle(cornerRadius: 16))
         .modifier(RemoteCardInteraction(onActivate: activation, title: activationTitle))
         .accessibilityElement(children: .contain)
@@ -489,7 +489,7 @@ struct RemoteCardView: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.14), lineWidth: 1)
-                .opacity(contentOpacity)
+                .opacity(surfaceOpacity)
                 .allowsHitTesting(false)
         }
         .environment(\.gitLabPersonSourceURL, card.url)
@@ -575,7 +575,7 @@ struct RemoteCardView: View {
                                  keepsBadgesUnderActions: card.presentation?.draftBadge != nil && !showsDraftStyle,
                                  placesTitleBelowActions: true) {
                 repositoryReference
-                title.opacity(contentOpacity)
+                title
                 people
                 cornerActions
                 compactStatusBadges.zIndex(1)
@@ -598,7 +598,7 @@ struct RemoteCardView: View {
                 cornerActions
             }
             repositoryReference
-            title.opacity(contentOpacity)
+            title
             metadataBadges
             if !expanded { compactInformationRows }
         }
@@ -654,7 +654,7 @@ struct RemoteCardView: View {
     }
 
     @ViewBuilder private var compactInformationRows: some View {
-        informationRows.opacity(contentOpacity)
+        informationRows
         if let date = inboxUpdateDate {
             InboxUpdateTimestamp(date: date)
                 .layoutValue(key: MRCardContentSpacing.self, value: 16)
@@ -677,30 +677,23 @@ struct RemoteCardView: View {
         }
     }
     private var repositoryReference: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
+        RemoteCardReference {
             if !card.project.isEmpty {
                 RemoteRepositoryLabel(name: card.repositoryName, path: card.project,
-                    service: actionsModel?.showsRepositoryService == true ? card.service : nil, contentOpacity: contentOpacity)
+                    service: actionsModel?.showsRepositoryService == true ? card.service : nil)
             }
-            if let iid = card.mergeRequestIID {
-                Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize().opacity(contentOpacity)
+        } metadata: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let iid = card.mergeRequestIID {
+                    Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
+                }
+                if (isMergeRequestCard || expanded) && isDraft { draftBadge }
             }
-            if (isMergeRequestCard || expanded) && isDraft { draftBadge }
         }
-        .font(.caption).foregroundStyle(.secondary)
     }
     @ViewBuilder private var issueBadge: some View {
         if let issues = card.issues, !issues.isEmpty {
             MRIssueTag(issues: issues, mergeRequestURL: card.url)
-        }
-    }
-    @ViewBuilder
-    private var author: some View {
-        if let presentation = card.presentation, presentation.author != nil {
-            PersonLabel(person: .init(name: presentation.author, username: presentation.authorUsername,
-                                      avatarURL: presentation.authorAvatarURL))
-                .font(.caption).foregroundStyle(.secondary)
-                .opacity(contentOpacity)
         }
     }
     private var people: some View {
@@ -712,12 +705,7 @@ struct RemoteCardView: View {
     }
 
     private var participants: some View {
-        HStack(spacing: 6) {
-            author
-            if let assignees = card.presentation?.assignees {
-                BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: contentOpacity)
-            }
-        }
+        RemoteCardParticipants(presentation: card.presentation)
     }
 
     private var cardApprovalBadge: some View {
@@ -729,7 +717,7 @@ struct RemoteCardView: View {
     private var draftBadge: some View {
         if let badge = card.presentation?.draftBadge {
             let tint = statusContext?.finished == .merged ? Color.green : (showsDraftStyle ? draftBadgeTint : .secondary)
-            Text(verbatim: badge).fontWeight(.medium)
+            Text(verbatim: badge).fontWeight(.medium).lineLimit(1).minimumScaleFactor(0.75)
                 .foregroundStyle(tint)
                 .padding(.horizontal, 7).padding(.vertical, 3)
                 .background(tint.opacity(showsDraftStyle ? 0.1 : 0.08), in: Capsule())
@@ -937,7 +925,7 @@ struct RemoteCardView: View {
     private var title: some View {
         Text(verbatim: card.title)
             .font(expanded ? .title3.weight(.semibold) : .headline)
-            .foregroundStyle(.primary)
+            .foregroundStyle(showsDraftStyle ? Color.secondary : Color.primary)
             .lineLimit(expanded || dynamicTypeSize >= .xxLarge ? nil : 2)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -959,21 +947,66 @@ private struct RemoteStepChain: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 }
+
+struct RemoteCardParticipants: View {
+    let presentation: RemoteCardText?
+    var showsUnknownAuthor = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        StatusFlowLayout(spacing: 6, centerRows: true) {
+            if let presentation, presentation.author != nil {
+                PersonLabel(person: .init(name: presentation.author, username: presentation.authorUsername,
+                                          avatarURL: presentation.authorAvatarURL),
+                            nameLineLimit: dynamicTypeSize >= .xxLarge ? nil : 2)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if showsUnknownAuthor {
+                PersonAvatar(url: nil, size: 16)
+                    .accessibilityLabel(Text(.RemoteDetail.remoteDetailUnknownAuthor))
+            }
+            if let assignees = presentation?.assignees {
+                BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init))
+            }
+        }
+    }
+}
+
+/// Give the repository a full line when large type would squeeze out the number or Draft badge.
+struct RemoteCardReference<Repository: View, Metadata: View>: View {
+    @ViewBuilder let repository: () -> Repository
+    @ViewBuilder let metadata: () -> Metadata
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                repository()
+                metadata()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                repository()
+                metadata()
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
 private struct RemoteRepositoryLabel: View {
     let name: String
     let path: String
     let service: CodeHost?
-    let contentOpacity: Double
     @State private var showingPath = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button { showingPath = true } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let service { CodeHostGlyph(service: service) }
                 Text(verbatim: name)
-                    .fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                    .fontWeight(.medium).lineLimit(dynamicTypeSize >= .xxLarge ? nil : 2).truncationMode(.middle)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.tint)
-                    .opacity(contentOpacity)
             }
             .contentShape(.interaction, CardControlHitArea(anchor: .bottom))
         }

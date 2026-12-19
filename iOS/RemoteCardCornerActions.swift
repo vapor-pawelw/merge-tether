@@ -9,6 +9,7 @@ struct RemoteCardCornerActions: View {
     let onOpenAction: ((RemoteCardCTA) -> Void)?
     let onShowDetails: (() -> Void)?
     @Binding var agentContextEditor: RemoteAgentContextTarget?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var showsAutomation = false
     @State private var reviewRemoval: ReviewRemoval?
@@ -32,7 +33,9 @@ struct RemoteCardCornerActions: View {
     private var hasRemoteCardActions: Bool { model?.state.board?.cardAssistants != nil && card.pinned != nil }
 
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             if pinned {
                 RemoteCardPinButton(card: card, model: model)
             }

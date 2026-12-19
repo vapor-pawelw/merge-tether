@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On iPhone and iPad, card headers wrap long names and repository references around the available actions. Drafts and hidden cards have clearer text, and Restore stays within the card at large text sizes.
 - Loading profile pictures on iPhone and iPad now reuses the board’s list of people and avoids redrawing unchanged avatars as other pictures arrive.
 - The section menu in Details on iPhone and iPad now opens Discussions at the right position and only lists sections available on the card.
 - On iPhone and iPad, the board, settings and Details stop updating every second while idle. Details now track their own loading timeout across board refreshes.

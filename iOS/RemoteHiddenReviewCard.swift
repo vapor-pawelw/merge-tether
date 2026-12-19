@@ -9,6 +9,7 @@ struct RemoteHiddenReviewCard: View {
     var isOwn = false
 
     @State private var reviewToLeave: RemoteCard?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private let opacity = RemoteCardView.dimmedOpacity
     private var restoreAction: RemoteAction? {
@@ -22,24 +23,22 @@ struct RemoteHiddenReviewCard: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16)
         MRCardMetadataLayout(peopleFirst: true) {
-            people
+            RemoteCardParticipants(presentation: card.presentation, showsUnknownAuthor: true)
             actions.fixedSize()
-            HStack(spacing: 8) {
-                reference
-                if !isOwn {
-                    Spacer(minLength: 0)
-                    approvalBadge
-                }
-            }
+            reference
             Text(verbatim: card.title)
-                .font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                .opacity(opacity)
+                .font(.headline).lineLimit(dynamicTypeSize >= .xxLarge ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(.secondary)
             Group {
                 if isOwn {
                     approvalBadge
                 } else {
                     Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
                 }
+            }
+            if dynamicTypeSize >= .xxLarge, let action = restoreAction {
+                restoreButton(action)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,39 +74,29 @@ struct RemoteHiddenReviewCard: View {
 
     private var reference: some View {
         let service = model.showsRepositoryService && !card.repositoryName.isEmpty ? card.service : nil
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if let service { CodeHostGlyph(service: service).accessibilityHidden(true) }
-            Text(verbatim: card.repositoryName)
-                .fontWeight(.medium).lineLimit(1).truncationMode(.middle).foregroundStyle(.tint)
-                .opacity(opacity)
-                .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(card.repositoryName, service: service))
-            if let iid = card.mergeRequestIID {
-                Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
-                    .opacity(opacity)
+        return RemoteCardReference {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let service { CodeHostGlyph(service: service).accessibilityHidden(true) }
+                Text(verbatim: card.repositoryName)
+                    .fontWeight(.medium).lineLimit(dynamicTypeSize >= .xxLarge ? nil : 2)
+                    .truncationMode(.middle).fixedSize(horizontal: false, vertical: true).foregroundStyle(.tint)
+                    .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(card.repositoryName, service: service))
             }
-            if isOwn, let badge = card.presentation?.draftBadge {
-                Text(verbatim: badge)
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 5).padding(.vertical, 2)
-                    .background(.secondary.opacity(0.1), in: Capsule())
-                    .fixedSize()
-            }
-        }
-        .font(.caption).foregroundStyle(.secondary)
-    }
-
-    private var people: some View {
-        HStack(spacing: 6) {
-            if let author = card.presentation, author.author != nil {
-                PersonLabel(person: .init(name: author.author, username: author.authorUsername, avatarURL: author.authorAvatarURL))
-                    .font(.caption).foregroundStyle(.secondary).opacity(opacity)
-            } else {
-                PersonAvatar(url: nil, size: 16)
-                    .opacity(opacity)
-                    .accessibilityLabel(Text(.RemoteDetail.remoteDetailUnknownAuthor))
-            }
-            if let assignees = card.presentation?.assignees {
-                BoardAssigneesBadge(assignees: assignees.map(PersonIdentity.init), contentOpacity: opacity)
+        } metadata: {
+            HStack(spacing: 4) {
+                if let iid = card.mergeRequestIID {
+                    Text(verbatim: "\(card.service.numberPrefix)\(iid)").monospacedDigit().fixedSize()
+                }
+                if isOwn, let badge = card.presentation?.draftBadge {
+                    Text(verbatim: badge)
+                        .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.secondary.opacity(0.1), in: Capsule())
+                }
+                if !isOwn {
+                    Spacer(minLength: 0)
+                    approvalBadge
+                }
             }
         }
     }
@@ -125,19 +114,23 @@ struct RemoteHiddenReviewCard: View {
             .menuOrder(.fixed)
             .accessibilityLabel(Text(.CommandCenter.commandCenterActions))
             .accessibilityIdentifier("remote.card.menu.\(card.id)")
-            if let action = restoreAction {
-                Button { restore(action) } label: {
-                    RemoteActionProgressLabel(running: model.pendingActionCard?.id == card.id
-                        && model.state.pending?.actionID == action.id) {
-                        Text(.Board.boardReviewAssignmentRestore)
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.bordered)
-                .modifier(RemoteActionAvailability(state: model.state))
-                .accessibilityIdentifier("remote.review.restore.\(card.id)")
+            if dynamicTypeSize < .xxLarge, let action = restoreAction {
+                restoreButton(action)
             }
         }
+    }
+
+    private func restoreButton(_ action: RemoteAction) -> some View {
+        Button { restore(action) } label: {
+            RemoteActionProgressLabel(running: model.pendingActionCard?.id == card.id
+                && model.state.pending?.actionID == action.id) {
+                Text(.Board.boardReviewAssignmentRestore)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .buttonStyle(.bordered).controlSize(.large)
+        .modifier(RemoteActionAvailability(state: model.state))
+        .accessibilityIdentifier("remote.review.restore.\(card.id)")
     }
 
     @ViewBuilder private var menuItems: some View {
