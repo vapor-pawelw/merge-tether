@@ -1122,22 +1122,63 @@ import MergeTetherRemote
         while transport.sent.count == count, ContinuousClock.now < deadline { await Task.yield() }
         let sent = try #require(transport.sent.dropFirst(count).first)
         #expect(model.isManuallyRefreshingContent)
-        if details && !partial {
-            #expect(sent.type == .detailRequest && sent.refresh == nil)
-            #expect(sent.refreshDetailIssues == true)
-            let request = try #require(sent.detailRequest)
+        let refreshesOnlyOneMR = details && !partial
+        try #require(sent.type == .hello)
+        #expect(sent.refresh == !refreshesOnlyOneMR)
+        #expect(sent.refreshDetailIssues == nil)
+        await f.reply(board: board, capabilities: capabilities)
+        if refreshesOnlyOneMR {
+            let detailRead = try #require(transport.sent.dropFirst(count + 1).first)
+            #expect(detailRead.type == .detailRequest && detailRead.refresh == nil)
+            #expect(detailRead.refreshDetailIssues == true)
+            let request = try #require(detailRead.detailRequest)
             #expect(request.cardID == card.id && request.cachedOnly != true)
             await transport.onMessage?(.init(type: .details, detailResponse: .init(request: request,
                 status: .current, details: .init(checkedAt: f.date, description: "From GitLab"))))
             #expect(model.detailState.details(for: card, board: board)?.description == "From GitLab")
-        } else {
-            #expect(sent.type == .hello && sent.refresh == true)
-            #expect(sent.refreshDetailIssues == nil)
-            await f.reply(board: board, capabilities: capabilities)
         }
         await task.value
-        #expect(transport.sent.count == count + 1)
+        #expect(transport.sent.count == count + (refreshesOnlyOneMR ? 2 : 1))
         #expect(!model.isManuallyRefreshingContent)
+    }
+
+    @Test func refreshingDetailsClearsAnOutdatedMergeTrainStatus() async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.board
+        board.lanes[0].cards[0].id = "mr:1:2"
+        var status = RemoteCardStatusContext()
+        status.mergeStage = .init(kind: .inTrain, title: "In merge train")
+        var presentation = RemoteCardText(repository: "Project")
+        presentation.statusContext = status
+        board.lanes[0].cards[0].presentation = presentation
+        let card = board.cards[0]
+        let capabilities = [RemoteMessage.detailsCapability, RemoteMessage.cachedDetailsCapability]
+        model.connect(); await model.refresh(); await f.reply(board: board, capabilities: capabilities)
+        await model.requestDetails(card: card)
+        let transport = f.transports[0]
+        let cached = try #require(transport.sent.last?.detailRequest)
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: cached,
+            status: .current, details: .init(checkedAt: f.date))))
+        #expect(model.state.board?.card(id: card.id)?.presentation?.statusContext?.mergeStage?.kind == .inTrain)
+
+        let count = transport.sent.count
+        let refresh = Task { await model.refreshDetailsFromGitLab(card: card) }
+        defer { refresh.cancel() }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while transport.sent.count == count, ContinuousClock.now < deadline { await Task.yield() }
+        let update = try #require(transport.sent.dropFirst(count).first)
+        try #require(update.type == .hello)
+        #expect(update.refresh == false)
+        board.lanes[0].cards[0].presentation?.statusContext = nil
+        await f.reply(board: board, capabilities: capabilities)
+
+        let details = try #require(transport.sent.last?.detailRequest)
+        #expect(details.cardID == card.id && details.cachedOnly != true)
+        await transport.onMessage?(.init(type: .details, detailResponse: .init(request: details,
+            status: .current, details: .init(checkedAt: f.date))))
+        await refresh.value
+        let refreshed = try #require(model.state.board?.card(id: card.id))
+        #expect(refreshed.presentation?.statusContext?.mergeStage == nil)
     }
 
     @Test func continuouslyChangingDetailsStopAutomaticRecoveryAfterTwoAttempts() async throws {

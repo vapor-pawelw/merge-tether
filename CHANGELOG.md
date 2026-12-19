@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On iPhone and iPad, large text has more room for draft headings, counts and publication buttons. Publication and regeneration controls turn off when the board expires.
 - Reviewer search on iPhone and iPad shows results as soon as they arrive and drops replies for superseded queries or changed cards. Long names and usernames wrap at larger text sizes. Changing the text size keeps the editor open without submitting your selection.
 - On iPhone and iPad, short action results fit their text and long results scroll. Loading details no longer covers the acknowledgement or reload button.
+- Refreshing MR details on iPhone and iPad also updates the merge queue status under the title from the paired Mac.
 - On Mac, iPhone and iPad, requests with no required approvals show a green zero and the same filled checkmark as requests that meet their approval requirements.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.
 - On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.

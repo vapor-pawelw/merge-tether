@@ -746,9 +746,11 @@ struct RemoteDraftRegenerationTargets {
             return
         }
         await refreshManually { model in
-            model.detailRecoveryAttempts = 0
+            _ = model.beginViewingDetails(cardID: card.id)
+            model.prepareDetailsReload(fromGitLab: true)
             model.issueRefreshCardID = card.id
-            await model.requestDetails(card: card, force: true, fromGitLab: true)
+            // The header comes from the Mac's board. Update it before reading this MR from GitLab.
+            await model.refresh(force: true)
         }
     }
 
@@ -771,9 +773,9 @@ struct RemoteDraftRegenerationTargets {
         if !task.isCancelled { contentRefresh = nil; isManuallyRefreshingContent = false }
     }
 
-    private func prepareDetailsReload() {
+    private func prepareDetailsReload(fromGitLab: Bool = false) {
         needsDetailReload = viewedCardID != nil
-        needsLiveDetailReload = false
+        needsLiveDetailReload = needsDetailReload && fromGitLab
         isSynchronizingDetails = viewedCardID != nil
         detailRecoveryAttempts = 0
         detailState.prepareToReload()
@@ -834,18 +836,21 @@ struct RemoteDraftRegenerationTargets {
         }
     }
 
+    private func beginViewingDetails(cardID: RemoteCard.ID) -> Bool {
+        guard viewedCardID != cardID else { return false }
+        viewedCardID = cardID
+        detailRecoveryAttempts = 0
+        pendingReviewSeenScope = nil
+        needsLiveDetailReload = false
+        if issueRefreshCardID != cardID { issueRefreshCardID = nil }
+        return true
+    }
+
     func requestDetails(card: RemoteCard, force: Bool = false, fromGitLab: Bool? = nil,
                         acknowledgingReview action: RemoteAction? = nil) async {
         guard supportsDetails, let board = state.board,
               board.card(id: card.id) != nil else { return }
-        let opening = viewedCardID != card.id
-        if opening {
-            detailRecoveryAttempts = 0
-            pendingReviewSeenScope = nil
-            needsLiveDetailReload = false
-            if issueRefreshCardID != card.id { issueRefreshCardID = nil }
-        }
-        viewedCardID = card.id
+        let opening = beginViewingDetails(cardID: card.id)
         rememberViewedCommentOriginContext(on: board)
         // Older Macs only have the original live detail read. Keep it for opening Details.
         let needsCurrentDiscussions = card.actions.contains { $0.kind == .setCommentOrigin }
