@@ -2372,26 +2372,33 @@ final class TodoMonitorService {
 
     func acknowledgeVisibleTodo(_ todo: Todo,
                                 shouldProceed: @escaping @MainActor @Sendable () -> Bool) async -> InboxTodoStore.AcknowledgementResult {
-        await todoStore.acknowledgeVisibleTodo(todo, shouldProceed: shouldProceed)
+        let stillVisible: @MainActor @Sendable () -> Bool = {
+            shouldProceed() && self.boardSnapshot.otherTodos.contains(todo)
+        }
+        guard stillVisible() else { return .notStarted }
+        return await todoStore.acknowledgeVisibleTodo(todo, shouldProceed: stillVisible)
     }
 
-    func markInboxNotificationsRead(_ notifications: [BoardCardPin], accountRevision: UInt64) async {
+    func markInboxNotificationsRead(_ notifications: [MergeRequestBoardSnapshot.OtherCard], accountRevision: UInt64) async {
+        let isCurrent: @MainActor @Sendable () -> Bool = {
+            !Task.isCancelled && self.glab.accountRevision == accountRevision
+        }
         var hiddenReviews: Set<UUID> = []
         for notification in notifications {
-            guard !Task.isCancelled, glab.accountRevision == accountRevision else { return }
-            guard notification.host == glab.resolvedHost, notification.username == glab.currentUsername else { continue }
-            switch notification.item {
-            case .todo(let id):
-                if let todo = currentAccountTodos.first(where: { $0.id == id }) { await markDone(todo) }
-            case .completion(let id):
-                acknowledgeLifecycleCompletion(id: id)
-            case .hiddenReviewNotification(let id):
-                hiddenReviews.insert(id)
-            case .mergeRequest:
+            guard isCurrent() else { return }
+            guard notification.id.host == glab.resolvedHost, notification.id.username == glab.currentUsername else { continue }
+            switch notification.content {
+            case .todo(let todo):
+                _ = await acknowledgeVisibleTodo(todo, shouldProceed: isCurrent)
+            case .completion(let receipt):
+                acknowledgeLifecycleCompletion(id: receipt.id)
+            case .hiddenReview(_, let notice):
+                hiddenReviews.insert(notice.id)
+            case .proposal, .job:
                 continue
             }
         }
-        guard !Task.isCancelled, glab.accountRevision == accountRevision else { return }
+        guard isCurrent() else { return }
         acknowledgeHiddenReviewNotifications(hiddenReviews)
     }
 

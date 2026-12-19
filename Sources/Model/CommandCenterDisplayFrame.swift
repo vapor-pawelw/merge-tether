@@ -8,30 +8,31 @@ struct CommandCenterDisplayFrame {
         let triage: [MergeRequestBoardSnapshot.OtherCard]
         let jobs: [MergeRequestBoardSnapshot.OtherCard]
         let updates: [MergeRequestBoardSnapshot.OtherCard]
-        let notificationIDs: [BoardCardPin]
+        // A GitHub thread can receive another event without changing its card ID.
+        let notifications: [MergeRequestBoardSnapshot.OtherCard]
 
         init(items: [MergeRequestBoardSnapshot.OtherCard]) {
             self.items = items
             var triage: [MergeRequestBoardSnapshot.OtherCard] = []
             var jobs: [MergeRequestBoardSnapshot.OtherCard] = []
             var updates: [MergeRequestBoardSnapshot.OtherCard] = []
-            var notificationIDs: [BoardCardPin] = []
+            var notifications: [MergeRequestBoardSnapshot.OtherCard] = []
             for item in items {
                 switch item.content {
                 case .proposal: triage.append(item)
                 case .todo:
                     triage.append(item)
-                    notificationIDs.append(item.id)
+                    notifications.append(item)
                 case .job: jobs.append(item)
                 case .completion, .hiddenReview:
                     updates.append(item)
-                    notificationIDs.append(item.id)
+                    notifications.append(item)
                 }
             }
             self.triage = triage
             self.jobs = jobs
             self.updates = updates
-            self.notificationIDs = notificationIDs
+            self.notifications = notifications
         }
     }
 

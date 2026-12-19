@@ -23,10 +23,10 @@ import MergeTetherRemote
     private let entries: [Entry]
 
     init?(_ items: [MergeRequestBoardSnapshot.OtherCard]) {
-        let notificationIDs = CommandCenterDisplayFrame.Inbox(items: items).notificationIDs
-        let identities = Set(notificationIDs)
-        let entries = items.filter { identities.contains($0.id) }.compactMap(Entry.init)
-        guard !entries.isEmpty, entries.count == notificationIDs.count, entries.count == identities.count else { return nil }
+        let notifications = CommandCenterDisplayFrame.Inbox(items: items).notifications
+        let entries = notifications.compactMap(Entry.init)
+        guard !entries.isEmpty, entries.count == notifications.count,
+              entries.count == Set(notifications.map(\.id)).count else { return nil }
         self.entries = entries
     }
 
@@ -81,11 +81,9 @@ import MergeTetherRemote
                                 isCurrent: @escaping @MainActor @Sendable () -> Bool) async -> RemoteCommandResult.Status {
         guard isCurrent(), let todo = monitor.boardSnapshot.otherTodos.first(where: { "todo:\($0.id)" == card.id }),
               RemoteBoardAdapter.card(todo, account: account).actions.contains(action) else { return .changed }
-        let stillVisible: @MainActor @Sendable () -> Bool = {
-            isCurrent() && !monitor.isAssessingNotice(todo) && monitor.boardSnapshot.otherTodos.contains(todo)
-        }
-        guard stillVisible() else { return .changed }
-        switch await monitor.acknowledgeVisibleTodo(todo, shouldProceed: stillVisible) {
+        switch await monitor.acknowledgeVisibleTodo(todo, shouldProceed: {
+            isCurrent() && !monitor.isAssessingNotice(todo)
+        }) {
         case .acknowledged: return .completed
         case .notStarted: return .changed
         case .uncertain: return .uncertain

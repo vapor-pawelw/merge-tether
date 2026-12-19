@@ -451,6 +451,56 @@ struct InboxTodoStoreTests {
         }
     }
 
+    @Test func bulkReadLeavesANewerEventInTheSameGitHubThreadUnread() async throws {
+        try await fixture { _, _, settings in
+            let api = InMemoryGitHub()
+            defer { api.cleanup() }
+            let service = try await api.connect()
+            settings.gitHubEnabled = true
+            settings.gitHubHost = api.host
+            settings.ghPath = service.glabPath
+            settings.onboardingCompleted = false
+            let connections = CodeHostConnections(settings: settings, gitHub: service, start: false)
+            let monitor = connections.gitHub
+            defer { monitor.stopTimer() }
+            let account = try #require(service.boardAccount)
+            #expect(connections.applyBoardSources([account: .all]))
+            let subject: InMemoryGitHub.JSON = ["type": "Issue", "title": "Issue",
+                "url": "https://\(api.host)/api/v3/repos/org/example/issues/5"]
+            let repo: InMemoryGitHub.JSON = ["id": 7, "node_id": "repo", "full_name": "org/example"]
+            var updated = "2026-03-20T13:00:00Z"
+            var markedRead: [String] = []
+            api.additionalEndpoint = { target, args, _ in
+                let event: InMemoryGitHub.JSON = ["id": "900", "unread": true, "reason": "subscribed",
+                    "subject": subject, "repository": repo, "updated_at": updated]
+                if target == "notifications?all=false&per_page=100" { return [[event]] }
+                guard target == "notifications/threads/900" else { throw InMemoryGitHub.Failure.unexpected }
+                if args.contains("PATCH") { markedRead.append(updated); return Data() }
+                return event
+            }
+            await monitor.refreshNow()
+            let revision = service.accountRevision
+            let displayed = monitor.commandCenterDisplayFrame.inbox
+            let first = try #require(monitor.currentAccountTodos.first)
+            try #require(displayed.notifications.count == 1)
+
+            // The refresh finishes after the user chose Mark all read but before this entry is processed.
+            updated = "2026-03-20T14:00:00Z"
+            await monitor.refreshNow()
+            let latest = try #require(monitor.currentAccountTodos.first)
+            #expect(first.id == latest.id && first.feedbackIdentity != latest.feedbackIdentity)
+            #expect(service.accountRevision == revision)
+            await monitor.markInboxNotificationsRead(displayed.notifications, accountRevision: revision)
+            #expect(markedRead.isEmpty)
+            #expect(monitor.currentAccountTodos == [latest])
+
+            await monitor.markInboxNotificationsRead(monitor.commandCenterDisplayFrame.inbox.notifications,
+                                                      accountRevision: revision)
+            #expect(markedRead == [updated])
+            #expect(monitor.currentAccountTodos.isEmpty)
+        }
+    }
+
     @Test func bulkReadOnlyAcknowledgesSelectedNotificationsAndCanRetryFailures() async throws {
         try await fixture { store, gitlab, settings in
             settings.glabPath = store.glab.glabPath
@@ -475,8 +525,9 @@ struct InboxTodoStoreTests {
             defer { monitor.stopTimer() }
             await monitor.refreshManually()
             let revision = store.glab.accountRevision
-            let selected = try #require(BoardCardPin.todo(host: host, username: "alice", id: 401))
-            let second = try #require(BoardCardPin.todo(host: host, username: "alice", id: 402))
+            let notifications = monitor.commandCenterDisplayFrame.inbox.notifications
+            let selected = try #require(notifications.first { $0.id.item == .todo(401) })
+            let second = try #require(notifications.first { $0.id.item == .todo(402) })
 
             await monitor.markInboxNotificationsRead([selected, second], accountRevision: revision)
             #expect(Set(monitor.currentAccountTodos.map(\.id)) == [401, 403])

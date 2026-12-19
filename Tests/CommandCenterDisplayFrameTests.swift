@@ -30,7 +30,7 @@ struct CommandCenterDisplayFrameTests {
         #expect(frame.inbox.jobs.count == 1 && frame.inbox.updates.count == 1)
         #expect(frame.inbox.triage.count + frame.inbox.jobs.count + frame.inbox.updates.count == frame.inbox.items.count)
         #expect(frame.inbox.items.first?.id == pins.first)
-        #expect(Set(frame.inbox.notificationIDs) == [pin, .init(host: host, username: "me", item: .completion(completion.id))])
+        #expect(Set(frame.inbox.notifications.map(\.id)) == [pin, .init(host: host, username: "me", item: .completion(completion.id))])
     }
 
     @Test func automaticallyHiddenReviewsAppearAsDismissibleUpdatesForTheCurrentAccount() throws {
@@ -46,7 +46,7 @@ struct CommandCenterDisplayFrameTests {
         let id = BoardCardPin(host: host, username: "me", item: .hiddenReviewNotification(notice.id))
         #expect(inbox.triage.isEmpty)
         #expect(inbox.updates.map(\.id) == [id])
-        #expect(inbox.notificationIDs == [id])
+        #expect(inbox.notifications.map(\.id) == [id])
         let phone = RemoteBoardAdapter.project(board: board, other: inbox.items, session: UUID(), account: "me@\(host)")
         let card = try #require(phone.cards.first)
         #expect(card.actions.map(\.id) == ["seen", "restore"])

@@ -47,12 +47,12 @@ struct CommandCenterInboxView: View {
                 Task {
                     defer { isMarkingRead = false }
                     for (owner, revision) in sessions where owner.sessionEnabled {
-                        let items = inbox.notificationIDs.filter { $0.host == owner.glab.resolvedHost }
+                        let items = inbox.notifications.filter { $0.id.host == owner.glab.resolvedHost }
                         await owner.markInboxNotificationsRead(items, accountRevision: revision)
                     }
                 }
             }
-            .disabled(inbox.notificationIDs.isEmpty || isMarkingRead)
+            .disabled(inbox.notifications.isEmpty || isMarkingRead)
             Button { dismiss() } label: { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
                 .help(Text(.Board.boardInboxClose))
