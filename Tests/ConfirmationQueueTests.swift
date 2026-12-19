@@ -1207,6 +1207,24 @@ import MergeTetherRemote
         #expect(!harness.settings.pendingCommentReviews.isEmpty)
     }
 
+    @Test func interruptedPollKeepsTheObservedReviewForTheOriginalAccount() async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        try harness.write("drafts.json", draftJSON)
+        withObservationTracking {
+            _ = harness.settings.pendingCommentReviews
+        } onChange: {
+            MainActor.assumeIsolated { harness.glab.currentUsername = "another-user" }
+        }
+        try await harness.poll()
+        try #require(harness.glab.currentUsername == "another-user")
+        let target = try #require(harness.settings.pendingCommentReviews.first)
+        #expect(target.username == "me")
+        let restarted = SettingsManager(defaults: harness.defaults)
+        #expect(restarted.pendingCommentReviews == [target])
+        #expect(restarted.commentReviewProgress[target]?.observedDraftIDs == [11, 12])
+    }
+
     @Test(arguments: [false, true])
     func automaticPublicationAfterADeletionStillNeedsTheHumanToFinish(_ inApp: Bool) async throws {
         let harness = try makeHarness(assistantWorked: true)

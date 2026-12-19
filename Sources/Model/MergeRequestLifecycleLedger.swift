@@ -167,6 +167,10 @@ struct MergeRequestLifecycleLedger: Codable, Sendable {
         entries[target]?.terminalReceiptRecorded = true
     }
 
+    func hasTransitions(host: String, username: String) -> Bool {
+        pendingTransitions.contains { $0.target.host == host && $0.target.username == username }
+    }
+
     mutating func takeTransitions(host: String, username: String) -> [Transition] {
         let matching = pendingTransitions.filter { $0.target.host == host && $0.target.username == username }
         pendingTransitions.removeAll { $0.target.host == host && $0.target.username == username }

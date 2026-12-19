@@ -18,15 +18,15 @@ struct MRSettingsKey: Codable, Hashable {
     }
 }
 
-struct MRSettingsRecord: Codable {
+struct MRSettingsRecord: Codable, Sendable {
     typealias Target = MRAutomationScope.Target
 
-    struct Scoped<Value: Codable>: Codable {
+    struct Scoped<Value: Codable & Sendable>: Codable, Sendable {
         let target: Target
         let value: Value
     }
 
-    struct Ordered<Value: Codable>: Codable {
+    struct Ordered<Value: Codable & Sendable>: Codable, Sendable {
         let position: Int
         let value: Value
     }
@@ -100,7 +100,7 @@ struct MRSettingsRecord: Codable {
     }
 }
 
-struct MRSettingsArchive: Codable {
+struct MRSettingsArchive: Codable, Sendable {
     private let version: Int
     private(set) var records: [MRSettingsKey: MRSettingsRecord] = [:]
     /// Unmatched legacy to-dos, repository preferences and pins for other card kinds.
@@ -149,5 +149,16 @@ struct MRSettingsArchive: Codable {
 
     mutating func discardEmptyRecords() {
         records = records.filter { !$0.value.isEmpty }
+    }
+
+    /// Previous versions read username mirrors directly. Only approvals have no such mirror.
+    var legacyApprovals: MRSettingsArchive {
+        var legacy = MRSettingsArchive()
+        for (key, record) in records {
+            guard let approvals = record.reviewerApprovals, !approvals.isEmpty,
+                  let legacyKey = MRSettingsKey(host: key.host, projectID: key.request.projectID, iid: key.request.iid) else { continue }
+            legacy.setReviewerApprovals((legacy.records[legacyKey]?.reviewerApprovals ?? []) + approvals, for: legacyKey)
+        }
+        return legacy
     }
 }

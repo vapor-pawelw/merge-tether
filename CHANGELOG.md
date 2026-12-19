@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Keep the Mac board responsive while saving inbox changes, hidden request details and review checkpoints during a refresh.
 - Preview long descriptions and comments on Mac, iPhone and iPad without waiting for the full text to finish formatting.
 - Open cards and switch between requests faster when the agent has a long job history.
 - Skip redrawing attention badges and actions when a check returns the same results.

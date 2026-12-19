@@ -1111,6 +1111,18 @@ final class MergeRequestAttentionMonitor {
     private func poll(_ account: Account, todos: [Todo], revision: UInt64,
                       automaticResume: (id: Item.ID, action: MRAutomaticAction)? = nil,
                       feedbackDecision: Item.ID? = nil) async throws {
+        try await updateCatalog(account, todos: todos, revision: revision,
+                                automaticResume: automaticResume, feedbackDecision: feedbackDecision)
+        // A session change can interrupt the catalog between two completed draft reads.
+        // Keep evidence already observed for the original account even if its rows were discarded.
+        if Task.isCancelled || !isCurrent(account, revision: revision) {
+            await settings?.saveAfterRefresh()
+        }
+    }
+
+    private func updateCatalog(_ account: Account, todos: [Todo], revision: UInt64,
+                               automaticResume: (id: Item.ID, action: MRAutomaticAction)?,
+                               feedbackDecision: Item.ID?) async throws {
         let host = account.host
         let user = try await glab.fetchAuthenticatedUser(host: host, expectedUsername: account.username)
         guard isCurrent(account, revision: revision) else { return }
@@ -1210,7 +1222,6 @@ final class MergeRequestAttentionMonitor {
                 onReviewAssignmentsObserved(ledger, host, user.username)
             } else {
                 settings.reviewAssignments = ledger
-                settings.save()
             }
         }
         func isFiltered(_ target: MRAutomationScope.Target) -> Bool {
@@ -1229,7 +1240,7 @@ final class MergeRequestAttentionMonitor {
         for pending in settings?.pendingCommentReviews ?? [] where pending.host == host && pending.username == user.username
             && (feedbackDecision == nil || (pending.projectID == feedbackDecision?.projectID && pending.iid == feedbackDecision?.iid)) {
             if isIgnored(pending) {
-                settings?.completeCommentReview(for: pending)
+                settings?.removePendingCommentReview(for: pending)
             }
         }
         for request in listed where request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) {
@@ -1357,7 +1368,8 @@ final class MergeRequestAttentionMonitor {
             if hidden {
                 guard !Task.isCancelled else { return }
                 if request.isOpen { recordOpenRunCleanupObservation(target, at: requestReadStartedAt) }
-                if settings?.reconcileHiddenReview(target, request: request, reviewerID: user.id, hideID: hide?.hideID) == true {
+                if settings?.reconcileHiddenReview(target, request: request, reviewerID: user.id,
+                    hideID: hide?.hideID, saveMetadataWithRefresh: true) == true {
                     removedHiddenAssignments.insert(target)
                 }
                 if needsWorkspaceRead || request.state != .merged || !terminalCatalogRequests.contains(id),
@@ -1685,7 +1697,7 @@ final class MergeRequestAttentionMonitor {
                            recoveryRequest, recoveryReadStartedAt, approvalRead) in group {
                     guard isCurrent(account, revision: revision) else { return }
                     let success = draftFailure == nil && discussionFailure == nil
-                    settings?.observeCommentReview(item.drafts.filter { publishedDrafts[item.id]?.contains($0) != true },
+                    settings?.recordCommentReview(item.drafts.filter { publishedDrafts[item.id]?.contains($0) != true },
                         for: commentReviewTarget(item.id, account: account), revision: reviewRevisions[item.id] ?? 0)
                     applyCommentReview(to: &item, account: account)
                     if item.requiresCommentReview {
@@ -1887,6 +1899,8 @@ final class MergeRequestAttentionMonitor {
         }
         if let settings, feedbackDecision == nil {
             settings.mrLifecycleLedger.prepareFinishedRemoval(host: host, username: user.username)
+            await settings.saveAfterRefresh()
+            guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
             for target in settings.mrLifecycleLedger.targets(host: host, username: user.username) {
                 let id = Item.ID(projectID: target.projectID, iid: target.iid ?? 0)
                 if settings.mrLifecycleLedger.isSuppressed(target) || settings.ignoredMergeRequests.contains(target) {
@@ -1908,7 +1922,6 @@ final class MergeRequestAttentionMonitor {
                         mergeRequest: request, isAuthored: glab.owns(request, userID: user.id))
                 }
             }
-            settings.save()
         }
         // Retention belongs only to the read-only catalog. Stale rows do not become
         // new publication, approval or re-review action candidates.
@@ -1941,7 +1954,7 @@ final class MergeRequestAttentionMonitor {
                 attentionCandidateIDs.remove(id)
                 catalogIDs.remove(id)
             }
-            settings?.save()
+            await settings?.saveAfterRefresh()
             return
         }
         var records = retainedCatalog.mapValues { MRAttentionRecord(evidence: $0, catalog: $0) }
@@ -4140,7 +4153,7 @@ final class MergeRequestAttentionMonitor {
                 continue
             }
             current.removeAll { publishedDrafts[item.id]?.contains($0) == true }
-            settings?.observeCommentReview(current, for: target, revision: reviewRevision)
+            let checkpointChanged = settings?.recordCommentReview(current, for: target, revision: reviewRevision) == true
             let request = read.request
             let discussions = read.discussions
             let contextMatches = MRAttentionRecord.sameContext(request, item.mergeRequest)
@@ -4194,6 +4207,12 @@ final class MergeRequestAttentionMonitor {
                 if !reReviewMatches {
                     $0.reReviewFeedbackChecked = false
                 }
+            }
+            if checkpointChanged {
+                await settings?.saveAfterRefresh()
+                guard !Task.isCancelled, generation == refreshGeneration, !isLoading, !isConfirming(item.id),
+                      isCurrent(account, revision: revision),
+                      settings?.commentReviewRevision(for: target) == reviewRevision else { continue }
             }
             if current != item.drafts {
                 confirmationStates[item.id] = nil

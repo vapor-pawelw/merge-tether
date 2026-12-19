@@ -289,7 +289,7 @@ struct AutomationPackageTests {
         #expect(order.preserved[id] == nil)
     }
 
-    @MainActor @Test func freshAuthoredObservationRevokesWorkersBeforeAttentionCatalogCatchesUp() throws {
+    @MainActor @Test func freshAuthoredObservationRevokesWorkersBeforeAttentionCatalogCatchesUp() async throws {
         let suite = "FreshAuthoredObservation.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -310,7 +310,7 @@ struct AutomationPackageTests {
                   execution: .init(state: .running), manual: manual)
         }
         #expect(monitor.authoredMergeRequests.onObservedMergeRequests != nil)
-        monitor.authoredMergeRequests.onObservedMergeRequests?([try draftPolicyRequest(draft: true)], Date())
+        await monitor.authoredMergeRequests.onObservedMergeRequests?([try draftPolicyRequest(draft: true)], Date())
         #expect(cancelled == [autoID])
         #expect(settings.automation.scope.manualChoice(for: .init(host: work.host, username: "me", projectID: 1, iid: 42)) == .inherit)
     }

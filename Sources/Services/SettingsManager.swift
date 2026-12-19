@@ -49,8 +49,18 @@ final class SettingsManager {
     @ObservationIgnored private var lastSavedAutomation: AutomationSettings?
     @ObservationIgnored private var lastSavedAutomationMirror: AutomationSettings?
     @ObservationIgnored var onAutomationChanged: ((AutomationSettings) -> Void)?
-    @ObservationIgnored private var changedMRKeys: Set<String> = []
-    @ObservationIgnored private var mrSettingsArchive = MRSettingsArchive()
+    @ObservationIgnored private var refreshRevision: UInt64 = 0
+    @ObservationIgnored private var refreshWriter: Task<Void, Never>?
+    @ObservationIgnored private var refreshRequested = false
+    @ObservationIgnored private var changedRefreshKeys: Set<String> = [] {
+        didSet { refreshRevision &+= 1 }
+    }
+    @ObservationIgnored private var changedMRKeys: Set<String> = [] {
+        didSet { refreshRevision &+= 1 }
+    }
+    @ObservationIgnored private var mrSettingsArchive = MRSettingsArchive() {
+        didSet { refreshRevision &+= 1 }
+    }
     private var activeAccounts: [CodeHost: GitLabAccountIdentity] = [:]
     var requiresAuthenticatedAccount = false
     private var savedAccounts: Set<CodeHost> = []
@@ -304,14 +314,22 @@ final class SettingsManager {
     var notificationsEnabled: Bool
     var conversationDestination: AssistantContextLauncher.Destination
     var autoHandledEventBannersEnabled: Bool
-    var lastSeenTodoIDs: Set<Int>
+    var lastSeenTodoIDs: Set<Int> {
+        didSet { if lastSeenTodoIDs != oldValue { changedRefreshKeys.insert(Key.lastSeenTodoIDs) } }
+    }
     var onboardingCompleted: Bool
-    var glabPath: URL?
-    var resolvedHost: String?
+    var glabPath: URL? {
+        didSet { if oldValue != glabPath { changedRefreshKeys.insert(Key.glabPath) } }
+    }
+    var resolvedHost: String? {
+        didSet { if oldValue != resolvedHost { changedRefreshKeys.insert(Key.resolvedHost) } }
+    }
     var gitLabEnabled = false
     var gitHubEnabled = false
     var gitHubHost = CodeHost.defaultGitHubHost
-    var ghPath: URL?
+    var ghPath: URL? {
+        didSet { if oldValue != ghPath { changedRefreshKeys.insert(Key.ghPath) } }
+    }
     var codeHostFilter: CodeHost?
     var boardSourcesByAccount: [String: BoardSources] = [:]
     @ObservationIgnored private var lastSavedBoardSources: [String: BoardSources]?
@@ -374,10 +392,10 @@ final class SettingsManager {
     func rememberConnection(_ service: CodeHostService) {
         switch service.provider {
         case .gitLab:
-            glabPath = service.executableURL
-            resolvedHost = service.resolvedHost
+            if glabPath != service.executableURL { glabPath = service.executableURL }
+            if resolvedHost != service.resolvedHost { resolvedHost = service.resolvedHost }
         case .gitHub:
-            ghPath = service.executableURL
+            if ghPath != service.executableURL { ghPath = service.executableURL }
         }
     }
 
@@ -469,7 +487,7 @@ final class SettingsManager {
     /// Only an authenticated single-MR read may remove a hide due to reviewer changes.
     @discardableResult
     func reconcileHiddenReview(_ target: MRAutomationScope.Target, request: GitLabMergeRequest,
-                               reviewerID: Int, hideID: UUID?) -> Bool {
+                               reviewerID: Int, hideID: UUID?, saveMetadataWithRefresh: Bool = false) -> Bool {
         let owner = canonicalTarget(target, projectedFor: activeAccount(on: target.host)).userID
         guard hiddenMergeRequests.targets.contains(target),
               hiddenMergeRequests.details[target]?.hideID == hideID,
@@ -501,7 +519,10 @@ final class SettingsManager {
         review.restoreUntil = nil
         review.request = request
         updated.details[target] = review
-        _ = saveHiddenMergeRequests(updated)
+        // Only descriptive changes can wait for the poll checkpoint. Removing a hide above
+        // changes eligibility and must still be confirmed before it takes effect.
+        if saveMetadataWithRefresh { hiddenMergeRequests = updated }
+        else { _ = saveHiddenMergeRequests(updated) }
         return false
     }
 
@@ -658,8 +679,12 @@ final class SettingsManager {
     private(set) var boardManualOrder: MRBoardManualOrder
     var boardGrouping: MRBoardGrouping = .withoutAutomation
     var effectiveBoardGrouping: MRBoardGrouping { boardGrouping.effective(for: configuredAutomation) }
-    var mrLifecycleLedger = MergeRequestLifecycleLedger()
-    var reviewAssignments = ReviewAssignmentLedger()
+    var mrLifecycleLedger = MergeRequestLifecycleLedger() {
+        didSet { changedRefreshKeys.insert(Key.mrLifecycleLedger) }
+    }
+    var reviewAssignments = ReviewAssignmentLedger() {
+        didSet { changedRefreshKeys.insert(Key.reviewAssignments) }
+    }
     private(set) var incomingReviewFilterSettings = IncomingReviewFilterSettings()
 
     func acknowledgeLifecycleCompletion(id: UUID, host: String, username: String) -> Bool {
@@ -673,6 +698,7 @@ final class SettingsManager {
             return false
         }
         mrLifecycleLedger = updated
+        changedRefreshKeys.remove(Key.mrLifecycleLedger)
         agentContexts.retireFinished(in: updated, accounts: activeAccounts)
         return true
     }
@@ -682,6 +708,7 @@ final class SettingsManager {
         persistenceStore.preserveCorruptValues()
         guard persistenceStore.save(ledger, forKey: Key.reviewAssignments), persistenceStore.synchronize() else { return false }
         reviewAssignments = ledger
+        changedRefreshKeys.remove(Key.reviewAssignments)
         return true
     }
 
@@ -836,8 +863,10 @@ final class SettingsManager {
             }
         }
         persistenceStore.save(boardManualOrder, forKey: Key.boardManualOrder)
-        let lifecycleSaved = persistenceStore.save(mrLifecycleLedger, forKey: Key.mrLifecycleLedger)
-        persistenceStore.save(reviewAssignments, forKey: Key.reviewAssignments)
+        let lifecycleSaved = persistenceStore.save(mrLifecycleLedger, forKey: Key.mrLifecycleLedger,
+            changed: changedRefreshKeys.contains(Key.mrLifecycleLedger))
+        let assignmentsSaved = persistenceStore.save(reviewAssignments, forKey: Key.reviewAssignments,
+            changed: changedRefreshKeys.contains(Key.reviewAssignments))
         defaults.removeObject(forKey: Key.autoRemoveFinishedMRs)
         defaults.removeObject(forKey: Key.showMergedMRCompletions)
         defaults.removeObject(forKey: Key.showClosedMRCompletions)
@@ -876,7 +905,8 @@ final class SettingsManager {
         } else {
             defaults.removeObject(forKey: Key.resolvedHost)
         }
-        persistenceStore.save(Array(lastSeenTodoIDs).sorted(), forKey: Key.lastSeenTodoIDs)
+        let seenSaved = persistenceStore.save(Array(lastSeenTodoIDs).sorted(), forKey: Key.lastSeenTodoIDs,
+            changed: changedRefreshKeys.contains(Key.lastSeenTodoIDs))
         if let lastMenuOpenedAt {
             defaults.set(lastMenuOpenedAt.timeIntervalSince1970, forKey: Key.lastMenuOpenedAt)
         } else {
@@ -884,6 +914,12 @@ final class SettingsManager {
         }
         let recordsSaved = transferMRSettings(.save)
         let synchronized = persistenceStore.synchronize()
+        if synchronized {
+            changedRefreshKeys.subtract([Key.glabPath, Key.resolvedHost, Key.ghPath])
+            if lifecycleSaved { changedRefreshKeys.remove(Key.mrLifecycleLedger) }
+            if assignmentsSaved { changedRefreshKeys.remove(Key.reviewAssignments) }
+            if seenSaved { changedRefreshKeys.remove(Key.lastSeenTodoIDs) }
+        }
         if lifecycleSaved && synchronized {
             agentContexts.retireFinished(in: mrLifecycleLedger, accounts: activeAccounts)
         }
@@ -1141,6 +1177,62 @@ final class SettingsManager {
 }
 
 extension SettingsManager {
+    /// Refreshes can overlap. Join the active writer and let it take one more snapshot if needed.
+    /// Only explicit saves may accept automation settings or authorize a subsequent action.
+    func saveAfterRefresh() async {
+        refreshRequested = true
+        if let refreshWriter { return await refreshWriter.value }
+        let writer = Task { @MainActor in
+            defer { refreshWriter = nil }
+            while refreshRequested {
+                refreshRequested = false
+                await persistRefresh()
+            }
+        }
+        refreshWriter = writer
+        await writer.value
+    }
+
+    @MainActor private final class RefreshPlan {
+        var batch = SettingsRefresh()
+    }
+
+    private func persistRefresh() async {
+        // Never overwrite unreadable values or let one optional cache block an unrelated checkpoint.
+        let keys = changedRefreshKeys.filter { !persistenceStore.hasUnreadableValue(forKey: $0) }
+        guard !keys.isEmpty || !changedMRKeys.isEmpty else { return }
+        let revision = refreshRevision
+        let plan = RefreshPlan()
+        if keys.contains(Key.glabPath) { plan.batch.connection.append((Key.glabPath, glabPath?.path)) }
+        if keys.contains(Key.resolvedHost) { plan.batch.connection.append((Key.resolvedHost, resolvedHost)) }
+        if keys.contains(Key.ghPath) { plan.batch.connection.append((Key.ghPath, ghPath?.path)) }
+        if keys.contains(Key.mrLifecycleLedger) { plan.batch.append(mrLifecycleLedger, forKey: Key.mrLifecycleLedger) }
+        if keys.contains(Key.reviewAssignments) { plan.batch.append(reviewAssignments, forKey: Key.reviewAssignments) }
+        if keys.contains(Key.lastSeenTodoIDs) { plan.batch.append(lastSeenTodoIDs.sorted(), forKey: Key.lastSeenTodoIDs) }
+        if !changedMRKeys.isEmpty { transferMRSettings(.save, preparing: plan) }
+
+        let encoded: SettingsRefresh.Encoded
+        do {
+            encoded = try await plan.batch.encode()
+        } catch {
+            persistenceStore.recordFailure(error.key, .encode)
+            return
+        }
+        // An intervening preference, account change or newer observation wins over these bytes.
+        guard refreshRevision == revision else { refreshRequested = true; return }
+        await persistenceStore.saveRefresh(encoded) { [self] in
+            guard refreshRevision == revision else { refreshRequested = true; return }
+            if let archive = encoded.archive {
+                mrSettingsArchive = archive
+                changedMRKeys.subtract(plan.batch.updatedKeys)
+            }
+            changedRefreshKeys.subtract(keys)
+            if keys.contains(Key.mrLifecycleLedger) {
+                agentContexts.retireFinished(in: mrLifecycleLedger, accounts: activeAccounts)
+            }
+        }
+    }
+
     private enum MRSettingsPreference {
         case hiddenReviews(HiddenMergeRequests)
         case boardPins(Set<BoardCardPin>)
@@ -1188,7 +1280,8 @@ extension SettingsManager {
     /// The existing collections are indexes for callers that filter by account, MR or work ID.
     /// Update their persisted records and the downgrade mirrors together at explicit save points.
     @discardableResult
-    private func transferMRSettings(_ transfer: MRSettingsTransfer) -> Bool {
+    private func transferMRSettings(_ transfer: MRSettingsTransfer, preparing refresh: RefreshPlan? = nil) -> Bool {
+        persistenceStore.finishRefresh()
         typealias Record = MRSettingsRecord
         typealias Target = MRAutomationScope.Target
         typealias TargetTransform = (Target) -> Target?
@@ -1262,6 +1355,7 @@ extension SettingsManager {
             case .save, .savePreference:
                 if case .savePreference(let selected) = transfer, key != selected.key { return }
                 let changed = candidate != nil || changedMRKeys.contains(key)
+                if refresh != nil, (!changed && !repartition || persistenceStore.hasUnreadableValue(forKey: key)) { return }
                 let value: Value
                 if let candidate {
                     value = candidate
@@ -1282,14 +1376,18 @@ extension SettingsManager {
                     mirror = mapTarget == nil || archive.accountNames.isEmpty
                         ? value : combine(mapped(canonical) { mirrorTarget($0) })
                 }
-                guard persistenceStore.save(mirror, forKey: key, changed: changed),
-                      let fingerprint = persistenceStore.savedFingerprint(forKey: key) else {
-                    failedKeys.insert(key)
-                    return
+                if let refresh {
+                    refresh.batch.append(mirror, forKey: key)
+                } else {
+                    guard persistenceStore.save(mirror, forKey: key, changed: changed),
+                          let fingerprint = persistenceStore.savedFingerprint(forKey: key) else {
+                        failedKeys.insert(key)
+                        return
+                    }
+                    guard changed || repartition || archive.mirrorFingerprints[key] != fingerprint else { return }
+                    archive.mirrorFingerprints[key] = fingerprint
                 }
-                guard changed || repartition || archive.mirrorFingerprints[key] != fingerprint else { return }
                 archive.replace(field, with: canonical.map(archiveEntry), keyedBy: scope)
-                archive.mirrorFingerprints[key] = fingerprint
                 updatedKeys.insert(key)
             }
         }
@@ -1524,17 +1622,16 @@ extension SettingsManager {
         if !updatedKeys.isEmpty { archive.discardEmptyRecords() }
         let hasAccountRecords = !archive.accountNames.isEmpty
         let archiveKey = hasAccountRecords ? Key.mergeRequestAccountRecords : Key.mergeRequestRecords
+        if let refresh {
+            if !updatedKeys.isEmpty {
+                refresh.batch.records = (archive, archiveKey, hasAccountRecords ? Key.mergeRequestRecords : nil)
+                refresh.batch.updatedKeys = updatedKeys
+            }
+            return true
+        }
         guard persistenceStore.save(archive, forKey: archiveKey, changed: !updatedKeys.isEmpty) else { return false }
         if hasAccountRecords {
-            // The previous app can always read the legacy collections directly.
-            // Its archive must never take precedence over a newer username mirror.
-            var legacy = MRSettingsArchive()
-            for (key, record) in archive.records {
-                guard let approvals = record.reviewerApprovals, !approvals.isEmpty,
-                      let legacyKey = MRSettingsKey(host: key.host, projectID: key.request.projectID, iid: key.request.iid) else { continue }
-                legacy.setReviewerApprovals((legacy.records[legacyKey]?.reviewerApprovals ?? []) + approvals, for: legacyKey)
-            }
-            guard persistenceStore.save(legacy, forKey: Key.mergeRequestRecords) else { return false }
+            guard persistenceStore.save(archive.legacyApprovals, forKey: Key.mergeRequestRecords) else { return false }
         }
         mrSettingsArchive = archive
         changedMRKeys.subtract(updatedKeys)

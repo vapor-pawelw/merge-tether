@@ -406,7 +406,7 @@ final class TodoMonitorService {
             self?.assessCatalogIssues(requests)
         }
         authoredMergeRequests.onObservedMergeRequests = { [weak self] requests, observedAt in
-            self?.recordOwnedLifecycleObservations(requests, observedAt: observedAt)
+            await self?.recordOwnedLifecycleObservations(requests, observedAt: observedAt)
         }
         authoredMergeRequests.onExactTerminalObservation = { [weak self] request, user, revision, observedAt in
             guard let self, let host = glab.resolvedHost else { return }
@@ -1741,8 +1741,7 @@ final class TodoMonitorService {
                 automation.prune(fetchedIDs: fetchedIDs.union(inbox.excludedIDs), host: host, username: username, settings: settings)
             }
 
-            if provider == .gitLab { settings.lastSeenTodoIDs = fetchedIDs }
-            settings.save()
+            if provider == .gitLab, settings.lastSeenTodoIDs != fetchedIDs { settings.lastSeenTodoIDs = fetchedIDs }
 
             if authenticated, let host, let username {
                 incomingReviewFilter.observeInbox(fetchedFiltered, host: host, username: username,
@@ -1750,6 +1749,10 @@ final class TodoMonitorService {
             }
             todoStore.accept(fetchedFiltered)
             if authenticated { authenticatedInboxRefresh = lastRefresh }
+            // Accept the read before yielding, so an acknowledgement during persistence stays removed.
+            await settings.saveAfterRefresh()
+            guard !Task.isCancelled, sessionEnabled, glab.accountRevision == fetched.revision,
+                  glab.currentUsername == username, username == nil || glab.resolvedHost == host else { return }
             if let host, let username {
                 if settings.onboardingCompleted {
                     attention.refresh(host: host, username: username, todos: currentAccountTodos)
@@ -2041,7 +2044,7 @@ final class TodoMonitorService {
         for job in active { cancelPolicyJob(job.id, settings) }
     }
 
-    private func recordOwnedLifecycleObservations(_ requests: [GitLabMergeRequest], observedAt: Date) {
+    private func recordOwnedLifecycleObservations(_ requests: [GitLabMergeRequest], observedAt: Date) async {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return }
         for request in requests where settings.owns(request, username: username) {
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
@@ -2053,20 +2056,21 @@ final class TodoMonitorService {
                 autoRemoveFinished: true)
             mergeRequestIssues?.observe(request, target: target, revision: glab.accountRevision, at: observedAt)
         }
-        settings.save()
-        deliverLifecycleTransitions()
+        deliverLifecycleTransitions(saveWithRefresh: true)
         cancelIneligibleDraftAutomation()
+        await settings.saveAfterRefresh()
     }
 
-    private func deliverLifecycleTransitions() {
-        guard let host = glab.resolvedHost, let username = glab.currentUsername else { return }
+    private func deliverLifecycleTransitions(saveWithRefresh: Bool = false) {
+        guard let host = glab.resolvedHost, let username = glab.currentUsername,
+              settings.mrLifecycleLedger.hasTransitions(host: host, username: username) else { return }
         let events = settings.mrLifecycleLedger.takeTransitions(host: host, username: username)
         for event in events where glab.boardFilter.includes(event.url) {
             guard let kind = AutoHandledEventBannerCenter.Kind(rawValue: event.kind.rawValue) else { continue }
             autoHandledEventBanners.receiveLifecycle(id: event.id, target: event.target, kind: kind,
                 projectPath: event.url.gitLabProjectPath, enabled: settings.autoHandledEventBannersEnabled)
         }
-        if !events.isEmpty { settings.save() }
+        if !saveWithRefresh { settings.save() }
     }
 
     func canAcknowledgeFinishedMergeRequest(_ item: MergeRequestAttentionMonitor.Item) -> Bool {

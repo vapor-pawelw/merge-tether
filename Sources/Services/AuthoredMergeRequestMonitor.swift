@@ -33,7 +33,7 @@ final class AuthoredMergeRequestMonitor {
     var authorFeedbackAllowsMerge: ((GitLabMergeRequest, [GitLabMergeRequestDiscussion], Int) -> Bool)?
     var authorFeedbackStatus: ((GitLabMergeRequest) -> AuthorFeedbackStatus?)?
     /// Fresh authenticated observations, delivered before optional remote actions.
-    var onObservedMergeRequests: (([GitLabMergeRequest], Date) -> Void)?
+    var onObservedMergeRequests: (([GitLabMergeRequest], Date) async -> Void)?
     var onExactTerminalObservation: ((GitLabMergeRequest, GitLabAuthenticatedUser, UInt64, Date) async -> Void)?
     func isMerging(_ request: GitLabMergeRequest) -> Bool {
         let id = request.mergeRequestID
@@ -332,7 +332,8 @@ final class AuthoredMergeRequestMonitor {
             $0.state == .opened && settings.owns($0, userID: user.id) && $0.webURL.isGitLabMergeRequest(host: host, iid: $0.iid)
         }
         guard EvidenceContext.sameAccountRevision(revision, glab.accountRevision) else { return }
-        onObservedMergeRequests?(owned, readStartedAt)
+        await onObservedMergeRequests?(owned, readStartedAt)
+        guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
         var results: [AuthoredMergeRequestStatus] = []
         var actionFailures: [String] = []
         for summary in owned {
@@ -342,7 +343,8 @@ final class AuthoredMergeRequestMonitor {
             let request = detail ?? summary
             guard isCurrent(account, revision: revision) else { return }
             if settings.owns(request, userID: user.id) {
-                onObservedMergeRequests?([request], detail == nil ? readStartedAt : detailReadStartedAt)
+                await onObservedMergeRequests?([request], detail == nil ? readStartedAt : detailReadStartedAt)
+                guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
                 if let detail, MergeRequestFinishedState(detail) != nil {
                     await onExactTerminalObservation?(detail, user, revision, detailReadStartedAt)
                     guard isCurrent(account, revision: revision) else { return }
@@ -370,7 +372,10 @@ final class AuthoredMergeRequestMonitor {
             let (approvals, discussionsResolved, pendingDrafts) = await (approvalState, resolved, draftNotes)
             let pendingDraftCount = pendingDrafts?.count
             guard isCurrent(account, revision: revision) else { return }
-            if let pendingDrafts { settings.observeCommentReview(pendingDrafts, for: reviewTarget, revision: reviewRevision) }
+            if let pendingDrafts, settings.recordCommentReview(pendingDrafts, for: reviewTarget, revision: reviewRevision) {
+                await settings.saveAfterRefresh()
+                guard isCurrent(account, revision: revision), !Task.isCancelled else { return }
+            }
             let evaluation = await evaluate(
                 request, approvals: approvals, resolved: discussionsResolved, pendingDraftCount: pendingDraftCount,
                 account: account, user: user, revision: revision

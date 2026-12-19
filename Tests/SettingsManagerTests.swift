@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import SwiftUI
 import Testing
 @testable import MergeTether
@@ -7,6 +8,166 @@ import Testing
 @MainActor
 @Suite("SettingsManager")
 struct SettingsManagerTests {
+    @Test func refreshingOwnedRequestsPersistsTheLedgerAndDirtyReviewStateOffTheMainThread() async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(RefreshWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let host = "gitlab.example.test"
+        settings.resolvedHost = host
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: "author7")
+        let monitor = TodoMonitorService(settings: settings, glab: glab, managed: true)
+        defer { monitor.stopTimer() }
+        let request = try MRDependencyPresentationTests().request(42, project: 99, host: host)
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: "author7", projectID: 99, iid: 42)
+        settings.pendingCommentReviews.insert(target)
+        defaults.reset()
+        let observe = try #require(monitor.authoredMergeRequests.onObservedMergeRequests)
+        await observe([request], .now)
+        let writes = defaults.writes
+        #expect(writes.contains { $0.key == "mrLifecycleLedger" })
+        #expect(writes.contains { $0.key == "mergeRequestRecords" || $0.key == "mergeRequestAccountRecords" })
+        #expect(writes.allSatisfy { !$0.main })
+        let restarted = SettingsManager(defaults: defaults)
+        #expect(restarted.mrLifecycleLedger.request(for: target)?.webURL == request.webURL)
+        #expect(restarted.pendingCommentReviews.contains(target))
+    }
+
+    @Test func hiddenMetadataIsBatchedAndARepeatedCheckpointWritesNothing() async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(RefreshWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let host = "gitlab.example.test"
+        let account = GitLabAccountIdentity(host: host, username: "author7", userID: 7)
+        try #require(settings.bindAuthenticatedAccount(account))
+        let requests = try [42, 43].map { try MRDependencyPresentationTests().request($0, project: 99, host: host) }
+        let targets = requests.map { MRAutomationScope.Target.mergeRequest(host: host, username: "author7", projectID: 99, iid: $0.iid) }
+        for (request, target) in zip(requests, targets) {
+            try #require(settings.hideReviewedMergeRequest(.init(target: target, title: "Before", url: request.webURL,
+                isOwnMergeRequest: true)))
+        }
+        defaults.reset()
+        for (request, target) in zip(requests, targets) {
+            let id = try #require(settings.hiddenReviewDetails[target]?.hideID)
+            settings.reconcileHiddenReview(target, request: request, reviewerID: 7, hideID: id, saveMetadataWithRefresh: true)
+        }
+        #expect(defaults.writes.isEmpty)
+        await settings.saveAfterRefresh()
+        #expect(defaults.writes.filter { $0.key == "mergeRequestAccountRecords" }.count == 1)
+        #expect(defaults.writes.allSatisfy { !$0.main })
+        defaults.reset()
+        await settings.saveAfterRefresh()
+        #expect(defaults.writes.isEmpty)
+        let restarted = SettingsManager(defaults: defaults)
+        try #require(restarted.bindAuthenticatedAccount(account))
+        for (request, target) in zip(requests, targets) {
+            #expect(restarted.hiddenReviewDetails[target]?.request?.webURL == request.webURL)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func overlappingRefreshCannotUndoNewerReviewState(explicit: Bool) async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(RefreshWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let first = MRAutomationScope.Target.mergeRequest(host: "example.test", username: "me", projectID: 1, iid: 1)
+        let second = MRAutomationScope.Target.mergeRequest(host: "example.test", username: "me", projectID: 1, iid: 2)
+        settings.pendingCommentReviews.insert(first)
+        let (writing, started) = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        defaults.nextWrite.withLock { callback in
+            callback = {
+                started.yield()
+                started.finish()
+                #expect(resume.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        let pending = Task { await settings.saveAfterRefresh(); started.finish() }
+        var iterator = writing.makeAsyncIterator()
+        let didStart: Void? = await iterator.next()
+        try #require(didStart != nil)
+        settings.pendingCommentReviews.insert(second)
+        resume.signal()
+        if explicit {
+            settings.completeCommentReview(for: first)
+        } else {
+            settings.removePendingCommentReview(for: first)
+            await settings.saveAfterRefresh()
+        }
+        await pending.value
+        #expect(settings.pendingCommentReviews == [second])
+        #expect(SettingsManager(defaults: defaults).pendingCommentReviews == [second])
+    }
+
+    @Test(arguments: ["pendingCommentReviews", "mergeRequestRecords", "synchronize"])
+    func refreshFailureSurvivesRestartAndRetriesDirtyEvidence(_ failure: String) async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        try #require(settings.save())
+        let target = MRAutomationScope.Target.mergeRequest(host: "example.test", username: "me", projectID: 1, iid: 1)
+        settings.pendingCommentReviews.insert(target)
+        defaults.rejectedKey = failure
+        defaults.synchronizationFails = failure == "synchronize"
+        await settings.saveAfterRefresh()
+        let key = failure == "synchronize" ? "settingsPersistence" : failure
+        #expect(settings.persistenceDegraded.contains(key))
+        #expect(!settings.automaticActionsAllowed)
+        defaults.rejectedKey = nil
+        defaults.synchronizationFails = false
+        #expect(!SettingsManager(defaults: defaults).automaticActionsAllowed)
+        settings.save()
+        let restarted = SettingsManager(defaults: defaults)
+        #expect(restarted.pendingCommentReviews.contains(target))
+        #expect(!restarted.automaticActionsAllowed)
+    }
+
+    @Test(arguments: ["lastSeenTodoIDs", "automationEvents", "reviewAssignments"])
+    func unreadableConvenienceDataCannotDiscardAReviewCheckpoint(_ key: String) async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(RefreshWriteDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = Data("unreadable".utf8)
+        defaults.set(original, forKey: key)
+        let settings = SettingsManager(defaults: defaults)
+        let target = MRAutomationScope.Target.mergeRequest(host: "example.test", username: "me", projectID: 1, iid: 42)
+        settings.pendingCommentReviews.insert(target)
+        settings.lastSeenTodoIDs.insert(11)
+        settings.reviewAssignments = .init()
+        settings.automationEvents = []
+        settings.resolvedHost = target.host
+        settings.glabPath = URL(fileURLWithPath: "/usr/bin/false")
+        defaults.reset()
+        await settings.saveAfterRefresh()
+        #expect(defaults.writes.allSatisfy { !$0.main })
+        let next = SettingsManager(defaults: defaults)
+        #expect(next.pendingCommentReviews.contains(target))
+        #expect(next.resolvedHost == target.host && next.glabPath == settings.glabPath)
+        #expect(next.automaticActionsAllowed)
+        #expect(defaults.data(forKey: key) == original)
+    }
+
+    @Test func rejectedInboxCacheStillPersistsPendingReviewEvidence() async throws {
+        let suite = "SettingsRefresh.\(UUID())"
+        let defaults = try #require(PersistenceFaultDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let target = MRAutomationScope.Target.mergeRequest(host: "example.test", username: "me", projectID: 1, iid: 42)
+        settings.pendingCommentReviews.insert(target)
+        settings.lastSeenTodoIDs.insert(11)
+        defaults.rejectedKey = "lastSeenTodoIDs"
+        await settings.saveAfterRefresh()
+        #expect(settings.persistenceStore.failures["lastSeenTodoIDs"] == .write)
+        let next = SettingsManager(defaults: defaults)
+        #expect(next.pendingCommentReviews.contains(target))
+        #expect(next.lastSeenTodoIDs.isEmpty)
+    }
+
     @Test(arguments: ["en", "pl"])
     func saveWarningFitsAtMinimumWidthWithoutRetryingOrReverting(_ language: String) throws {
         let suite = "SettingsNoticeLayout.\(UUID())"
@@ -899,6 +1060,27 @@ final class PersistenceFaultDefaults: UserDefaults {
     override func synchronize() -> Bool {
         let result = super.synchronize()
         return !synchronizationFails && result
+    }
+}
+
+private final class RefreshWriteDefaults: UserDefaults {
+    struct Write: Sendable { let key: String; let main: Bool }
+    let nextWrite = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
+    private let recorded = OSAllocatedUnfairLock(initialState: [Write]())
+    var writes: [Write] { recorded.withLock { $0 } }
+    func reset() { recorded.withLock { $0.removeAll() } }
+
+    override func set(_ value: Any?, forKey key: String) {
+        if ["mrLifecycleLedger", "mergeRequestRecords", "mergeRequestAccountRecords", "pendingCommentReviews",
+            "lastSeenTodoIDs", "resolvedHost", "glabPath", "ghPath", "reviewAssignments", "ignoredMergeRequests"].contains(key) {
+            recorded.withLock { $0.append(Write(key: key, main: Thread.isMainThread)) }
+            let callback = nextWrite.withLock { callback in
+                defer { callback = nil }
+                return callback
+            }
+            callback?()
+        }
+        super.set(value, forKey: key)
     }
 }
 

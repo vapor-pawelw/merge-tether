@@ -359,7 +359,7 @@ struct TodoAutomationTests {
             try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(#"{"project_id":1,"iid":\#(iid),"author":{"id":3,"username":"me","name":"Me"},"title":"Fixture","web_url":"https://gitlab.example.org/bank/cards-api/-/merge_requests/\#(iid)","state":"opened","draft":\#(draft),"sha":"abc","source_branch":"feature","target_branch":"main","labels":[]}"#.utf8))
         }
         let callback = try #require(monitor.authoredMergeRequests.onObservedMergeRequests)
-        callback([try request(1220, draft: false), try request(1221, draft: false)], Date())
+        await callback([try request(1220, draft: false), try request(1221, draft: false)], Date())
         let automatic = try makeTodo(action: "mentioned", author: "me", fragment: "#note_42", id: 42)
         let manual = try makeTodo(action: "mentioned", author: "me", fragment: "#note_43", id: 43)
         let sibling = try makeTodo(action: "mentioned", author: "me", fragment: "#note_44", id: 44, iid: 1221)
@@ -384,7 +384,7 @@ struct TodoAutomationTests {
             service.actionState(for: todo, host: "gitlab.example.org", username: "me", settings: settings, available: [])
         }
         #expect(state(automatic) == .running && state(manual) == .running && state(sibling) == .running)
-        callback([try request(1220, draft: true)], Date())
+        await callback([try request(1220, draft: true)], Date())
         let stopDeadline = ContinuousClock.now + .seconds(2)
         while state(automatic) == .running, ContinuousClock.now < stopDeadline {
             try await Task.sleep(for: .milliseconds(10))
