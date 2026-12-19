@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Large boards on iPhone and iPad skip redraws of unchanged cards and avatars. Opening Details and checking actions no longer require a copy of every card.
 - On iPhone and iPad, starting the app, returning after a brief interruption or refreshing manually no longer triggers duplicate board requests. Idle screens update at connection and loading deadlines, including when a board refresh overlaps a detail request.
-- Board actions on iPhone and iPad are easier to tap. With large text, notices scroll, titles and names wrap, and the column picker and Restore button stay within reach. iPad columns use the available width evenly.
+- Board actions and approval counts on iPhone and iPad are easier to tap, with separate touch areas for people and repositories. With large text, notices scroll, titles and names wrap, and the column picker and Restore button stay within reach. iPad columns use the available width evenly.
 - Inbox and draft lists on iPhone and iPad load cards as you scroll, including draft replies inside discussions. VoiceOver reads inbox counts in English and Polish, and draft counts use the correct plural forms.
 - In Details on iPhone and iPad, the section menu lists available sections and jumps to their headings even in long conversations. Status labels and comment controls fit at larger text sizes. Tap a file name to read or copy the full path and line number.
 - On iPhone and iPad, large text has more room for draft headings, counts and publication buttons. Publication and regeneration controls turn off when the board expires.

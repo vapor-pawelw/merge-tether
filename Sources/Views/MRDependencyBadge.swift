@@ -48,7 +48,7 @@ struct MRDependencyBadge: View {
                 .background(tint.opacity(0.12), in: Capsule())
                 .fixedSize()
                 #if os(iOS)
-                .contentShape(.interaction, CardControlHitArea(anchor: .top))
+                .cardMetadataHitArea()
                 #endif
         }
         .buttonStyle(.plain)

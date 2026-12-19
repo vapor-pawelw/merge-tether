@@ -21,7 +21,7 @@ struct MRAgentContextBadgeLabel: View {
             .background(Color.accentColor.opacity(0.12), in: Capsule())
             .fixedSize()
             #if os(iOS)
-            .contentShape(.interaction, CardControlHitArea(anchor: .top))
+            .cardMetadataHitArea()
             #endif
             .accessibilityIdentifier("mr.agent-context.badge")
     }

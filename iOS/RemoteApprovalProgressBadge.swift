@@ -49,7 +49,7 @@ struct RemoteApprovalProgressBadge: View {
                 .accessibilityIdentifier("remote.approvals.badge")
         } else {
             Button { showingPeople = true } label: {
-                badgeLabel
+                badgeLabel.cardMetadataHitArea()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(explanation)
@@ -215,12 +215,18 @@ extension RemoteCard {
     }
 }
 
-struct CardControlHitArea: Shape {
-    var anchor: UnitPoint = .center
+extension View {
+    /// The reference and badge rows have at least four points of clearance on either side.
+    func cardMetadataHitArea() -> some View {
+        frame(minWidth: 44, minHeight: 36, alignment: .leading)
+            .contentShape(.interaction, CardControlHitArea())
+    }
+}
 
+struct CardControlHitArea: Shape {
     func path(in rect: CGRect) -> Path {
         let height = max(44, rect.height)
-        let top = rect.minY - (height - rect.height) * anchor.y
+        let top = rect.midY - height / 2
         return Rectangle().path(in: CGRect(x: rect.minX, y: top, width: rect.width, height: height))
     }
 }

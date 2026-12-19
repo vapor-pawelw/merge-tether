@@ -11,6 +11,9 @@ struct MRIssueTag: View {
                 let label = issues.count == 1 ? reference : "\(reference) +\((issues.count - 1).formatted())"
                 BoardBadgePopover {
                     capsule(Text(verbatim: label), icon: "chevron.down", tint: .accentColor)
+                        #if os(iOS)
+                        .cardMetadataHitArea()
+                        #endif
                 } popover: {
                     popover
                 }

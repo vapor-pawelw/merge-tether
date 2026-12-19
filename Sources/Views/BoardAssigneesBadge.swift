@@ -18,7 +18,7 @@ struct BoardAssigneesBadge: View {
                 .background(.secondary.opacity(0.08), in: Capsule())
                 .opacity(contentOpacity)
                 #if os(iOS)
-                .padding(.vertical, 6)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
                 #endif
             } popover: {

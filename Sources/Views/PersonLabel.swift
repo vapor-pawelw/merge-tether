@@ -79,6 +79,7 @@ struct PersonLabel: View {
     var contentOpacity = 1.0
     var showsViewerSuffix = false
     var nameLineLimit: Int? = 1
+    var minimumTapSize: CGFloat? = nil
 
     @Environment(\.gitLabPersonSourceURL) private var sourceURL
     @Environment(\.gitLabViewerUsername) private var viewerUsername
@@ -139,6 +140,8 @@ struct PersonLabel: View {
         if let handle = person.handle {
             Button { showsHandle = true } label: {
                 content(name).foregroundStyle(Color.accentColor)
+                    .frame(minWidth: minimumTapSize, minHeight: minimumTapSize, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .discussionControl()

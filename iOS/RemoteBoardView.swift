@@ -974,7 +974,7 @@ struct RemoteCardParticipants: View {
             if let presentation, presentation.author != nil {
                 PersonLabel(person: .init(name: presentation.author, username: presentation.authorUsername,
                                           avatarURL: presentation.authorAvatarURL),
-                            nameLineLimit: dynamicTypeSize >= .xxLarge ? nil : 2)
+                            nameLineLimit: dynamicTypeSize >= .xxLarge ? nil : 2, minimumTapSize: 44)
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if showsUnknownAuthor {
@@ -1024,7 +1024,7 @@ private struct RemoteRepositoryLabel: View {
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.tint)
             }
-            .contentShape(.interaction, CardControlHitArea(anchor: .bottom))
+            .cardMetadataHitArea()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(name, service: service))
