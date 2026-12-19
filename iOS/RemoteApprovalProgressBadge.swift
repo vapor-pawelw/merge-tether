@@ -19,11 +19,8 @@ struct RemoteApprovalProgressBadge: View {
     }
     private var viewer: RemoteApprovalPerson? { details.viewerApproval }
     private var received: Int { progress?.received ?? progress?.completed ?? 0 }
-    private var complete: Bool {
-        progress.map { received > 0 && ($0.requirementsSatisfied ?? ($0.required == 0 || received >= $0.required)) } ?? false
-    }
     private var approvalColor: ApprovalBadgeColor {
-        .init(received: received, required: progress?.required, isSatisfied: complete)
+        .init(received: received, required: progress?.required, requirementsSatisfied: progress?.requirementsSatisfied)
     }
     private var requiredApprovalPending: Bool {
         guard let progress, progress.required > 0 else { return false }
@@ -50,8 +47,7 @@ struct RemoteApprovalProgressBadge: View {
         if readOnly {
             badgeLabel.accessibilityLabel(explanation)
                 .accessibilityIdentifier("remote.approvals.badge")
-        } else if personalApproval != nil || reviewerEditing != nil || automaticApprovalOff
-            || (progress.map { $0.required > 0 || received > 0 } ?? true) || viewer != nil || assignedReviewerCount != nil {
+        } else {
             Button { showingPeople = true } label: {
                 badgeLabel
             }
@@ -108,7 +104,7 @@ struct RemoteApprovalProgressBadge: View {
     private var badgeLabel: some View {
         HStack(spacing: 4) {
             HStack(spacing: 3) {
-                Image(systemName: complete ? "checkmark.seal.fill" : "checkmark.seal")
+                Image(systemName: approvalColor.isSatisfied ? "checkmark.seal.fill" : "checkmark.seal")
                 if let progress, progress.required == 0 { Text(verbatim: "\(received)") }
                 else if let progress { Text(.Board.boardApprovalRatio(received, progress.required)) }
                 else { Text(.Board.boardApprovalsUnknownRatio) }

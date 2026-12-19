@@ -117,7 +117,14 @@ import MergeTetherRemote
             .init(id: 3, name: "Comment Author", username: "commenter", status: .commented)
         ]
         card.presentation?.viewerApprovalID = 1
-        preview.lanes = [.init(id: .reviewed, cards: [card, preview.lanes[0].cards[1]])]
+        var optional = preview.lanes[0].cards[1]
+        optional.approvals = .init(completed: 0, required: 0, requirementsSatisfied: true)
+        let reviewers: [RemoteApprovalPerson] = (1...4).map {
+            .init(id: $0, name: "Reviewer \($0)", username: "reviewer\($0)", status: .assigned)
+        }
+        optional.presentation?.approvalPeople = reviewers
+        optional.presentation?.assignedReviewerCount = reviewers.count
+        preview.lanes = [.init(id: .reviewed, cards: [card, optional])]
         return preview
     }
 
