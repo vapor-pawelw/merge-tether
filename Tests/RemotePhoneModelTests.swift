@@ -1315,6 +1315,35 @@ import MergeTetherRemote
         #expect(transport.sent.map(\.type) == [.hello, .hello])
     }
 
+    @Test func scheduledRefreshUsesTheLatestSnapshotAfterAManualRefresh() async throws {
+        let fixture = try PhoneFixture(), model = fixture.model
+        model.sceneChanged(.active)
+        let transport = try #require(fixture.transports.first)
+        await model.refresh()
+        await fixture.reply()
+
+        var delays: [Duration] = []
+        await model.refreshWhileActive { delay in
+            delays.append(delay)
+            switch delays.count {
+            case 1:
+                // Pull to refresh one second before the original timer fires.
+                fixture.date.addTimeInterval(24)
+                await model.refresh(force: true, fromGitLab: true)
+                await fixture.reply()
+                fixture.date.addTimeInterval(1)
+            case 2:
+                #expect(transport.sent.count == 2)
+                fixture.date.addTimeInterval(24)
+            default:
+                throw CancellationError()
+            }
+        }
+        #expect(delays == [.seconds(25), .seconds(24), .seconds(25)])
+        #expect(transport.sent.map(\.type) == [.hello, .hello, .hello])
+        #expect(transport.sent.map { $0.refresh == true } == [false, true, false])
+    }
+
     @Test func activationRenewsAnOverdueBoardAndRetriesAnExpiredRequest() async throws {
         let fixture = try PhoneFixture(), model = fixture.model
         model.sceneChanged(.active)

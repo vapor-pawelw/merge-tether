@@ -367,15 +367,18 @@ struct RemoteDraftRegenerationTargets {
 
     func refreshWhileActive(sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async {
         let interval = Duration.seconds(25)
-        let date = now()
-        // The transport requests the initial board when ready. After brief inactivity, keep the old deadline.
-        let delay = connection == nil || connectionStatus(now: date) == .connecting
-            ? interval : min(interval, .seconds(state.nextRefreshDate.timeIntervalSince(date)))
         do {
-            if delay > .zero { try await sleep(delay) }
             while !Task.isCancelled {
-                await refresh()
-                try await sleep(interval)
+                // A manual refresh or a reconnect may have renewed the board while the timer was asleep.
+                let date = now()
+                let next = state.nextRefreshDate
+                if next > date {
+                    try await sleep(min(interval, .seconds(next.timeIntervalSince(date))))
+                } else {
+                    // The transport requests the initial board when ready.
+                    if connection != nil, connectionStatus(now: date) != .connecting { await refresh() }
+                    try await sleep(interval)
+                }
             }
         } catch { return }
     }
