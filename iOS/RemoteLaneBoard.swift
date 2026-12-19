@@ -32,11 +32,10 @@ struct RemoteLaneBoard<Notices: View>: View {
     @State private var dragSession = BoardDragSession<RemoteBoardOrderMove.Source>()
     @State private var filters: [RemoteLaneID: RemoteBoardLaneFilter] = [:]
 
-    private var supportsReviewBoard: Bool {
-        model.state.board?.hiddenReviews != nil || lanes.contains { $0.cards.contains { $0.boardTraits != nil } }
-    }
-
     var body: some View {
+        let supportsReviewBoard = model.state.board?.hiddenReviews != nil || lanes.contains { lane in
+            lane.cards.indices.contains { lane.cards[$0].boardTraits != nil }
+        }
         GeometryReader { geometry in
             let compact = geometry.size.width < 700 || singleColumn
             let showsLaneSwitch = compact && lanes.count > 1
@@ -57,7 +56,8 @@ struct RemoteLaneBoard<Notices: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
                 GeometryReader { area in
-                    laneScroll(size: area.size, compact: compact, showsLaneHeader: !showsLaneSwitch)
+                    laneScroll(size: area.size, compact: compact, showsLaneHeader: !showsLaneSwitch,
+                        supportsReviewBoard: supportsReviewBoard)
                 }
             }
         }
@@ -145,7 +145,7 @@ struct RemoteLaneBoard<Notices: View>: View {
         })
     }
 
-    private func laneScroll(size: CGSize, compact: Bool, showsLaneHeader: Bool) -> some View {
+    private func laneScroll(size: CGSize, compact: Bool, showsLaneHeader: Bool, supportsReviewBoard: Bool) -> some View {
         let contentWidth = max(1, size.width - 32)
         let columnWidth = lanes.count > 1 ? (contentWidth - 14) / 2 : contentWidth
         let laneWidth = compact ? contentWidth : min(540, columnWidth)
@@ -186,6 +186,7 @@ private struct RemoteLaneView<Notices: View>: View {
 
     var body: some View {
         let cards = filter.isActive ? lane.cards.filter(filter.matches) : lane.cards
+        let rows = RemoteLaneRows(cards: cards)
         VStack(alignment: .leading, spacing: 16) {
             if showsHeader {
                 HStack(spacing: 12) {
@@ -200,10 +201,9 @@ private struct RemoteLaneView<Notices: View>: View {
             }
             GeometryReader { viewport in
                 ScrollView(showsIndicators: false) {
-                    laneCards(cards)
+                    laneCards(cards, rows: rows)
                         .frame(minHeight: viewport.size.height, alignment: .top)
-                        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: cards.map(\.dependencies))
-                        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: cards.map(\.id))
+                        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: rows.positions)
                 }
                 .scrollBounceBehavior(.always, axes: .vertical)
                 .refreshable { await onRefresh?() }
@@ -215,27 +215,20 @@ private struct RemoteLaneView<Notices: View>: View {
         .onChange(of: model.state.board?.hostSession) { _, _ in hiddenExpanded = false }
     }
 
-    private func laneCards(_ cards: [RemoteCard]) -> some View {
-        let inactiveCount = cards.count(where: isInactive)
-        let firstInactive = cards.firstIndex(where: isInactive)
-        let manualSection = ManualBoardSection(
-            hasAutomation: cards.contains { $0.orderGroup?.automationEnabled == true },
-            hasPromotedReview: cards.contains { $0.orderGroup?.automationEnabled == false && !isInactive($0) })
-        let cardPositions = positions(in: cards)
+    private func laneCards(_ cards: [RemoteCard], rows: RemoteLaneRows) -> some View {
+        let manualSection = ManualBoardSection(hasAutomation: rows.hasAutomation, hasPromotedReview: rows.hasPromotedReview)
         return LazyVStack(spacing: 0) {
             scrollingNotices()
             if cards.isEmpty && (hiddenCards.isEmpty || filter.isActive) {
                 Text(filter.isActive ? .Board.boardFiltersEmpty : .Remote.remoteEmpty)
                     .foregroundStyle(.secondary).padding(.top, 30)
             }
-            ForEach(cardPositions, id: \.id) { position in
-                let index = position.index
-                let card = cards[index]
+            ForEach(rows.positions) { position in
+                let card = cards[position.index]
                 VStack(spacing: 0) {
-                    if index == firstInactive {
-                        sectionHeading(.BoardActivity.inactiveSection(inactiveCount), anchor: card)
-                    } else if card.orderGroup != nil, !isInactive(card),
-                              index == 0 || cards[index - 1].orderGroup == nil || isInactive(cards[index - 1]) {
+                    if position.heading == .inactive {
+                        sectionHeading(.BoardActivity.inactiveSection(rows.inactiveCount), anchor: card)
+                    } else if position.heading == .manual {
                         sectionHeading(manualSection.title, anchor: card)
                     }
                     boardCard(card)
@@ -267,21 +260,13 @@ private struct RemoteLaneView<Notices: View>: View {
                     : .RemoteCardActions.remoteCardActionsSectionCollapsed))
                 .accessibilityIdentifier("remote.\(lane.id.rawValue).hidden")
                 if hiddenExpanded {
-                    ForEach(positions(in: hiddenCards), id: \.id) { position in
-                        RemoteHiddenReviewCard(card: hiddenCards[position.index], model: model, isOwn: lane.id == .own)
+                    ForEach(hiddenCards) { card in
+                        RemoteHiddenReviewCard(card: card, model: model, isOwn: lane.id == .own)
                             .padding(.vertical, 6)
                     }
                 }
             }
         }
-    }
-
-    private func positions(in cards: [RemoteCard]) -> [(index: Int, id: RemoteCard.ID)] {
-        cards.indices.map { (index: $0, id: cards[$0].id) }
-    }
-
-    private func isInactive(_ card: RemoteCard) -> Bool {
-        card.boardTraits?.isInactive ?? (card.orderGroup?.automationEnabled == false)
     }
 
     private func sectionHeading(_ title: LocalizedStringResource, anchor: RemoteCard) -> some View {

@@ -5,6 +5,45 @@ import Testing
 import MergeTetherRemote
 
 @MainActor @Suite struct RemotePhoneModelTests {
+    @Test func laneRowsRetainFilteredOrderAndPlaceHeadingsAtSectionBoundaries() throws {
+        let paused = try #require(RemoteBoardOrderGroup(lane: .reviewed, automationEnabled: false,
+            pinned: false, cardIDs: ["new", "legacy", "idle"]))
+        var promoted = RemoteCard(id: "new", title: "", project: "", url: nil)
+        promoted.orderGroup = paused
+        promoted.boardTraits = .init(needsAttention: true, isNew: true, isInactive: false)
+        var legacy = RemoteCard(id: "legacy", title: "", project: "", url: nil)
+        legacy.orderGroup = paused
+        var idle = RemoteCard(id: "idle", title: "", project: "", url: nil)
+        idle.orderGroup = paused
+        idle.boardTraits = .init(needsAttention: false, isNew: false, isInactive: true)
+        var automated = RemoteCard(id: "active", title: "", project: "", url: nil)
+        automated.orderGroup = try #require(RemoteBoardOrderGroup(lane: .reviewed, automationEnabled: true,
+            pinned: false, cardIDs: ["active"]))
+
+        let rows = RemoteLaneRows(cards: [promoted, automated, legacy, idle])
+        #expect(rows.positions.map(\.id) == ["new", "active", "legacy", "idle"])
+        #expect(rows.positions.map(\.index) == [0, 1, 2, 3])
+        #expect(rows.positions.map(\.heading) == [.manual, nil, .inactive, nil])
+        #expect(rows.inactiveCount == 2)
+        #expect(rows.hasAutomation && rows.hasPromotedReview)
+        let filtered = RemoteLaneRows(cards: [idle])
+        #expect(filtered.positions.first?.heading == .inactive)
+        #expect(filtered.inactiveCount == 1)
+        #expect(!filtered.hasAutomation && !filtered.hasPromotedReview)
+        #expect(RemoteLaneRows(cards: []).positions.isEmpty)
+    }
+
+    @Test func lanePositionsTrackDependencyAndOrderChangesWithoutIncludingCardText() {
+        var card = RemoteCard(id: "one", title: "Original", project: "", url: nil)
+        let other = RemoteCard(id: "two", title: "Other", project: "", url: nil)
+        let original = RemoteLaneRows(cards: [card, other]).positions
+        card.title = "Updated"
+        #expect(RemoteLaneRows(cards: [card, other]).positions == original)
+        #expect(RemoteLaneRows(cards: [other, card]).positions != original)
+        card.dependencies = .init(stackPosition: "1/2")
+        #expect(RemoteLaneRows(cards: [card, other]).positions != original)
+    }
+
     @Test func detailSectionsMatchAvailableDraftsAndControlsWhileReadingDetails() {
         var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app", url: nil,
             actions: [.init(id: "origin", kind: .setCommentOrigin, token: "1"),

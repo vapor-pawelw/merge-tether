@@ -13,6 +13,45 @@ extension RemoteConnection: RemotePhoneTransport {}
 
 enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline, failed }
 
+/// Prepare the visible lane's headings and animation inputs without copying its cards.
+struct RemoteLaneRows {
+    enum Heading { case manual, inactive }
+    struct Position: Identifiable, Equatable {
+        let index: Int
+        let id: RemoteCard.ID
+        let heading: Heading?
+        let dependencies: RemoteMRDependencies?
+    }
+
+    private(set) var positions: [Position] = []
+    private(set) var inactiveCount = 0
+    private(set) var hasAutomation = false
+    private(set) var hasPromotedReview = false
+
+    init(cards: [RemoteCard]) {
+        positions.reserveCapacity(cards.count)
+        var inManualSection = false
+        for index in cards.indices {
+            let automation = cards[index].orderGroup?.automationEnabled
+            // Older Macs only supplied the order group. New reviews can be promoted even when paused.
+            let inactive = cards[index].boardTraits?.isInactive ?? (automation == false)
+            let manual = automation != nil && !inactive
+            let heading: Heading?
+            if inactive {
+                heading = inactiveCount == 0 ? .inactive : nil
+                inactiveCount += 1
+            } else {
+                heading = manual && !inManualSection ? .manual : nil
+            }
+            if automation == true { hasAutomation = true }
+            if automation == false && !inactive { hasPromotedReview = true }
+            positions.append(.init(index: index, id: cards[index].id, heading: heading,
+                dependencies: cards[index].dependencies))
+            inManualSection = manual
+        }
+    }
+}
+
 /// The section menu and the scroll view must agree even while a card changes or its details are loading.
 struct RemoteCardSections {
     let drafts: [RemoteDraft]
