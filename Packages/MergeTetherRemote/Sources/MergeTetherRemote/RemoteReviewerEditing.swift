@@ -84,9 +84,9 @@ public struct RemoteReviewerSearch: Codable, Equatable, Sendable {
     public func matches(_ board: RemoteBoard) -> Bool {
         guard !board.partial, hostSession == board.hostSession, account == board.account,
               query.utf8.count <= 128 else { return false }
-        return board.cards.contains { card in
-            card.id == cardID && card.actions.contains { $0.kind == .editReviewers && $0.token == token }
-        }
+        return board.card(id: cardID) { card in
+            card.actions.contains { $0.kind == .editReviewers && $0.token == token }
+        } != nil
     }
 }
 

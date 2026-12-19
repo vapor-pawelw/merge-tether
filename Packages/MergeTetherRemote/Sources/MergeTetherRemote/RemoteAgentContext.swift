@@ -19,7 +19,7 @@ public struct RemoteAgentContextTarget: Codable, Equatable, Identifiable, Sendab
 
     public func card(in board: RemoteBoard) -> RemoteCard? {
         guard !board.partial, hostSession == board.hostSession, account == board.account else { return nil }
-        return board.cards.first { $0.id == cardID && $0.url == url && $0.agentContextAction != nil }
+        return board.card(id: cardID) { $0.url == url && $0.agentContextAction != nil }
     }
 }
 

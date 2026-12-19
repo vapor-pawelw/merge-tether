@@ -463,7 +463,8 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
               action.kind == .markDone else { return nil }
         return .init(id: Self.inboxReadCardID, title: "", project: "", url: nil, actions: [action])
     }
-    public var commandCards: [RemoteCard] { cards + hiddenCards + [draftRegeneration?.card, inboxReadCard].compactMap { $0 } }
+    public var commandCards: [RemoteCard] { cards + additionalCommandCards }
+    private var additionalCommandCards: [RemoteCard] { hiddenCards + [draftRegeneration?.card, inboxReadCard].compactMap { $0 } }
     public var cards: [RemoteCard] { lanes.flatMap(\.cards) }
     fileprivate var hiddenCards: [RemoteCard] { (hiddenReviews ?? []) + (hiddenOwn ?? []) }
 
@@ -476,6 +477,10 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    func commandCard(id: RemoteCard.ID, matching matches: (RemoteCard) -> Bool) -> RemoteCard? {
+        card(id: id, matching: matches) ?? additionalCommandCards.first { $0.id == id && matches($0) }
     }
 
     public var avatarThumbnailURLs: [URL] {

@@ -45,6 +45,14 @@ import Testing
         let message = RemoteMessage(type: .reviewerSearch, reviewerSearch: request)
         #expect(try JSONDecoder().decode(RemoteMessage.self, from: JSONEncoder().encode(message)).reviewerSearch == request)
         #expect(request.matches(board))
+        var duplicate = board.lanes[0].cards[0]
+        duplicate.actions = []
+        var multiple = board
+        multiple.lanes.insert(.init(id: .other, cards: [duplicate]), at: 0)
+        #expect(request.matches(multiple))
+        multiple.lanes.removeLast()
+        multiple.hiddenReviews = board.cards
+        #expect(!request.matches(multiple))
         for change in ["account", "session", "card", "action", "partial"] {
             var changed = board
             switch change {

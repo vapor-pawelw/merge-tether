@@ -24,6 +24,22 @@ import Testing
         #expect(state.nextTimeChange(after: now) == deadline)
     }
 
+    @Test func commandSearchContinuesPastAnotherCopyButNeverUsesAnUnrelatedCard() throws {
+        var board = CommandGateTests().board()
+        let card = board.lanes[0].cards[0], action = try #require(card.actions.first)
+        var other = card
+        other.id += ":gh"
+        board.lanes[0].cards[0].actions = []
+        board.lanes[0].cards.append(other)
+        let state = RemotePhoneState()
+        state.receive(.init(type: .snapshot, challenge: state.challenge(), board: board))
+        #expect(state.command(card: card, action: action) == nil)
+
+        board.lanes.append(.init(id: .reviewed, cards: [card]))
+        state.receive(.init(type: .snapshot, challenge: state.challenge(), board: board))
+        #expect(state.command(card: card, action: action)?.cardID == card.id)
+    }
+
     @Test func inboxReadUsesOnlyTheControlFromTheCurrentCompleteSnapshot() throws {
         let state = RemotePhoneState(), now = Date()
         var board = CommandGateTests().board()
