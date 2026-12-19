@@ -467,6 +467,17 @@ public struct RemoteBoard: Codable, Equatable, Sendable {
     public var cards: [RemoteCard] { lanes.flatMap(\.cards) }
     fileprivate var hiddenCards: [RemoteCard] { (hiddenReviews ?? []) + (hiddenOwn ?? []) }
 
+    /// Search visible lanes in board order without copying every card into a temporary array.
+    public func card(id: RemoteCard.ID, matching matches: (RemoteCard) -> Bool = { _ in true }) -> RemoteCard? {
+        for lane in lanes {
+            for index in lane.cards.indices where lane.cards[index].id == id {
+                let card = lane.cards[index]
+                if matches(card) { return card }
+            }
+        }
+        return nil
+    }
+
     public var avatarThumbnailURLs: [URL] {
         let presentations = cards.compactMap(\.presentation)
         let authors = presentations.compactMap(\.authorAvatarURL)

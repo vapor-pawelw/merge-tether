@@ -30,20 +30,20 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
     /// The provider suffix belongs to the wire identity. Strip it only for the owning monitor’s local rows.
     public func matchingCard(in board: RemoteBoard) -> RemoteCard? {
         guard isValid, hostSession == board.hostSession, account == board.account else { return nil }
-        return board.cards.first { card in
-            guard card.id == cardID else { return false }
+        return board.card(id: cardID) { card in
             if let contentDigest { return card.detailContextDigest == contentDigest }
-            if Self.digests(card).contains(cardDigest) { return true }
+            if matchesCardDigest(card) { return true }
             guard card.presentation?.nextStepExplainsStatus != nil else { return false }
             var legacyCard = card
             legacyCard.presentation?.nextStepExplainsStatus = nil
-            return Self.digests(legacyCard).contains(cardDigest)
+            return matchesCardDigest(legacyCard)
         }
     }
     /// Older phones drop fields they do not know before hashing the card they open:
     /// action links and discussion destinations, the pending-drafts line and reply recipients,
     /// and before those the author identity. Phones may also omit the automatic approval note, dependency sources or assignees.
-    static func digests(_ card: RemoteCard) -> Set<String> {
+    private func matchesCardDigest(_ card: RemoteCard) -> Bool {
+        if (try? RemoteDigest.token(card)) == cardDigest { return true }
         var withoutPeopleMessages = card
         withoutPeopleMessages.presentation?.statusPeopleMessage = nil
         withoutPeopleMessages.presentation?.requirementPeopleMessage = nil
@@ -89,7 +89,10 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
             version.presentation?.assignees = nil
             return version
         }
-        return Set((withLegacyIssueMetadata + withoutAssignees).compactMap { try? RemoteDigest.token($0) })
+        // The first variant is the unmodified card checked above.
+        return (withLegacyIssueMetadata + withoutAssignees).dropFirst().contains {
+            (try? RemoteDigest.token($0)) == cardDigest
+        }
     }
     public var isValid: Bool {
         guard cardID.utf8.count <= 128, account.utf8.count <= 1_024,
@@ -656,7 +659,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
     public func begin(card: RemoteCard, board: RemoteBoard, now: Date = Date(), force: Bool = false,
                       presentationIndependent: Bool = true, cachedOnly: Bool? = nil,
                       reviewSeenToken: String? = nil) -> RemoteDetailRequest? {
-        guard board.cards.contains(card), card.id.hasPrefix("mr:"),
+        guard card.id.hasPrefix("mr:"), board.card(id: card.id, matching: { $0 == card }) != nil,
               force || pending == nil || !isLoading(now: now),
               let request = try? RemoteDetailRequest(card: card, board: board, presentationIndependent: presentationIndependent,
                                                      cachedOnly: cachedOnly, reviewSeenToken: reviewSeenToken) else { return nil }
@@ -695,9 +698,12 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
         if let openRequest, !openRequest.matches(board) { self.openRequest = nil }
         if let response, !response.request.matches(board) { self.response = nil }
         if let pending, !pending.matches(board) { self.pending = nil; failure = .changed }
-        for card in board.cards {
-            if let cached = displayCache[card.id], !cached.response.request.matches(board) {
-                invalidateActivityNavigation(cardID: card.id)
+        guard !displayCache.isEmpty else { return }
+        for lane in board.lanes {
+            for card in lane.cards {
+                if let cached = displayCache[card.id], !cached.response.request.matches(board) {
+                    invalidateActivityNavigation(cardID: card.id)
+                }
             }
         }
     }
@@ -754,7 +760,8 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
     public func isLoading(now: Date = Date()) -> Bool { pending != nil && now < deadline }
     public func hasTimedOut(now: Date = Date()) -> Bool { pending != nil && now >= deadline }
     public func details(for card: RemoteCard, board: RemoteBoard) -> RemoteMRDetails? {
-        guard let response, card.id == response.request.cardID, response.request.matches(board), board.cards.contains(card) else { return nil }
+        guard let response, card.id == response.request.cardID, response.request.matches(board),
+              board.card(id: card.id, matching: { $0 == card }) != nil else { return nil }
         return response.details
     }
 
@@ -768,7 +775,7 @@ public struct RemoteDetailResponse: Codable, Equatable, Sendable {
             details.originResume = nil
             details.followUpRecovery = nil
             for index in details.activity.indices { details.activity[index].note = nil }
-        } else if cached.threadsRequest?.matches(board) != true {
+        } else if cached.threadsRequest != cached.response.request, cached.threadsRequest?.matches(board) != true {
             for index in details.activity.indices { details.activity[index].note?.threadID = nil }
         }
         if let commentChoice, commentChoice.command.cardID == card.id,

@@ -76,7 +76,7 @@ private struct RemoteBusinessDecisionsView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .task { await load() }
-        .onChange(of: model.state.board?.cards.first { $0.id == target.cardID }?.businessDecisions) { old, current in
+        .onChange(of: model.state.board?.card(id: target.cardID)?.businessDecisions) { old, current in
             guard old != current, current != nil, editing == nil, !working,
                   let document, document.entries.count > 1 || document.entries.first?.isPending == false else { return }
             Task { await load() }

@@ -242,7 +242,7 @@ private struct RemoteCardAutomationPanel: View {
         case mergeRequest, rule(RemoteCardAutomation.Rule.Kind), repository
     }
 
-    private var current: RemoteCard? { model.state.board?.cards.first { $0.id == original.id } }
+    private var current: RemoteCard? { model.state.board?.card(id: original.id) }
     private var canEdit: Bool {
         !changing && model.state.canAct() && current?.actions.contains { $0.kind == .editCard } == true
     }

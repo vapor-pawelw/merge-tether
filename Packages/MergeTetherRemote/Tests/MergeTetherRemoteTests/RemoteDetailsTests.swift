@@ -637,6 +637,22 @@ import Testing
         #expect(request.matchingCard(in: board) == nil)
     }
 
+    @Test(arguments: [true, false])
+    func detailsSearchPastAnEarlierCopyAndExcludeHiddenCards(_ independent: Bool) throws {
+        var board = board()
+        var current = board.lanes[0].cards[0]
+        current.head = "new"
+        board.lanes.append(.init(id: .reviewed, cards: []))
+        board.lanes.append(.init(id: .other, cards: [current]))
+        let request = try RemoteDetailRequest(card: current, board: board, presentationIndependent: independent)
+
+        #expect(board.card(id: current.id) == board.lanes[0].cards[0])
+        #expect(request.matchingCard(in: board) == current)
+        board.hiddenOwn = [current]
+        board.lanes.removeLast()
+        #expect(request.matchingCard(in: board) == nil)
+    }
+
     @MainActor @Test func detailsAreReadOnlyAndCanLoadWithoutAnyWriteAction() throws {
         let board = board(), state = RemoteDetailState()
         let request = try #require(state.begin(card: board.cards[0], board: board, now: date))

@@ -19,7 +19,7 @@ struct RemoteCardDetail: View {
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @State private var agentContextEditor: RemoteAgentContextTarget?
     @Environment(\.dismiss) private var dismiss
-    private var boardCard: RemoteCard? { model.state.board?.cards.first { $0.id == original.id } }
+    private var boardCard: RemoteCard? { model.state.board?.card(id: original.id) }
     private var current: RemoteCard { boardCard ?? original }
     private var actionCard: RemoteCard? {
         if let pending = model.pendingActionCard, pending.id == original.id { return pending }

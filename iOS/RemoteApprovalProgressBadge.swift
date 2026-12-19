@@ -166,7 +166,7 @@ struct RemotePersonalApprovalControl: View {
         RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
             Button(role: action.kind == .removeApproval ? .destructive : nil) {
                 guard let board = model.state.board,
-                      let latest = board.cards.first(where: { $0.hasSameActionContext(as: card) && $0.actions.contains(action) }),
+                      let latest = board.card(id: card.id, matching: { $0.hasSameActionContext(as: card) && $0.actions.contains(action) }),
                       let id = model.prepareApproval(card: latest, action: action) else { return }
                 confirmation = .init(id: id, card: latest, action: action, account: board.account)
             } label: {
