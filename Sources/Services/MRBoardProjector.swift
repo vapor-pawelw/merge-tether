@@ -1,8 +1,9 @@
 import Foundation
 
-/// Stateless display decisions over account-bound values. No settings, monitor, I/O or execution ownership.
+/// One immutable capture of the account and display policy. Derived values are shared
+/// only for the lifetime of this capture. No settings, monitor, I/O or execution ownership.
 @MainActor
-struct MRBoardProjector {
+final class MRBoardProjector {
     typealias Item = MergeRequestAttentionMonitor.Item
     typealias ItemPresentation = MergeRequestAttentionMonitor.ItemPresentation
     typealias Account = GitLabAccountSession
@@ -195,7 +196,10 @@ struct MRBoardProjector {
                 currentRequest: request, feedbackStatus: item.authorFeedbackStatus,
                 discussionFingerprint: item.observedDiscussionFingerprint)
     }
-    var catalogItems: [Item] {
+    private(set) lazy var catalogItems = makeCatalogItems()
+    private lazy var catalogByID = Dictionary(uniqueKeysWithValues: catalogItems.map { ($0.id, $0) })
+
+    private func makeCatalogItems() -> [Item] {
         var rows = Dictionary((attentionSnapshot?.catalog ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in input.reviewAssignments ?? [] {
             let request = entry.request
@@ -219,7 +223,8 @@ struct MRBoardProjector {
                 .map { !input.hiddenTargets.contains($0) } == true
         }
     }
-    var browser: MergeRequestBrowserSnapshot {
+    private(set) lazy var browser = makeBrowser()
+    private func makeBrowser() -> MergeRequestBrowserSnapshot {
         let authored = input.authored.filter { status in
             let request = status.request
             return scopeTarget(projectID: request.projectID, iid: request.iid, url: request.webURL)
@@ -230,9 +235,7 @@ struct MRBoardProjector {
             treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn)
     }
     var ownItems: [Item] { browser.own }
-    var reviewedItems: [Item] {
-        reviewedItems(in: browser)
-    }
+    private(set) lazy var reviewedItems = reviewedItems(in: browser)
 
     private func reviewedItems(in browser: MergeRequestBrowserSnapshot) -> [Item] {
         let assignments = input.reviewAssignments.map {
@@ -246,7 +249,12 @@ struct MRBoardProjector {
         }
     }
 
-    var attentionItems: [ItemPresentation] {
+    private(set) lazy var attentionItems = makeAttentionItems()
+    private lazy var attentionByID = Dictionary(attentionItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    private lazy var unfilteredByID = Dictionary((attentionSnapshot?.attention ?? []).map { ($0.id, $0) },
+                                                uniquingKeysWith: { first, _ in first })
+
+    private func makeAttentionItems() -> [ItemPresentation] {
         var items = (attentionSnapshot?.attention ?? []).compactMap { evidence -> ItemPresentation? in
             var item = evidence.presentingVerifiedAuthorFeedback()
             guard !item.feedback.isEmpty else { return item }
@@ -254,8 +262,9 @@ struct MRBoardProjector {
             item.filterFeedback(item.feedback.filter { $0.id.map(remaining.contains) ?? true })
             return item.needsAttention ? item : nil
         }
+        var indices = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
         func include(_ request: GitLabMergeRequest, isAuthored: Bool = false, update: (inout Item) -> Void) {
-            let index = items.firstIndex { $0.id == request.mergeRequestID }
+            let index = indices[request.mergeRequestID]
             let previous = index.map { items[$0] }
             var evidence = previous?.evidence ?? Item(id: request.mergeRequestID, title: request.title, url: request.webURL,
                 mergeRequest: request, isAuthored: isAuthored)
@@ -263,7 +272,10 @@ struct MRBoardProjector {
             update(&evidence)
             let item = previous?.replacingEvidence(evidence) ?? evidence.presentingVerifiedAuthorFeedback()
             if let index { items[index] = item }
-            else { items.append(item) }
+            else {
+                indices[item.id] = items.count
+                items.append(item)
+            }
         }
         let handoffs = input.pipelineHandoffs
         for handoff in handoffs {
@@ -275,12 +287,11 @@ struct MRBoardProjector {
                 let request = status.request
                 guard request.isOwned(by: username, includingAssignee: input.treatAssignedMergeRequestsAsOwn),
                       request.webURL.isGitLabMergeRequest(host: host, iid: request.iid),
-                      let current = catalogItems.first(where: {
-                          $0.id.projectID == request.projectID && $0.id.iid == request.iid
-                      }), current.mergeRequest?.isOwned(by: username, includingAssignee: input.treatAssignedMergeRequestsAsOwn) == true, current.canOfferManualMerge(using: status)
+                      let current = catalogByID[request.mergeRequestID],
+                      current.mergeRequest?.isOwned(by: username, includingAssignee: input.treatAssignedMergeRequestsAsOwn) == true,
+                      current.canOfferManualMerge(using: status)
                 else { continue }
-                let id = request.mergeRequestID
-                guard (items.first(where: { $0.id == id })?.draftCount ?? 0) == 0 else { continue }
+                if let index = indices[request.mergeRequestID], items[index].draftCount != 0 { continue }
                 guard !canMergeAutomatically(status, item: current) else { continue }
                 include(request, isAuthored: true) { $0.manualMergeAvailable = true }
             }
@@ -408,74 +419,100 @@ struct MRBoardProjector {
         Self.isRecheckingAttention(for: row, input: rowInput(for: row))
     }
 
-    func board(humanAttention: UserAttentionSnapshot? = nil, preservedOrder: [Item.ID: Int] = [:]) -> MergeRequestBoardSnapshot {
-        let browser = self.browser
-        let reviewed = reviewedItems(in: browser)
-        let newAssignments = Dictionary((input.reviewAssignments ?? []).compactMap { entry -> (Item.ID, Date)? in
-            guard let date = entry.newSince else { return nil }
-            return (.init(projectID: entry.request.projectID, iid: entry.request.iid), date)
-        }, uniquingKeysWith: min)
-        let attention = attentionItems
-        let byID = Dictionary(attention.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let evidence = attentionSnapshot?.evidence ?? []
-        let prepared = Dictionary((browser.own + reviewed).map { catalog in
-            let presentation = byID[catalog.id]
+    // Both the unconfirmed attention read and the confirmed board use the same catalog
+    // join. Confirmation and ordering can change independently and stay outside it.
+    private lazy var currentRows = prepareCurrentRows()
+    private lazy var automaticMerges = prepareAutomaticMerges()
+
+    private func prepareCurrentRows() -> [Item.ID: MRCurrentRowProjection] {
+        let evidence = Dictionary((attentionSnapshot?.evidence ?? []).map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+        return Dictionary((browser.own + reviewedItems).map { catalog in
+            let presentation = attentionByID[catalog.id]
             return (catalog.id, MRCurrentRowProjection(evidence: presentation?.evidence
-                ?? evidence.first { $0.id == catalog.id } ?? catalog, catalog: catalog, username: input.account.username,
+                ?? evidence[catalog.id] ?? catalog, catalog: catalog, username: input.account.username,
                 presentation: presentation, treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn))
         }, uniquingKeysWith: { first, _ in first })
-        let automaticMerges = Set(input.authored.compactMap { status -> Item.ID? in
+    }
+
+    private func prepareAutomaticMerges() -> Set<Item.ID> {
+        Set(input.authored.compactMap { status -> Item.ID? in
             let request = status.request
             let id = request.mergeRequestID
             guard !input.mrCatalogReadFailed, request.isOwned(by: input.account.username, includingAssignee: input.treatAssignedMergeRequestsAsOwn),
-                  let projection = prepared[id], projection.evidenceMatchesCatalogContext,
+                  let projection = currentRows[id], projection.evidenceMatchesCatalogContext,
                   projection.item.canOfferManualMerge(using: status),
                   canMergeAutomatically(status, item: projection.item) else { return nil }
             return id
         })
-        return .init(own: browser.own, reviewed: reviewed, todos: input.todos, attention: attention.map(\.evidence),
+    }
+
+    func board(humanAttention: UserAttentionSnapshot? = nil, preservedOrder: [Item.ID: Int] = [:]) -> MergeRequestBoardSnapshot {
+        let newAssignments = Dictionary((input.reviewAssignments ?? []).compactMap { entry -> (Item.ID, Date)? in
+            guard let date = entry.newSince else { return nil }
+            return (.init(projectID: entry.request.projectID, iid: entry.request.iid), date)
+        }, uniquingKeysWith: min)
+        return .init(own: browser.own, reviewed: reviewedItems, todos: input.todos, attention: attentionItems.map(\.evidence),
             handoffs: input.handoffs, host: input.account.host, username: input.account.username,
             intents: input.intents, routedTodoIDs: input.routedTodoIDs, ignoredTargets: input.hiddenTargets,
             humanAttention: humanAttention, pinnedCards: input.pins, pipelineEvidence: input.pipelineEvidence,
             pipelineEvidenceCheckedAt: input.pipelineEvidenceCheckedAt, preservedOrder: preservedOrder,
             automation: input.automation, displayRequests: input.displayRequests, grouping: input.grouping,
             completions: input.completions, hiddenReviewNotifications: input.hiddenReviewNotifications,
-            currentRows: prepared, automaticMerges: automaticMerges, attentionPresentations: byID,
+            currentRows: currentRows, automaticMerges: automaticMerges, attentionPresentations: attentionByID,
             assignmentsAreAuthoritative: input.reviewAssignments != nil, newReviewAssignments: newAssignments,
             treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn)
     }
 
-    var pendingUserAttention: ConfirmedAttentionSnapshot.Input {
+    private(set) lazy var pendingUserAttention = makePendingUserAttention()
+
+    private func humanAttentionItem(for row: MergeRequestBoardSnapshot.Row) -> ItemPresentation {
+        let filtered = attentionByID[row.id]
+        if preparing, let current = currentRows[row.id] {
+            // Use the join before the board applies confirmation and pipeline overlays.
+            if filtered != nil { return current.presentation }
+            if current.evidenceMatchesCatalogContext {
+                // A filtered-out item contributes only the current catalog, never its hidden evidence.
+                var catalog = row.displayItem
+                catalog.isAuthored = current.item.isAuthored
+                return catalog.presentingVerifiedAuthorFeedback()
+            }
+        }
+        let classified = ItemPresentation.forHumanAttention(catalog: row.item, filtered: filtered,
+            unfiltered: unfilteredByID[row.id], assistantReady: preparing)
+        return MRCurrentRowProjection(evidence: classified.evidence, catalog: row.displayItem,
+            username: input.account.username, presentation: classified,
+            treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn).presentation
+    }
+
+    private func makePendingUserAttention() -> ConfirmedAttentionSnapshot.Input {
         // Deliberately unconfirmed; never obtain this input by reading the confirmed board.
         let board = board()
-        let attention = attentionItems
         var rows: [BoardAttentionPresenter.PresentedRow] = []
         for row in board.own + board.reviewed {
             guard row.displayRequest?.state == .opened else { continue }
             let target = MRAutomationScope.Target.mergeRequest(host: input.account.host, username: input.account.username,
                 projectID: row.id.projectID, iid: row.id.iid)
             guard !input.ignoredTargets.contains(target) else { continue }
-            let classified = ItemPresentation.forHumanAttention(catalog: row.item,
-                filtered: attention.first { $0.id == row.id },
-                unfiltered: attentionSnapshot?.attention.first { $0.id == row.id }, assistantReady: preparing)
-            let item = MRCurrentRowProjection(evidence: classified.evidence, catalog: row.displayItem,
-                username: input.account.username, presentation: classified,
-                treatAssignedMergeRequestsAsOwn: input.treatAssignedMergeRequestsAsOwn).presentation
+            let item = humanAttentionItem(for: row)
             let state = input.confirmationStates[row.id]
-            let facts = facts(for: row.item.mergeRequest)
+            let context = rowInput(for: row)
+            let reviewing = row.item.isAuthored ? nil : Self.reviewingContext(for: row, input: context)
             let recoveryWaitsForHuman = (row.item.draftProofRecoveryChecking || row.isCheckingReadOnlyReconciliation)
                 && row.hasIndependentStoppedWork
             let busy = row.latestJob?.operationalExecution?.state.isActive == true || state?.isBusy == true
                 || row.item.aiOriginChecking
                 || (!recoveryWaitsForHuman && (row.presented.authorFeedbackStatus?.phase == .checking || row.item.draftProofRecoveryChecking))
-                || facts?.conflictProcessing == true || facts?.pipelineProcessing == true
-                || (!recoveryWaitsForHuman && !row.item.isAuthored && reviewingContext(for: row).isAutomaticProcessing)
+                || context.conflictProcessing || context.pipelineProcessing
+                || (!recoveryWaitsForHuman && reviewing?.isAutomaticProcessing == true)
             let automaticDrafts = row.evidenceMatchesCatalogContext ? input.publicationPolicies[target].map {
                 item.evidence.draftIDsHandledAutomatically(automation: input.automation, target: target,
                     assistantPreparing: preparing, publicationPolicy: $0)
             } ?? [] : []
             rows.append(.init(row: row, item: item, confirmationState: state, busy: busy,
-                automaticDraftIDs: automaticDrafts, checking: isRecheckingAttention(for: row) || attentionRefreshFailed(for: row),
+                automaticDraftIDs: automaticDrafts,
+                checking: Self.isRecheckingAttention(for: row, input: context, reviewing: reviewing)
+                    || Self.attentionRefreshFailed(for: row, input: context),
                 automaticIntentIDs: Set(row.attentionIntents.filter { attentionIntentIsAutomatic($0, ready: preparing) }.map(\.id))))
         }
         return BoardAttentionPresenter.project(.init(account: input.account,

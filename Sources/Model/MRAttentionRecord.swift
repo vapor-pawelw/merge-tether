@@ -26,19 +26,23 @@ struct MRAttentionRecord {
         self.catalog = catalog.map(CatalogObservation.init)
     }
 
+    /// Returns the joined item only when the observed catalog still describes this evidence.
+    var matchingCatalogItem: MergeRequestAttentionMonitor.Item? {
+        guard let catalog, Self.sameContext(evidence.mergeRequest, catalog.request) else { return nil }
+        var item = evidence
+        item.title = catalog.title
+        item.url = catalog.url
+        item.lifecycleCompletionID = catalog.lifecycleCompletionID
+        item.mergeRequest = catalog.request
+        item.approvalProgress = catalog.approvalProgress
+        item.reviewingActivity = catalog.reviewingActivity
+        item.isAuthored = catalog.isAuthored
+        return item
+    }
+
     var catalogItem: MergeRequestAttentionMonitor.Item? {
         guard let catalog else { return nil }
-        if Self.sameContext(evidence.mergeRequest, catalog.request) {
-            var item = evidence
-            item.title = catalog.title
-            item.url = catalog.url
-            item.lifecycleCompletionID = catalog.lifecycleCompletionID
-            item.mergeRequest = catalog.request
-            item.approvalProgress = catalog.approvalProgress
-            item.reviewingActivity = catalog.reviewingActivity
-            item.isAuthored = catalog.isAuthored
-            return item
-        }
+        if let matchingCatalogItem { return matchingCatalogItem }
         // A newer catalog request does not rebind old drafts, verdicts or discussion evidence.
         return .init(id: evidence.id, title: catalog.title, url: catalog.url,
             lifecycleCompletionID: catalog.lifecycleCompletionID, approvalProgress: catalog.approvalProgress,

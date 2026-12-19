@@ -220,6 +220,7 @@ struct MergeRequestBoardSnapshot {
             return left.url.isGitLabMergeRequest(host: host, iid: left.id.iid)
                 && right.url.isGitLabMergeRequest(host: host, iid: right.id.iid)
         }
+        let humanAttentionIDs = humanAttention.map { Set($0.items.map(\.id)) }
         func row(_ original: MergeRequestAttentionMonitor.Item) -> Row {
             let valid = host.map { original.url.isGitLabMergeRequest(host: $0, iid: original.id.iid) } == true
             let projection = currentRows[original.id] ?? MRCurrentRowProjection(evidence: attention.first { sameMergeRequest($0, original) } ?? original,
@@ -249,7 +250,7 @@ struct MergeRequestBoardSnapshot {
                     && $0.target.projectID == item.id.projectID && $0.target.iid == item.id.iid
             }.sorted { $0.updatedAt > $1.updatedAt }
             let actionKey = "\(host ?? "")/\(username ?? "")/mr/\(item.id.projectID)/\(item.id.iid)"
-            presented.humanActionRequired = humanAttention.map { $0.items.contains { $0.id == actionKey } }
+            presented.humanActionRequired = humanAttentionIDs?.contains(actionKey)
             let target = host.flatMap { host in username.map {
                 MRAutomationScope.Target.mergeRequest(host: host, username: $0, projectID: item.id.projectID, iid: item.id.iid)
             } }

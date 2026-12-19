@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.
 - In pull request details on Mac, you can discard an empty pending GitHub review that blocks approval. MergeTether checks for new drafts before discarding it.
 - If you launch MergeTether offline, the Mac app retries the connection in the background and refreshes your selected repositories once it verifies the account.
 - On Mac, **Mark all read** leaves newer GitHub events unread when a thread changes while you’re clearing your inbox.

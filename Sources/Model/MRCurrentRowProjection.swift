@@ -20,16 +20,19 @@ struct MRCurrentRowProjection {
     init(evidence: MergeRequestAttentionMonitor.Item, catalog: MergeRequestAttentionMonitor.Item,
          username: String?, presentation: MergeRequestAttentionMonitor.ItemPresentation? = nil,
          treatAssignedMergeRequestsAsOwn: Bool = true) {
-        evidenceMatchesCatalogContext = evidence.id == catalog.id
+        let sameRequest = evidence.id == catalog.id
             && evidence.url.gitLabTodoMergeRequestURL(host: catalog.url.host ?? "", iid: evidence.id.iid)
                 == catalog.url.gitLabTodoMergeRequestURL(host: catalog.url.host ?? "", iid: catalog.id.iid)
-            && MRAttentionRecord.sameContext(evidence.mergeRequest, catalog.mergeRequest)
         self.catalog = .init(catalog)
         var value = evidence
-        if evidenceMatchesCatalogContext {
-            value = MRAttentionRecord(evidence: evidence, catalog: catalog).catalogItem ?? evidence
+        if sameRequest, let joined = MRAttentionRecord(evidence: evidence, catalog: catalog).matchingCatalogItem {
+            evidenceMatchesCatalogContext = true
+            value = joined
             value.dependencies = catalog.dependencies ?? evidence.dependencies
+            value.isAuthored = catalog.isAuthored || catalog.mergeRequest?.isOwned(by: username ?? "",
+                includingAssignee: treatAssignedMergeRequestsAsOwn) == true
         } else {
+            evidenceMatchesCatalogContext = false
             // Retain A's private material without advertising its checked verdict as B's.
             value.approvalObservation = .unchecked
             value.reReviewFeedbackChecked = false
@@ -39,10 +42,6 @@ struct MRCurrentRowProjection {
             value.personalReplySources = [:]
             value.automaticPublicationPolicy = nil
             if !value.drafts.isEmpty { value.requiresDiscussionRecheck = true }
-        }
-        if evidenceMatchesCatalogContext {
-            value.isAuthored = catalog.isAuthored || catalog.mergeRequest?.isOwned(by: username ?? "",
-                includingAssignee: treatAssignedMergeRequestsAsOwn) == true
         }
         item = value
         self.presentation = presentation?.replacingEvidence(value, keepsMergeDecision: evidenceMatchesCatalogContext)

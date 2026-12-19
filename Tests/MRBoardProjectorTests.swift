@@ -29,6 +29,51 @@ struct MRBoardProjectorTests {
         return input
     }
 
+    @Test func pendingAttentionIsSharedOnlyWithinOneCapturedInput() throws {
+        var evidence = item(try request())
+        evidence.drafts = [.init(id: 7, authorID: 3, note: "First reply", discussionID: nil, position: nil)]
+        let initial = input(evidence: evidence, catalog: evidence)
+        let projector = MRBoardProjector(input: initial)
+        let first = projector.pendingUserAttention.candidates
+        let draft = try #require(first.first)
+        try #require(draft.actions.contains { $0.reason == .drafts })
+
+        // Menu, notification and board reads should reuse the same immutable projection.
+        let repeated = projector.pendingUserAttention.candidates
+        let shared = first.withUnsafeBufferPointer { lhs in
+            repeated.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
+        }
+        #expect(shared)
+
+        evidence.drafts = [.init(id: 7, authorID: 3, note: "Edited reply", discussionID: nil, position: nil)]
+        let updated = MRBoardProjector(input: input(evidence: evidence, catalog: evidence))
+        let edited = try #require(updated.pendingUserAttention.candidates.first)
+        #expect(edited.id == draft.id && edited.actions != draft.actions)
+        #expect(projector.pendingUserAttention.candidates == first)
+
+        var nextSession = MRBoardProjector.Input(account: .init(host: account.host, username: account.username,
+            revision: account.revision + 1))
+        nextSession.attention = initial.attention
+        #expect(MRBoardProjector(input: nextSession).pendingUserAttention.candidates.isEmpty)
+    }
+
+    @Test func confirmedAttentionDoesNotOverwritePendingActionsOrUnconfirmedRows() throws {
+        var evidence = item(try request())
+        evidence.drafts = [.init(id: 7, authorID: 3, note: "Private reply", discussionID: nil, position: nil)]
+        let projector = MRBoardProjector(input: input(evidence: evidence, catalog: evidence))
+        let hidden = try #require(projector.board(humanAttention: .empty).own.first)
+        #expect(hidden.presented.humanActionRequired == false)
+
+        let pending = projector.pendingUserAttention
+        let confirmed = UserAttentionSnapshot(candidates: pending.candidates)
+        let visible = try #require(projector.board(humanAttention: confirmed).own.first)
+        #expect(visible.presented.humanActionRequired == true)
+        let unconfirmed = try #require(projector.board().own.first)
+        #expect(unconfirmed.presented.humanActionRequired == nil)
+        #expect(hidden.presented.humanActionRequired == false)
+        #expect(projector.pendingUserAttention.candidates == pending.candidates)
+    }
+
     @Test func assignedReviewsAppearWithoutTrackingAndLeaveAfterUnassignment() throws {
         let foreign = item(try request(["author": ["id": 8, "username": "author", "name": "Author"]]))
         var input = input(evidence: foreign, catalog: foreign)
