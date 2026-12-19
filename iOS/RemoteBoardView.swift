@@ -143,24 +143,8 @@ struct RemoteBoardView: View {
             }
             .onChange(of: model.state.board?.account) { _, _ in
                 selected = nil
+                pendingInboxCard = nil
                 regenerationPresentation = nil
-            }
-            .popover(isPresented: $showingInbox, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                RemoteInboxView(cards: model.state.inboxCards,
-                    onRetry: retryInbox,
-                    onOpen: { pendingInboxCard = .init(card: $0); showingInbox = false },
-                    onOpenCTA: { pendingInboxCard = .init(card: $0, cta: $1); showingInbox = false },
-                    model: model,
-                    onRefresh: { await model.refreshContent() })
-                .frame(idealWidth: 520, idealHeight: 680)
-                .presentationCompactAdaptation(.sheet)
-                .presentationDetents([.medium, .large])
-            }
-            .onChange(of: showingInbox) { _, isPresented in
-                if !isPresented, let pendingInboxCard {
-                    selected = pendingInboxCard
-                    self.pendingInboxCard = nil
-                }
             }
             .sheet(item: $selected) { selection in
                 RemoteCardDetail(model: model, original: selection.card, initialSelection: selection)
@@ -255,6 +239,22 @@ struct RemoteBoardView: View {
             Text(.Board.boardInboxAccessibilityCount($0.count))
         } ?? Text(verbatim: ""))
         .accessibilityIdentifier("remote.inbox")
+        .popover(isPresented: $showingInbox, arrowEdge: .top) {
+            RemoteInboxView(cards: model.state.inboxCards,
+                onRetry: retryInbox,
+                onOpen: { pendingInboxCard = .init(card: $0); showingInbox = false },
+                onOpenCTA: { pendingInboxCard = .init(card: $0, cta: $1); showingInbox = false },
+                model: model,
+                onRefresh: { await model.refreshContent() })
+            .frame(idealWidth: 520, idealHeight: 680)
+            .presentationCompactAdaptation(.sheet)
+            .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+            .onDisappear {
+                guard let pendingInboxCard else { return }
+                selected = pendingInboxCard
+                self.pendingInboxCard = nil
+            }
+        }
     }
 
     private func handleSettingsAction() {

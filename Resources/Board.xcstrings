@@ -835,8 +835,16 @@
     "board.inbox.accessibilityCount": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "%lld items waiting in Inbox" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "%lld elementów czeka w skrzynce" } }
+        "en": { "variations": { "plural": {
+          "one": { "stringUnit": { "state": "translated", "value": "%lld item waiting in Inbox" } },
+          "other": { "stringUnit": { "state": "translated", "value": "%lld items waiting in Inbox" } }
+        } } },
+        "pl": { "variations": { "plural": {
+          "one": { "stringUnit": { "state": "translated", "value": "%lld element czeka w skrzynce" } },
+          "few": { "stringUnit": { "state": "translated", "value": "%lld elementy czekają w skrzynce" } },
+          "many": { "stringUnit": { "state": "translated", "value": "%lld elementów czeka w skrzynce" } },
+          "other": { "stringUnit": { "state": "translated", "value": "%lld elementów czeka w skrzynce" } }
+        } } }
       }
     },
     "board.inbox.emptyTitle": {

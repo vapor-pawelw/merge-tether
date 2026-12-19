@@ -6,6 +6,20 @@ import Testing
 struct CommandCenterDisplayFrameTests {
     private let host = "gitlab.example.test"
 
+    @Test(arguments: [
+        ("en", 1, "1 item waiting in Inbox"),
+        ("en", 2, "2 items waiting in Inbox"),
+        ("pl", 1, "1 element czeka w skrzynce"),
+        ("pl", 2, "2 elementy czekają w skrzynce"),
+        ("pl", 12, "12 elementów czeka w skrzynce"),
+        ("pl", 22, "22 elementy czekają w skrzynce"),
+    ])
+    func inboxCountUsesTheLocalizedPluralForm(locale: String, count: Int, expected: String) {
+        var resource = LocalizedStringResource.Board.boardInboxAccessibilityCount(count)
+        resource.locale = Locale(identifier: locale)
+        #expect(String(localized: resource) == expected)
+    }
+
     @Test func inboxSectionsKeepThePreparedCardOrderAndCountEveryCardOnce() throws {
         // given
         let proposal = item(42)
