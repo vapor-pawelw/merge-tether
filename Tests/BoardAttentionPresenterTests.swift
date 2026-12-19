@@ -53,6 +53,59 @@ struct BoardAttentionPresenterTests {
         #expect(!presenter.userAttention(account: account).hasAttention)
     }
 
+    @Test func unchangedAndStillCheckingAttentionDoNotWakeTheBoard() {
+        let presenter = BoardAttentionPresenter()
+        var input = ConfirmedAttentionSnapshot.Input(account: account, candidates: [
+            .init(id: "mr", title: "Example", actions: [.init(reason: .drafts, token: "draft")])
+        ])
+        presenter.updateAttention(input)
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = presenter.userAttention(account: account) } onChange: {
+            changed.withLock { $0 = true }
+        }
+        presenter.updateAttention(input)
+        #expect(!changed.withLock { $0 })
+        input.candidates = [.init(id: "mr", title: "Checking", actions: [], working: true)]
+        input.checkingIDs = ["mr"]
+        presenter.updateAttention(input)
+        #expect(!changed.withLock { $0 })
+        input.checkingIDs = []
+        presenter.updateAttention(input)
+        #expect(changed.withLock { $0 })
+        #expect(!presenter.userAttention(account: account).hasAttention)
+    }
+
+    @Test func aChangedExplanationInvalidatesTheCardWithoutReissuingAttention() throws {
+        let presenter = BoardAttentionPresenter()
+        var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 1, iid: 2), title: "Example",
+            url: URL(string: "https://host/group/repo/-/merge_requests/2")!)
+        item.drafts = attentionFixtureDrafts(1)
+        func input(_ failure: String) throws -> ConfirmedAttentionSnapshot.Input {
+            item.draftProofRecoveryFailure = failure
+            let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+                attentionPresentation: .init(evidence: item, humanActionRequired: true, verifiesFeedback: false))
+            let action = try #require(MRHumanAction(row: row, assistantReady: true))
+            return .init(account: account, candidates: [
+                .init(id: "mr", title: "Example", actions: [.init(reason: .drafts, token: "same")])
+            ], humanActions: ["mr": action])
+        }
+        presenter.updateAttention(try input("Missing evidence"))
+        let snapshot = OSAllocatedUnfairLock(initialState: false)
+        let card = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking { _ = presenter.userAttention(account: account) } onChange: {
+            snapshot.withLock { $0 = true }
+        }
+        withObservationTracking { _ = presenter.confirmedHumanAction(key: "mr", account: account) } onChange: {
+            card.withLock { $0 = true }
+        }
+        presenter.updateAttention(try input("Missing evidence"))
+        #expect(!card.withLock { $0 })
+        presenter.updateAttention(try input("Verification failed"))
+        #expect(card.withLock { $0 })
+        #expect(!snapshot.withLock { $0 })
+        #expect(presenter.confirmedHumanAction(key: "mr", account: nextSession) == nil)
+    }
+
     @Test func projectionKeepsDraftContentIdentityAndAlreadyDecidedAutomaticOwnership() throws {
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 1, iid: 2), title: "Example",
             url: URL(string: "https://host/group/repo/-/merge_requests/2")!)

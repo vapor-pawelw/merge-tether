@@ -12,12 +12,13 @@ struct UserAttentionSnapshot: Equatable, Sendable {
         let token: String
         var automatic = false
     }
-    struct Candidate: Sendable {
+    struct Candidate: Equatable, Sendable {
         let id: String
         let title: String
         var subtitle = ""
         let actions: [Action]
         var working = false
+        var requiresAttention: Bool { !working && actions.contains { !$0.automatic } }
     }
     struct Item: Identifiable, Equatable, Sendable {
         let id: String

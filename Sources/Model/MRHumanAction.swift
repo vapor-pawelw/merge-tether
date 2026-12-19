@@ -45,7 +45,7 @@ struct MRFeedbackRecheckProgress {
 }
 
 @MainActor
-struct PreparedReplyContext {
+struct PreparedReplyContext: Equatable {
     let draftID: Int
     let quote: String
     let discussionURL: URL?
@@ -210,6 +210,26 @@ struct MRHumanAction {
     let preparedReply: PreparedReplyContext?
     private(set) var retryIntent: MRTodoIntent?
     private(set) var retryJob: AssistantAutomationRunner.Handoff?
+
+    /// Fields the card can display while updated evidence is still being checked.
+    struct Display: Equatable {
+        let kind: Kind
+        let action: Action
+        let message: LocalizedStringResource
+        let label: LocalizedStringResource
+        let requiresPublishedReply: Bool
+        let detail: String?
+        let summary: String?
+        let reply: PreparedReplyContext?
+        let actionID: String?
+        let noteID: Int?
+    }
+
+    var display: Display {
+        .init(kind: kind, action: action, message: message, label: actionLabel,
+              requiresPublishedReply: requiresPublishedReply, detail: detail, summary: summary,
+              reply: preparedReply, actionID: executableActionID, noteID: sourceNoteID)
+    }
 
     var executableActionID: String? {
         switch action {

@@ -20,16 +20,26 @@ final class BoardAttentionPresenter {
         var aiOriginReadFailed = false
     }
 
-    private var confirmedAttention = ConfirmedAttentionSnapshot()
+    // Keep fresh retry evidence without invalidating the board for each intermediate read.
+    @ObservationIgnored private var confirmedAttention = ConfirmedAttentionSnapshot()
+    private var account: GitLabAccountSession?
+    private var snapshot = UserAttentionSnapshot.empty
+    private var displayedActions: [String: MRHumanAction.Display] = [:]
 
-    func updateAttention(_ input: ConfirmedAttentionSnapshot.Input) { confirmedAttention.update(input) }
+    func updateAttention(_ input: ConfirmedAttentionSnapshot.Input) {
+        confirmedAttention.update(input)
+        if account != input.account { account = input.account }
+        if snapshot != confirmedAttention.snapshot { snapshot = confirmedAttention.snapshot }
+        let actions = confirmedAttention.humanActions.mapValues(\.display)
+        if displayedActions != actions { displayedActions = actions }
+    }
 
     func userAttention(account: GitLabAccountSession?) -> UserAttentionSnapshot {
-        confirmedAttention.matches(account: account) ? confirmedAttention.snapshot : .empty
+        account != nil && self.account == account ? snapshot : .empty
     }
 
     func confirmedHumanAction(key: String?, account: GitLabAccountSession?) -> MRHumanAction? {
-        guard confirmedAttention.matches(account: account), let key else { return nil }
+        guard account != nil, self.account == account, let key, displayedActions[key] != nil else { return nil }
         return confirmedAttention.humanActions[key]
     }
 
@@ -174,7 +184,7 @@ final class BoardAttentionPresenter {
                 working: presented.busy && !row.waitsForAssignmentClaim)
             candidates.append(candidate)
             if presented.checking && !row.waitsForAssignmentClaim { checkingIDs.insert(id) }
-            if UserAttentionSnapshot(candidates: [candidate]).hasAttention {
+            if candidate.requiresAttention {
                 var confirmedRow = row
                 var presentation = row.presented
                 presentation.humanActionRequired = true

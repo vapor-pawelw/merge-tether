@@ -503,8 +503,9 @@ final class TodoMonitorService {
         boardAttentionPresenter.updateAttention(input)
         if fresh { attention.reclaimRunsWhenBoardIsReady() }
         if settings.boardOrderingMethod == .automatic {
+            // The snapshot already applied these positions. Only a policy change can
+            // adjust them independently of the snapshot's observed inputs.
             boardPolicyOrder.observe(boardOrderingEntries(boardSnapshot))
-            boardSnapshotCache.invalidate()
         } else if fresh {
             var order = settings.boardManualOrder
             order.observe(boardSnapshot.manualOrderEntries, promotesAttention: settings.promoteBoardAttention)
