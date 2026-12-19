@@ -810,6 +810,167 @@ import MergeTetherRemote
         #expect(f.readerCount == 1 && f.gitlab.requests.count == reads)
     }
 
+    @Test func phoneDecisionsReadOnlyOnDemandAndValidateTheExactChoiceBeforeSaving() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let record = try await f.prepareDecision()
+        let previous = try await f.board()
+        #expect(previous.cards.allSatisfy { $0.businessDecisions == nil })
+        let board = try await f.decisionBoard()
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        #expect(card.businessDecisions?.state == .compare)
+        #expect(!card.actions.contains { $0.kind == .merge || $0.kind == .enqueueMerge })
+        let target = try #require(RemoteBusinessDecisionTarget(board: board, card: card))
+        let page = try await f.decisionPage(target)
+        let document = try BusinessDecisionDocument.decode(#require(page.data), for: target)
+        let entry = try #require(document.entries.first)
+        #expect(entry.id == record.id && entry.savedSelection.choice == nil)
+        #expect(entry.excerpt == record.excerpt)
+        #expect(!f.gitlab.has("decision-verifier"))
+        for operation: RemoteBusinessDecisionChange.Operation in [
+            .save(option: 1, detail: nil, activityID: nil, restart: false),
+            .save(option: 0, detail: "Hidden text", activityID: nil, restart: false),
+            .save(option: 3, detail: nil, activityID: nil, restart: false), .remove, .retry, .compare
+        ] {
+            let invalid = try f.decisionCommand(.init(recordID: record.id, operation: operation), on: board)
+            #expect(try await f.performDecision(invalid) == .changed)
+        }
+        let answer = "Use the attended desk."
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(1)
+        selection.text = answer
+        let change = try #require(entry.save(selection, confirmation: nil))
+        let command = try f.decisionCommand(change, on: board)
+        #expect(try await f.performDecision(command) == .completed)
+        let stored = try #require(f.monitor.settings.storedBusinessDecisions(for: f.decisionTarget).first)
+        #expect(stored.answer?.detail == answer)
+        #expect(stored.answer?.option == record.question.business?.availableOptions.last)
+        #expect(try await f.performDecision(command) == .completed)
+        #expect(try await f.performDecision(f.decisionCommand(change, on: board)) == .changed)
+        let current = try await f.decisionBoard()
+        #expect(!String(decoding: try JSONEncoder().encode(current), as: UTF8.self).contains(answer))
+        let history = try await f.decisionPage(target)
+        let saved = try BusinessDecisionDocument.decode(#require(history.data), for: target)
+        #expect(saved.entries.first?.savedSelection.text == answer)
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: [true, false])
+    func deletingASavedPhoneDecisionReopensOnlyAnUnresolvedQuestion(_ resolved: Bool) async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let question = try await f.prepareDecision()
+        var selection = BusinessDecision.Selection()
+        selection.choice = .custom
+        selection.text = "Print a receipt."
+        var saved = try #require(question.answering(selection))
+        saved.sourceResolved = resolved
+        try #require(f.monitor.settings.agentContexts.saveDecisions([saved], for: question.key))
+        let board = try await f.decisionBoard()
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        #expect(card.businessDecisions?.state == (resolved ? .history : .saved))
+        let remove = try f.decisionCommand(.init(recordID: saved.id, operation: .remove), on: board)
+        #expect(try await f.performDecision(remove) == .completed)
+        let remaining = f.monitor.settings.storedBusinessDecisions(for: f.decisionTarget)
+        #expect(resolved ? remaining.isEmpty : remaining.count == 1 && remaining.first?.isPending == true)
+        #expect(!f.gitlab.has("decision-verifier"))
+    }
+
+    @Test func theMacCanChangeTheDecisionWhileThePhoneIsReceivingAcceptance() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let record = try await f.prepareDecision()
+        let board = try await f.decisionBoard()
+        var selection = BusinessDecision.Selection()
+        selection.choice = .custom
+        selection.text = "Choice from the Mac"
+        let saved = try #require(record.answering(selection))
+        let settings = f.monitor.settings
+        f.transport.beforeSend = { message in
+            if message.type == .accepted {
+                #expect(settings.agentContexts.saveDecisions([saved], for: record.key))
+            }
+        }
+        let change = RemoteBusinessDecisionChange(recordID: record.id,
+            operation: .save(option: 0, detail: nil, activityID: nil, restart: false))
+        #expect(try await f.performDecision(f.decisionCommand(change, on: board)) == .changed)
+        #expect(settings.storedBusinessDecisions(for: f.decisionTarget) == [saved])
+        #expect(!f.gitlab.has("decision-verifier"))
+    }
+
+    @Test(arguments: [true, false])
+    func restartUsesOnlyTheActivityThePhoneConfirmed(_ restart: Bool) async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let record = try await f.prepareDecision()
+        let board = try await f.decisionBoard()
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let target = try #require(RemoteBusinessDecisionTarget(board: board, card: card))
+        let settings = f.monitor.settings
+        var observed: [String] = []
+        try await settings.agentContextVerifications.run(for: f.decisionTarget) { _ in
+            observed.append(settings.storedBusinessDecisions(for: f.decisionTarget).first?.answer?.detail ?? "")
+            guard observed.count == 1 else { return }
+            let page = try await f.decisionPage(target)
+            let document = try BusinessDecisionDocument.decode(#require(page.data), for: target)
+            let id = try #require(document.activityID)
+            let wrong = RemoteBusinessDecisionChange(recordID: record.id,
+                operation: .save(option: nil, detail: "Not confirmed", activityID: "previous-work", restart: true))
+            #expect(try await f.performDecision(f.decisionCommand(wrong, on: board)) == .changed)
+            #expect(settings.storedBusinessDecisions(for: f.decisionTarget) == [record])
+            let accepted = RemoteBusinessDecisionChange(recordID: record.id,
+                operation: .save(option: nil, detail: "Mail a receipt.", activityID: id, restart: restart))
+            #expect(try await f.performDecision(f.decisionCommand(accepted, on: board)) == .completed)
+        }
+        #expect(observed == (restart ? ["", "Mail a receipt."] : [""]))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test func phoneCanResumeAPausedDecisionWithoutResubmittingTheAnswer() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let question = try await f.prepareDecision()
+        var selection = BusinessDecision.Selection()
+        selection.choice = .option(0)
+        var record = try #require(question.answering(selection))
+        let settings = f.monitor.settings
+        record.deferredCheck = .init(assistant: .codex, tools: false, push: false, ignoredRevision: "old", requiresRetry: true)
+        try #require(settings.agentContexts.saveDecisions([record], for: record.key))
+        let board = try await f.decisionBoard()
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        #expect(card.businessDecisions?.state == .paused)
+        #expect(card.presentation?.nextStep != String(localized: .BusinessDecisions.decisionRetryOnMac))
+        try await settings.agentContextVerifications.run(for: f.decisionTarget) { _ in
+            let change = RemoteBusinessDecisionChange(recordID: record.id, operation: .retry)
+            #expect(try await f.performDecision(f.decisionCommand(change, on: board)) == .completed)
+            let queued = try #require(settings.storedBusinessDecisions(for: f.decisionTarget).first)
+            #expect(queued.id == record.id && queued.answer == record.answer)
+            #expect(queued.deferredCheck?.requiresRetry == false)
+            #expect(!f.gitlab.has("decision-verifier"))
+        }
+    }
+
+    @Test func comparingOnThePhoneStartsOnlyAfterAcceptanceAndDeliversTheReplacementQuestion() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let question = try await f.prepareDecision(written: true)
+        let board = try await f.decisionBoard()
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let target = try #require(RemoteBusinessDecisionTarget(board: board, card: card))
+        #expect(card.businessDecisions?.state == .review)
+        #expect(try await f.decisionPage(target, comparisonID: UUID()).status == .changed)
+        #expect(!f.gitlab.has("decision-verifier"))
+        let command = try f.decisionCommand(.init(recordID: question.id, operation: .compare), on: board)
+        #expect(try await f.performDecision(command) == .completed)
+        let deadline = ContinuousClock.now + .seconds(4)
+        var page = try await f.decisionPage(target, comparisonID: command.id)
+        while page.status == .comparing, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            page = try await f.decisionPage(target, comparisonID: command.id)
+        }
+        try #require(page.status == .current)
+        let document = try BusinessDecisionDocument.decode(#require(page.data), for: target)
+        let replacement = try #require(document.entries.first)
+        #expect(replacement.id != question.id && replacement.noteID == question.noteID)
+        #expect(replacement.state == .compare && replacement.answer == nil)
+        #expect(f.gitlab.has("decision-verifier"))
+        #expect(f.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func disabledAgentCommentsKeepAuthorshipAvailableAndRejectStalePublicationChanges() async throws {
         let f = try Fixture(); defer { f.clean() }
         let capabilities = [RemoteMessage.commentWorkflowsCapability]
@@ -1367,6 +1528,9 @@ import MergeTetherRemote
                         return try InMemoryGitLab.json(["commit": ["id": String(repeating: call.endpoint.hasSuffix("main") ? "b" : "a", count: 40)]])
                     }
                 }
+                if call.endpoint.contains("/merge_requests/2/discussions"), gitlab.has("decision-discussion") {
+                    return try gitlab.response("decision-discussion")
+                }
                 if call.endpoint == "/projects/1/merge_requests/2" { return try gitlab.response("request") }
                 if call.endpoint.contains("/merge_requests?scope=created_by_me"), !reviewing {
                     return InMemoryGitLab.output("[" + gitlab.text("request") + "]")
@@ -1374,9 +1538,54 @@ import MergeTetherRemote
                 if reviewing, call.endpoint.contains("reviewer_id=3") { return InMemoryGitLab.output("[" + gitlab.text("request") + "]") }
                 return InMemoryGitLab.output("[]")
             }
-            monitor = TodoMonitorService(settings: settings, glab: glab)
+            monitor = TodoMonitorService(settings: settings, glab: glab, businessDecisionVerifier: { [gitlab] _, _, _ in
+                gitlab.write("decision-verifier")
+                return .init(notes: [try BusinessDecisionFixture.comparedNote()])
+            })
             pair = try .generate(origin: #require(URL(string: "https://relay.example.test")), access: String(repeating: "a", count: 43))
         }
+        let decisionTarget = MRAutomationScope.Target.mergeRequest(host: "gitlab.example.test", username: "me", projectID: 1, iid: 2)
+
+        func prepareDecision(written: Bool = false) async throws -> BusinessDecisionRecord {
+            let base = String(repeating: "b", count: 40)
+            let head = String(repeating: "a", count: 40)
+            let raw = gitlab.text("request").replacingOccurrences(of: #""source_branch":"feature""#,
+                with: #""source_project_id":1,"target_project_id":1,"source_branch":"feature","diff_refs":{"base_sha":"\#(base)","head_sha":"\#(head)"}"#)
+            gitlab.write("request", raw)
+            let threads = #"[{"id":"kiosk","notes":[{"id":10,"system":false,"author":{"id":7,"username":"reviewer"},"body":"Check access at the kiosk.","resolvable":true,"resolved":false}]}]"#
+            gitlab.write("decision-discussion", threads)
+            _ = try await board()
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(raw.utf8))
+            let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(threads.utf8))
+            let note = try written ? BusinessDecisionFixture.writtenNote() : BusinessDecisionFixture.comparedNote()
+            _ = try monitor.settings.reconcileBusinessDecisions(.init(notes: [note]), for: decisionTarget,
+                request: request, discussions: discussions)
+            return try #require(monitor.settings.storedBusinessDecisions(for: decisionTarget).first)
+        }
+
+        func decisionBoard() async throws -> RemoteBoard {
+            try await board(extraCapabilities: [RemoteMessage.businessDecisionsCapability])
+        }
+
+        func decisionPage(_ target: RemoteBusinessDecisionTarget, comparisonID: UUID? = nil) async throws -> RemoteBusinessDecisionPage {
+            let challenge = UUID()
+            let request = RemoteBusinessDecisionRequest(target: target, comparisonID: comparisonID)
+            await transport.onMessage?(.init(type: .businessDecisionRequest, challenge: challenge, businessDecisionRequest: request))
+            return try #require(transport.messages.last { $0.challenge == challenge }?.businessDecisionPage)
+        }
+
+        func decisionCommand(_ change: RemoteBusinessDecisionChange, on board: RemoteBoard) throws -> RemoteCommand {
+            let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+            let action = try #require(card.businessDecisionAction)
+            return .init(hostSession: board.hostSession, account: board.account, cardID: card.id,
+                actionID: action.id, token: action.token, argument: try #require(change.argument))
+        }
+
+        func performDecision(_ command: RemoteCommand) async throws -> RemoteCommandResult.Status {
+            await transport.onMessage?(.init(type: .command, command: command))
+            return try #require(transport.messages.last { $0.type == .result && $0.result?.id == command.id }?.result?.status)
+        }
+
         func setInboxTodos(_ ids: [Int]) {
             let todo = #"{"id":401,"action_name":"assigned","target_type":"Issue","target_url":"https://gitlab.example.test/g/p/-/issues/42","body":"Unread issue","state":"pending","created_at":"2026-11-06T10:00:00Z","project":{"id":1,"name_with_namespace":"Group / Repo","path_with_namespace":"g/p"},"author":{"id":9,"username":"reviewer","name":"Reviewer"},"target":{"id":42,"iid":42,"title":"Unread issue","state":"opened"}}"#
             let todos = ids.map { todo.replacingOccurrences(of: #""id":401"#, with: "\"id\":\($0)") }

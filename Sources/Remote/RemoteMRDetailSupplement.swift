@@ -15,7 +15,8 @@ import MergeTetherRemote
     }
 
     static func append(to details: inout RemoteMRDetails, row: MergeRequestBoardSnapshot.Row,
-                       monitor: TodoMonitorService, usage: AssistantUsageSnapshot?, gitLabHistory: RemoteMRGitLabHistory) {
+                       monitor: TodoMonitorService, usage: AssistantUsageSnapshot?, gitLabHistory: RemoteMRGitLabHistory,
+                       editsBusinessDecisions: Bool = false) {
         let item = row.evidenceMatchesCatalogContext ? row.item : row.displayItem
         guard let request = row.displayRequest, let host = monitor.glab.resolvedHost,
               let username = monitor.glab.currentUsername else { return }
@@ -53,7 +54,7 @@ import MergeTetherRemote
         details.rules = policy.routineClauses.map { String(localized: $0.message) }
         details.automation = automationStatus(settings: monitor.settings, target: target, request: request)
         let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
-        for record in decisions.pending {
+        for record in decisions.pending where !editsBusinessDecisions {
             let noteURL = request.webURL.reviewNoteURL(record.noteID)
             let question = record.currentQuestion.question
             let summary = [question, record.cardMessage == question ? nil : record.cardMessage,

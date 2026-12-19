@@ -399,7 +399,7 @@ struct RemoteCardView: View {
     }
     private var hasCardActions: Bool {
         primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
-            || !additionalCTAs.isEmpty || card.manualReplyURL != nil
+            || !additionalCTAs.isEmpty || card.manualReplyURL != nil || card.businessDecisions != nil
     }
     private var activationTitle: LocalizedStringResource {
         actionsModel != nil && card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
@@ -456,6 +456,9 @@ struct RemoteCardView: View {
 
     @ViewBuilder
     private var cardActions: some View {
+        if let actionsModel, let summary = card.businessDecisions {
+            RemoteBusinessDecisionButton(model: actionsModel, card: card, summary: summary)
+        }
         if let url = card.manualReplyURL {
             Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
                 .accessibilityIdentifier("remote.open-feedback.\(card.id)")

@@ -540,6 +540,59 @@ import MergeTetherRemote
         }
     }
 
+    @Test func decisionsRequireCapabilityAndRejectAnAccountChangeDuringAPagedRead() async throws {
+        let f = try PhoneFixture(), model = f.model
+        var board = f.agentContextBoard
+        board.lanes[0].cards[0].businessDecisions = .init(revision: "current", state: .compare, pending: 1, total: 1)
+        let card = board.cards[0]
+        model.connect()
+        await model.refresh()
+        let transport = f.transports[0]
+        #expect(transport.sent.last?.capabilities?.contains(RemoteMessage.businessDecisionsCapability) == true)
+        await f.reply(board: board)
+        #expect(model.decisionTarget(for: card) == nil)
+        let capabilities = [RemoteMessage.businessDecisionsCapability]
+        await model.refresh()
+        await f.reply(board: board, capabilities: capabilities)
+        let target = try #require(model.decisionTarget(for: card))
+        let contents = Data(repeating: 1, count: RemoteBusinessDecisionPage.pageBytes + 1)
+        defer { transport.onDecisionRequest = nil; transport.onCommand = nil }
+        transport.onDecisionRequest = { [weak transport] challenge, request in
+            await transport?.onMessage?(.init(type: .businessDecisionPage, challenge: UUID(),
+                businessDecisionPage: .init(request: request, status: .failed)))
+            await transport?.onMessage?(.init(type: .businessDecisionPage, challenge: challenge,
+                businessDecisionPage: .init(request: request, contents: contents)))
+        }
+        #expect(await model.readBusinessDecisions(target).data == contents)
+        let change = RemoteBusinessDecisionChange(recordID: UUID(), operation: .save(option: nil,
+            detail: "Private choice", activityID: nil, restart: false))
+        #expect(await model.applyBusinessDecision(change, to: target, revision: "old") == nil)
+        #expect(transport.sent.allSatisfy { $0.command == nil })
+        transport.onCommand = { [weak transport] command in
+            #expect(command.isBusinessDecisionChange)
+            #expect(RemoteBusinessDecisionChange(argument: command.argument) == change)
+            #expect(f.pendingRecovery?.command == command.receiptIdentity)
+            #expect(f.pendingRecovery?.command.argument?.hasPrefix("sha256:") == true)
+            await transport?.onMessage?(.init(type: .result, result: .init(id: command.id, status: .completed)))
+            #expect(model.foregroundActionResult == nil)
+        }
+        #expect(await model.applyBusinessDecision(change, to: target, revision: "current")?.status == .completed)
+        #expect(model.state.result == nil)
+        await f.reply(board: board, capabilities: capabilities)
+        transport.onDecisionRequest = { [weak transport] challenge, request in
+            if request.offset > 0 {
+                var other = board
+                other.account = "other"
+                await model.refresh()
+                await f.reply(board: other, capabilities: capabilities)
+            }
+            await transport?.onMessage?(.init(type: .businessDecisionPage, challenge: challenge,
+                businessDecisionPage: .init(request: request, contents: contents)))
+        }
+        #expect(await model.readBusinessDecisions(target).data == nil)
+        #expect(await model.applyBusinessDecision(change, to: target, revision: "current") == nil)
+    }
+
     @Test func agentContextReadsRequireTheCurrentSessionAndMatchingChallenge() async throws {
         let f = try PhoneFixture(), model = f.model
         let board = f.agentContextBoard, card = board.cards[0]
@@ -1495,6 +1548,7 @@ import MergeTetherRemote
     var onCommand: ((RemoteCommand) async -> Void)?
     var onReviewerSearch: ((RemoteReviewerSearch) async -> Void)?
     var onAgentContextRequest: ((UUID) async -> Void)?
+    var onDecisionRequest: ((UUID, RemoteBusinessDecisionRequest) async -> Void)?
     var sendBarrier: CheckedContinuation<Void, any Error>?
     var suspendSend = false
     func start() {}
@@ -1503,6 +1557,9 @@ import MergeTetherRemote
         sent.append(message)
         if let command = message.command { await onCommand?(command) }
         if let search = message.reviewerSearch { await onReviewerSearch?(search) }
+        if let request = message.businessDecisionRequest, let challenge = message.challenge {
+            await onDecisionRequest?(challenge, request)
+        }
         if message.type == .agentContextRequest, let challenge = message.challenge { await onAgentContextRequest?(challenge) }
         if suspendSend { try await withCheckedThrowingContinuation { sendBarrier = $0 } }
     }

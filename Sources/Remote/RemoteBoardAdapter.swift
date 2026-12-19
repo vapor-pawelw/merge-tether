@@ -280,7 +280,8 @@ import MergeTetherRemote
 
     static func board(monitor: TodoMonitorService, session: UUID, account: String,
                       includesBoardOrder: Bool = false, includesCardActions: Bool = false,
-                      includesReviewBoard: Bool = false, includesOwnHide: Bool = false) -> RemoteBoard {
+                      includesReviewBoard: Bool = false, includesOwnHide: Bool = false,
+                      includesBusinessDecisions: Bool = false) -> RemoteBoard {
         let board = monitor.boardSnapshot
         let other = board.otherCards(jobs: monitor.assistantHandoffs, host: monitor.glab.resolvedHost,
             username: monitor.glab.currentUsername, pinnedCards: monitor.settings.boardPins)
@@ -445,6 +446,9 @@ import MergeTetherRemote
                         card.actions.append(claim)
                     }
                     projectBoardActions(&card, model: presentation)
+                    if includesBusinessDecisions, result.lanes[lane].id == .own {
+                        card.businessDecisions = decisions.phoneSummary(monitor: monitor)
+                    }
                     if let decision = decisions.primary, decision.holdsWork {
                         projectBusinessDecision(&card, decision: decision)
                     }
@@ -523,8 +527,9 @@ import MergeTetherRemote
             card.presentation?.status = String(localized: .BusinessDecisions.decisionSaved)
             card.presentation?.statusSymbol = check.requiresRetry ? "exclamationmark.triangle" : "clock"
             card.presentation?.statusPeopleMessage = nil
-            card.presentation?.nextStep = String(localized: check.requiresRetry
-                ? .BusinessDecisions.decisionRetryOnMac : .BusinessDecisions.decisionWaiting)
+            let retry: LocalizedStringResource = card.businessDecisions == nil
+                ? .BusinessDecisions.decisionRetryOnMac : .BusinessDecisions.decisionPaused
+            card.presentation?.nextStep = String(localized: check.requiresRetry ? retry : .BusinessDecisions.decisionWaiting)
             card.presentation?.nextStepExplainsStatus = true
             return
         }
@@ -534,7 +539,11 @@ import MergeTetherRemote
         card.presentation?.nextStep = decision.cardMessage
         card.presentation?.nextStepExplainsStatus = true
         if card.primaryCTA?.actionID == nil {
-            card.primaryCTA = .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
+            if card.businessDecisions == nil {
+                card.primaryCTA = .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
+            } else if card.primaryCTA?.destination == .feedback {
+                card.primaryCTA = nil
+            }
         }
     }
 

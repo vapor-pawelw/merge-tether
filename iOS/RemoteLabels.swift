@@ -56,6 +56,7 @@ extension RemoteActionKind {
         case .editReviewers: .Board.boardReviewersEdit
         case .editCard: .CommandCenter.commandCenterActions
         case .editAgentContext: .MRAgentContext.agentContextTitle
+        case .editBusinessDecision: .BusinessDecisions.decisionRequired
         case .markDone: .Remote.remoteMarkDone
         case .prepare: .Remote.remotePrepare
         case .handoff: .Remote.remoteHandoff

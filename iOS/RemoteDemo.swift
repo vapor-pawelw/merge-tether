@@ -8,13 +8,16 @@ import MergeTetherRemote
         let staleDetails = arguments.contains("--remote-preview-stale-details")
         let draftPreview = arguments.contains("--remote-preview-draft") || staleDetails
         let regenerationPreview = arguments.contains("--remote-preview-draft-regeneration")
+        let businessPreview = arguments.contains("--remote-preview-business-decisions")
         let recoveryPreview = arguments.contains("--remote-preview-recovery")
         let manualDecisionPreview = arguments.contains("--remote-preview-manual-decision")
         let approvalPreview = arguments.contains("--remote-preview-approvals") || arguments.contains("--remote-preview-approval-reset")
         let slowResponses = arguments.contains("--remote-preview-slow")
-        let boardPreview = arguments.contains("--remote-preview") || draftPreview || regenerationPreview || approvalPreview || manualDecisionPreview || recoveryPreview || slowResponses
+        let boardPreview = arguments.contains("--remote-preview") || draftPreview || regenerationPreview || approvalPreview
+            || manualDecisionPreview || recoveryPreview || businessPreview || slowResponses
         let previewBoard: RemoteBoard
-        if recoveryPreview { previewBoard = recoveryBoard }
+        if businessPreview { previewBoard = DecisionPreview.board }
+        else if recoveryPreview { previewBoard = recoveryBoard }
         else if regenerationPreview { previewBoard = regenerationBoard }
         else if draftPreview { previewBoard = draftBoard }
         else if approvalPreview || manualDecisionPreview { previewBoard = approvalBoard(reset: arguments.contains("--remote-preview-approval-reset")) }
@@ -213,6 +216,77 @@ import MergeTetherRemote
         return details
     }
 }
+@MainActor private struct DecisionPreview {
+    private static let options: [BusinessDecision.Option] = [
+        .init(title: "Keep it on screen", outcome: "The confirmation stays visible until dismissed.",
+            tradeOff: "It takes up space above the payment list.", scope: "All successful payments.",
+            nextStep: "Check dismissal after a retry.", recommendation: "Keeps the reference easy to copy."),
+        .init(title: "Show it briefly", outcome: "The list is visible again automatically.",
+            tradeOff: "People may miss the reference.", scope: "Payments with a receipt in history.",
+            nextStep: "Test the timeout and VoiceOver.", followUpQuestion: "How long should the confirmation stay visible?")
+    ]
+    private var answers: [String: BusinessDecision.Answer] = [:]
+    private var ids = [String: UUID]()
+    private var compared = Set<String>()
+
+    static var board: RemoteBoard {
+        var board = RemoteDemo.board
+        var cards = Array(board.lanes[0].cards.prefix(2))
+        for i in cards.indices {
+            cards[i].title = i == 0 ? "Payment confirmation" : "Receipt history"
+            cards[i].detail = "People need time to copy a payment reference."
+            cards[i].actions = []
+            cards[i].drafts = []
+            cards[i].primaryCTA = nil
+            cards[i].businessDecisions = .init(revision: UUID().uuidString, state: i == 0 ? .compare : .review, pending: 1, total: 1)
+        }
+        board.lanes = [.init(id: .own, cards: cards)]
+        return board
+    }
+
+    mutating func page(_ request: RemoteBusinessDecisionRequest, board: RemoteBoard) -> RemoteBusinessDecisionPage {
+        guard let card = request.target.card(in: board), let summary = card.businessDecisions else {
+            return .init(request: request, status: .changed)
+        }
+        if ids[card.id] == nil { ids[card.id] = UUID() }
+        let business = BusinessDecision(requirement: "Keep the receipt available.", consequence: card.detail,
+            options: hasOptions(card.id) ? Self.options : [],
+            sources: [.init(title: "Receipt specification", url: "https://example.org/receipts")],
+            baselineOutcome: "A retry cleared the reference.")
+        let question = BusinessDecision.Question(context: "The payment is complete. A retry can still replace the confirmation.",
+            verifiedFacts: "The receipt is also in history.", missingEvidence: "The timing is unspecified.",
+            question: "When should the payment confirmation disappear?", mergeImpact: card.detail, business: business)
+        let entry = BusinessDecisionDocument.Entry(id: ids[card.id]!, question: question, answer: answers[card.id], change: nil,
+            requestURL: request.target.url, requestLabel: card.project + " !\(card.mergeRequestIID ?? 0)",
+            noteID: 10, excerpt: "Please clarify the confirmation behavior.", canVerify: true,
+            isPending: answers[card.id] == nil, isContextOnly: false, state: summary.state)
+        let document = BusinessDecisionDocument(revision: summary.revision, activityID: card.id == "mr:1:43" ? "work" : nil,
+            entries: [entry])
+        return (try? RemoteBusinessDecisionPage(request: request, contents: document.encoded()))
+            ?? .init(request: request, status: .failed)
+    }
+
+    private func hasOptions(_ id: String) -> Bool { id == "mr:1:42" || compared.contains(id) }
+
+    mutating func apply(_ command: RemoteCommand, board: inout RemoteBoard) -> RemoteCommandResult.Status {
+        let id = command.cardID
+        guard let index = board.lanes[0].cards.firstIndex(where: { $0.id == id }),
+              let change = RemoteBusinessDecisionChange(argument: command.argument), ids[id] == change.recordID else { return .changed }
+        switch change.operation {
+        case .compare: compared.insert(id)
+        case .save(let option, let detail, _, _):
+            answers[id] = .init(option: option.flatMap { Self.options.indices.contains($0) ? Self.options[$0] : nil }, detail: detail)
+        case .remove: answers[id] = nil
+        case .retry: break
+        }
+        ids[id] = UUID()
+        let pending = answers[id] == nil
+        board.lanes[0].cards[index].businessDecisions = .init(revision: UUID().uuidString,
+            state: pending ? (hasOptions(id) ? .compare : .review) : .saved, pending: pending ? 1 : 0, total: 1)
+        return .completed
+    }
+}
+
 @MainActor private final class PreviewTransport: RemotePhoneTransport {
     var onMessage: (@MainActor (RemoteMessage) async -> Void)?
     var onStatus: (@MainActor (Bool, Bool) -> Void)?
@@ -221,6 +295,7 @@ import MergeTetherRemote
     let failed: Bool
     let slowResponses: Bool
     private var staleDetails: Bool
+    private var decisions = DecisionPreview()
     private var regeneration: DraftRegenerationBatch?
     private var regenerationReadyAt = Date.distantFuture
     init(board: RemoteBoard?, delay: Bool, failed: Bool, staleDetails: Bool = false, slowResponses: Bool = false) {
@@ -240,11 +315,17 @@ import MergeTetherRemote
             if delay { try await Task.sleep(for: .seconds(8)) }
             if message.refresh == true { try await Task.sleep(for: .milliseconds(300)); board.updatedAt = .now; self.board = board }
             var capabilities = [RemoteMessage.detailsCapability, RemoteMessage.detailContextCapability]
+            if board.cards.contains(where: { $0.businessDecisions != nil }) {
+                capabilities.append(RemoteMessage.businessDecisionsCapability)
+            }
             if board.draftRegeneration != nil {
                 capabilities += [RemoteMessage.draftRegenerationCapability, RemoteMessage.draftRegenerationStylesCapability]
             }
             await onMessage?(.init(type: .snapshot, challenge: message.challenge, board: board,
                 capabilities: capabilities + (slowResponses ? [RemoteMessage.detailPreviewCapability] : [])))
+        } else if let request = message.businessDecisionRequest, let board {
+            let page = decisions.page(request, board: board)
+            await onMessage?(.init(type: .businessDecisionPage, challenge: message.challenge, businessDecisionPage: page))
         } else if let request = message.draftRegenerationRequest {
             let data = regenerationData
             let fullSize = data?.count ?? 0
@@ -267,6 +348,12 @@ import MergeTetherRemote
                 details: RemoteDemo.details(for: card))))
         } else if let command = message.command {
             if slowResponses { try await Task.sleep(for: .seconds(15)) }
+            if command.isBusinessDecisionChange, var board {
+                let status = decisions.apply(command, board: &board)
+                self.board = board
+                await onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
+                return
+            }
             if command.cardID == RemoteDraftRegenerationControl.cardID {
                 await onMessage?(.init(type: .accepted, result: .init(id: command.id, status: .running)))
                 let status = performRegeneration(RemoteDraftRegenerationOperation(argument: command.argument))

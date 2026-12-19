@@ -38,6 +38,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
     /// Draft regeneration accepts only structured style presets from the phone.
     private(set) var supportsDraftRegenerationStyles = false
     private(set) var supportsReviewerBatches = false
+    private(set) var supportsBusinessDecisions = false
+    @ObservationIgnored private var decisionReads: [UUID: AsyncStream<RemoteBusinessDecisionPage>.Continuation] = [:]
     private(set) var supportsAgentContext = false
     @ObservationIgnored private var agentContextReads: [UUID: AsyncStream<MRAgentContextSnapshot>.Continuation] = [:]
     var boardOrderMoveRejected = false
@@ -273,7 +275,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                     self.detailState.disconnect(); self.supportsDetails = false; self.supportsOriginUpdates = false
                     self.supportsDetailContext = false; self.supportsDetailPreviews = false; self.supportsCachedDetails = false
                     self.supportsReviewerBatches = false; self.reviewerAvatars = nil; self.pruneAvatarThumbnails()
-                    self.resetAgentContextReads()
+                    self.resetEditorReads()
                     self.suspendDraftRegenerationReads()
                     self.isSynchronizingDetails = false; self.isManuallyRefreshingContent = false
                     self.contentRefresh?.cancel(); self.contentRefresh = nil
@@ -364,6 +366,12 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                     self.receiveAvatarThumbnails(message)
                     return
                 }
+                if message.type == .businessDecisionPage {
+                    guard let id = message.challenge, let read = self.decisionReads.removeValue(forKey: id) else { return }
+                    if let page = message.businessDecisionPage { read.yield(page) }
+                    read.finish()
+                    return
+                }
                 if message.type == .agentContextResponse {
                     guard let id = message.challenge, let read = self.agentContextReads.removeValue(forKey: id) else { return }
                     if let snapshot = message.agentContext, snapshot.text.utf8.count <= MRAgentContextSnapshot.maximumBytes {
@@ -422,8 +430,9 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                     self.supportsOriginUpdates = self.supportsDetails && message.capabilities?.contains(RemoteMessage.detailOriginsCapability) == true
                     if self.state.board?.hostSession != previousBoard?.hostSession || self.state.board?.account != previousBoard?.account {
                         self.resetDraftRegenerationConnection()
-                        self.resetAgentContextReads()
+                        self.resetEditorReads()
                     }
+                    self.supportsBusinessDecisions = message.capabilities?.contains(RemoteMessage.businessDecisionsCapability) == true
                     self.supportsAgentContext = message.capabilities?.contains(RemoteMessage.agentContextCapability) == true
                     self.supportsDraftRegeneration = message.capabilities?.contains(RemoteMessage.draftRegenerationCapability) == true
                     self.supportsDraftRegenerationStyles = self.supportsDraftRegeneration
@@ -473,7 +482,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         detailState.disconnect(); supportsDetails = false; supportsOriginUpdates = false
         supportsDetailContext = false; supportsDetailPreviews = false; supportsCachedDetails = false
         supportsReviewerBatches = false; reviewerAvatars = nil; pruneAvatarThumbnails()
-        resetAgentContextReads()
+        resetEditorReads()
         suspendDraftRegenerationReads()
         isSynchronizingDetails = false; isManuallyRefreshingContent = false
         contentRefresh?.cancel(); contentRefresh = nil
@@ -501,7 +510,8 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
                            RemoteMessage.cardActionsCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
                            RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability,
                            RemoteMessage.draftSelectionCapability, RemoteMessage.ownHideCapability,
-                           RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability],
+                           RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability,
+                           RemoteMessage.businessDecisionsCapability],
             refresh: fromGitLab, cachedAvatarURLs: Array((state.board?.avatarThumbnailURLs ?? [])
                 .filter { avatarThumbnails[$0] != nil }.prefix(64)), serviceFilter: filter)) }
         catch {
@@ -612,6 +622,11 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
         if let command = recovery?.command, command.id == result.id,
            let kind = RemoteActionKind(rawValue: command.actionID), kind.isPersonalApproval {
             lastPersonalApproval = (result.id, kind)
+        }
+        // The open editor displays its own result. Leave recovered and uncertain commands visible.
+        if result.status != .uncertain, pendingActionPresentation?.id == result.id,
+           let command = recovery?.command, command.id == result.id, command.isBusinessDecisionChange {
+            state.acknowledgeResult()
         }
         if result.status == .completed, let command = recovery?.command, command.id == result.id,
            command.isCompletionAcknowledgement || command.isTodoAcknowledgement || command.isInboxRead
@@ -955,10 +970,67 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
 
     // MARK: - MR agent context
 
-    private func resetAgentContextReads() {
+    private func resetEditorReads() {
+        supportsBusinessDecisions = false
+        for read in decisionReads.values { read.finish() }
+        decisionReads.removeAll()
         supportsAgentContext = false
         for read in agentContextReads.values { read.finish() }
         agentContextReads.removeAll()
+    }
+
+    func decisionTarget(for card: RemoteCard) -> RemoteBusinessDecisionTarget? {
+        guard supportsBusinessDecisions, let board = state.board, state.canAct(now: now()) else { return nil }
+        return .init(board: board, card: card)
+    }
+
+    private func decisionPage(_ request: RemoteBusinessDecisionRequest) async -> RemoteBusinessDecisionPage? {
+        guard !Task.isCancelled, supportsBusinessDecisions, state.isConnected(now: now()), let connection,
+              let board = state.board, request.target.card(in: board) != nil else { return nil }
+        let revision = connectionRevision
+        let challenge = UUID()
+        let (responses, read) = AsyncStream<RemoteBusinessDecisionPage>.makeStream()
+        decisionReads[challenge] = read
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            read.finish()
+        }
+        defer {
+            timeout.cancel()
+            decisionReads[challenge] = nil
+        }
+        do {
+            try await connection.send(.init(type: .businessDecisionRequest, challenge: challenge, businessDecisionRequest: request))
+        } catch { return nil }
+        var iterator = responses.makeAsyncIterator()
+        guard let page = await iterator.next(), page.request == request, !Task.isCancelled,
+              connectionRevision == revision, supportsBusinessDecisions, state.isConnected(now: now()),
+              let current = state.board, request.target.card(in: current) != nil else { return nil }
+        return page
+    }
+
+    func readBusinessDecisions(_ target: RemoteBusinessDecisionTarget, comparisonID: UUID? = nil) async
+        -> (status: RemoteBusinessDecisionPage.Status, data: Data?) {
+        var contents = Data()
+        var digest: String?
+        while !Task.isCancelled {
+            let request = RemoteBusinessDecisionRequest(target: target, offset: contents.count, comparisonID: comparisonID)
+            guard let page = await decisionPage(request) else { return (.changed, nil) }
+            guard page.status == .current else { return (page.status, nil) }
+            guard page.appending(to: &contents, expectedDigest: digest) else { return (.changed, nil) }
+            if contents.count == page.totalBytes { return (.current, contents) }
+            digest = page.digest
+        }
+        return (.changed, nil)
+    }
+
+    func applyBusinessDecision(_ change: RemoteBusinessDecisionChange, to target: RemoteBusinessDecisionTarget,
+                               revision: String) async -> RemoteCommandResult? {
+        guard supportsBusinessDecisions, let board = state.board, let card = target.card(in: board),
+              let action = card.businessDecisionAction, action.token == revision, let argument = change.argument,
+              let result = await submitCommand(card: card, action: action, argument: argument) else { return nil }
+        if result.status != .uncertain, state.result?.id == result.id { state.acknowledgeResult() }
+        return result
     }
 
     func agentContextTarget(for card: RemoteCard) -> RemoteAgentContextTarget? {

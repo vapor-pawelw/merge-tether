@@ -76,6 +76,9 @@ struct RemoteCardDetail: View {
                         if initialActionChanged {
                             Text(.Remote.remoteChanged).font(.callout).foregroundStyle(.orange)
                         }
+                        if let summary = current.businessDecisions {
+                            RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
+                        }
                         draftSection(shown).id(RemoteCardCTA.Destination.drafts)
                         // Like the Mac detail, the decision and its controls lead; reference sections follow.
                         actionSection(followUpRecovery).id(RemoteCardCTA.Destination.actions)

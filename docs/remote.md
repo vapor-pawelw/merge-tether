@@ -18,6 +18,7 @@ Credentials for both services and automation settings remain on the Mac.
 | Workflow | Mac decision and companion behavior |
 | --- | --- |
 | Draft publication, deletion and review completion | Manual publication uses the same Mac operation from both clients, including the live GitLab checks and readback. The phone shows the Mac’s warning and publication result. Delete, dismiss finding and finish review have their own permissions and availability. |
+| Business decisions | The author can compare outcomes, answer, edit, delete and resume verification from either device. The paired Mac checks the account, saved question and any work the author chose to restart. |
 | Review and feedback | The Mac decides when a review can start, when a run can stop or retry, and which feedback concerns can be ignored or restored. It supplies the confirmation text and the review’s publication mode. Starting a review on the Mac also offers a local agent-setup flow. |
 | Draft readiness, approvals, assignments and reviewers | The host offers readiness, approval, assignment and reviewer changes using the Mac checks and executes them through the same services. Approval still requires its account- and revision-bound confirmation. |
 | Merge, merge train and thread resolution | The host sends the Mac’s readiness state, checks the selected merge mode, and prepares the exact eligible threads before resolving them. The phone shows queued, in-train, uncertain and checked outcomes. |
@@ -329,6 +330,25 @@ its memory transport and clock cover lifecycle, stale callbacks, trust changes a
 pending-command safety without a live relay or GitLab.
 
 ### Merge action capabilities
+
+`business-decisions-v1` adds the author’s decisions to cards and Details.
+When one question is pending, open it directly. With more than one decision,
+choose a question or review the saved answers. A recommendation starts unselected.
+If more information is required, **Back** preserves what you typed for each option.
+**Ask the agent for options** starts a comparison on the Mac and leaves the original
+question available if the comparison fails. Saving writes private context
+immediately. A running agent can finish with its existing instructions or be
+restarted after confirmation. A paused check can be retried from saved decisions.
+Deleting an answer reopens an unresolved question. Deleting a decision from
+a resolved thread removes its private context and leaves the thread closed.
+
+The board includes counts, a status and a revision for this editor. Saved answers
+travel only when the editor requests them. The phone assembles bounded pages
+from one revision and discards mismatched responses. Edits use the command
+receipt mechanism with a digest of the submitted argument. The Mac validates
+the displayed revision again after acceptance and derives the option and
+permissions locally. Older phones still direct the author to the Mac. Updating
+both apps preserves the existing pairing.
 
 `job-recovery-v1` lets the phone show the same prerequisite, risk and push
 scope as the Mac before retrying a stopped worker. Each suggested or normal

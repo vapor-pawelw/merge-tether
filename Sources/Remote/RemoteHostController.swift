@@ -68,6 +68,8 @@ extension RemoteConnection: RemoteHostTransport {}
     private var phoneSupportsBoardOrder = false
     private var phoneSupportsCardActions = false
     private var phoneSupportsAgentContext = false
+    private var phoneSupportsBusinessDecisions = false
+    private let businessDecisions = RemoteBusinessDecisionHost()
     private var phoneSupportsReviewBoard = false
     private var phoneSupportsOwnHide = false
     private static let boardCapabilities = [
@@ -78,7 +80,8 @@ extension RemoteConnection: RemoteHostTransport {}
         RemoteMessage.reviewerBatchCapability, RemoteMessage.cardActionsCapability,
         RemoteMessage.draftRegenerationStylesCapability, RemoteMessage.reviewBoardCapability, RemoteMessage.mrBoardActionsCapability,
         RemoteMessage.draftFindingDismissalCapability, RemoteMessage.agentContextCapability, RemoteMessage.draftSelectionCapability,
-        RemoteMessage.ownHideCapability, RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability
+        RemoteMessage.ownHideCapability, RemoteMessage.commentWorkflowsCapability, RemoteMessage.jobRecoveryCapability,
+        RemoteMessage.businessDecisionsCapability
     ]
     private let readAvatarThumbnail: @Sendable (URL) async -> Data?
     @ObservationIgnored private(set) var avatarTask: Task<Void, Never>?
@@ -241,6 +244,8 @@ extension RemoteConnection: RemoteHostTransport {}
         phoneSupportsDraftRegeneration = false
         phoneSupportsBoardOrder = false
         phoneSupportsAgentContext = false
+        phoneSupportsBusinessDecisions = false
+        businessDecisions.reset()
         phoneSupportsReviewBoard = false
         phoneSupportsOwnHide = false
         regenerationPreview = nil
@@ -356,6 +361,9 @@ extension RemoteConnection: RemoteHostTransport {}
             phoneSupportsDraftRegeneration = message.capabilities?.contains(RemoteMessage.draftRegenerationCapability) == true
             phoneSupportsBoardOrder = message.capabilities?.contains(RemoteMessage.boardOrderCapability) == true
             phoneSupportsCardActions = message.capabilities?.contains(RemoteMessage.cardActionsCapability) == true
+            let editsDecisions = message.capabilities?.contains(RemoteMessage.businessDecisionsCapability) == true
+            if phoneSupportsBusinessDecisions != editsDecisions { recentDetails.removeAll() }
+            phoneSupportsBusinessDecisions = editsDecisions
             phoneSupportsAgentContext = phoneSupportsCardActions && message.capabilities?.contains(RemoteMessage.agentContextCapability) == true
             phoneSupportsReviewBoard = message.capabilities?.contains(RemoteMessage.reviewBoardCapability) == true
             phoneSupportsOwnHide = phoneSupportsReviewBoard && phoneSupportsCardActions
@@ -409,6 +417,18 @@ extension RemoteConnection: RemoteHostTransport {}
             if message.detailRequest == activeDetailRequest {
                 detailTask?.cancel(); detailTask = nil; activeDetailRequest = nil
             }
+        case .businessDecisionRequest:
+            guard phoneSupportsBusinessDecisions, let request = message.businessDecisionRequest,
+                  let challenge = message.challenge else { return }
+            if sourceIsRefreshing {
+                _ = await waitForSource(deadline: .now + .seconds(4))
+                guard connection === active, phoneSupportsBusinessDecisions else { return }
+            }
+            let board = snapshot()
+            let page = source.owner(of: request.target.cardID).map {
+                businessDecisions.page(request, board: board, monitor: $0)
+            } ?? .init(request: request, status: .changed)
+            try? await active.send(.init(type: .businessDecisionPage, challenge: challenge, businessDecisionPage: page))
         case .agentContextRequest:
             guard phoneSupportsAgentContext, let target = message.agentContextTarget,
                   let challenge = message.challenge else { return }
@@ -494,6 +514,12 @@ extension RemoteConnection: RemoteHostTransport {}
                         account: owner.remoteAccount, monitor: owner, isCurrent: isCurrent))
                 }
                 return await MRActionSource.$isMobile.withValue(true) {
+                    if action.kind == .editBusinessDecision {
+                        guard self.phoneSupportsBusinessDecisions, let owner = self.source.owner(of: latest.id) else {
+                            return .init(.changed)
+                        }
+                        return .init(self.businessDecisions.apply(command, card: latest, board: current, monitor: owner))
+                    }
                     if action.kind == .publish || action.kind == .publishDraft {
                         return await self.executePublication(latest, action: action, argument: command.argument)
                     }
@@ -513,7 +539,7 @@ extension RemoteConnection: RemoteHostTransport {}
         if command.isMergeSubmission { return true }
         if command.actionID == RemoteDraftPublication.actionID { return true }
         // Agent context is local to the Mac. The editor checks the saved revision and current task.
-        if command.isAgentContextChange { return true }
+        if command.isAgentContextChange || command.isBusinessDecisionChange { return true }
         if command.actionID == RemoteAction.commentOriginID, let request = RemoteCommentOriginRequest(argument: command.argument) {
             return request.operation == .set || request.operation == .setThreadPublication
         }
@@ -693,7 +719,7 @@ extension RemoteConnection: RemoteHostTransport {}
                     }
                     loaded.history = loaded.history.fillingMissingSources(from: saved)
                     RemoteMRDetailSupplement.append(to: &loaded.details, row: row, monitor: monitor, usage: usage,
-                        gitLabHistory: loaded.history)
+                        gitLabHistory: loaded.history, editsBusinessDecisions: card.businessDecisions != nil)
                     read = loaded
                     response = .init(request: request, status: .current, details: loaded.details)
                 }
@@ -768,7 +794,8 @@ extension RemoteConnection: RemoteHostTransport {}
         }
         var history = cached?.history ?? RemoteMRGitLabHistory(isPartial: request.cachedOnly == true ? true : nil)
         if let notes { history.notes = notes }
-        RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: history)
+        RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: history,
+            editsBusinessDecisions: phoneSupportsBusinessDecisions)
         details.usage = cached?.details.usage
         details.approvals?.rules = cached?.details.approvals?.rules
         return details
@@ -858,6 +885,7 @@ extension RemoteConnection: RemoteHostTransport {}
         if account != context.account || sourceAccounts != context.identities {
             clearOriginSubscription()
             recentDetails.removeAll()
+            businessDecisions.reset()
             account = context.account
             sourceAccounts = context.identities
             hostSession = UUID()
@@ -865,7 +893,8 @@ extension RemoteConnection: RemoteHostTransport {}
             regenerationPreview = nil
         }
         var board = context.project(session: hostSession, order: phoneSupportsBoardOrder,
-            actions: phoneSupportsCardActions, reviews: phoneSupportsReviewBoard, ownHide: phoneSupportsOwnHide)
+            actions: phoneSupportsCardActions, reviews: phoneSupportsReviewBoard, ownHide: phoneSupportsOwnHide,
+            businessDecisions: phoneSupportsBusinessDecisions)
         if phoneSupportsCardActions {
             let preferred = monitor.settings.conversationDestination
             let available = AssistantContextLauncher.availableDestinations()
@@ -906,7 +935,7 @@ extension RemoteConnection: RemoteHostTransport {}
             supportsCardActions: phoneSupportsCardActions, supportsReviewBoard: phoneSupportsReviewBoard,
             supportsMRBoardActions: phoneSupportsMRBoardActions, supportsDraftFindingDismissal: phoneSupportsDraftFindingDismissal,
             supportsAgentContext: phoneSupportsAgentContext, supportsDraftSelection: phoneSupportsDraftSelection,
-            supportsCommentWorkflows: phoneSupportsCommentWorkflows)
+            supportsCommentWorkflows: phoneSupportsCommentWorkflows, supportsBusinessDecisions: phoneSupportsBusinessDecisions)
     }
 
     private func applyBoardOrderMove(_ move: RemoteBoardOrderMove) -> Bool {

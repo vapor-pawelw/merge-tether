@@ -14,7 +14,7 @@ public enum RemoteActionKind: String, Codable, Sendable { case publish, approve,
     case personalApprove, removeApproval
     case ignoreReviewFinding
     case editReviewers
-    case editCard, editAgentContext
+    case editCard, editAgentContext, editBusinessDecision
     case claimAssignment
     public var isPersonalApproval: Bool { self == .personalApprove || self == .removeApproval }
     public var requiresApprovalConfirmation: Bool { self == .approve || isPersonalApproval }
@@ -397,6 +397,7 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
     public var canAcknowledgeFinished: Bool?
     /// The note itself travels only in an explicit read or save for this card.
     public var hasAgentContext: Bool?
+    public var businessDecisions: RemoteBusinessDecisions?
     public var boardTraits: RemoteBoardCardTraits?
     public var draftPublication: RemoteDraftPublication?
     public var draftPreparationWarning: String?
@@ -526,12 +527,13 @@ public struct RemoteCommand: Codable, Equatable, Sendable {
     public var isDraftRegeneration: Bool { cardID == RemoteDraftRegenerationControl.cardID }
     public var isDraftPublicationSelection: Bool { actionID == RemoteDraftPublication.actionID }
     public var isCardChange: Bool { actionID == RemoteCardChange.actionID }
+    public var isBusinessDecisionChange: Bool { actionID == RemoteActionKind.editBusinessDecision.rawValue }
     public var isAgentContextChange: Bool { actionID == RemoteActionKind.editAgentContext.rawValue }
     public var isMergeSubmission: Bool {
         cardID.hasPrefix("mr:") && (actionID == RemoteActionKind.merge.rawValue || actionID == RemoteActionKind.enqueueMerge.rawValue)
     }
     public var receiptIdentity: Self {
-        guard isDraftRegeneration || isCardChange || isAgentContextChange || isDraftPublicationSelection,
+        guard isDraftRegeneration || isCardChange || isAgentContextChange || isBusinessDecisionChange || isDraftPublicationSelection,
               let argument else { return self }
         if argument.hasPrefix("sha256:"), argument.utf8.count == 71,
            argument.dropFirst(7).allSatisfy({ "0123456789abcdef".contains($0) }) { return self }
@@ -583,6 +585,7 @@ public struct RemoteMessage: Codable, Sendable {
     public static let detailAvatarsCapability = "detail-avatars-v1"
     public static let boardOrderCapability = "board-order-v1"
     public static let cardActionsCapability = "card-actions-v1"
+    public static let businessDecisionsCapability = "business-decisions-v1"
     public static let agentContextCapability = "agent-context-v1"
     public static let reviewBoardCapability = "review-board-v1"
     public static let ownHideCapability = "own-hide-v1"
@@ -591,6 +594,7 @@ public struct RemoteMessage: Codable, Sendable {
         case avatarThumbnails = "avatar-thumbnails"
         case boardOrderRequest = "board-order-request"
         case reviewerSearch = "reviewer-search", reviewerResults = "reviewer-results"
+        case businessDecisionRequest = "business-decision-request", businessDecisionPage = "business-decision-page"
         case agentContextRequest = "agent-context-request", agentContextResponse = "agent-context-response"
     }
     public var type: Kind
@@ -610,6 +614,8 @@ public struct RemoteMessage: Codable, Sendable {
     public var boardOrderApplied: Bool?
     public var reviewerSearch: RemoteReviewerSearch?
     public var reviewerResults: RemoteReviewerResults?
+    public var businessDecisionRequest: RemoteBusinessDecisionRequest?
+    public var businessDecisionPage: RemoteBusinessDecisionPage?
     public var agentContextTarget: RemoteAgentContextTarget?
     public var agentContext: MRAgentContextSnapshot?
     /// True reads GitLab before answering. Otherwise the host returns its current board.
@@ -627,6 +633,7 @@ public struct RemoteMessage: Codable, Sendable {
                 boardOrderMove: RemoteBoardOrderMove? = nil, boardOrderApplied: Bool? = nil,
                 reviewerSearch: RemoteReviewerSearch? = nil, reviewerResults: RemoteReviewerResults? = nil,
                 refreshDetailIssues: Bool? = nil, serviceFilter: CodeHost? = nil,
+                businessDecisionRequest: RemoteBusinessDecisionRequest? = nil, businessDecisionPage: RemoteBusinessDecisionPage? = nil,
                 agentContextTarget: RemoteAgentContextTarget? = nil, agentContext: MRAgentContextSnapshot? = nil) {
         self.serviceFilter = serviceFilter
         self.type = type; self.challenge = challenge; self.board = board; self.command = command; self.result = result
@@ -641,6 +648,8 @@ public struct RemoteMessage: Codable, Sendable {
         self.boardOrderMove = boardOrderMove
         self.boardOrderApplied = boardOrderApplied
         self.reviewerSearch = reviewerSearch; self.reviewerResults = reviewerResults
+        self.businessDecisionRequest = businessDecisionRequest
+        self.businessDecisionPage = businessDecisionPage
         self.agentContextTarget = agentContextTarget
         self.agentContext = agentContext
     }
@@ -729,7 +738,8 @@ extension RemoteBoard {
                           supportsReviewerEditing: Bool = false, supportsCardActions: Bool = false,
                           supportsReviewBoard: Bool = false, supportsMRBoardActions: Bool = false,
                           supportsDraftFindingDismissal: Bool = false, supportsAgentContext: Bool = false,
-                          supportsDraftSelection: Bool = false, supportsCommentWorkflows: Bool = false) -> Self {
+                          supportsDraftSelection: Bool = false, supportsCommentWorkflows: Bool = false,
+                          supportsBusinessDecisions: Bool = false) -> Self {
         var compatible = self
         if !supportsDraftRegeneration { compatible.draftRegeneration = nil }
         if !supportsCardActions { compatible.cardAssistants = nil }
@@ -737,6 +747,7 @@ extension RemoteBoard {
         for lane in compatible.lanes.indices {
             for card in compatible.lanes[lane].cards.indices {
                 var projected = compatible.lanes[lane].cards[card]
+                if !supportsBusinessDecisions { projected.businessDecisions = nil }
                 if !supportsCommentWorkflows {
                     if projected.manualReplyNoteID != nil {
                         // Older phones share the saved preference with ordinary draft review.

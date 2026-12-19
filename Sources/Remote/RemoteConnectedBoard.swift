@@ -44,10 +44,12 @@ struct RemoteConnectedBoard {
         monitors.first { $0.provider == CodeHost.service(forCardID: id) }
     }
 
-    func project(session: UUID, order: Bool, actions: Bool, reviews: Bool, ownHide: Bool = false) -> RemoteBoard {
+    func project(session: UUID, order: Bool, actions: Bool, reviews: Bool, ownHide: Bool = false,
+                 businessDecisions: Bool = false) -> RemoteBoard {
         var boards = monitors.map { monitor in
             var board = RemoteBoardAdapter.board(monitor: monitor, session: session, account: monitor.remoteAccount,
-                includesBoardOrder: order, includesCardActions: actions, includesReviewBoard: reviews, includesOwnHide: ownHide)
+                includesBoardOrder: order, includesCardActions: actions, includesReviewBoard: reviews, includesOwnHide: ownHide,
+                includesBusinessDecisions: businessDecisions)
             if monitor.provider == .gitHub {
                 for lane in board.lanes.indices {
                     board.lanes[lane].cards = board.lanes[lane].cards.map { Self.scoped($0, provider: .gitHub) }

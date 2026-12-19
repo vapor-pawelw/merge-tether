@@ -11,6 +11,11 @@ struct BusinessDecisionSheet<Record: BusinessDecisionEditing>: View {
     @State private var selection: BusinessDecision.Selection
     @State private var step: Step
     @FocusState private var writing: Bool
+    #if os(iOS)
+    @ScaledMetric(relativeTo: .body) private var minimumOptionWidth: CGFloat = 260
+    #else
+    private let minimumOptionWidth: CGFloat = 312
+    #endif
     @State private var expanded: Bool
     @State private var activity: BusinessDecision.Activity?
     @State private var comparing = false
@@ -42,7 +47,7 @@ struct BusinessDecisionSheet<Record: BusinessDecisionEditing>: View {
                                 answerStep(business)
                             } else {
                                 header
-                                comparison(business, wide: geometry.size.width >= 680)
+                                comparison(business, wide: geometry.size.width >= 2 * minimumOptionWidth + 56)
                             }
                             nextSteps(business)
                         } else { header }
@@ -53,6 +58,10 @@ struct BusinessDecisionSheet<Record: BusinessDecisionEditing>: View {
                 }
                 .id(step)
                 .id(activity?.id)
+                .id(record.id)
+                #if os(iOS)
+                .scrollDismissesKeyboard(.interactively)
+                #endif
             }
             Divider()
             if let activity {
@@ -424,16 +433,17 @@ struct BusinessDecisionSheet<Record: BusinessDecisionEditing>: View {
 
     private func restartFooter(_ activity: BusinessDecision.Activity) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack { restartButtons(activity) }
-            VStack(alignment: .trailing) { restartButtons(activity) }
+            HStack { restartButtons(activity, horizontal: true) }
+            VStack(alignment: .trailing, spacing: 12) { restartButtons(activity, horizontal: false) }
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
     }
 
-    @ViewBuilder private func restartButtons(_ activity: BusinessDecision.Activity) -> some View {
+    @ViewBuilder private func restartButtons(_ activity: BusinessDecision.Activity, horizontal: Bool) -> some View {
         Button(.BusinessDecisions.decisionBack, role: .cancel) { self.activity = nil }
             .keyboardShortcut(.cancelAction)
-        Spacer(minLength: 8)
+        if horizontal { Spacer(minLength: 8) }
         Button(.BusinessDecisions.decisionSaveOnly) { save(.init(activity: activity, restart: false)) }
         Button(.BusinessDecisions.decisionSaveRestart) { save(.init(activity: activity, restart: true)) }
             .buttonStyle(.borderedProminent)

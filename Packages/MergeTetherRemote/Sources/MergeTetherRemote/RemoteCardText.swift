@@ -43,6 +43,7 @@ public extension RemoteCard {
     var commandActions: [RemoteAction] {
         var commands = actions + drafts.flatMap { ($0.aiReplyDecisions ?? []).flatMap { [$0.reply, $0.human] } }
         if let agentContextAction { commands.append(agentContextAction) }
+        if let businessDecisionAction { commands.append(businessDecisionAction) }
         return commands
     }
 
@@ -58,6 +59,10 @@ public extension RemoteCard {
 
     func offers(_ action: RemoteAction, shownOn other: RemoteCard, argument: String?) -> Bool {
         guard commandActions.contains(action) else { return false }
+        if action.kind == .editBusinessDecision {
+            return hasSameRequest(as: other) && other.businessDecisionAction == action
+                && RemoteBusinessDecisionChange(argument: argument) != nil
+        }
         if action.kind == .retryJob {
             guard let recovery = action.jobRecovery else { return argument == nil && hasSameActionContext(as: other) }
             return recovery.choice(for: argument) != nil && hasSameActionContext(as: other)
@@ -86,6 +91,7 @@ public extension RemoteCard {
         content.canLeaveReview = nil
         content.canAcknowledgeFinished = nil
         content.hasAgentContext = nil
+        content.businessDecisions = nil
         content.boardTraits = nil
         content.actions.removeAll { $0.kind == .editCard || $0.id == RemoteAction.reviewSeenID }
         content.issues = nil
