@@ -1399,3 +1399,59 @@ struct MergeWorkflowMonitorTests {
     }
 
 }
+
+extension MergeWorkflowMonitorTests {
+    @Test func failedAdmissionSaveLeavesTheScanReplayableUntilTheQueueAcceptsIt() async throws {
+        let suite = "WorkflowAdmissionWrite.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gitlab = persistenceGitLab()
+        defer { gitlab.close() }
+        let host = "gitlab.example.test"
+        let glab = gitlab.service(host: host, username: "owner")
+        let failed = try JSONDecoder().decode(GitLabMergeRequest.self,
+            from: Data(mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed").utf8))
+        var attempted: [String] = []
+        var delivered: [String] = []
+
+        for accepted in [false, true, true] {
+            let monitor = MergeWorkflowMonitor(defaults: defaults)
+            await monitor.poll(glab: glab, host: host, user: .init(id: 1, username: "owner"),
+                storeAdmissions: { batch in
+                    attempted.append(contentsOf: batch.map(\.identity))
+                    return accepted
+                }, authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { delivered.append($0.identity) }
+            #expect(delivered.count == (accepted ? 1 : 0))
+        }
+        let id = try #require(delivered.first)
+        #expect(attempted == [id, id])
+    }
+
+    @Test func providerMonitorsPreserveOneAnothersCheckpointsAcrossRestart() async throws {
+        let suite = "WorkflowAccounts.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DurableSettingsStore(defaults: defaults)
+        let first = MergeWorkflowMonitor(persistenceStore: store)
+        let second = MergeWorkflowMonitor(persistenceStore: store)
+        let gitlab = persistenceGitLab()
+        defer { gitlab.close() }
+        var events: [String] = []
+        func poll(_ monitor: MergeWorkflowMonitor, host: String) async throws {
+            let glab = gitlab.service(host: host, username: "owner")
+            let json = mergeRequest(11, sha: String(repeating: "a", count: 40), pipeline: "failed")
+                .replacingOccurrences(of: "gitlab.example.test", with: host)
+            let failed = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(json.utf8))
+            await monitor.poll(glab: glab, host: host, user: .init(id: 1, username: "owner"),
+                authored: [failed], enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0.identity) }
+        }
+
+        try await poll(first, host: "gitlab.example.test")
+        try await poll(second, host: "another.example.test")
+        try #require(Set(events).count == 2)
+        let restarted = MergeWorkflowMonitor(defaults: defaults)
+        try await poll(restarted, host: "gitlab.example.test")
+        try await poll(restarted, host: "another.example.test")
+        #expect(events.count == 2)
+    }
+}

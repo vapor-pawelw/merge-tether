@@ -117,6 +117,7 @@ final class MergeWorkflowMonitor {
     private let persistenceStore: DurableSettingsStore
     private let verdictDirectory: URL
     private var baselines: [Account: Baselines]
+    private var baselineFingerprint: Data?
     private var isPolling = false
 
     init(defaults: UserDefaults = .standard, verdictDirectory: URL = ReviewVerdictStore.directory,
@@ -125,10 +126,21 @@ final class MergeWorkflowMonitor {
         self.persistenceStore = store
         self.verdictDirectory = verdictDirectory
         baselines = store.load(Self.storageKey, fallback: [:])
+        baselineFingerprint = store.savedFingerprint(forKey: Self.storageKey)
+    }
+
+    /// Provider monitors share the store. A suspended poll must preserve other
+    /// accounts' checkpoints, including those committed after this scan started.
+    private func refreshBaselines() {
+        let current = persistenceStore.savedFingerprint(forKey: Self.storageKey)
+        guard baselineFingerprint != current else { return }
+        baselines = persistenceStore.load(Self.storageKey, fallback: [:])
+        baselineFingerprint = current
     }
 
     func poll(
         glab: GlabService, host: String, user: GitLabAuthenticatedUser,
+        storeAdmissions: @MainActor ([MergeWorkflowEvent]) -> Bool = { _ in true },
         authored: [GitLabMergeRequest], enabled: Set<MergeWorkflowTrigger>,
         reviewSLA: TimeInterval, now: Date = Date(),
         trackedReviews: Set<AssistantAutomationRunner.MergeRequestWork> = [],
@@ -140,6 +152,7 @@ final class MergeWorkflowMonitor {
     ) async {
         let boardFilter = glab.boardFilter
         guard !isPolling, !Task.isCancelled, isCurrent(), !boardFilter.isEmpty else { return }
+        refreshBaselines()
         guard persistenceStore.failures[Self.storageKey] == nil else {
             persistenceStore.preserveCorruptValues()
             persistenceStore.recordFailure(Self.storageKey)
@@ -213,6 +226,11 @@ final class MergeWorkflowMonitor {
         }
 
         guard !Task.isCancelled, EvidenceContext.sameAccountRevision(accountRevision, glab.accountRevision), isCurrent() else { return }
+        refreshBaselines()
+        guard persistenceStore.failures[Self.storageKey] == nil, (baselines[account] ?? Baselines()) == prior else { return }
+        // Queue before advancing the checkpoint. Replaying a scan is safe because
+        // admissions use stable event identities. Never dispatch during this write.
+        guard events.isEmpty || storeAdmissions(events), isCurrent() else { return }
         if prior != next {
             var proposed = baselines
             proposed[account] = next
@@ -222,6 +240,7 @@ final class MergeWorkflowMonitor {
                 return
             }
             baselines = proposed
+            baselineFingerprint = persistenceStore.savedFingerprint(forKey: Self.storageKey)
         }
         for event in events { deliver(event) }
     }

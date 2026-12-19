@@ -11,10 +11,6 @@ extension GlabService {
     }
 }
 
-enum MergeWorkflowActivityState: String, Codable {
-    case preview, notified, awaitingPipelineHandoff, alreadyRegistered, queued, running, waitingForAssistant, completed, failed, skipped
-}
-
 struct PipelineClaimAssessmentLineage: Codable, Equatable, Sendable {
     let skippedActivityID: String
     let skippedCreatedAt: Date
@@ -49,11 +45,6 @@ struct PipelineClaimAssessmentAttempt: Codable, Sendable {
     }
 }
 
-struct MergeWorkflowReadFailure: Codable, Sendable {
-    let date: Date
-    let configuration: AutomationSettings
-}
-
 enum PipelineClaimAssessmentError: LocalizedError {
     case ownershipReserved, persistenceUnavailable
     var errorDescription: String? {
@@ -62,24 +53,6 @@ enum PipelineClaimAssessmentError: LocalizedError {
         case .persistenceUnavailable: String(localized: .PipelineAutomation.pipelineClaimAssessmentPersistenceUnavailable)
         }
     }
-}
-
-struct MergeWorkflowActivityEntry: Codable, Identifiable {
-    let id: String
-    var event: MergeWorkflowEvent
-    let createdAt: Date
-    let host: String
-    let user: GitLabAuthenticatedUser
-    var state: MergeWorkflowActivityState
-    var summary: String?
-    var assistantJobID: UUID?
-    var pipelineClaimAssessment: PipelineClaimAssessmentLineage? = nil
-    var readOnlyFailure: MergeWorkflowReadFailure? = nil
-    var deferredForWorker: Bool? = nil
-    var deferredForCapacity: Bool? = nil
-    var waitingForCodingAssistant: Bool? = nil
-    var preparedReviewJobID: UUID? = nil
-    var isReadOnlyFailure: Bool { readOnlyFailure != nil }
 }
 
 @MainActor
@@ -127,8 +100,8 @@ final class MergeWorkflowAutomation {
     var needsLivePipelinePresentation: Bool {
         displayHistory.registered.contains { entry in
             guard entry.event.kind == .pipelineFailure,
-                  let key = pipelineKey(entry) else { return false }
-            return detector.hasActiveReservation(for: key) || AssistantAutomationRunner.isWorking(on: workKey(entry))
+                  let key = entry.pipelineKey else { return false }
+            return detector.hasActiveReservation(for: key) || AssistantAutomationRunner.isWorking(on: entry.work)
         }
     }
 
@@ -136,7 +109,7 @@ final class MergeWorkflowAutomation {
         let history = displayHistory
         var entries = history.projected
         for index in history.diagnostics {
-            if let key = pipelineKey(entries[index]), let diagnostic = detector.reservationSummary(for: key),
+            if let key = entries[index].pipelineKey, let diagnostic = detector.reservationSummary(for: key),
                entries[index].summary != diagnostic {
                 entries[index].summary = diagnostic
             }
@@ -152,6 +125,7 @@ final class MergeWorkflowAutomation {
     private let glab: GlabService
     private let detector: ExistingPipelineWorkDetector
     private let jobCoordinator: AssistantJobCoordinator?
+    private let queue: MergeWorkflowQueue
     private let monitor: MergeWorkflowMonitor
     private let verifyReviewChange: ReviewChangeVerifier.Verify
     private var reviewChecks: [String: (target: MRAutomationScope.Target, task: Task<Void, Never>)] = [:]
@@ -169,7 +143,7 @@ final class MergeWorkflowAutomation {
         if let runningTarget, targets.contains(runningTarget) { work?.cancel() }
         for check in reviewChecks.values where targets.contains(check.target) { check.task.cancel() }
     }
-    private var polling = false
+    private(set) var isPolling = false
     @ObservationIgnored private var pendingObservation: (
         authored: [GitLabMergeRequest], host: String, user: GitLabAuthenticatedUser, revision: UInt64
     )?
@@ -232,8 +206,8 @@ final class MergeWorkflowAutomation {
             switch entry.state {
             case .queued, .running, .waitingForAssistant: return true
             case .alreadyRegistered:
-                guard let key = pipelineKey(entry) else { return false }
-                return detector.hasActiveReservation(for: key) || AssistantAutomationRunner.isWorking(on: workKey(entry))
+                guard let key = entry.pipelineKey else { return false }
+                return detector.hasActiveReservation(for: key) || AssistantAutomationRunner.isWorking(on: entry.work)
             default: return false
             }
         }
@@ -247,6 +221,7 @@ final class MergeWorkflowAutomation {
         verifyReviewChange: @escaping ReviewChangeVerifier.Verify = ReviewChangeVerifier.verify
     ) {
         self.settings = settings
+        self.queue = MergeWorkflowQueue(settings: settings)
         self.monitor = MergeWorkflowMonitor(persistenceStore: settings.persistenceStore)
         self.glab = glab
         self.detector = detector
@@ -254,50 +229,8 @@ final class MergeWorkflowAutomation {
         self.retryWait = retryWait
         self.now = now
         self.verifyReviewChange = verifyReviewChange
-        normalizeRestoredAdmissions()
+        queue.restoreInterrupted()
         synchronizeAssistantJobs()
-    }
-
-    private func normalizeRestoredAdmissions() {
-        var changed = false
-        for index in settings.workflowActivity.indices where [.queued, .running].contains(settings.workflowActivity[index].state) {
-            let entry = settings.workflowActivity[index]
-            if entry.state == .queued, entry.assistantJobID == nil, entry.waitingForCodingAssistant == true { continue }
-            if entry.event.kind == .reviewUpdate, entry.assistantJobID == nil,
-               let id = entry.preparedReviewJobID {
-                guard settings.automaticActionsAllowed else { continue }
-                let jobs = settings.assistantHandoffs.filter { $0.id == id }
-                if jobs.count == 1, let job = jobs.first, job.key.work == workKey(entry),
-                   job.key.username == entry.user.username, job.manual != true, job.workflow == .review,
-                   job.workflowEventKind == .reviewUpdate, EvidenceContext.sameHead(job.expectedHeadSHA, entry.event.mergeRequest.sha),
-                   job.execution != nil {
-                    // The handoff may have reached disk before the workflow link.
-                    settings.workflowActivity[index].assistantJobID = job.id
-                    settings.workflowActivity[index].state = .waitingForAssistant
-                    settings.workflowActivity[index].preparedReviewJobID = nil
-                    changed = true
-                    continue
-                }
-                if jobs.isEmpty, !AssistantAutomationRunner.PreparedWorkflowReview.hasExecutionEvidence(for: id) {
-                    if entry.state != .queued {
-                        settings.workflowActivity[index].state = .queued
-                        changed = true
-                    }
-                    continue
-                }
-            } else if entry.state == .queued, entry.assistantJobID == nil,
-                      entry.event.kind != .pipelineFailure,
-                      entry.event.kind == .reviewUpdate || entry.event.blockerDiagnosis != nil
-                        || entry.deferredForWorker == true || entry.deferredForCapacity == true {
-                continue
-            }
-            settings.workflowActivity[index].state = .skipped
-            settings.workflowActivity[index].deferredForWorker = nil
-            settings.workflowActivity[index].deferredForCapacity = nil
-            settings.workflowActivity[index].preparedReviewJobID = nil
-            changed = true
-        }
-        if changed { settings.save() }
     }
 
     /// Compatibility entry point for retiring obsolete reminder jobs only.
@@ -311,7 +244,7 @@ final class MergeWorkflowAutomation {
         for entry in currentAdmissions where entry.event.kind == .reviewWaiting {
             guard let id = entry.assistantJobID,
                   let jobIndex = settings.assistantHandoffs.firstIndex(where: {
-                      $0.id == id && $0.key.work == workKey(entry) && $0.key.username == entry.user.username
+                      $0.id == id && $0.key.work == entry.work && $0.key.username == entry.user.username
                           && ($0.workflow == .draftReply || $0.workflow == nil)
                   }) else { continue }
             if settings.assistantHandoffs[jobIndex].workflow == nil {
@@ -347,7 +280,7 @@ final class MergeWorkflowAutomation {
             return
         }
         let revision = glab.accountRevision
-        guard !polling else {
+        guard !isPolling else {
             // Each refresh supplies a full catalog. Run one catch-up scan using the newest one.
             pendingObservation = (authored, host, user, revision)
             return
@@ -359,7 +292,7 @@ final class MergeWorkflowAutomation {
             let current = authored.first { $0.projectID == original.projectID && $0.iid == original.iid }
             if current == nil || !EvidenceContext.sameHead(original.sha, current?.sha)
                 || (current?.headPipeline.map { $0.id != entry.event.pipelineID || $0.status != .failed } == true) {
-                update(entry.id, .skipped)
+                queue.update(entry, .skipped)
             }
         }
         reconsiderRegisteredPipelines()
@@ -370,10 +303,12 @@ final class MergeWorkflowAutomation {
         let trackedReviews = knownRuns.filter {
             settings.automation.scope.resolve(.init(host: host, username: user.username, projectID: $0.projectID, iid: $0.iid)).active
         }
-        polling = true
+        isPolling = true
         Task {
             await monitor.poll(
-                glab: glab, host: host, user: user, authored: authored,
+                glab: glab, host: host, user: user,
+                storeAdmissions: { self.admit($0, host: host, user: user) },
+                authored: authored,
                 enabled: rules.enabled, reviewSLA: Double(max(1, rules[.reviewWaiting].waitHours)) * 3600, trackedReviews: trackedReviews,
                 automationScope: observationScope, reviewHistory: settings.assistantHandoffs,
                 pendingReviewChecks: currentAdmissions.compactMap { $0.event.reviewCheck == nil ? nil : $0.event },
@@ -381,12 +316,10 @@ final class MergeWorkflowAutomation {
                     self.isCurrent(host: host, user: user) && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
                         && self.settings.automation.hasAutomaticActionConsent && self.settings.automation.workflowRules == rules
                         && self.settings.effectiveAutomationScope == observationScope
-                }
-            ) { event in
-                guard self.isCurrent(host: host, user: user) else { return }
-                self.receive(event, host: host, user: user)
-            }
-            polling = false
+                },
+                deliver: { _ in } // The entire batch is already queued. Start once after the scan.
+            )
+            isPolling = false
             if let pending = pendingObservation {
                 pendingObservation = nil
                 if EvidenceContext.sameAccountRevision(pending.revision, glab.accountRevision) {
@@ -400,24 +333,24 @@ final class MergeWorkflowAutomation {
     func confirmPipelineHandoff(_ id: String) {
         guard let entry = currentAdmissions.first(where: { $0.id == id }),
               entry.state == .awaitingPipelineHandoff,
-              let key = pipelineKey(entry),
+              let key = entry.pipelineKey,
               isCurrent(host: entry.host, user: entry.user),
               configuredRule(for: entry.event)?.mode == .assistant
         else { return }
 
         guard detector.status(for: key) == .unverified || canDiagnoseAfterInfrastructureRetry(entry, key: key),
               !detector.hasActiveReservation(for: key), !hasActiveWorker(entry) else {
-            update(id, .alreadyRegistered)
+            queue.update(entry, .alreadyRegistered)
             return
         }
         confirmedPipelineHandoffs.insert(id)
-        update(id, .queued)
+        queue.update(entry, .queued)
         startNext()
     }
 
     private func reconsiderRegisteredPipelines() {
         for entry in currentAdmissions where entry.state == .alreadyRegistered || entry.state == .awaitingPipelineHandoff {
-            guard let key = pipelineKey(entry),
+            guard let key = entry.pipelineKey,
                   configuredRule(for: entry.event)?.mode == .assistant
             else { continue }
             // A new failure may check for a stale target despite a receipt.
@@ -425,7 +358,7 @@ final class MergeWorkflowAutomation {
             let state: MergeWorkflowActivityState = detector.status(for: key) == .registered
                 && !canDiagnoseAfterInfrastructureRetry(entry, key: key)
                 ? .alreadyRegistered : pipelineDisposition(entry, key: key)
-            if state != entry.state { update(entry.id, state) }
+            if state != entry.state { queue.update(entry, state) }
         }
     }
 
@@ -435,9 +368,9 @@ final class MergeWorkflowAutomation {
     private func reconsiderSkippedPipelines(_ authored: [GitLabMergeRequest], user: GitLabAuthenticatedUser) {
         guard settings.automation.autoClaimPipelineFailures, settings.automation.hasAutomaticActionConsent else { return }
         for entry in currentAdmissions where entry.state == .skipped && entry.event.kind == .pipelineFailure && entry.pipelineClaimAssessment == nil {
-            guard entry.user == user, entry.assistantJobID == nil,
+            guard entry.user == user, entry.assistantJobID == nil, entry.phase != .dispatching,
                   (entry.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let key = pipelineKey(entry), key.projectID > 0, key.mergeRequestIID > 0, key.pipelineID > 0,
+                  let key = entry.pipelineKey, key.projectID > 0, key.mergeRequestIID > 0, key.pipelineID > 0,
                   let current = authored.first(where: { $0.projectID == key.projectID && $0.iid == key.mergeRequestIID }),
                   current.state == .opened, settings.owns(current, userID: user.id),
                   settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
@@ -453,12 +386,14 @@ final class MergeWorkflowAutomation {
             guard let rule = configuredRule(for: event), rule.mode == .assistant, rule.includes(current),
                   !settings.ignoredMergeRequests.contains(.init(host: entry.host, username: entry.user.username,
                                                                 projectID: key.projectID, iid: key.mergeRequestIID)),
-                  !AssistantAutomationRunner.isWorking(on: workKey(entry))
+                  !AssistantAutomationRunner.isWorking(on: entry.work)
             else { continue }
             guard !hasRecordedPipelineEffects(entry, key: key), hasQueueCapacity else { continue }
             if detector.status(for: key) == .unverified || canDiagnoseAfterInfrastructureRetry(entry, key: key) {
-                if let index = settings.workflowActivity.firstIndex(where: { $0.id == entry.id }) { settings.workflowActivity[index].event = event }
-                update(entry.id, .queued)
+                queue.mutate(entry) {
+                    $0.event = event
+                    $0.enqueue()
+                }
             } else if !detector.hasActiveReservation(for: key), detector.hasEmptyPipelineReceipt(for: key),
                       !settings.workflowActivity.contains(where: { $0.pipelineClaimAssessment?.skippedActivityID == entry.id }) {
                 let id = entry.id + "|claim-assessment|" + UUID().uuidString.lowercased()
@@ -468,16 +403,15 @@ final class MergeWorkflowAutomation {
                 var assessment = MergeWorkflowActivityEntry(id: id, event: event, createdAt: Date(), host: entry.host,
                                                            user: entry.user, state: .queued)
                 assessment.pipelineClaimAssessment = .init(skippedActivityID: entry.id, skippedCreatedAt: entry.createdAt)
-                settings.workflowActivity.insert(assessment, at: 0)
-                pruneHistory()
-                settings.save()
+                queue.insert(assessment)
+                queue.saveAdmissions(isWaitingForOwnership: isWaitingForOwnership)
             }
         }
     }
 
     private func hasRecordedPipelineEffects(_ entry: MergeWorkflowActivityEntry, key: ExistingPipelineWorkDetector.Key) -> Bool {
         let recordedWorker = settings.assistantHandoffs.contains { job in
-                job.key.work == workKey(entry) && job.key.username == entry.user.username
+                job.key.work == entry.work && job.key.username == entry.user.username
                     && job.pipelineReservation?.host == key.host && job.pipelineReservation?.projectID == key.projectID
                     && job.pipelineReservation?.mergeRequestIID == key.mergeRequestIID
                     && job.pipelineReservation?.pipelineID == key.pipelineID
@@ -499,25 +433,45 @@ final class MergeWorkflowAutomation {
         return recordedWorker || routedWorker || refreshAttempt || assessmentAttempt
     }
 
+    private func isWaitingForOwnership(_ entry: MergeWorkflowActivityEntry) -> Bool {
+        guard let key = entry.pipelineKey else { return false }
+        // A temporary owner can release its lock between a scan and history pruning.
+        return detector.hasActiveReservation(for: key) || detector.status(for: key) == .unverified
+            || canDiagnoseAfterInfrastructureRetry(entry, key: key)
+    }
+
     func receive(_ event: MergeWorkflowEvent, host: String, user: GitLabAuthenticatedUser) {
+        _ = admit([event], host: host, user: user)
+    }
+
+    private func admit(_ events: [MergeWorkflowEvent], host: String, user: GitLabAuthenticatedUser) -> Bool {
+        var changed = false
+        for event in events {
+            guard let entry = admission(for: event, host: host, user: user) else { continue }
+            queue.insert(entry)
+            changed = true
+        }
+        return !changed || queue.saveAdmissions(isWaitingForOwnership: isWaitingForOwnership)
+    }
+
+    private func admission(for event: MergeWorkflowEvent, host: String, user: GitLabAuthenticatedUser) -> MergeWorkflowActivityEntry? {
         guard let rule = configuredRule(for: event),
               !currentAdmissions.contains(where: { $0.id == event.identity })
-        else { return }
+        else { return nil }
 
         var entry = MergeWorkflowActivityEntry(
             id: event.identity, event: event, createdAt: Date(), host: host, user: user, state: .queued
         )
         switch rule.mode {
-        case .off: return
-        case .preview: entry.state = .preview
-        case .notify: entry.state = .preview
+        case .off: return nil
+        case .preview, .notify: entry.state = .preview
         case .assistant:
             if event.kind == .blockerChange {
                 if event.blockerDiagnosis.map({ hasEquivalentBlockerDiagnosis($0, for: entry) }) != false {
                     entry.state = .preview
                 }
             } else if event.kind == .pipelineFailure {
-                if let key = pipelineKey(entry) {
+                if let key = entry.pipelineKey {
                     entry.state = pipelineDisposition(entry, key: key)
                 } else {
                     entry.state = .skipped
@@ -532,25 +486,17 @@ final class MergeWorkflowAutomation {
         if entry.state == .preview, let explanation = event.blockerExplanation {
             entry.summary = String(localized: explanation)
         }
-        if entry.state == .queued, !hasQueueCapacity {
-            if event.kind == .pipelineFailure {
-                // Pipeline recovery separately rechecks reservations and prior effects.
-                entry.state = .skipped
-            } else {
-                // The monitor already checkpointed this event and won't emit it again.
-                entry.deferredForCapacity = true
-            }
+        if entry.state == .queued {
+            if !hasQueueCapacity { entry.deferredForCapacity = true }
+            if !assistantCanStart { entry.waitingForCodingAssistant = true }
         }
-        if entry.state == .queued, !assistantCanStart { entry.waitingForCodingAssistant = true }
-        settings.workflowActivity.insert(entry, at: 0)
-        pruneHistory()
-        settings.save()
+        return entry
     }
 
     private func hasEquivalentBlockerDiagnosis(_ diagnosis: MergeBlockerDiagnosis, for entry: MergeWorkflowActivityEntry) -> Bool {
-        let target = workKey(entry)
+        let target = entry.work
         return savedBlockerDiagnoses(for: entry).contains(diagnosis) || currentAdmissions.contains { previous in
-            guard previous.id != entry.id, workKey(previous) == target, previous.user == entry.user,
+            guard previous.id != entry.id, previous.work == target, previous.user == entry.user,
                   previous.event.blockerDiagnosis == diagnosis else { return false }
             if let jobID = previous.assistantJobID {
                 // New handoffs were already compared against their own fuller live evidence.
@@ -563,7 +509,7 @@ final class MergeWorkflowAutomation {
     }
 
     private func savedBlockerDiagnoses(for entry: MergeWorkflowActivityEntry) -> [MergeBlockerDiagnosis] {
-        let target = workKey(entry)
+        let target = entry.work
         return settings.assistantHandoffs.compactMap { job in
             guard job.key.work == target, job.key.username == entry.user.username else { return nil }
             return job.blockerDiagnosis
@@ -571,6 +517,12 @@ final class MergeWorkflowAutomation {
     }
 
     func startNext() {
+        startNext(holding: [])
+    }
+
+    /// Keep processing unrelated MRs, but only a new scheduling pass may
+    /// re-evaluate an admission interrupted by a policy change.
+    private func startNext(holding deferred: Set<String>) {
         guard work == nil, settings.automaticWritesAllowed else { return }
         for entry in currentAdmissions where entry.state == .failed && entry.isReadOnlyFailure
             && entry.assistantJobID == nil && shouldProceed(entry)
@@ -578,40 +530,32 @@ final class MergeWorkflowAutomation {
             guard let failure = entry.readOnlyFailure,
                   failure.configuration.preservingScope(from: settings.automation) != settings.automation
                     || now().timeIntervalSince(failure.date) >= ReadOnlyAssessmentRetry.cooldown else { continue }
-            update(entry.id, .queued)
+            queue.update(entry, .queued)
         }
         for next in currentAdmissions.reversed() where next.state == .queued && next.assistantJobID == nil {
+            guard !deferred.contains(next.id) else { continue }
             let request = next.event.mergeRequest
             let target = MRAutomationScope.Target.mergeRequest(host: next.host, username: next.user.username,
                 projectID: request.projectID, iid: request.iid)
-            guard !settings.ignoredMergeRequests.contains(target) else { continue }
+            guard !settings.ignoredMergeRequests.contains(target),
+                  settings.effectiveAutomationScope.resolve(target, isDraft: request.isDraft).active else { continue }
             let mode = configuredRule(for: next.event)?.mode
             if next.event.kind == .blockerChange, mode == .assistant,
                next.event.blockerDiagnosis.map({ hasEquivalentBlockerDiagnosis($0, for: next) }) != false {
-                mutate(next.id, ifCurrent: next) {
-                    $0.state = .preview
-                    $0.deferredForWorker = nil
-                    $0.deferredForCapacity = nil
-                    $0.waitingForCodingAssistant = nil
-                    $0.readOnlyFailure = nil
+                queue.mutate(next) {
+                    $0.finishAdmission(.preview)
                     $0.summary = $0.event.blockerExplanation.map { String(localized: $0) }
                 }
                 continue
             }
             guard next.event.kind != .reviewWaiting, mode == .assistant else {
-                mutate(next.id, ifCurrent: next) {
-                    $0.state = mode == .notify || mode == .preview ? .preview : .skipped
-                    $0.deferredForWorker = nil
-                    $0.deferredForCapacity = nil
-                    $0.waitingForCodingAssistant = nil
-                    $0.preparedReviewJobID = nil
-                }
+                queue.update(next, mode == .notify || mode == .preview ? .preview : .skipped)
                 continue
             }
             guard !reviewIsHeldByIntakeFilter(next) else { continue }
             guard assistantCanStart else {
                 if next.waitingForCodingAssistant != true {
-                    mutate(next.id, ifCurrent: next) { $0.waitingForCodingAssistant = true }
+                    queue.mutate(next) { $0.waitingForCodingAssistant = true }
                 }
                 continue
             }
@@ -622,15 +566,12 @@ final class MergeWorkflowAutomation {
             }
             // Reserve the exact job identity before the first read can suspend admission.
             let preparedReviewJobID = next.event.kind == .reviewUpdate ? next.preparedReviewJobID ?? UUID() : nil
-            mutate(next.id, ifCurrent: next) {
-                $0.state = .running
-                $0.deferredForWorker = nil
-                $0.deferredForCapacity = nil
-                $0.waitingForCodingAssistant = nil
-                $0.preparedReviewJobID = preparedReviewJobID
-            }
+            guard queue.mutate(next, { $0.beginReading(reviewID: preparedReviewJobID) }) else { return }
+            let configuration = settings.automation
+            let revision = glab.accountRevision
             let check = next.event.kind == .reviewUpdate ? next.event.reviewCheck : nil
             let task = Task {
+                var held = deferred
                 defer {
                     if check != nil {
                         reviewChecks[next.id] = nil
@@ -638,7 +579,7 @@ final class MergeWorkflowAutomation {
                         work = nil
                         runningTarget = nil
                     }
-                    startNext()
+                    startNext(holding: held)
                 }
                 do {
                     if let check {
@@ -648,33 +589,46 @@ final class MergeWorkflowAutomation {
                     }
                 } catch is CancellationError {
                     let noAgent = settings.automation.selectedAssistant == nil && shouldProceed(next)
-                    mutate(next.id, ifCurrent: next) {
-                        $0.state = noAgent ? .queued : .skipped
-                        $0.waitingForCodingAssistant = noAgent ? true : nil
+                    let rule = settings.automation.workflowRules[next.event.kind]
+                    let recheck = next.pipelineClaimAssessment == nil && !Task.isCancelled
+                        && rule.effectiveMode(for: next.event.kind) == .assistant && rule.includes(next.event.mergeRequest)
+                        && isCurrent(host: next.host, user: next.user)
+                        && EvidenceContext.sameAccountRevision(revision, glab.accountRevision)
+                        && (configuration != settings.automation || !settings.automaticWritesAllowed)
+                    queue.mutate(next) {
+                        if $0.phase == .reading && (noAgent || recheck) {
+                            held.insert(next.id)
+                            $0.enqueue()
+                            $0.waitingForCodingAssistant = noAgent ? true : nil
+                        } else {
+                            $0.finishAdmission(.skipped)
+                        }
                     }
                 } catch is MergeBlockerDiagnosis.Superseded {
-                    update(next.id, .skipped, ifCurrent: next)
+                    queue.update(next, .skipped)
                 } catch AssistantJobExecutor.ExecutionError.headChanged where next.event.kind == .reviewUpdate {
-                    update(next.id, .skipped, ifCurrent: next)
+                    queue.update(next, .skipped)
                     onRemoteChange?()
                 } catch AssistantAutomationRunner.HandoffError.mergeRequestBusy where next.event.kind != .pipelineFailure {
+                    held.insert(next.id)
                     deferForActiveWorker(next)
                 } catch PipelineRefreshError.ownershipReserved {
-                    update(next.id, .alreadyRegistered, ifCurrent: next)
+                    queue.update(next, .alreadyRegistered)
                 } catch PipelineClaimAssessmentError.ownershipReserved {
-                    update(next.id, .alreadyRegistered, ifCurrent: next)
+                    queue.update(next, .alreadyRegistered)
                 } catch let failure as PrelaunchReadFailure {
-                    mutate(next.id, ifCurrent: next) {
+                    queue.mutate(next) {
                         $0.state = .failed
+                        $0.phase = .reading
                         $0.readOnlyFailure = .init(date: now(), configuration: failure.configuration)
                         $0.summary = String(GlabService.redactWorkflowEvidence(String(describing: failure.cause)).prefix(600))
                     }
                 } catch {
-                    update(next.id, .failed, ifCurrent: next)
+                    queue.update(next, .failed)
                     let summary = (error as? PipelineRefreshError)?.errorDescription
                         ?? (error as? PipelineClaimAssessmentError)?.errorDescription
                     if let summary {
-                        mutate(next.id, ifCurrent: next) { $0.summary = summary }
+                        queue.mutate(next) { $0.summary = summary }
                     }
                     Log.monitor.error("Merge workflow execution failed: \(String(describing: error), privacy: .private)")
                 }
@@ -695,14 +649,14 @@ final class MergeWorkflowAutomation {
     }
 
     private func deferForActiveWorker(_ entry: MergeWorkflowActivityEntry) {
-        mutate(entry.id, ifCurrent: entry) {
-            $0.state = .queued
+        queue.mutate(entry) {
+            $0.enqueue()
             $0.deferredForWorker = true
         }
     }
 
     private func hasActiveWorker(_ entry: MergeWorkflowActivityEntry) -> Bool {
-        let target = workKey(entry)
+        let target = entry.work
         if reviewChecks.values.contains(where: {
             $0.target.host == target.host && $0.target.projectID == target.projectID && $0.target.iid == target.iid
         }) { return true }
@@ -721,7 +675,7 @@ final class MergeWorkflowAutomation {
         let revision = glab.accountRevision
         let original = entry.event.mergeRequest
         let coordinator = jobCoordinator ?? AssistantAutomationRunner.coordinator
-        let outcome: ReviewChangeVerifier.Result? = try await coordinator.withVerificationSlot(on: workKey(entry), settings: settings) { [self] in
+        let outcome: ReviewChangeVerifier.Result? = try await coordinator.withVerificationSlot(on: entry.work, settings: settings) { [self] in
             @MainActor func isCurrent() -> Bool {
                 shouldProceed(entry) && glab.accountRevision == revision
                     && configuration.preservingScope(from: settings.automation) == settings.automation
@@ -777,13 +731,12 @@ final class MergeWorkflowAutomation {
         guard shouldProceed(entry), glab.accountRevision == revision,
               configuration.preservingScope(from: settings.automation) == settings.automation else { throw CancellationError() }
 
-        mutate(entry.id, ifCurrent: entry) { current in
+        queue.mutate(entry) { current in
             current.event.reviewCheck = nil
             current.readOnlyFailure = nil
             current.summary = nil
             if outcome?.decision == .skip {
-                current.state = .skipped
-                current.preparedReviewJobID = nil
+                current.finishAdmission(.skipped)
                 current.event.reviewUpdateReasons = [.noRelevantChanges]
                 current.event.context = "The verifier found no material changes between \(change.reviewedHead) and \(change.currentHead)."
                 current.summary = String(localized: .AutomationProgress.reviewSkippedDetail)
@@ -802,7 +755,7 @@ final class MergeWorkflowAutomation {
                 current.event.context += IncrementalReviewScope.focus(on: focus)
                 // Persist the decision before ordinary admission rechecks current
                 // permissions, the latest SHA and any already completed review.
-                current.state = .queued
+                current.enqueue()
             }
         }
     }
@@ -835,6 +788,7 @@ final class MergeWorkflowAutomation {
             guard authenticated == entry.user else { throw CancellationError() }
             let current = try await self.glab.fetchMergeRequest(projectID: original.projectID, iid: original.iid, host: entry.host)
             guard current.state == .opened, EvidenceContext.sameHead(original.sha, current.sha), current.sha != nil,
+                  entry.stillApplies(to: current),
                   current.webURL.isGitLabMergeRequest(host: entry.host, iid: current.iid),
                   self.settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
                   self.configuredRule(for: event)?.includes(current) == true, self.shouldProceed(entry)
@@ -845,16 +799,16 @@ final class MergeWorkflowAutomation {
             }
             return current
         }
-        guard ownsAdmission(entry) else { throw CancellationError() }
+        guard queue.owns(entry) else { throw CancellationError() }
         if settings.workflowActivity.first(where: { $0.id == entry.id })?.readOnlyFailure != nil {
-            mutate(entry.id, ifCurrent: entry) { $0.readOnlyFailure = nil; $0.summary = nil }
+            queue.mutate(entry) { $0.readOnlyFailure = nil; $0.summary = nil }
         }
         // Pipeline refresh, reservations, job retries and worker launch remain outside the read retry boundary.
 
         var handoff: ExistingPipelineWorkDetector.Key?
         var failureAfterInfrastructureRetry: ExistingPipelineWorkDetector.FailedJobs?
         if event.kind == .pipelineFailure {
-            guard let key = pipelineKey(entry), settings.owns(latest, userID: entry.user.id),
+            guard let key = entry.pipelineKey, settings.owns(latest, userID: entry.user.id),
                   !hasActiveWorker(entry),
                   latest.headPipeline?.id == key.pipelineID,
                   latest.headPipeline?.status == .failed
@@ -878,9 +832,10 @@ final class MergeWorkflowAutomation {
                     try await self.glab.staleFailedPipelineTarget(for: latest, host: entry.host, expectedUser: entry.user)
                 }
                 if let proof {
+                    try queue.beginDispatch(entry)
                     try await glab.refreshStaleFailedPipeline(proof, for: latest, host: entry.host, expectedUser: entry.user,
                         settings: settings, detector: detector, shouldProceed: { self.shouldProceed(entry) })
-                    update(entry.id, .completed)
+                    queue.update(entry, .completed)
                     onRemoteChange?()
                     return
                 }
@@ -889,13 +844,14 @@ final class MergeWorkflowAutomation {
             }
             guard shouldProceed(entry) else { throw CancellationError() }
 
+            try queue.beginDispatch(entry)
             let reservation = if let failureAfterInfrastructureRetry {
                 try detector.registerDiagnosisAfterInfrastructureRetry(failureAfterInfrastructureRetry, for: key)
             } else {
                 try detector.registerRun(for: key, explicitRetry: entry.pipelineClaimAssessment != nil)
             }
             guard let ownedReservation = reservation else {
-                update(entry.id, .alreadyRegistered)
+                queue.update(entry, .alreadyRegistered)
                 return
             }
             handoff = ownedReservation
@@ -937,7 +893,7 @@ final class MergeWorkflowAutomation {
             if let retry = ExistingPipelineWorkDetector.FailedJobs(request: latest, user: entry.user, jobIDs: [jobID]) {
                 try detector.recordInfrastructureRetry(retry, for: handoff)
             }
-            update(entry.id, .completed)
+            queue.update(entry, .completed)
             return
         }
 
@@ -946,7 +902,7 @@ final class MergeWorkflowAutomation {
             try await preflightRead(using: settingsBeforeLaunch) { try await self.uncoveredDiscussionIDs(entry) }
         } else { [Int]() }
         if event.kind == .newDiscussion, !event.noteIDs.isEmpty, feedbackIDs.isEmpty {
-            update(entry.id, .skipped)
+            queue.update(entry, .skipped)
             return
         }
         let agentReadsEvidence = [.codex, .opencode].contains(settingsBeforeLaunch.assistant)
@@ -955,7 +911,7 @@ final class MergeWorkflowAutomation {
             projectID: latest.projectID, iid: latest.iid, host: entry.host,
             noteIDs: event.kind == .newDiscussion ? feedbackIDs : event.noteIDs, jobID: event.jobID
         )
-        let stackPosition = await glab.stackPosition(for: workKey(entry))
+        let stackPosition = await glab.stackPosition(for: entry.work)
         let current: GitLabMergeRequest
         if event.kind == .pipelineFailure {
             // The pipeline reservation has already been taken.
@@ -968,7 +924,7 @@ final class MergeWorkflowAutomation {
                 throw AssistantJobExecutor.ExecutionError.headChanged
             }
         }
-        guard current.state == .opened, EvidenceContext.sameHead(latest.sha, current.sha),
+        guard current.state == .opened, EvidenceContext.sameHead(latest.sha, current.sha), entry.stillApplies(to: current),
               settings.effectiveAutomationScope.permits(current, host: entry.host, username: entry.user.username),
               configuredRule(for: event)?.includes(current) == true,
               shouldProceed(entry), settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation
@@ -978,10 +934,7 @@ final class MergeWorkflowAutomation {
                 try await self.reviewCoversUpdate(entry, request: current)
             }
             if alreadyReviewed {
-                mutate(entry.id, ifCurrent: entry) {
-                    $0.state = .skipped
-                    $0.preparedReviewJobID = nil
-                }
+                queue.update(entry, .skipped)
                 return
             }
         }
@@ -1002,7 +955,7 @@ final class MergeWorkflowAutomation {
             guard shouldProceed(entry), settingsBeforeLaunch.preservingScope(from: settings.automation) == settings.automation else { throw CancellationError() }
         }
         if !feedbackIDs.isEmpty, feedbackIDs != AssistantAutomationRunner.unhandledFeedback(
-            feedbackIDs, work: workKey(entry), username: entry.user.username, settings: settings
+            feedbackIDs, work: entry.work, username: entry.user.username, settings: settings
         ) { throw CancellationError() }
 
         let repository = latest.webURL.gitLabProjectPath.split(separator: "/").last.map(String.init)
@@ -1091,6 +1044,7 @@ final class MergeWorkflowAutomation {
         let checkedRequest = event.reviewUpdateReasons?.contains(where: {
             $0 == .integrationRisk || $0 == .integrationUncertain
         }) == true ? original : nil
+        if handoff == nil { try queue.beginDispatch(entry) }
         let job: AssistantAutomationRunner.Handoff
         do {
             job = try await AssistantAutomationRunner.launch(
@@ -1101,9 +1055,9 @@ final class MergeWorkflowAutomation {
                 prompt: context + isolation + suppliedEvidence,
                 workspace: settingsBeforeLaunch.assistantWorkspace,
                 access: access,
-                work: workKey(entry), username: entry.user.username, settings: settings, pipelineReservation: handoff,
+                work: entry.work, username: entry.user.username, settings: settings, pipelineReservation: handoff,
                 feedbackNoteIDs: feedbackIDs, isReview: event.kind == .reviewUpdate, mrWorkflow: mrWorkflow,
-                expectedHeadSHA: bindLaunchSnapshot || confirmation != nil ? current.sha : nil, jobCoordinator: jobCoordinator,
+                expectedHeadSHA: bindLaunchSnapshot || handoff != nil ? current.sha : nil, jobCoordinator: jobCoordinator,
                 configurationSnapshot: bindLaunchSnapshot ? settingsBeforeLaunch : nil,
                 glab: glab.freshSession(), workflowEventKind: event.kind, pipelineHandoffConfirmation: confirmation,
                 preparedWorkflowReview: preparedReviewJobID.map { .init(jobID: $0, user: entry.user, checkedRequest: checkedRequest) },
@@ -1115,10 +1069,9 @@ final class MergeWorkflowAutomation {
         // Transfer this owned reservation to the CLI run; terminal completion
         // releases it through the monitor callback rather than user dismissal.
         handoff = nil
-        mutate(entry.id, ifCurrent: entry) {
+        queue.mutate(entry) {
             $0.assistantJobID = job.id
-            $0.state = .waitingForAssistant
-            $0.preparedReviewJobID = nil
+            $0.finishAdmission(.waitingForAssistant)
         }
         synchronizeAssistantJobs()
     }
@@ -1136,7 +1089,7 @@ final class MergeWorkflowAutomation {
         _ entry: MergeWorkflowActivityEntry, current: GitLabMergeRequest, configuration: AutomationSettings,
         reservation: ExistingPipelineWorkDetector.Key? = nil
     ) -> Bool {
-        guard let lineage = entry.pipelineClaimAssessment, let key = pipelineKey(entry),
+        guard let lineage = entry.pipelineClaimAssessment, let key = entry.pipelineKey,
               let skipped = settings.workflowActivity.first(where: { $0.id == lineage.skippedActivityID }),
               skipped.createdAt == lineage.skippedCreatedAt, skipped.state == .skipped, skipped.pipelineClaimAssessment == nil,
               skipped.host == entry.host, skipped.user == entry.user, skipped.assistantJobID == nil,
@@ -1151,7 +1104,7 @@ final class MergeWorkflowAutomation {
               shouldProceed(entry), configuredRule(for: entry.event)?.includes(current) == true,
               !settings.ignoredMergeRequests.contains(.init(host: entry.host, username: entry.user.username,
                                                           projectID: current.projectID, iid: current.iid)),
-              !hasRecordedPipelineEffects(skipped, key: key), !AssistantAutomationRunner.isWorking(on: workKey(entry)),
+              !hasRecordedPipelineEffects(skipped, key: key), !AssistantAutomationRunner.isWorking(on: entry.work),
               detector.hasEmptyPipelineReceipt(for: key) else { return false }
         if let reservation { return detector.ownsReservation(for: reservation) }
         return !detector.hasActiveReservation(for: key)
@@ -1159,7 +1112,7 @@ final class MergeWorkflowAutomation {
 
     private func reviewCoversUpdate(_ entry: MergeWorkflowActivityEntry, request: GitLabMergeRequest,
                                     discussions supplied: [GitLabMergeRequestDiscussion]? = nil) async throws -> Bool {
-        let work = workKey(entry)
+        let work = entry.work
         func authenticatedVerdict() -> ReviewVerdict? {
             ReviewVerdictStore.authenticatedVerdict(host: work.host, projectID: work.projectID, iid: work.iid,
                 user: entry.user, settings: settings)
@@ -1180,7 +1133,7 @@ final class MergeWorkflowAutomation {
     }
 
     private func uncoveredDiscussionIDs(_ entry: MergeWorkflowActivityEntry) async throws -> [Int] {
-        let work = workKey(entry)
+        let work = entry.work
         async let pending = glab.fetchTodos(host: work.host)
         let discussions = try await glab.fetchMergeRequestDiscussions(projectID: work.projectID, iid: work.iid, host: work.host)
         let todos = try await pending.get()
@@ -1196,18 +1149,6 @@ final class MergeWorkflowAutomation {
     private func mayRetryInfrastructure(for event: MergeWorkflowEvent) -> Bool {
         guard let rule = configuredRule(for: event), rule.retryInfrastructureFailure else { return false }
         return MergeWorkflowRule.projectPaths(rule.projects).contains(event.mergeRequest.webURL.gitLabProjectPath)
-    }
-
-    private func workKey(_ entry: MergeWorkflowActivityEntry) -> AssistantAutomationRunner.MergeRequestWork {
-        .init(host: entry.host, projectID: entry.event.mergeRequest.projectID, iid: entry.event.mergeRequest.iid)
-    }
-
-    private func pipelineKey(_ entry: MergeWorkflowActivityEntry) -> ExistingPipelineWorkDetector.Key? {
-        guard let pipelineID = entry.event.pipelineID else { return nil }
-        return .init(
-            host: entry.host, projectID: entry.event.mergeRequest.projectID,
-            mergeRequestIID: entry.event.mergeRequest.iid, pipelineID: pipelineID
-        )
     }
 
     private func pipelineDisposition(
@@ -1255,58 +1196,12 @@ final class MergeWorkflowAutomation {
     }
 
     private func shouldProceed(_ entry: MergeWorkflowActivityEntry) -> Bool {
-        settings.automaticWritesAllowed && ownsAdmission(entry) && !reviewIsHeldByIntakeFilter(entry)
+        settings.automaticWritesAllowed && queue.owns(entry) && !reviewIsHeldByIntakeFilter(entry)
             && entry.event.kind != .reviewWaiting && isCurrent(host: entry.host, user: entry.user)
             && (entry.event.kind != .blockerChange || entry.event.blockerDiagnosis != nil)
             && configuredRule(for: entry.event)?.mode == .assistant
             && (entry.event.kind != .pipelineFailure || settings.automation.autoClaimPipelineFailures
                 || confirmedPipelineHandoffs.contains(entry.id))
-    }
-
-    private func ownsAdmission(_ entry: MergeWorkflowActivityEntry) -> Bool {
-        settings.workflowActivity.contains {
-            $0.id == entry.id && $0.host == entry.host && $0.user == entry.user
-                && $0.createdAt == entry.createdAt && $0.assistantJobID == entry.assistantJobID
-        }
-    }
-
-    private func update(_ id: String, _ state: MergeWorkflowActivityState, ifCurrent expected: MergeWorkflowActivityEntry? = nil) {
-        mutate(id, ifCurrent: expected) { $0.state = state }
-    }
-
-    private func mutate(_ id: String, ifCurrent expected: MergeWorkflowActivityEntry? = nil,
-                        _ change: (inout MergeWorkflowActivityEntry) -> Void) {
-        guard expected.map(ownsAdmission) ?? true,
-              let index = settings.workflowActivity.firstIndex(where: { $0.id == id }) else { return }
-        change(&settings.workflowActivity[index])
-        settings.save()
-    }
-
-    private func pruneHistory() {
-        AssistantAutomationRunner.migrateTaskOrigins(settings: settings)
-        let excess = settings.workflowActivity.count - 120
-        guard excess > 0 else { return }
-        let jobs = WorkflowExecutionProjection.JobIndex(settings.assistantHandoffs)
-        let projected = settings.workflowActivity.map(jobs.entry)
-        let active: [MergeWorkflowActivityState] = [.queued, .running, .waitingForAssistant]
-        let protected = Set(zip(settings.workflowActivity, projected).flatMap { entry, visible -> [String] in
-            // These admissions are the only durable way to resume after the monitor
-            // checkpoint. A claim assessment also needs its original skipped entry.
-            let pending = entry.assistantJobID == nil && (entry.state == .awaitingPipelineHandoff
-                || (entry.state == .failed && entry.isReadOnlyFailure))
-            guard let lineage = entry.pipelineClaimAssessment else { return pending ? [entry.id] : [] }
-            let unconfirmed = (active.contains(entry.state) || entry.assistantJobID != nil)
-                && !jobs.hasTerminalExecution(entry)
-            guard pending || active.contains(visible.state) || unconfirmed else { return [] }
-            return [entry.id, lineage.skippedActivityID]
-        })
-        let removable = projected.indices.reversed().filter {
-            let entry = projected[$0]
-            return !active.contains(entry.state) && !protected.contains(entry.id)
-        }
-        for index in removable.prefix(excess) {
-            settings.workflowActivity.remove(at: index)
-        }
     }
 }
 
