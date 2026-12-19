@@ -56,6 +56,41 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zmienił się commit źródłowy (HEAD)"}}
       }
     },
+    "reviewReasonHeadChangedSameDiff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New commit, same edits (possible rebase or merge)"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit, te same zmiany (możliwy rebase lub merge)"}}
+      }
+    },
+    "reviewReasonNoRelevantChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No material changes since the last review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak istotnych zmian od ostatniego przeglądu"}}
+      }
+    },
+    "reviewSkippedDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Skipped code review. No new verdict was recorded."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pominięto przegląd kodu. Nie zapisano nowego werdyktu."}}
+      }
+    },
+    "reviewReasonIntegrationRisk": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Possible integration issue after a base update"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Możliwy problem po połączeniu zmian z gałęzią bazową"}}
+      }
+    },
+    "reviewReasonIntegrationUncertain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Could not rule out changes that need review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie udało się wykluczyć zmian wymagających przeglądu"}}
+      }
+    },
     "reviewReasonAuthorReplied": {
       "extractionState": "manual",
       "localizations": {

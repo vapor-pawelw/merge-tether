@@ -7,12 +7,13 @@ enum AssistantUsageRole: String, Codable, CaseIterable, Sendable {
 enum AssistantUsagePurpose: String, Codable, CaseIterable, Sendable {
     case authorFeedback, reReview, manualFeedback, draftProofRecovery, commentOrigin, noticeClassification, issueAssessment
 
-    case automaticActionPrompt
+    case automaticActionPrompt, reviewChange
 
     var title: LocalizedStringResource {
         switch self {
         case .authorFeedback: .AssistantUsage.assistantUsagePurposeAuthorFeedback
         case .reReview: .AssistantUsage.assistantUsagePurposeReReview
+        case .reviewChange: .AssistantUsage.assistantUsagePurposeReviewChange
         case .manualFeedback: .AssistantUsage.assistantUsagePurposeManualFeedback
         case .draftProofRecovery: .AssistantUsage.assistantUsagePurposeDraftProof
         case .commentOrigin: .AssistantUsage.assistantUsagePurposeCommentOrigin

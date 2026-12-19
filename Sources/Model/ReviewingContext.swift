@@ -82,7 +82,7 @@ struct ReviewingContext {
     enum Status: Equatable {
         case activityUnknown, drafts(Int), running, authorReplied(Int), otherReplied(Int)
         case openThreads(Int), commented(Int), reviewCompleted, noPublishedComments
-        case queued, verifying, reviewNeeded, waitingForOtherDiscussions, waitingForReady
+        case queued, verifying, reviewNeeded, reviewSkipped, waitingForOtherDiscussions, waitingForReady
     }
     enum NextStep: Equatable {
         case monitoring, runReview, viewDiscussions, reviewComments, automaticReview, verifying, viewRun, setupAgent
@@ -109,6 +109,8 @@ struct ReviewingContext {
             if let approvalFindingBlock {
                 if let reviewer = approvalFindingBlock.reviewerName { .ReviewingContext.reviewingApprovalBlockedByReviewer(reviewer) }
                 else { .ReviewingContext.reviewingApprovalBlockedByFindings }
+            } else if status == .reviewSkipped {
+                .AutomationProgress.reviewSkippedDetail
             } else if status == .waitingForReady {
                 .ReviewingContext.reviewingWaitingReadyMessage
             } else if status == .waitingForOtherDiscussions {
@@ -126,7 +128,7 @@ struct ReviewingContext {
         switch nextStep {
         case .automaticReview, .verifying: nil
         case .monitoring:
-            status == .waitingForReady || (isMonitoringCompletedReview && approvalFindingBlock == nil)
+            status == .waitingForReady || status == .reviewSkipped || (isMonitoringCompletedReview && approvalFindingBlock == nil)
                 ? nil : .ReviewingContext.reviewingViewDiscussions
         case .viewDiscussions: .ReviewingContext.reviewingViewDiscussions
         case .runReview: .CommandCenter.commandCenterReviewRun
@@ -157,7 +159,7 @@ struct ReviewingContext {
     private var completedReviewApproval: CompletedReviewApproval = .unknown
 
     init(row: MergeRequestBoardSnapshot.Row, workflowState: MergeWorkflowActivityState? = nil,
-         workflowReasons: [ReviewLaunchReason] = [],
+         workflowReasons: [ReviewLaunchReason] = [], checkingReviewChange: Bool = false,
          assistantReady: Bool = true, assistantChecking: Bool = false,
          draftAutomationAllowed: Bool = false, viewerUsername: String? = nil) {
         let item = row.presented
@@ -230,6 +232,9 @@ struct ReviewingContext {
             status = .waitingForReady
             nextStep = readyAction(.runReview)
             reviewReasons = deferredReview.reviewLaunchReasons
+        } else if workflowState == .running, checkingReviewChange {
+            status = .verifying
+            nextStep = readyAction(.verifying)
         } else if queued {
             status = workflowState == .running ? .running : .queued
             nextStep = readyAction(.automaticReview)
@@ -241,6 +246,10 @@ struct ReviewingContext {
             nextStep = item.humanActionRequired == false ? readyAction(.automaticReview) : .reviewComments
         } else if MergeRequestBoardSnapshot.Row.jobNeedsAttention(currentReview?.execution?.state) {
             nextStep = .viewRun
+        } else if workflowState == .skipped, workflowReasons == [.noRelevantChanges],
+                  observedReasons == [.headChanged], item.reviewingProgress == .needsReview {
+            status = .reviewSkipped
+            nextStep = .monitoring
         } else if item.reviewingProgress == .needsReview {
             status = .reviewNeeded
             nextStep = readyAction(.runReview)
@@ -357,6 +366,7 @@ struct ReviewingContext {
         case .queued: .ReviewingContext.reviewingQueued
         case .verifying: .ReviewingContext.reviewingVerifying
         case .reviewNeeded: .ReviewingContext.reviewingReviewNeeded
+        case .reviewSkipped: .AutomationProgress.reviewReasonNoRelevantChanges
         case .waitingForOtherDiscussions: .ReviewingContext.reviewingOtherThreadsOpen
         case .waitingForReady: .ReviewingContext.reviewingWaitingReady
         }

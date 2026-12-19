@@ -12,7 +12,8 @@ enum MergeWorkflowTrigger: String, Codable, CaseIterable, Hashable, Identifiable
 }
 
 enum ReviewLaunchReason: String, Codable, Sendable {
-    case headChanged, authorReplied, discussionsChanged, discussionCoverageMissing
+    case headChanged, headChangedSameDiff, noRelevantChanges, integrationRisk, integrationUncertain
+    case authorReplied, discussionsChanged, discussionCoverageMissing
     case metadataChanged, metadataCoverageMissing, targetChanged, pushedDuringReview
     case automaticRetry, unverifiedReview
     case reviewRequested, approvalRequested, noVerifiedReview, manualReview, fullReview, retryReview, reasonUnavailable
@@ -20,6 +21,10 @@ enum ReviewLaunchReason: String, Codable, Sendable {
     private var label: LocalizedStringResource {
         switch self {
         case .headChanged: .AutomationProgress.reviewReasonHeadChanged
+        case .headChangedSameDiff: .AutomationProgress.reviewReasonHeadChangedSameDiff
+        case .noRelevantChanges: .AutomationProgress.reviewReasonNoRelevantChanges
+        case .integrationRisk: .AutomationProgress.reviewReasonIntegrationRisk
+        case .integrationUncertain: .AutomationProgress.reviewReasonIntegrationUncertain
         case .authorReplied: .AutomationProgress.reviewReasonAuthorReplied
         case .discussionsChanged: .AutomationProgress.reviewReasonDiscussionsChanged
         case .discussionCoverageMissing: .AutomationProgress.reviewReasonDiscussionCoverageMissing
@@ -57,7 +62,7 @@ struct MergeWorkflowEvent: Codable, Sendable {
     let kind: MergeWorkflowTrigger
     let mergeRequest: GitLabMergeRequest
     let identity: String
-    let context: String
+    var context: String
     var pipelineProjectID: Int? = nil
     var pipelineID: Int? = nil
     var jobID: Int? = nil
@@ -66,6 +71,7 @@ struct MergeWorkflowEvent: Codable, Sendable {
     var failedPipelineJobIDs: [Int]? = nil
     var leftMergeTrain: Bool? = nil
     var reviewUpdateReasons: [ReviewLaunchReason]? = nil
+    var reviewCheck: ReviewChangeCheck? = nil
 
     var blockerDiagnosis: MergeBlockerDiagnosis? {
         guard kind == .blockerChange else { return nil }

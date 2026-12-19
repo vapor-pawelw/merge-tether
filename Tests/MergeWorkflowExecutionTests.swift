@@ -172,7 +172,9 @@ import Testing
         return try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
-    @Test func reReviewHandoffRejectsHeadChangesAndTheNextObservationRecomputesScope() async throws {
+    @Test(arguments: ["clean", "verified-clean", "focused", "uncertain", "failed", "wrong-head", "push", "reply",
+                      "approval", "handoff", "stale-refs", "retarget", "retarget-at-launch", "disabled"])
+    func replayChecksDecideWhetherAndWhereToReviewWithoutApproving(_ scenario: String) async throws {
         let suite = "WorkflowReviewHandoff.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -192,9 +194,9 @@ import Testing
             "draft":false,"sha":"\(head)","source_branch":"feature","target_branch":"main","labels":[]}
             """
         }
-        let diff = "diff --git a/image.png b/image.png\nindex 1111111..2222222 100644\nBinary files a/image.png and b/image.png differ\n"
-        gitlab.write("head", reviewed)
+        let diff = "diff --git a/Client.swift b/Client.swift\nindex 1111111..2222222 100644\n--- a/Client.swift\n+++ b/Client.swift\n@@ -8 +8,2 @@\n context\n+call()\n"
         var detailsBeforeLaunch = 0
+        gitlab.write("head", reviewed)
         gitlab.handler = { call in
             #expect(call.method == "GET")
             if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output(host) }
@@ -205,23 +207,36 @@ import Testing
             case "/projects/7/merge_requests/11":
                 if gitlab.has("race-at-handoff") {
                     detailsBeforeLaunch += 1
-                    if detailsBeforeLaunch == 2 {
+                    if scenario == "retarget-at-launch", detailsBeforeLaunch == 4 {
+                        gitlab.write("retarget")
+                    } else if scenario == "handoff", detailsBeforeLaunch == 2 {
                         gitlab.write("head", changed)
                         gitlab.remove("race-at-handoff")
                     }
                 }
-                return InMemoryGitLab.output(request(head))
+                if gitlab.has("stale-refs") {
+                    return InMemoryGitLab.output(request(head).replacingOccurrences(of: #""draft":false"#,
+                        with: #""draft":false,"diff_refs":{"head_sha":"\#(reviewed)","base_sha":"base"}"#))
+                }
+                return InMemoryGitLab.output(gitlab.has("retarget") ? request(head).replacingOccurrences(
+                    of: #""target_branch":"main""#, with: #""target_branch":"release""#) : request(head))
             case "/projects/7/merge_requests/11/raw_diffs":
-                return InMemoryGitLab.output(head == changed ? diff.replacingOccurrences(of: "2222222", with: "3333333") : diff)
+                if head == changed { return InMemoryGitLab.output(diff.replacingOccurrences(of: "+call()", with: "+fix()")) }
+                return InMemoryGitLab.output(head == rebased && scenario != "clean"
+                    ? diff.replacingOccurrences(of: "1111111", with: "4444444") : diff)
             case "/projects/7/merge_requests/11/approvals":
-                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+                return InMemoryGitLab.output(gitlab.has("approved")
+                    ? #"{"approved_by":[{"user":{"id":1}}]}"# : #"{"approved_by":[]}"#)
             case "/projects/7": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
             case let path where path.starts(with: "/merge_requests?") || path.starts(with: "/projects/7/merge_requests?"):
-                return InMemoryGitLab.output("[\(request(head))]")
+                let listed = gitlab.has("retarget") ? request(head).replacingOccurrences(
+                    of: #""target_branch":"main""#, with: #""target_branch":"release""#) : request(head)
+                return InMemoryGitLab.output("[\(listed)]")
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)
             case let path where path.contains("/discussions?"):
-                return InMemoryGitLab.output("[]")
+                return InMemoryGitLab.output(gitlab.has("reply")
+                    ? #"[{"id":"new","notes":[{"id":11,"system":false,"author":{"id":2},"body":"New question"}]}]"# : "[]")
             default: return try gitlab.unexpected(call)
             }
         }
@@ -241,12 +256,34 @@ import Testing
         let coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: defaults), execute: { _, _ in
             .init(result: .init(status: .blocked, summary: "Fixture completed.", blocker: "No remote work in fixture."), output: "")
         })
-        let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
+        var checks = 0
         var refreshRequests = 0
+        let verify: ReviewChangeVerifier.Verify = { input, configuration in
+            checks += 1
+            #expect(input.change.paths == ["Client.swift"])
+            #expect(input.change.reviewedHead == reviewed && input.change.currentHead == rebased)
+            #expect(input.userID == user.id && input.username == user.username && input.host == host)
+            #expect(configuration.model == settings.automation.codexVerificationModel.rawValue)
+            #expect(coordinator.isWorking(on: .init(host: host, projectID: 7, iid: 11)))
+            if scenario == "failed" { throw ReviewChangeVerifier.Failure.invalidOutput }
+            if scenario == "reply" { gitlab.write("reply") }
+            if scenario == "approval" { gitlab.write("approved") }
+            if scenario == "push" { gitlab.write("head", changed) }
+            if ["handoff", "retarget-at-launch"].contains(scenario) { gitlab.write("race-at-handoff") }
+            if scenario == "stale-refs" || scenario == "retarget" { gitlab.write(scenario) }
+            if scenario == "disabled" { settings.automation.workflowRules[.reviewUpdate].mode = .off }
+            let focused = ["focused", "handoff", "retarget-at-launch"].contains(scenario)
+            return .init(reviewedHead: reviewed, currentHead: scenario == "wrong-head" ? changed : rebased,
+                decision: focused ? .review : scenario == "uncertain" ? .uncertain : .skip,
+                locations: focused ? [.init(path: "Client.swift", line: 9)] : [])
+        }
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator,
+            verifyReviewChange: verify)
         automation.onRemoteChange = { refreshRequests += 1 }
         func poll() async -> [MergeWorkflowEvent] {
             var events: [MergeWorkflowEvent] = []
-            await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600) {
+            await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600,
+                               pendingReviewChecks: automation.entries.map(\.event)) {
                 events.append($0)
             }
             return events
@@ -265,21 +302,140 @@ import Testing
         #expect(baseline.isEmpty)
         gitlab.write("head", rebased)
         let rebasedEvent = try #require(await poll().first)
-        #expect(rebasedEvent.context.contains("Do not review the code again"))
-        gitlab.write("race-at-handoff")
         try await dispatch(rebasedEvent)
+        #expect(try JSONDecoder().decode(ReviewVerdict.self, from: Data(contentsOf: verdictFile)) == verdict)
+        #expect(checks == (scenario == "clean" ? 0 : 1))
+        if ["focused", "uncertain", "failed", "wrong-head", "stale-refs"].contains(scenario) {
+            let handoff = try #require(settings.assistantHandoffs.first)
+            #expect(settings.assistantHandoffs.count == 1)
+            #expect(handoff.expectedHeadSHA == rebased)
+            #expect(handoff.reviewLaunchReasons == (scenario == "focused" ? [.integrationRisk] : [.integrationUncertain]))
+            #expect(handoff.prompt.contains("Client.swift"))
+            #expect(handoff.prompt.contains("Client.swift:9") == (scenario == "focused"))
+            #expect(handoff.prompt.components(separatedBy: "Focus on these changed locations").count == 2)
+            #expect(handoff.prompt.contains("integration risks"))
+            #expect(!handoff.prompt.contains("entire current MR diff"))
+            #expect(await poll().isEmpty)
+            return
+        }
         #expect(automation.entries.first?.state == .skipped)
-        #expect(settings.assistantHandoffs.count == 0)
-        #expect(refreshRequests == 1)
-
+        #expect(settings.assistantHandoffs.isEmpty)
+        if ["clean", "verified-clean"].contains(scenario) {
+            #expect(automation.entries.first?.summary?.isEmpty == false)
+            #expect(automation.entries.first?.event.reviewUpdateReasons == [.noRelevantChanges])
+            #expect(automation.entries.first?.event.reviewCheck == nil)
+            #expect(automation.entries.first?.event.context.contains("Incremental re-review") == false)
+            let restored = MergeWorkflowAutomation(settings: SettingsManager(defaults: defaults),
+                glab: glab, jobCoordinator: coordinator, verifyReviewChange: verify)
+            restored.startNext()
+            #expect(!restored.hasActiveWork)
+            #expect(await poll().isEmpty)
+        } else {
+            #expect(automation.entries.first?.event.reviewUpdateReasons != [.noRelevantChanges])
+            if scenario == "approval" || scenario == "disabled" { return }
+            #expect(refreshRequests > 0)
+            if scenario == "reply" {
+                let followup = try #require(await poll().first)
+                #expect(followup.reviewUpdateReasons == [.discussionsChanged])
+                #expect(followup.context.contains("integration risks") && followup.context.contains("Client.swift"))
+                #expect(followup.context.contains("11") && !followup.context.contains("Assess only these notes"))
+                return
+            }
+            if scenario == "retarget" || scenario == "retarget-at-launch" {
+                let followup = try #require(await poll().first)
+                #expect(followup.reviewUpdateReasons == [.targetChanged])
+                #expect(followup.context.contains("entire current diff"))
+                return
+            }
+        }
+        gitlab.write("head", changed)
         let changedEvent = try #require(await poll().first)
         #expect(changedEvent.mergeRequest.sha == changed)
         #expect(changedEvent.context.contains("Incremental re-review"))
-        #expect(!changedEvent.context.contains("Do not review the code again"))
+        #expect(changedEvent.reviewUpdateReasons == [.headChanged])
         try await dispatch(changedEvent)
         let handoff = try #require(settings.assistantHandoffs.last)
         #expect(handoff.expectedHeadSHA == changed)
         #expect(handoff.prompt.contains("Incremental re-review"))
+        #expect(handoff.prompt.contains("Client.swift:9"))
+        #expect(checks == (scenario == "clean" ? 0 : 1))
+    }
+
+    @Test func restoredReviewCheckUsesOneMRSlotAndCanBeCancelledWithoutBlockingAnotherMR() async throws {
+        let suite = "WorkflowReviewCheck.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
+        let user = GitLabAuthenticatedUser(id: 1, username: "me")
+        let head = String(repeating: "b", count: 40)
+        func request(_ iid: Int) -> String {
+            """
+            {"project_id":7,"iid":\(iid),"author":{"id":2,"username":"author","name":"Author"},
+            "title":"Review","web_url":"https://\(host)/team/repo/-/merge_requests/\(iid)","state":"opened",
+            "draft":false,"sha":"\(head)","source_branch":"feature","target_branch":"main","labels":[]}
+            """
+        }
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        gitlab.handler = { call in
+            #expect(call.method == "GET")
+            switch call.endpoint {
+            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
+            case "/projects/7/merge_requests/11": return InMemoryGitLab.output(request(11))
+            case "/projects/7/merge_requests/12": return InMemoryGitLab.output(request(12))
+            case let path where path.hasSuffix("/approvals"): return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+            case let path where path.contains("/discussions?"): return InMemoryGitLab.output("[]")
+            default: return try gitlab.unexpected(call)
+            }
+        }
+        let glab = gitlab.service(host: host, username: user.username)
+        let initial = SettingsManager(defaults: defaults)
+        initial.automation.applyPreset(.full, for: .codex)
+        initial.glabPath = glab.glabPath
+        let check = ReviewChangeCheck(reviewedHead: String(repeating: "a", count: 40), currentHead: head,
+            reviewedBase: nil, currentBase: nil, paths: [], discussionFingerprint: try #require(ReviewVerdict.fingerprint([])))
+        func event(_ iid: Int) throws -> MergeWorkflowEvent {
+            .init(kind: .reviewUpdate, mergeRequest: try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(request(iid).utf8)),
+                identity: "check-\(iid)", context: "Check changes", reviewUpdateReasons: [.headChangedSameDiff], reviewCheck: check)
+        }
+        let first = try event(11)
+        initial.workflowActivity = [.init(id: first.identity, event: first, createdAt: .now, host: host,
+            user: user, state: .running, preparedReviewJobID: UUID())]
+        #expect(initial.save())
+        let settings = SettingsManager(defaults: defaults)
+        let coordinator = AssistantJobCoordinator(maximumConcurrentJobs: 2, healthStore: AssistantCLIHealthStore(defaults: defaults))
+        var checked: [Int] = []
+        var held: CheckedContinuation<Void, Never>?
+        defer { held?.resume() }
+        let verify: ReviewChangeVerifier.Verify = { input, _ in
+            checked.append(input.iid)
+            if input.iid == 11 { await withCheckedContinuation { held = $0 } }
+            return .init(reviewedHead: check.reviewedHead, currentHead: head, decision: .skip, locations: [])
+        }
+        let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator,
+            verifyReviewChange: verify)
+        let target = MRAutomationScope.Target.mergeRequest(host: host, username: user.username, projectID: 7, iid: 11)
+        #expect(automation.entries.first?.state == .queued)
+        automation.startNext()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while held == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(held != nil)
+        automation.receive(first, host: host, user: user)
+        automation.receive(try event(12), host: host, user: user)
+        automation.startNext()
+        while automation.entries.first?.state != .skipped, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(checked == [11, 12])
+        #expect(automation.isRunning(for: target))
+        #expect(automation.entries.first?.event.reviewUpdateReasons == [.noRelevantChanges])
+        automation.cancelWork(for: [target])
+        held?.resume()
+        held = nil
+        while automation.hasActiveWork, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!automation.hasActiveWork && settings.assistantHandoffs.isEmpty)
+        #expect(automation.entries.last?.state == .skipped)
+        #expect(automation.entries.last?.event.reviewUpdateReasons != [.noRelevantChanges])
     }
 
     @Test(arguments: ["allowed", "late-claim", "user-stop", "late-user-stop", "late-account", "disabled", "workflow-allowed", "workflow-label", "workflow-branch", "review-off", "missing-head", "invalid-head", "unknown-state", "closed-context", "changed-head"])
@@ -704,9 +860,10 @@ import Testing
             while automation.entries.isEmpty, ContinuousClock.now < eventDeadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
-            let context = try #require(automation.entries.first?.event.context)
-            #expect(context.contains("identical") == !diagnosed)
-            #expect(context.contains(reviewedHead) == !diagnosed)
+            let entry = try #require(automation.entries.first)
+            #expect(entry.event.reviewUpdateReasons == (diagnosed ? [.headChanged] : [.noRelevantChanges]))
+            #expect(entry.state == (diagnosed ? .preview : .skipped))
+            #expect(entry.event.context.contains(reviewedHead) == !diagnosed)
             return
         }
         if route.hasPrefix("manual-") {
@@ -779,7 +936,7 @@ import Testing
             case "/merge_requests?scope=created_by_me&state=opened&with_merge_status_recheck=true&per_page=100":
                 return InMemoryGitLab.output("[]")
             case "/projects/7/merge_requests/11/raw_diffs":
-                return InMemoryGitLab.output("diff --git a/A b/A\n@@ -1,2 +1,3 @@\n context\n+reviewed\n")
+                return InMemoryGitLab.output("diff --git a/A b/A\n@@ -1 +1,2 @@\n context\n+reviewed\n")
             case let path where path.hasPrefix("/projects/7/merge_requests?"): return InMemoryGitLab.output("[]")
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"reviewed"}]"#)

@@ -301,6 +301,8 @@ enum AssistantAutomationRunner {
     struct PreparedWorkflowReview {
         let jobID: UUID
         let user: GitLabAuthenticatedUser
+        /// A verifier can narrow a review only for the request it inspected.
+        var checkedRequest: GitLabMergeRequest? = nil
 
         @MainActor static func hasExecutionEvidence(for jobID: UUID) -> Bool {
             let workspace = InstallationStorage.current.runs.appending(path: jobID.uuidString, directoryHint: .isDirectory)
@@ -343,7 +345,7 @@ enum AssistantAutomationRunner {
         }
     }
 
-    private static let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { handoff, settings in
+    static let coordinator = AssistantJobCoordinator(cleanupAfterCompletion: { handoff, settings in
         await AssistantRunReclamation.reclaimGeneratedFiles(after: handoff) {
             guard settings.automaticActionsAllowed else { return false }
             let owners = settings.assistantHandoffs.filter {
@@ -589,6 +591,9 @@ enum AssistantAutomationRunner {
             }
             if let preparedWorkflowReview, snapshot.user != preparedWorkflowReview.user {
                 throw AssistantJobExecutor.ExecutionError.wrongAccount
+            }
+            if let checked = preparedWorkflowReview?.checkedRequest, !checked.matchesReviewContext(of: snapshot.request) {
+                throw AssistantJobExecutor.ExecutionError.headChanged
             }
             if !manual, automaticRetryIdentity != nil || agentContextRestart != nil, let retryOf,
                let parent = settings.assistantHandoffs.first(where: { $0.id == retryOf }) {

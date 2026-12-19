@@ -32,6 +32,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Gotowość do ponownego przeglądu"}}
       }
     },
+    "assistantUsagePurposeReviewChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check whether code needs another review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ocena potrzeby ponownego przeglądu kodu"}}
+      }
+    },
     "assistantUsagePurposeManualFeedback": {
       "extractionState": "manual",
       "localizations": {

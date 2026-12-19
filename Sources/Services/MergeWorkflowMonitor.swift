@@ -54,11 +54,20 @@ final class MergeWorkflowMonitor {
         var reviewCoverageEpoch: Int? = nil
         var lastObservedVerdictDigest: String? = nil
         /// The head, MR diff content and discussion text your last covering verdict assessed.
-        /// Later passes review only what changed since, so unrelated edits never reopen the whole MR.
         var reviewedHead: String? = nil
         // Legacy reviewedDiffDigest values were saved without confirming the head after the diff read.
         var reviewedDiff: ReviewDiffSnapshot? = nil
         var reviewedNoteRevisions: [Int: String]? = nil
+        /// Keep watching an equivalent or still-unverified head for later comments,
+        /// description edits and retargets. This is never a review or approval.
+        var replay: Replay? = nil
+    }
+
+    private struct Replay: Codable, Equatable {
+        let head: String
+        let targetBranch: String
+        let targetProjectID: Int?
+        let base: String?
     }
 
     private struct BlockerCheckpoint: Codable, Equatable {
@@ -92,14 +101,14 @@ final class MergeWorkflowMonitor {
             _ kind: MergeWorkflowTrigger, token: String, context: String,
             pipelineProjectID: Int? = nil, pipelineID: Int? = nil, jobID: Int? = nil,
             isInfrastructureFailure: Bool = false, noteIDs: [Int] = [], failedPipelineJobIDs: [Int]? = nil,
-            reviewUpdateReasons: [ReviewLaunchReason]? = nil
+            reviewUpdateReasons: [ReviewLaunchReason]? = nil, reviewCheck: ReviewChangeCheck? = nil
         ) -> MergeWorkflowEvent {
             MergeWorkflowEvent(
                 kind: kind, mergeRequest: request,
                 identity: "\(account.host)|\(account.userID)|\(kind.rawValue)|\(request.projectID)!\(request.iid)|\(token)",
                 context: context, pipelineProjectID: pipelineProjectID, pipelineID: pipelineID, jobID: jobID,
                 isInfrastructureFailure: isInfrastructureFailure, noteIDs: noteIDs, failedPipelineJobIDs: failedPipelineJobIDs,
-                reviewUpdateReasons: reviewUpdateReasons
+                reviewUpdateReasons: reviewUpdateReasons, reviewCheck: reviewCheck
             )
         }
     }
@@ -125,6 +134,7 @@ final class MergeWorkflowMonitor {
         trackedReviews: Set<AssistantAutomationRunner.MergeRequestWork> = [],
         automationScope: MRAutomationScope = .init(),
         reviewHistory: [AssistantAutomationRunner.Handoff] = [],
+        pendingReviewChecks: [MergeWorkflowEvent] = [],
         isCurrent: @MainActor () -> Bool = { true },
         deliver: @MainActor (MergeWorkflowEvent) -> Void
     ) async {
@@ -196,7 +206,8 @@ final class MergeWorkflowMonitor {
 
         if enabled.contains(.reviewUpdate) {
             events.append(contentsOf: await reviewUpdates(glab: glab, account: account, baselines: &next, tracked: trackedReviews, ownedKeys: ownedKeys,
-                automationScope: automationScope, username: user.username, reviewHistory: reviewHistory))
+                automationScope: automationScope, username: user.username, reviewHistory: reviewHistory,
+                pendingReviewChecks: pendingReviewChecks))
         } else {
             next.reviews.removeAll()
         }
@@ -403,7 +414,8 @@ final class MergeWorkflowMonitor {
     private func reviewUpdates(
         glab: GlabService, account: Account, baselines: inout Baselines,
         tracked: Set<AssistantAutomationRunner.MergeRequestWork>, ownedKeys: Set<String>,
-        automationScope: MRAutomationScope, username: String, reviewHistory: [AssistantAutomationRunner.Handoff]
+        automationScope: MRAutomationScope, username: String, reviewHistory: [AssistantAutomationRunner.Handoff],
+        pendingReviewChecks: [MergeWorkflowEvent]
     ) async -> [MergeWorkflowEvent] {
         let assigned = try? await glab.fetchReviewAssignedMergeRequests(userID: account.userID, host: account.host)
         var candidates = assigned ?? []
@@ -506,10 +518,13 @@ final class MergeWorkflowMonitor {
                 return !EvidenceContext(savedVerdict: .init(previousDigest))
                     .binds(to: .init(savedVerdict: .init($0)), policy: .savedVerdict)
             } ?? false
+            if previous.replay?.head != head || verdict?.headSHA == head { previous.replay = nil }
             let changedTarget = await changedReviewTarget(request, run: verdictRun, verdict: verdict, host: account.host, glab: glab)
-            let covered = changedTarget == nil
-                ? reviewCoverage(request, discussions: discussions, account: account, verdict: verdict)
-                : false
+            let updatingReview = verdict?.headSHA != head && previous.reviewedHead != nil
+                && previous.reviewedHead == verdict?.headSHA
+            let sameReview = previous.reviewedHead == verdict?.headSHA && !changedVerdict
+            let targetChanged = changedTarget != nil || (sameReview && Self.targetChanged(request, since: previous))
+            let covered = targetChanged ? false : reviewCoverage(request, discussions: discussions, account: account, verdict: verdict)
             if changedVerdict || (covered == true && previous.reviewWasCovered != true) {
                 previous.reviewCoverageEpoch = (previous.reviewCoverageEpoch ?? 0) + 1
             }
@@ -521,23 +536,24 @@ final class MergeWorkflowMonitor {
                 let revisions = MergeRequestDiffDigest.noteRevisions(GitLabMergeRequestDiscussion.activeForReview(discussions),
                         excludingAuthor: account.userID)
                 // A failed read leaves no digest, so a later head change is never mistaken for a rebase.
-                if !EvidenceContext.sameHead(previous.reviewedDiff?.headSHA, head) {
+                if changedVerdict || previous.reviewedDiff?.rawDigest == nil || !EvidenceContext.sameHead(previous.reviewedDiff?.headSHA, head) {
                     previous.reviewedDiff = try? await glab.fetchReviewDiffSnapshot(for: request, host: account.host)
                 }
                 previous.reviewedHead = head
                 previous.reviewedNoteRevisions = revisions
             }
-            // A no-findings review may finish and lose its current head between two polls.
-            // Its authenticated completion can establish earlier coverage without borrowing the live diff or notes.
+            // A review can finish between polls or while our approval is still
+            // active. Only its authenticated result can recover a missing baseline.
             var recoveredReview = false
-            if !previous.hasReviewed, !hasReviewEvidence, previous.reviewedHead == nil,
-               let verdict, verdict.version == 1, !EvidenceContext.sameHead(verdict.headSHA, head),
+            if let verdict, verdict.version == 1, !EvidenceContext.sameHead(verdict.headSHA, head),
+               previous.reviewedHead != verdict.headSHA,
                let verdictRun, verdictRun.execution?.state == .succeeded,
                AssistantJobJournal.reviewVerdict(for: verdictRun) == verdict {
+                recoveredReview = (!previous.hasReviewed && !hasReviewEvidence) || previous.head != head
                 previous.reviewedHead = verdict.headSHA
                 previous.reviewedDiff = nil
                 previous.reviewedNoteRevisions = nil
-                recoveredReview = true
+                previous.replay = nil
             }
             let externallySuperseded = covered != true && reviewHistory.contains { job in
                 guard job.key.work.host == account.host, job.key.username == username,
@@ -556,10 +572,26 @@ final class MergeWorkflowMonitor {
                     to: MergeRequestDiffDigest.noteRevisions(GitLabMergeRequestDiscussion.activeForReview(discussions),
                         excludingAuthor: account.userID))
             } else { [Int]() }
+            // Returning to an already reported SHA can clear the replay marker.
+            // Keep comparing text to the original review without transferring its verdict.
+            let hasReviewBaseline = updatingReview || (recoveredReview && verdict?.semanticContextFingerprint != nil)
+            let checkText = hasReviewBaseline && (previous.head != head || verdict?.semanticContextFingerprint != nil)
+            let replayTextChange: String? = if checkText, let verdict, let discussions,
+                let fingerprint = ReviewVerdict.fingerprint(discussions),
+                verdict.requiresFreshReview(forSemanticContext: request.semanticContextFingerprint)
+                    || !verdict.covers(head: verdict.headSHA, discussions: discussions, reviewerID: account.userID,
+                        publishedDrafts: ReviewVerdictStore.seenDrafts(host: account.host, projectID: request.projectID,
+                            iid: request.iid, in: verdictDirectory)) {
+                UserAttentionSnapshot.digest([head, request.semanticContextFingerprint, fingerprint].joined(separator: "|"))
+            } else { nil }
             let staleEvidence = if let changedTarget {
                 "target-" + UserAttentionSnapshot.digest("\(changedTarget.targetProjectID)|\(changedTarget.targetBranch)|\(changedTarget.baseSHA)")
+            } else if targetChanged {
+                "target-" + UserAttentionSnapshot.digest("\(request.targetProjectID ?? 0)|\(request.targetBranch)|\(request.evidenceTarget?.base ?? "")|\(head)")
             } else if externallySuperseded {
                 "external-push-" + head
+            } else if let replayTextChange {
+                replayTextChange
             } else {
                 await staleReviewContext(request, discussions: discussions, glab: glab,
                     account: account, verdict: verdict, changedActiveNotes: changedActiveNotes)
@@ -568,7 +600,7 @@ final class MergeWorkflowMonitor {
             let targetReviewInstructions = "The MR target or diff base changed. Review the entire current diff and discussions, including files previously reviewed, and record a fresh verdict."
             let metadataNeedsReview = staleContext != nil
                 && verdict?.requiresFreshReview(forSemanticContext: request.semanticContextFingerprint) == true
-            let staleReason: ReviewLaunchReason = if changedTarget != nil {
+            let staleReason: ReviewLaunchReason = if targetChanged {
                 .targetChanged
             } else if externallySuperseded {
                 .pushedDuringReview
@@ -585,7 +617,7 @@ final class MergeWorkflowMonitor {
                 if let staleContext {
                     let observation = Observation(glab: glab, account: account, request: request)
                     events.append(observation.event(.reviewUpdate, token: head + "-context-" + staleContext,
-                        context: changedTarget != nil ? targetReviewInstructions
+                        context: targetChanged ? targetReviewInstructions
                             : externallySuperseded ? supersededInstructions
                             : metadataNeedsReview ? IncrementalReviewScope.metadataReviewInstructions
                             : "Your recorded review does not cover the current discussion content at this head. Recheck current discussions and record a fresh review verdict.",
@@ -635,29 +667,76 @@ final class MergeWorkflowMonitor {
                 var scope = IncrementalReviewScope(currentHead: head)
                 let observedReviewHead = EvidenceContext.sameHead(previous.head, diagnosedHead) ? nil : previous.head
                 let reviewedBaseline = EvidenceContext.sameHead(previous.reviewedHead, head) ? observedReviewHead : previous.reviewedHead ?? observedReviewHead
-                if changedHead, changedTarget == nil, !externallySuperseded, let reviewed = reviewedBaseline {
+                var reviewCheck: ReviewChangeCheck?
+                var skipReplay = false
+                if changedHead, !targetChanged, !externallySuperseded, let reviewed = reviewedBaseline {
                     scope.reviewedHead = reviewed
-                    if let reviewedDiff = previous.reviewedDiff,
-                       reviewedDiff.evidenceContext.binds(to: .init(head: reviewed), policy: .head),
-                       let currentDiff = try? await glab.fetchReviewDiffSnapshot(for: request, host: account.host) {
-                        scope.diffUnchanged = reviewedDiff.evidenceContext.binds(to: currentDiff.evidenceContext, policy: .reviewDiff)
+                    let prior = previous.reviewedDiff.flatMap { $0.headSHA == reviewed ? $0 : nil }
+                    var base = request.evidenceTarget?.base
+                    if let prior {
+                        do {
+                            let current = try await glab.fetchReviewDiffSnapshot(for: request, host: account.host)
+                            scope.diffComparison = current.comparison(with: prior)
+                            scope.changedPaths = scope.diffComparison == .changed
+                                ? current.changedLocations(since: prior) : current.changedPaths(since: prior)
+                            base = current.baseSHA
+                        } catch AssistantJobExecutor.ExecutionError.headChanged {
+                            // Leave the checkpoint intact. The next poll will see
+                            // the new head, target or requirements as one change.
+                            continue
+                        } catch {
+                            scope.diffComparison = .unavailable
+                        }
                     }
+                    // A code-only decision must never consume a separate reason to review.
+                    if hasReviewBaseline, staleContext == nil, ids.isEmpty, changedActiveNotes.isEmpty,
+                       let discussions, let fingerprint = ReviewVerdict.fingerprint(discussions),
+                       verdict?.semanticContextFingerprint == request.semanticContextFingerprint,
+                       scope.diffComparison != .changed, GlabService.isFullGitSHA(reviewed), GlabService.isFullGitSHA(head) {
+                        previous.replay = Replay(head: head, targetBranch: request.targetBranch,
+                            targetProjectID: request.targetProjectID, base: base)
+                        if scope.diffComparison == .unchanged {
+                            skipReplay = true
+                        } else {
+                            let reviewedBase = prior?.baseSHA ?? verdictRun.flatMap { AssistantJobJournal.targetForReviewUpdates(for: $0)?.baseSHA }
+                            reviewCheck = ReviewChangeCheck(reviewedHead: reviewed, currentHead: head, reviewedBase: reviewedBase,
+                                currentBase: base, paths: scope.changedPaths, discussionFingerprint: fingerprint)
+                            // The decision supplies the most precise available locations.
+                            scope.changedPaths = []
+                        }
+                    }
+                } else if previous.replay != nil, !targetChanged, !externallySuperseded,
+                          let pending = pendingReviewChecks.first(where: {
+                              $0.mergeRequest.webURL == request.webURL && $0.reviewCheck?.currentHead == head
+                                  && $0.reviewCheck?.reviewedHead == previous.reviewedHead
+                          })?.reviewCheck {
+                    // A reply can supersede an in-flight check. Its review must
+                    // still cover the unverified integration as well as the reply.
+                    scope.reviewedHead = pending.reviewedHead
+                    scope.changedPaths = pending.paths
                 }
                 scope.changedNoteIDs = changedActiveNotes
                 var parts: [String] = []
                 var reasons: [ReviewLaunchReason] = []
                 if changedHead {
-                    reasons.append(externallySuperseded ? .pushedDuringReview : .headChanged)
-                    parts.append(scope.reviewedHead == nil
-                        ? "The MR head changed. Review the current diff and discussions at this head."
-                        : "The MR head changed after your recorded review.")
+                    let sameEdits = scope.diffComparison == .unchanged || scope.diffComparison == .uncertain
+                    let reason: ReviewLaunchReason = sameEdits ? .headChangedSameDiff : .headChanged
+                    if skipReplay, let reviewed = scope.reviewedHead {
+                        reasons.append(.noRelevantChanges)
+                        parts.append("The reviewed patch at \(reviewed) is unchanged at \(head). No new review is required.")
+                    } else {
+                        reasons.append(externallySuperseded ? .pushedDuringReview : reason)
+                        parts.append(scope.reviewedHead == nil
+                            ? "The MR head changed. Review the current diff and discussions at this head."
+                            : "The MR head changed after your recorded review.")
+                    }
                 }
                 if !ids.isEmpty {
                     reasons.append(.authorReplied)
                     parts.append("The author replied after your review comments. Recheck reply note IDs: "
                         + ids.map(String.init).joined(separator: ", ") + ".")
                 }
-                if changedTarget != nil {
+                if targetChanged {
                     parts.append(targetReviewInstructions)
                 } else if externallySuperseded {
                     parts.append(supersededInstructions)
@@ -666,9 +745,11 @@ final class MergeWorkflowMonitor {
                 } else if staleUnreported {
                     parts.append("Your recorded review does not cover the current discussion content. Record a fresh verdict after checking what changed.")
                 }
-                let scoped = metadataNeedsReview || changedTarget != nil ? "" : scope.instructions(for: glab.provider)
+                let scoped = targetChanged || externallySuperseded || (metadataNeedsReview && scope.reviewedHead == nil)
+                    ? "" : scope.instructions(for: glab.provider)
                 if !scoped.isEmpty { parts.append(scoped) }
-                let onlyOwnOrRemoved = staleUnreported && changedTarget == nil && !metadataNeedsReview && !changedHead && ids.isEmpty && scope.changedNoteIDs.isEmpty
+                let onlyOwnOrRemoved = staleUnreported && !targetChanged && !metadataNeedsReview && !changedHead
+                    && scope.reviewedHead == nil && ids.isEmpty && scope.changedNoteIDs.isEmpty
                     && previous.reviewedNoteRevisions != nil
                 if onlyOwnOrRemoved {
                     parts.append("No other participant's note was added or edited since your review. Do not review again; confirm your verdict for the current discussions.")
@@ -680,7 +761,7 @@ final class MergeWorkflowMonitor {
                 }
                 let context = parts.joined(separator: " ")
                 events.append(observation.event(.reviewUpdate, token: token, context: context, noteIDs: ids,
-                    reviewUpdateReasons: reasons))
+                    reviewUpdateReasons: reasons, reviewCheck: reviewCheck))
                 if let staleContext {
                     previous.reportedEvidenceContexts = (previous.reportedEvidenceContexts ?? []).union([staleContext])
                 }
@@ -690,6 +771,16 @@ final class MergeWorkflowMonitor {
             baselines.reviews[key] = previous
         }
         return events
+    }
+
+    private static func targetChanged(_ request: GitLabMergeRequest, since previous: ReviewCheckpoint) -> Bool {
+        let branch = previous.replay?.targetBranch ?? previous.reviewedDiff?.targetBranch
+        let project = previous.replay?.targetProjectID ?? previous.reviewedDiff?.targetProjectID
+        if let branch, request.targetBranch != branch { return true }
+        if let project, let current = request.targetProjectID, current != project { return true }
+        let sameHeadBase = previous.reviewedDiff.flatMap { $0.headSHA == request.sha ? $0.baseSHA : nil }
+        if let base = previous.replay?.base ?? sameHeadBase, let current = request.evidenceTarget?.base, current != base { return true }
+        return false
     }
 
     private func changedReviewTarget(_ request: GitLabMergeRequest, run: AssistantAutomationRunner.Handoff?,

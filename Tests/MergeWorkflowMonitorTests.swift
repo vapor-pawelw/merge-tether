@@ -268,7 +268,7 @@ struct MergeWorkflowMonitorTests {
         #expect(events.count == 2)
     }
 
-    @Test func reReviewAfterAPushNamesTheReviewedHeadAndRecognizesARebase() async throws {
+    @Test func shiftedPatchAsksForVerificationButANewEditNeedsIncrementalReview() async throws {
         let reviewed = String(repeating: "a", count: 40)
         let fixture = try FreshnessFixture(request: mergeRequest(13, sha: reviewed, author: 2))
         defer { fixture.cleanUp() }
@@ -281,26 +281,90 @@ struct MergeWorkflowMonitorTests {
         // A rebase moves blob IDs and hunk offsets but keeps the MR's own changes.
         let rebased = String(repeating: "b", count: 40)
         try fixture.write("request", mergeRequest(13, sha: rebased, author: 2))
-        try fixture.write("diff", "diff --git a/A b/A\nindex 3333333..4444444 100644\n@@ -10,2 +10,3 @@\n context\n+added line\n")
+        try fixture.write("diff", "diff --git a/A b/A\nindex 3333333..4444444 100644\n@@ -10 +10,2 @@\n context\n+added line\n")
         await fixture.poll(monitor) { events.append($0) }
         #expect(events.count == 1)
         let rebaseContext = try #require(events.last?.context)
-        #expect(events.last?.reviewUpdateReasons == [.headChanged])
-        #expect(rebaseContext.contains(reviewed) && rebaseContext.contains("identical"))
-        #expect(rebaseContext.contains("raise no new code findings"))
+        #expect(events.last?.reviewUpdateReasons == [.headChangedSameDiff])
+        #expect(rebaseContext.contains(reviewed) && rebaseContext.contains("integration risks"))
+        #expect(events.last?.reviewCheck?.paths == ["A"])
+        #expect(events.last?.reviewCheck?.reviewedHead == reviewed)
+        #expect(!rebaseContext.contains("entire current MR diff"))
 
         // Real code changes are reviewed incrementally against the head the verdict covered.
         let changed = String(repeating: "c", count: 40)
         try fixture.write("request", mergeRequest(13, sha: changed, author: 2))
-        try fixture.write("diff", "diff --git a/A b/A\n@@ -1,2 +1,4 @@\n context\n+added line\n+another line\n")
+        try fixture.write("diff", "diff --git a/A b/A\n@@ -1 +1,3 @@\n context\n+added line\n+another line\n")
         await fixture.poll(monitor) { events.append($0) }
         #expect(events.count == 2)
         let incremental = try #require(events.last?.context)
+        #expect(events.last?.reviewUpdateReasons == [.headChanged])
         #expect(incremental.contains("Incremental re-review") && incremental.contains(reviewed) && !incremental.contains("identical"))
+        #expect(!incremental.contains("entire current MR diff"))
+        #expect(events.last?.reviewCheck == nil)
     }
 
     @Test(arguments: [false, true])
-    func reviewUpdateRecordsAnAuthorReplyAlongsideAnyHeadChange(_ push: Bool) async throws {
+    func cleanGitHubBaseMergeSkipsReviewOnlyWithStableEvidenceAcrossRestarts(_ baseMovesDuringRead: Bool) async throws {
+        let github = InMemoryGitHub()
+        defer { github.cleanup() }
+        let suite = "GitHubReviewUpdate.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        github.pendingReview = nil
+        let service = try await github.connect()
+        let user = GitLabAuthenticatedUser(id: github.userID, username: github.login)
+        let before = try await service.fetchMergeRequest(projectID: github.project, iid: github.iid, host: github.host)
+        let run = AssistantAutomationRunner.Handoff(id: UUID(),
+            key: .init(assistant: .codex, work: .init(host: github.host, projectID: github.project, iid: github.iid),
+                username: user.username, workspace: "", access: .gitLabRead),
+            title: "Review", prompt: "Review", createdAt: Date(), allowsPush: false,
+            execution: .init(state: .succeeded), workflow: .review, expectedHeadSHA: github.head, accountUserID: user.id)
+        defer { try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: run.id)) }
+        let verdict = ReviewVerdict(version: 1, host: github.host, projectID: github.project, iid: github.iid,
+            headSHA: github.head, verdict: .noObjections, discussionFingerprint: ReviewVerdict.fingerprint([]),
+            username: user.username, userID: user.id, runID: run.id, semanticContextFingerprint: before.semanticContextFingerprint)
+        try await AssistantJobJournal.save(.init(result: .init(status: .succeeded, summary: "Reviewed"), output: ""),
+            for: run, reviewVerdict: verdict, reviewTarget: ReviewTargetBinding(before))
+        let reviewedTarget = try #require(AssistantJobJournal.reviewTarget(for: run))
+        try ReviewVerdictStore.saveAuthenticatedVerdict(verdict, in: github.directory)
+        github.additionalEndpoint = { [unowned github] endpoint, args, _ in
+            guard endpoint == "repos/org/example/pulls/13", args.contains("Accept: application/vnd.github.diff") else {
+                throw InMemoryGitHub.Failure.unexpected
+            }
+            if baseMovesDuringRead, github.head != verdict.headSHA { github.base = String(repeating: "e", count: 40) }
+            return Data("diff --git a/A b/A\n--- a/A\n+++ b/A\n@@ -1 +1,2 @@\n context\n+added\n".utf8)
+        }
+        func poll() async -> [MergeWorkflowEvent] {
+            let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: github.directory)
+            var events: [MergeWorkflowEvent] = []
+            await monitor.poll(glab: service, host: github.host, user: user, authored: [], enabled: [.reviewUpdate],
+                reviewSLA: 3600, reviewHistory: [run]) { events.append($0) }
+            return events
+        }
+
+        #expect(await poll().isEmpty)
+        github.head = String(repeating: "c", count: 40)
+        github.base = String(repeating: "d", count: 40)
+        if baseMovesDuringRead {
+            // The diff read crossed two versions. Wait for a coherent observation
+            // before consuming this source head, even across a restart.
+            #expect(await poll().isEmpty)
+        }
+        let events = await poll()
+        let event = try #require(events.first)
+        #expect(events.count == 1)
+        #expect(event.reviewUpdateReasons == [.noRelevantChanges])
+        #expect(!event.context.contains("entire current MR diff"))
+        #expect(event.reviewCheck == nil)
+        #expect(event.context.contains(verdict.headSHA) && event.context.contains(github.head))
+        #expect(!AutomaticApprovalGate.permits(event.mergeRequest, head: github.head, reviewed: reviewedTarget))
+        #expect(await poll().isEmpty)
+        #expect(github.operations.isEmpty)
+    }
+
+    @Test(arguments: ["reply-only", "rebase", "code-change"])
+    func reviewUpdateRecordsAnAuthorReplyAlongsideAnyHeadChange(_ update: String) async throws {
         let head = String(repeating: "a", count: 40)
         let fixture = try FreshnessFixture(request: mergeRequest(13, sha: head, author: 2))
         defer { fixture.cleanUp() }
@@ -314,14 +378,140 @@ struct MergeWorkflowMonitorTests {
 
         let changed = String(original.dropLast(3)) + #",{"id":102,"author":{"id":2},"system":false,"body":"I added a test"}]}]"#
         try fixture.write("threads", changed)
-        if push {
+        if update != "reply-only" {
             try fixture.write("request", mergeRequest(13, sha: String(repeating: "b", count: 40), author: 2))
+        }
+        if update == "code-change" {
+            try fixture.write("diff", "diff --git a/A b/A\n@@ -1 +1,2 @@\n context\n+new code\n")
         }
         await fixture.poll(monitor) { events.append($0) }
         let event = try #require(events.first)
         #expect(events.count == 1)
         #expect(event.noteIDs == [102])
-        #expect(event.reviewUpdateReasons == (push ? [.headChanged, .authorReplied] : [.authorReplied]))
+        let reasons: [ReviewLaunchReason] = switch update {
+        case "rebase": [.headChangedSameDiff, .authorReplied]
+        case "code-change": [.headChanged, .authorReplied]
+        default: [.authorReplied]
+        }
+        #expect(event.reviewUpdateReasons == reasons)
+        #expect(event.reviewCheck == nil)
+        #expect(event.context.contains("Do not review unchanged code again") == (update != "code-change"))
+        #expect(!event.context.contains("entire current MR diff"))
+        #expect(event.context.contains("only what changed") == (update == "code-change"))
+    }
+
+    @Test(arguments: ["new-note", "edited-note", "title", "description", "retarget", "resolution"], [false, true])
+    func skippingACleanRebaseDoesNotConsumeLaterEvents(_ change: String, returningToSkippedHead: Bool) async throws {
+        let reviewed = String(repeating: "a", count: 40)
+        let head = String(repeating: "b", count: 40)
+        let fixture = try FreshnessFixture(request: mergeRequest(13, sha: reviewed, author: 2))
+        defer { fixture.cleanUp() }
+        try fixture.recordVerdict(threads: fixture.liveThreads)
+        func poll() async -> [MergeWorkflowEvent] {
+            var events: [MergeWorkflowEvent] = []
+            let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
+            await fixture.poll(monitor) { events.append($0) }
+            return events
+        }
+
+        #expect(await poll().isEmpty)
+        let rebased = mergeRequest(13, sha: head, author: 2)
+        try fixture.write("request", rebased)
+        let replay = try #require(await poll().first)
+        #expect(replay.reviewUpdateReasons == [.noRelevantChanges])
+        #expect(replay.reviewCheck == nil)
+        #expect(await poll().isEmpty)
+
+        if returningToSkippedHead {
+            try fixture.write("request", mergeRequest(13, sha: reviewed, author: 2))
+            #expect(await poll().isEmpty)
+            try fixture.write("request", rebased)
+            #expect(await poll().isEmpty)
+        }
+
+        let expected: ReviewLaunchReason
+        switch change {
+        case "description":
+            try fixture.write("request", rebased.replacingOccurrences(of: #""title":"Sample""#,
+                with: #""title":"Sample","description":"New requirement""#))
+            expected = .metadataChanged
+        case "title":
+            try fixture.write("request", rebased.replacingOccurrences(of: "Sample", with: "New acceptance criteria"))
+            expected = .metadataChanged
+        case "retarget":
+            try fixture.write("request", mergeRequest(13, sha: head, author: 2, target: "release"))
+            expected = .targetChanged
+        case "resolution":
+            try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "\"resolved\":false", with: "\"resolved\":true"))
+            #expect(await poll().isEmpty)
+            return
+        case "edited-note":
+            try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "Other reviewer's condition", with: "New detail"))
+            expected = .discussionsChanged
+        default:
+            try fixture.write("threads", String(fixture.liveThreads.dropLast()) + #",{"id":"other","notes":[{"id":999,"system":false,"author":{"id":3},"body":"New detail"}]}]"#)
+            expected = .discussionsChanged
+        }
+        let events = await poll()
+        let event = try #require(events.first)
+        #expect(events.count == 1)
+        #expect(event.reviewUpdateReasons == [expected])
+        #expect(event.identity != replay.identity)
+        #expect(event.reviewCheck == nil)
+        if expected == .discussionsChanged {
+            #expect(event.context.contains("Do not review unchanged code again"))
+        }
+        #expect(await poll().isEmpty)
+    }
+
+    @Test func aFreshReviewAfterRetargetingReplacesTheOldPatchEvenAtTheSameSHA() async throws {
+        let reviewed = String(repeating: "a", count: 40)
+        let fixture = try FreshnessFixture(request: mergeRequest(13, sha: reviewed, author: 2))
+        defer { fixture.cleanUp() }
+        try fixture.recordVerdict(threads: fixture.liveThreads)
+        func poll() async -> [MergeWorkflowEvent] {
+            var events: [MergeWorkflowEvent] = []
+            let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
+            await fixture.poll(monitor) { events.append($0) }
+            return events
+        }
+        #expect(await poll().isEmpty)
+        try fixture.write("request", mergeRequest(13, sha: reviewed, author: 2, target: "release"))
+        try fixture.write("diff", "diff --git a/B b/B\n@@ -0,0 +1 @@\n+release()\n")
+        #expect(await poll().first?.reviewUpdateReasons == [.targetChanged])
+        #expect(await poll().isEmpty)
+        try fixture.recordVerdict(threads: fixture.liveThreads, runID: UUID())
+        #expect(await poll().isEmpty)
+        try fixture.write("request", mergeRequest(13, sha: String(repeating: "b", count: 40), author: 2, target: "release"))
+        #expect(await poll().first?.reviewUpdateReasons == [.noRelevantChanges])
+    }
+
+    @Test(arguments: ["retarget", "metadata", "discussion"])
+    func independentChangesAreReviewedEvenAlongsideTheSamePatch(_ change: String) async throws {
+        let reviewed = String(repeating: "a", count: 40)
+        let head = String(repeating: "b", count: 40)
+        let fixture = try FreshnessFixture(request: mergeRequest(13, sha: reviewed, author: 2))
+        defer { fixture.cleanUp() }
+        try fixture.recordVerdict(threads: fixture.liveThreads)
+        let monitor = MergeWorkflowMonitor(defaults: fixture.defaults, verdictDirectory: fixture.verdictDirectory)
+        var events: [MergeWorkflowEvent] = []
+        await fixture.poll(monitor) { events.append($0) }
+
+        let target = change == "retarget" ? "release" : "parent"
+        let request = mergeRequest(13, sha: head, author: 2, target: target)
+        try fixture.write("request", change == "metadata"
+            ? request.replacingOccurrences(of: "Sample", with: "New requirements") : request)
+        if change == "discussion" {
+            try fixture.write("threads", fixture.liveThreads.replacingOccurrences(of: "Other reviewer's condition", with: "New question"))
+        }
+        await fixture.poll(monitor) { events.append($0) }
+        let event = try #require(events.first)
+        let reason: ReviewLaunchReason = change == "retarget" ? .targetChanged :
+            change == "metadata" ? .metadataChanged : .discussionsChanged
+        #expect(event.reviewUpdateReasons?.contains(reason) == true)
+        #expect(event.reviewCheck == nil)
+        #expect(event.context.contains("Review the entire current diff") == (change == "retarget"))
+        #expect(event.context.contains("Assess only these notes") == (change == "discussion"))
     }
 
     @Test(arguments: ["verified", "missing", "other-owner"])
@@ -472,7 +662,7 @@ struct MergeWorkflowMonitorTests {
         #expect(event.context.contains(reviewed))
     }
 
-    @Test(arguments: ["push-before-poll", "first-observation", "completion-observed-later", "unsigned", "diagnosis",
+    @Test(arguments: ["push-before-poll", "first-observation", "completion-observed-later", "approval-reset", "legacy", "unsigned", "diagnosis",
                       "external-push", "external-push-first", "unknown-push"])
     func completedNoFindingsReviewSchedulesPushBeforeMonitorObservesReviewedHead(_ scenario: String) async throws {
         let suite = "UnobservedReviewCompletion.\(UUID())"
@@ -488,13 +678,15 @@ struct MergeWorkflowMonitorTests {
         let gitlab = InMemoryGitLab()
         defer { gitlab.close() }
         gitlab.write("request", mergeRequest(13, sha: reviewed, author: 2))
+        if scenario == "approval-reset" { gitlab.write("approved") }
         gitlab.handler = { call in
             #expect(call.method == "GET")
             switch call.endpoint {
             case let path where path.contains("reviewer_id=1"):
                 return InMemoryGitLab.output("[\(gitlab.text("request"))]")
             case "/projects/7/merge_requests/13/approvals":
-                return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+                return InMemoryGitLab.output(gitlab.has("approved")
+                    ? #"{"approved_by":[{"user":{"id":1}}]}"# : #"{"approved_by":[]}"#)
             case let path where path.contains("/reviewers?"):
                 return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"unreviewed"}]"#)
             case let path where path.contains("/discussions?"):
@@ -533,9 +725,11 @@ struct MergeWorkflowMonitorTests {
             execution: execution, workflow: .review, manual: false, expectedHeadSHA: reviewed,
             taskIntent: scenario == "diagnosis" ? .pipelineDiagnosis : .review())
         defer { try? FileManager.default.removeItem(at: AssistantJobJournal.checkpointURL(for: run.id)) }
+        let prior = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(mergeRequest(13, sha: reviewed, author: 2).utf8))
         let verdict = ReviewVerdict(version: 1, host: host, projectID: work.projectID, iid: work.iid, headSHA: reviewed,
             verdict: .noObjections, discussionFingerprint: ReviewVerdict.fingerprint([]),
-            username: user.username, userID: user.id, runID: run.id)
+            username: user.username, userID: user.id, runID: run.id,
+            semanticContextFingerprint: scenario == "legacy" ? nil : prior.semanticContextFingerprint)
         let file = ReviewVerdictStore.fileURL(host: host, projectID: work.projectID, iid: work.iid, in: directory)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !movedDuringReview { try JSONEncoder().encode(verdict).write(to: file) }
@@ -545,6 +739,7 @@ struct MergeWorkflowMonitorTests {
         }
 
         // No poll sees the completed review at the head it covered.
+        gitlab.remove("approved")
         gitlab.write("request", mergeRequest(13, sha: pushed, author: 2))
         if scenario == "completion-observed-later" {
             #expect(await pollAfterRestart().isEmpty)
@@ -561,6 +756,7 @@ struct MergeWorkflowMonitorTests {
             #expect(event.kind == .reviewUpdate)
             #expect(event.mergeRequest.sha == pushed)
             #expect(event.reviewUpdateReasons == (externalPush ? [.pushedDuringReview] : [.headChanged]))
+            #expect((event.reviewCheck != nil) == (!externalPush && scenario != "legacy"))
             #expect(event.context.contains(externalPush
                 ? "Another GitLab account pushed during the previous review"
                 : "earlier review covered head \(reviewed)"))
@@ -569,7 +765,7 @@ struct MergeWorkflowMonitorTests {
         #expect(await pollAfterRestart().isEmpty)
     }
 
-    @Test(arguments: ["baseline", "candidate", "legacy"])
+    @Test(arguments: ["baseline", "candidate", "legacy", "empty", "retarget", "stale-diff-refs"])
     func reReviewRequiresDiffEvidenceForTheComparedHeads(_ wrongDiff: String) async throws {
         let suite = "ReviewDiffHeadRace.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -581,7 +777,7 @@ struct MergeWorkflowMonitorTests {
         let reviewed = String(repeating: "a", count: 40)
         let changed = String(repeating: "b", count: 40)
         let later = String(repeating: "c", count: 40)
-        let reviewedDiff = "diff --git a/A b/A\n@@ -1,2 +1,3 @@\n context\n+reviewed\n"
+        let reviewedDiff = "diff --git a/A b/A\n@@ -1 +1,2 @@\n context\n+reviewed\n"
         let changedDiff = reviewedDiff.replacingOccurrences(of: "+reviewed", with: "+new code")
         let gitlab = InMemoryGitLab()
         defer { gitlab.close() }
@@ -591,10 +787,22 @@ struct MergeWorkflowMonitorTests {
             #expect(call.method == "GET")
             switch call.endpoint {
             case let path where path.starts(with: "/merge_requests?"):
-                return InMemoryGitLab.output("[\(mergeRequest(13, sha: gitlab.text("head"), author: 2))]")
+                let target = gitlab.has("moved-target") ? "release" : "parent"
+                return InMemoryGitLab.output("[\(mergeRequest(13, sha: gitlab.text("head"), author: 2, target: target))]")
             case "/projects/7/merge_requests/13":
+                if wrongDiff == "retarget", gitlab.text("head") == changed {
+                    gitlab.write("moved-target")
+                    return InMemoryGitLab.output(mergeRequest(13, sha: changed, author: 2, target: "release"))
+                }
+                if wrongDiff == "stale-diff-refs", gitlab.text("head") == changed {
+                    let stale = mergeRequest(13, sha: changed, author: 2).replacingOccurrences(of: #""draft":false"#,
+                        with: #""draft":false,"diff_refs":{"head_sha":"\#(reviewed)","base_sha":"base"}"#)
+                    return InMemoryGitLab.output(stale)
+                }
                 return InMemoryGitLab.output(mergeRequest(13, sha: gitlab.text("head"), author: 2))
             case "/projects/7/merge_requests/13/raw_diffs":
+                if wrongDiff == "empty" { return InMemoryGitLab.output("") }
+                if ["retarget", "stale-diff-refs"].contains(wrongDiff) { return InMemoryGitLab.output(reviewedDiff) }
                 if gitlab.has("advance-during-diff") {
                     gitlab.write("head", gitlab.text("advance-during-diff"))
                     gitlab.remove("advance-during-diff")
@@ -640,10 +848,21 @@ struct MergeWorkflowMonitorTests {
         gitlab.write("head", changed)
         if wrongDiff == "candidate" { gitlab.write("advance-during-diff", later) }
 
+        if wrongDiff == "candidate" || wrongDiff == "retarget" {
+            #expect(await poll().isEmpty)
+            let current = try #require(await poll().first)
+            #expect(current.mergeRequest.sha == (wrongDiff == "candidate" ? later : changed))
+            #expect(current.reviewUpdateReasons?.contains(wrongDiff == "candidate" ? .noRelevantChanges : .targetChanged) == true)
+            #expect(current.reviewCheck == nil)
+            #expect(await poll().isEmpty)
+            return
+        }
         let event = try #require(await poll().first)
         #expect(event.mergeRequest.sha == changed)
+        #expect(event.reviewUpdateReasons == [.headChanged])
         #expect(event.context.contains("Incremental re-review"))
         #expect(!event.context.contains("Do not review the code again"))
+        #expect(event.reviewCheck?.reviewedHead == reviewed)
     }
 
     @Test(arguments: ["observed", "unobserved", "covered"])
@@ -873,7 +1092,8 @@ struct MergeWorkflowMonitorTests {
         let directory: URL
         let defaults: UserDefaults
         let suite = "ReviewFreshness.\(UUID())"
-        let glab = GlabService()
+        let gitlab = InMemoryGitLab()
+        let glab: GlabService
         var verdictDirectory: URL { directory.appending(path: "verdicts") }
         let reviewedThreads = #"[{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"body":"Use a safe fallback","resolvable":true,"resolved":true},{"id":101,"author":{"id":2},"system":false,"body":"Fallback implemented"}]}]"#
         var liveThreads: String {
@@ -884,36 +1104,33 @@ struct MergeWorkflowMonitorTests {
             directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defaults = try #require(UserDefaults(suiteName: suite))
+            glab = gitlab.service(host: "gitlab.example.test", username: "owner")
             try write("request", request)
             try write("threads", liveThreads)
             try write("drafts", "[]")
-            try write("diff", "diff --git a/A b/A\nindex 1111111..2222222 100644\n@@ -1,2 +1,3 @@\n context\n+added line\n")
+            try write("diff", "diff --git a/A b/A\nindex 1111111..2222222 100644\n@@ -1 +1,2 @@\n context\n+added line\n")
             try recordVerdict(threads: reviewedThreads)
-            let executable = directory.appending(path: "glab")
-            try write("glab", """
-                #!/bin/sh
-                case "$2" in
-                  *scope=all*reviewer_id=1*) printf '['; cat "${0%/*}/request"; printf ']'; exit ;;
-                  */reviewers*) printf '%s' '[{"user":{"id":1},"state":"review_started"}]'; exit ;;
-                  */approvals) printf '%s' '{"approved_by":[]}'; exit ;;
-                  */discussions*) file=threads ;;
-                  */draft_notes*) file=drafts ;;
-                  */raw_diffs*) file=diff ;;
-                  */merge_requests/13) file=request ;;
-                  *) exit 100 ;;
-                esac
-                cat "${0%/*}/$file"
-                """)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-            glab.glabPath = executable
+            gitlab.handler = { [gitlab] call in
+                #expect(call.method == "GET")
+                switch call.endpoint {
+                case let path where path.contains("reviewer_id=1"): return InMemoryGitLab.output("[\(gitlab.text("request"))]")
+                case let path where path.contains("/reviewers?"): return InMemoryGitLab.output(#"[{"user":{"id":1},"state":"review_started"}]"#)
+                case let path where path.contains("/discussions?"): return try gitlab.response("threads")
+                case let path where path.contains("/draft_notes?"): return try gitlab.response("drafts")
+                case "/projects/7/merge_requests/13/approvals": return InMemoryGitLab.output(#"{"approved_by":[]}"#)
+                case "/projects/7/merge_requests/13/raw_diffs": return try gitlab.response("diff")
+                case "/projects/7/merge_requests/13": return try gitlab.response("request")
+                default: return try gitlab.unexpected(call)
+                }
+            }
         }
 
-        func recordVerdict(threads: String) throws {
+        func recordVerdict(threads: String, runID: UUID? = nil) throws {
             let discussions = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(threads.utf8))
-            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(contentsOf: directory.appending(path: "request")))
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("request"))
             let verdict = ReviewVerdict(version: 1, host: "gitlab.example.test", projectID: 7, iid: 13,
                 headSHA: String(repeating: "a", count: 40), verdict: .noObjections,
-                discussionFingerprint: ReviewVerdict.fingerprint(discussions), username: "owner", userID: 1,
+                discussionFingerprint: ReviewVerdict.fingerprint(discussions), username: "owner", userID: 1, runID: runID,
                 semanticContextFingerprint: request.semanticContextFingerprint)
             let file = ReviewVerdictStore.fileURL(host: "gitlab.example.test", projectID: 7, iid: 13, in: verdictDirectory)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -924,8 +1141,12 @@ struct MergeWorkflowMonitorTests {
             await monitor.poll(glab: glab, host: "gitlab.example.test", user: .init(id: 1, username: "owner"),
                 authored: [], enabled: [.reviewUpdate], reviewSLA: 3600, deliver: deliver)
         }
-        func write(_ name: String, _ content: String) throws { try Data(content.utf8).write(to: directory.appending(path: name)) }
-        func cleanUp() { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        func write(_ name: String, _ content: String) throws { try content.store(in: gitlab, as: name) }
+        func cleanUp() {
+            gitlab.close()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     @Test func renumbersStackFromTheBaseAndDropsPositionForTheLastMR() throws {

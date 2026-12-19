@@ -3,17 +3,8 @@ import Foundation
 enum AutomaticActionPromptVerifier {
     typealias Verify = @MainActor (Input, Configuration) async throws -> Result
 
-    struct Configuration: Equatable, Sendable {
-        let assistant: AutomationAssistant?
-        let model: String
-        let thinking: VerificationThinking
-
-        init(_ settings: AutomationSettings) {
-            assistant = settings.selectedAssistant
-            model = settings.verificationModel(for: assistant ?? .codex)
-            thinking = settings.verificationThinking
-        }
-    }
+    typealias Configuration = StructuredVerifierCLI.Configuration
+    typealias Failure = StructuredVerifierCLI.Failure
 
     enum EvaluationScope: String, Encodable, Equatable, Sendable {
         case qualificationAndReadiness, readinessOnly
@@ -76,8 +67,6 @@ enum AutomaticActionPromptVerifier {
         }
     }
 
-    enum Failure: Error { case unavailable, invalidEvidence, invalidOutput }
-
     static func digest(_ evidence: some Encodable) -> String? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -119,52 +108,12 @@ enum AutomaticActionPromptVerifier {
             Make no \(provider.name) writes or edits, start no agents, and make no approval or merge yourself.
             Return the decision with a concrete reason of at most 500 characters in the language of the criteria.
             """
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: directory) }
         let usage = AssistantUsageRunner.Context(role: .verifier, assistant: assistant, model: configuration.model,
             mergeRequest: .init(host: input.target.host, username: input.target.username, projectID: input.request.projectID,
                 iid: input.request.iid, title: input.request.title, url: input.request.webURL.absoluteString),
             purpose: .automaticActionPrompt)
-        let environment = AgentProcessEnvironment.verifier(provider: provider, host: input.target.host)
-        let thinking = configuration.thinking.rawValue
-        let result: Result
-        switch assistant {
-        case .opencode:
-            let response = try await OpenCodeCLI.run(executable: executable, model: configuration.model,
-                schema: schema, input: Data((prompt + "\n\n").utf8) + data,
-                environment: environment, directory: directory, timeout: 180, usage: usage)
-            guard response.count <= 16_384 else { throw Failure.invalidOutput }
-            result = try JSONDecoder().decode(Result.self, from: response)
-        case .codex:
-            let schemaURL = directory.appending(path: "schema.json")
-            let resultURL = directory.appending(path: "result.json")
-            try Data(schema.utf8).write(to: schemaURL)
-            let arguments = ["exec", "--json", "--ignore-user-config", "--ignore-rules", "--ephemeral",
-                "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "--model", configuration.model,
-                "-c", "model_reasoning_effort=\"\(thinking)\"", "-c", "web_search=\"disabled\"", "-c", "agents.enabled=false",
-                "--disable", "apps", "--disable", "plugins", "--disable", "memories",
-                "--output-schema", schemaURL.path, "-o", resultURL.path, "-"]
-            let output = try await AssistantUsageRunner.run(executable, arguments: arguments, environment: environment,
-                currentDirectory: directory, timeout: 180, input: Data((prompt + "\n\n").utf8) + data, usage: usage)
-            guard output.exitCode == 0 else { throw Failure.invalidOutput }
-            let response = try Data(contentsOf: resultURL)
-            guard response.count <= 16_384 else { throw Failure.invalidOutput }
-            result = try JSONDecoder().decode(Result.self, from: response)
-        case .claude:
-            struct Envelope: Decodable { let is_error: Bool; let structured_output: Result? }
-            let arguments = ["-p", prompt, "--model", configuration.model, "--effort", thinking,
-                "--dangerously-skip-permissions", "--permission-prompts", "none", "--tools", "default",
-                "--settings", #"{"sandbox":{"enabled":false}}"#, "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
-                "--setting-sources", "", "--no-session-persistence", "--output-format", "json", "--json-schema", schema]
-            let output = try await AssistantUsageRunner.run(executable, arguments: arguments, environment: environment,
-                currentDirectory: directory, timeout: 180, input: data, usage: usage)
-            guard output.exitCode == 0, output.stdout.count <= 100_000 else { throw Failure.invalidOutput }
-            let envelope = try JSONDecoder().decode(Envelope.self, from: output.stdout)
-            guard !envelope.is_error, let response = envelope.structured_output else { throw Failure.invalidOutput }
-            result = response
-        }
-        try Task.checkCancellation()
+        let result: Result = try await StructuredVerifierCLI.run(executable: executable, configuration: configuration,
+            host: input.target.host, provider: provider, prompt: prompt, data: data, schema: schema, usage: usage)
         guard result.validatedReason != nil else { throw Failure.invalidOutput }
         return result
     }

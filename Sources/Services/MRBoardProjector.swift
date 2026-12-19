@@ -371,6 +371,7 @@ struct MRBoardProjector {
             MRAttentionRecord.sameContext(entry.event.mergeRequest, row.displayRequest) ? entry.event.reviewUpdateReasons : nil
         } ?? []
         return ReviewingContext(row: row, workflowState: workflow?.state, workflowReasons: reasons,
+            checkingReviewChange: workflow?.event.reviewCheck != nil && !reasons.isEmpty,
             assistantReady: input.assistantReady, assistantChecking: input.assistantChecking,
             draftAutomationAllowed: input.automation.hasEnabledAutomation && row.displayRequest.map {
                 input.automation.scope.permits($0, host: input.account?.host ?? "", username: input.account?.username ?? "")

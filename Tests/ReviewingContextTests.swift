@@ -632,6 +632,41 @@ struct ReviewingContextTests {
         #expect(!snapshot.needsAttention && !item.canApprove && !item.autoApproveReady)
     }
 
+    @Test func checkingThePatchShowsVerificationBeforeTheReviewStarts() throws {
+        var item = try item()
+        item.reviewingAssessment = .init(progress: .needsReview, reasons: [.headChanged])
+        let event = MergeWorkflowEvent(kind: .reviewUpdate, mergeRequest: try request(), identity: "check",
+            context: "Check changes", reviewUpdateReasons: [.headChangedSameDiff],
+            reviewCheck: .init(reviewedHead: "before", currentHead: "abc", reviewedBase: nil, currentBase: nil,
+                paths: [], discussionFingerprint: "fixture"))
+        var entry = MergeWorkflowActivityEntry(id: event.identity, event: event, createdAt: .now,
+            host: "gitlab.example.test", user: .init(id: 3, username: "me"), state: .running)
+        func context() -> ReviewingContext {
+            MRBoardProjector.reviewingContext(for: row(item), input: .init(account: nil, automation: .init(),
+                workflowEntries: [entry], assistantReady: true))
+        }
+        #expect(context().status == .verifying)
+        #expect(context().nextStep == .verifying)
+        entry.event.reviewCheck = nil
+        #expect(context().status == .running)
+        #expect(context().nextStep == .automaticReview)
+    }
+
+    @Test func skippedReplayExplainsMonitoringWithoutPretendingThereIsAFreshVerdict() throws {
+        var item = try item()
+        item.reviewingAssessment = .init(progress: .needsReview, reasons: [.headChanged])
+        let monitoring = ReviewingContext(row: row(item), workflowState: .skipped, workflowReasons: [.noRelevantChanges])
+        #expect(monitoring.nextStep == .monitoring)
+        #expect(!monitoring.isMonitoringCompletedReview)
+        #expect(!monitoring.isAutomaticProcessing)
+        #expect(monitoring.status == .reviewSkipped)
+        #expect(ReviewingContext(row: row(item), workflowState: .skipped, workflowReasons: [.headChanged]).nextStep == .runReview)
+
+        item.reviewingAssessment = .init(progress: .needsReview, reasons: [.headChanged, .discussionsChanged])
+        let changed = ReviewingContext(row: row(item), workflowState: .skipped, workflowReasons: [.noRelevantChanges])
+        #expect(changed.nextStep == .runReview)
+    }
+
     @Test func freshReviewEvidenceSupersedesAnOlderFailedWorkflow() throws {
         var item = try item(); item.reviewingProgress = .current
         let context = ReviewingContext(row: row(item, humanAttention: false), workflowState: .failed, assistantReady: false)
