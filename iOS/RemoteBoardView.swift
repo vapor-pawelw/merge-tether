@@ -622,18 +622,20 @@ struct RemoteCardView: View {
 
     private var metadataBadges: some View {
         StatusFlowLayout(spacing: 8, centerRows: true) {
-            cardApprovalBadge
-            issueBadge
-            if !isDraft { draftBadge }
-            if !expanded {
-                dependencyBadge
-                newReviewBadge
+            approvalBadge
+            Group {
+                issueBadge
+                if !isDraft { draftBadge }
+                if !expanded {
+                    dependencyBadge
+                    newReviewBadge
+                }
+                if card.hasAgentContext == true {
+                    RemoteAgentContextBadge(card: card, model: actionsModel, editor: $agentContextEditor)
+                }
             }
-            if card.hasAgentContext == true {
-                RemoteAgentContextBadge(card: card, model: actionsModel, editor: $agentContextEditor)
-            }
+            .font(.caption).foregroundStyle(.secondary)
         }
-        .font(.caption).foregroundStyle(.secondary)
         .zIndex(1)
     }
 
@@ -716,7 +718,7 @@ struct RemoteCardView: View {
         HStack(spacing: 0) {
             participants
             Spacer(minLength: 16)
-            cardApprovalBadge
+            approvalBadge
         }
     }
 
@@ -724,11 +726,6 @@ struct RemoteCardView: View {
         RemoteCardParticipants(presentation: card.presentation)
     }
 
-    private var cardApprovalBadge: some View {
-        approvalBadge
-            .font(.caption).foregroundStyle(.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-    }
     @ViewBuilder
     private var draftBadge: some View {
         if let badge = card.presentation?.draftBadge {
@@ -742,13 +739,8 @@ struct RemoteCardView: View {
     @ViewBuilder
     private var approvalBadge: some View {
         if card.id.hasPrefix("mr:"), statusContext?.finished == nil {
-            RemoteApprovalProgressBadge(progress: card.approvals, people: card.presentation?.approvalPeople,
-                viewerApprovalID: card.presentation?.viewerApprovalID,
-                assignedReviewerCount: card.presentation?.assignedReviewerCount,
-                approvedWithOpenFindings: card.presentation?.approvedWithOpenFindings == true,
-                personalApproval: card.personalApprovalControl(model: actionsModel),
-                reviewerEditing: card.reviewerEditing(model: actionsModel),
-                automaticApprovalOff: card.presentation?.automaticApprovalOff == true)
+            RemoteApprovalProgressBadge(card: card, model: actionsModel)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
     private var visibleStatus: String? { expanded ? card.visibleStatus : card.boardStatus }

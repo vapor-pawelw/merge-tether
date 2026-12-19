@@ -2,22 +2,16 @@ import SwiftUI
 import MergeTetherRemote
 
 struct RemoteApprovalProgressBadge: View {
-    let progress: RemoteApprovalProgress?
-    var people: [RemoteApprovalPerson]? = nil
-    var viewerApprovalID: Int? = nil
-    var assignedReviewerCount: Int? = nil
-    var approvedWithOpenFindings = false
-    var personalApproval: RemotePersonalApprovalControl? = nil
-    var reviewerEditing: ReviewerEditing? = nil
-    var automaticApprovalOff = false
-    var readOnly = false
+    let card: RemoteCard
+    var model: RemotePhoneModel? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.approvalSheet) private var approvalSheet
     @State private var showingPeople = false
-    @State private var reviewerEditor = ReviewerEditorState()
 
-    private var details: RemoteApprovalDetails {
-        .init(progress: progress, people: people ?? [], viewerApprovalID: viewerApprovalID)
-    }
-    private var viewer: RemoteApprovalPerson? { details.viewerApproval }
+    private var progress: RemoteApprovalProgress? { card.approvals }
+    private var assignedReviewerCount: Int? { card.presentation?.assignedReviewerCount }
+    private var viewer: RemoteApprovalPerson? { model == nil ? nil : card.approvalPeople.viewerApproval }
     private var received: Int { progress?.received ?? progress?.completed ?? 0 }
     private var approvalColor: ApprovalBadgeColor {
         .init(received: received, required: progress?.required, requirementsSatisfied: progress?.requirementsSatisfied)
@@ -44,61 +38,42 @@ struct RemoteApprovalProgressBadge: View {
     }
 
     var body: some View {
-        if readOnly {
+        if let model {
+            if horizontalSizeClass == .compact || card.actions.contains(where: { $0.kind == .editReviewers }) {
+                peopleButton { approvalSheet.wrappedValue = RemoteApprovalTarget(card: card, board: model.state.board) }
+            } else if dynamicTypeSize.isAccessibilitySize {
+                peopleButton { showingPeople = true }
+                    .sheet(isPresented: $showingPeople) {
+                        RemoteApprovalPeople(card: card, model: model)
+                    }
+            } else {
+                peopleButton { showingPeople = true }
+                    .popover(isPresented: $showingPeople) {
+                        let people = RemoteApprovalPeople(card: card, model: model, isPopover: true)
+                        ViewThatFits(in: .vertical) {
+                            people
+                            ScrollView { people }
+                        }
+                        .frame(width: 300)
+                        .frame(maxHeight: 380)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .presentationCompactAdaptation(.popover)
+                        .accessibilityIdentifier("remote.approvals.people")
+                    }
+            }
+        } else {
             badgeLabel.accessibilityLabel(explanation)
                 .accessibilityIdentifier("remote.approvals.badge")
-        } else {
-            Button { showingPeople = true } label: {
-                badgeLabel.cardMetadataHitArea()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(explanation)
-            .accessibilityIdentifier("remote.approvals.badge")
-            .popover(isPresented: $showingPeople) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(.RemoteDetail.remoteDetailPeople).font(.headline)
-                        if approvedWithOpenFindings { RemoteOpenFindingsApprovalNote() }
-                        if progress == nil || people == nil {
-                            Text(.Board.boardApprovalsUnavailable).font(.callout).foregroundStyle(.secondary)
-                        }
-                        if people?.isEmpty == true, progress != nil {
-                            Text(.Board.boardApprovalsNoPeople).font(.callout).foregroundStyle(.secondary)
-                        }
-                        ForEach(details.orderedPeople) { person in
-                            RemoteApprovalPersonRow(person: person, isViewer: person.id == viewer?.id,
-                                reviewerEditor: reviewerEditing == nil ? nil : reviewerEditor)
-                        }
-                        if automaticApprovalOff {
-                            Text(.Board.boardApprovalsAutomationOff).font(.callout).foregroundStyle(.secondary)
-                        }
-                        if let personalApproval {
-                            Divider()
-                            personalApproval
-                        }
-                        if let reviewerEditing {
-                            Divider()
-                            RemoteReviewerEditorControls(editing: reviewerEditing, people: details.people, state: reviewerEditor) {
-                                showingPeople = false
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                }
-                .frame(width: 300, height: popoverHeight)
-                .presentationCompactAdaptation(.popover)
-                .modifier(ReviewerRemovalConfirmation(state: reviewerEditor, editing: reviewerEditing))
-                .accessibilityIdentifier("remote.approvals.people")
-            }
-            .onChange(of: showingPeople) { _, visible in
-                if !visible {
-                    reviewerEditor.isEditing = false
-                    reviewerEditor.finishAdding()
-                }
-            }
-            .onDisappear { reviewerEditor.finishAdding() }
-            .modifier(ReviewerSaveErrorAlert(state: reviewerEditor, editorClosed: !showingPeople))
         }
+    }
+
+    private func peopleButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            badgeLabel.cardMetadataHitArea()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(explanation)
+        .accessibilityIdentifier("remote.approvals.badge")
     }
 
     private var badgeLabel: some View {
@@ -131,12 +106,110 @@ struct RemoteApprovalProgressBadge: View {
         .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
     }
+}
 
-    private var popoverHeight: CGFloat {
-        let peopleHeight = CGFloat(max(people?.count ?? 0, 1)) * 80
-        return min(380, peopleHeight + 60 + (approvedWithOpenFindings ? 60 : 0)
-            + (personalApproval != nil ? 56 : 0) + (automaticApprovalOff ? 56 : 0)
-            + (reviewerEditing == nil ? 0 : reviewerEditor.isAdding ? 205 : 70))
+private extension EnvironmentValues {
+    @Entry var approvalSheet: Binding<RemoteApprovalTarget?> = .constant(nil)
+}
+
+/// Lazy rows can disappear when text grows. Keep the editor above the list
+/// and commit the selected reviewers only when the editor closes.
+struct RemoteApprovalSheets: ViewModifier {
+    let model: RemotePhoneModel
+    var detailApprovals: RemoteApprovalDetails? = nil
+    @State private var target: RemoteApprovalTarget?
+    @State private var editor = ReviewerEditorState()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.approvalSheet, $target)
+            .sheet(item: $target, onDismiss: {
+                editor.isEditing = false
+                editor.pendingRemoval = nil
+                editor.finishAdding()
+            }) { target in
+                if let card = target.current(in: model.state.board) {
+                    RemoteApprovalPeople(card: card, model: model, details: detailApprovals, reviewerEditor: editor,
+                        editing: target.editing(model: model))
+                        .environment(\.gitLabPersonSourceURL, card.url)
+                        .environment(\.gitLabViewerUsername, card.viewer(in: model.state.board?.account ?? ""))
+                } else {
+                    VStack(spacing: 16) {
+                        Text(target.reviewerAction == nil ? .RemoteDetail.remoteDetailUnavailable : .Board.boardReviewersChanged)
+                        Button(.Remote.remoteClose) { self.target = nil }
+                            .buttonStyle(.bordered).controlSize(.large)
+                    }
+                    .padding()
+                }
+            }
+            .modifier(ReviewerSaveErrorAlert(state: editor, editorClosed: target == nil))
+    }
+}
+
+private struct RemoteApprovalPeople: View {
+    let card: RemoteCard
+    let model: RemotePhoneModel
+    var isPopover = false
+    var details: RemoteApprovalDetails? = nil
+    var reviewerEditor: ReviewerEditorState? = nil
+    var editing: ReviewerEditing? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        if isPopover {
+            peopleContent
+        } else {
+            NavigationStack {
+                ScrollView { peopleContent }
+                    .navigationTitle(Text(.RemoteDetail.remoteDetailPeople))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(.Remote.remoteClose) { dismiss() }
+                        }
+                    }
+            }
+            .accessibilityIdentifier("remote.approvals.people")
+        }
+    }
+
+    private var peopleContent: some View {
+        let details = details ?? card.approvalPeople
+        let viewerID = details.viewerApproval?.id
+        let peopleAvailable = self.details != nil || card.presentation?.approvalPeople != nil
+        return VStack(alignment: .leading, spacing: 12) {
+            if isPopover {
+                Text(.RemoteDetail.remoteDetailPeople).font(.headline).accessibilityAddTraits(.isHeader)
+            }
+            if card.presentation?.approvedWithOpenFindings == true { RemoteOpenFindingsApprovalNote() }
+            if details.progress == nil || !peopleAvailable {
+                Text(.Board.boardApprovalsUnavailable).font(.callout).foregroundStyle(.secondary)
+            }
+            if peopleAvailable, details.people.isEmpty, details.progress != nil {
+                Text(.Board.boardApprovalsNoPeople).font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(details.orderedPeople) { person in
+                RemoteApprovalPersonRow(person: person, isViewer: person.id == viewerID,
+                    reviewerEditor: reviewerEditor)
+            }
+            if card.presentation?.automaticApprovalOff == true {
+                Text(.Board.boardApprovalsAutomationOff).font(.callout).foregroundStyle(.secondary)
+            }
+            if let personalApproval = card.personalApprovalControl(model: model) {
+                Divider()
+                personalApproval
+            }
+            if let reviewerEditor, let editing {
+                Divider()
+                RemoteReviewerEditorControls(editing: editing, people: details.people, state: reviewerEditor) {
+                    dismiss()
+                }
+                .modifier(ReviewerRemovalConfirmation(state: reviewerEditor, editing: editing))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -193,19 +266,35 @@ struct RemotePersonalApprovalControl: View {
             Button(.Remote.remoteRefresh) {
                 Task { await model.reloadAfterApprovalExpiry(cardID: card.id); needsRefresh = false }
             }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
         }
     }
 }
 
+private extension RemoteApprovalTarget {
+    @MainActor
+    func editing(model: RemotePhoneModel) -> ReviewerEditing? {
+        guard let action = reviewerAction else { return nil }
+        return .init(supportsBatch: model.supportsReviewerBatches, search: { query in
+            guard let card = current(in: model.state.board) else { throw RemoteProtocolError.invalid }
+            return try await model.searchReviewers(card: card, action: action, query: query)
+        }, change: { changes in
+            guard let card = current(in: model.state.board) else { return .changed }
+            return await model.changeReviewers(changes, card: card, action: action)
+        })
+    }
+}
+
 extension RemoteCard {
+    fileprivate var approvalPeople: RemoteApprovalDetails {
+        .init(progress: approvals, people: presentation?.approvalPeople ?? [], viewerApprovalID: presentation?.viewerApprovalID)
+    }
+
     @MainActor
     func reviewerEditing(model: RemotePhoneModel?) -> ReviewerEditing? {
-        guard let model, let action = actions.first(where: { $0.kind == .editReviewers }) else { return nil }
-        return .init(supportsBatch: model.supportsReviewerBatches, search: { query in
-            try await model.searchReviewers(card: self, action: action, query: query)
-        }, change: { changes in
-            await model.changeReviewers(changes, card: self, action: action)
-        })
+        guard let model else { return nil }
+        return RemoteApprovalTarget(card: self, board: model.state.board)?.editing(model: model)
     }
 
     @MainActor

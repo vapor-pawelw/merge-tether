@@ -78,6 +78,33 @@ struct RemoteCardSections {
     }
 }
 
+/// The people sheet outlives its originating row. Only the same request and
+/// editing permission on the same Mac session may receive the selection.
+struct RemoteApprovalTarget: Identifiable {
+    var id: RemoteCard.ID { original.id }
+    let reviewerAction: RemoteAction?
+    private let original: RemoteCard
+    private let account: String
+    private let session: UUID
+
+    init?(card: RemoteCard, board: RemoteBoard?) {
+        guard let board else { return nil }
+        reviewerAction = card.actions.first(where: { $0.kind == .editReviewers })
+        original = card
+        account = board.account
+        session = board.hostSession
+    }
+
+    func current(in board: RemoteBoard?) -> RemoteCard? {
+        guard let board, board.account == account, board.hostSession == session else { return nil }
+        return board.card(id: id) { card in
+            guard card.hasSameActionContext(as: original) else { return false }
+            guard let reviewerAction else { return true }
+            return !board.partial && card.actions.contains(reviewerAction)
+        }
+    }
+}
+
 /// The request button and its draft rows share one eligibility check per snapshot.
 struct RemoteDraftRegenerationTargets {
     private let projectID: Int

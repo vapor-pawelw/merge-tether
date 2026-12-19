@@ -270,10 +270,16 @@ commit. Its single-use confirmation expires after thirty seconds and is invalid
 after target, action, account, session or connection changes. This consent is not
 restored by a phone restart or receipt recovery.
 
+Tap the approval badge to see the people on a request. On narrow screens, at
+accessibility text sizes or when reviewer editing is available, iOS opens a
+sheet with room for names and the keyboard. Otherwise the list opens in a popover.
+On Macs that support batch editing, closing the editor submits the reviewers
+you selected. Changing the text size or moving the card leaves the editor open.
+
 The `personal-approval-v1` capability adds **Approve** and **Remove approval** to
-the approvals popover. Both actions use the same confirmation and Mac executor.
-Removing approval also turns off automatic approval for that MR. The phone reports
-the result and shows the saved setting in the approvals popover.
+this list. Both actions use the same confirmation and Mac executor. Removing
+approval also turns off automatic approval for that MR. The phone reports the
+result and shows the saved setting in the list.
 
 Supported actions include checked comment publication, SHA-bound approval,
 re-review confirmation, verification, pipeline handoff, marking a raw event done,

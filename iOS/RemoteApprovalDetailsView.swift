@@ -138,12 +138,21 @@ struct RemoteApprovalPersonRow: View {
     let person: RemoteApprovalPerson
     var isViewer = false
     var reviewerEditor: ReviewerEditorState? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
+        let identityLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                PersonLabel(person: .init(name: person.name, username: person.username, avatarURL: person.avatarURL), avatarSize: 24)
-                    .font(.body.weight(.medium))
-                if isViewer { Text(.Board.boardPersonViewerSuffix).font(.callout).foregroundStyle(.secondary) }
+                identityLayout {
+                    PersonLabel(person: .init(name: person.name, username: person.username, avatarURL: person.avatarURL),
+                                avatarSize: 24, nameLineLimit: nil, minimumTapSize: 44)
+                        .font(.body.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    if isViewer { Text(.Board.boardPersonViewerSuffix).font(.callout).foregroundStyle(.secondary) }
+                }
                 if let reviewerEditor, reviewerEditor.isEditing, let reviewer = person.assignedReviewer {
                     ReviewerRemovalButton(person: reviewer, revealed: true, state: reviewerEditor)
                 }
@@ -175,10 +184,14 @@ struct RemoteReviewerEditorControls: View {
             if state.isAdding {
                 ReviewerPicker(editing: editing, assigned: assigned, state: state, onDone: onDone)
             } else {
-                Button(.Board.boardReviewersAdd) { state.startAdding(using: editing) }
-                if !assigned.isEmpty || state.isEditing {
-                    Button(state.isEditing ? .Board.boardReviewersDone : .Board.boardReviewersEdit) { state.isEditing.toggle() }
+                Group {
+                    Button(.Board.boardReviewersAdd) { state.startAdding(using: editing) }
+                    if !assigned.isEmpty || state.isEditing {
+                        Button(state.isEditing ? .Board.boardReviewersDone : .Board.boardReviewersEdit) { state.isEditing.toggle() }
+                    }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
             if state.isSaving { ProgressView().controlSize(.small) }
             if let error = state.error { Text(error).font(.caption).foregroundStyle(.secondary) }

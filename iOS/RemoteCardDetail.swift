@@ -176,6 +176,7 @@ struct RemoteCardDetail: View {
                 else if confirmation?.kind == .ignoreReviewFinding { Text(.CommentReview.commentReviewIgnoreHelp) }
                 else { Text(.Remote.remoteConfirmHelp) }
             }
+            .modifier(RemoteApprovalSheets(model: model, detailApprovals: shown?.approvals))
             .sheet(item: $workflowConfirmation) { confirmation in
                 RemoteWorkflowConfirmationSheet(confirmation: confirmation) { request, remember in
                     workflowConfirmation = nil

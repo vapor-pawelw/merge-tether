@@ -61,6 +61,7 @@ struct RemoteLaneBoard<Notices: View>: View {
                 }
             }
         }
+        .modifier(RemoteApprovalSheets(model: model))
         .onChange(of: lanes.map(\.id)) { _, latest in
             if let visibleLane, !latest.contains(visibleLane) { self.visibleLane = latest.first }
         }

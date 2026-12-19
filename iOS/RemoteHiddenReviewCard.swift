@@ -67,8 +67,7 @@ struct RemoteHiddenReviewCard: View {
     }
 
     private var approvalBadge: some View {
-        RemoteApprovalProgressBadge(progress: card.approvals, assignedReviewerCount: card.presentation?.assignedReviewerCount,
-            readOnly: true)
+        RemoteApprovalProgressBadge(card: card)
             .fixedSize(horizontal: true, vertical: false)
     }
 

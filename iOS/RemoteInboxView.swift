@@ -33,6 +33,7 @@ struct RemoteInboxView: View {
             }
         }
         .background(.background)
+        .modifier(RemoteApprovalSheets(model: model))
         .safeAreaInset(edge: .bottom) { RemoteRestoredActionNotice(model: model) }
         .alert(Text(model.resultTitle), isPresented: Binding(
             get: { model.foregroundActionResult != nil },

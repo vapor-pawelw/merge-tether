@@ -465,6 +465,47 @@ import MergeTetherRemote
         #expect(transport.sent.contains { $0.reviewerSearch != nil })
     }
 
+    @Test func peopleSheetTracksReadOnlyCardsWithoutGainingEditingPermission() throws {
+        let f = try PhoneFixture()
+        var board = f.board
+        let target = try #require(RemoteApprovalTarget(card: board.lanes[0].cards[0], board: board))
+        board.lanes[0].cards[0].approvals = .init(completed: 1, required: 2)
+        board.lanes[0].cards[0].actions = [.init(id: "editReviewers", kind: .editReviewers, token: "new")]
+        #expect(target.current(in: board)?.approvals?.completed == 1)
+        #expect(target.reviewerAction == nil)
+    }
+
+    @Test func reviewerEditorFollowsItsRequestAcrossReorderingButNeverRetargetsEdits() async throws {
+        let f = try PhoneFixture()
+        var (board, _, _) = await f.connectWithReviewerEditing()
+        let original = board.lanes[0].cards[0]
+        let target = try #require(RemoteApprovalTarget(card: original, board: board))
+        var other = original
+        other.id = "mr:1:900"
+        board.lanes[0].cards.insert(other, at: 0)
+        board.lanes[0].cards[1].approvals = .init(completed: 2, required: 2)
+        #expect(target.current(in: board) == board.lanes[0].cards[1])
+
+        var changed = board
+        changed.account += "-other"
+        #expect(target.current(in: changed) == nil)
+        changed = board
+        changed.hostSession = UUID()
+        #expect(target.current(in: changed) == nil)
+        changed = board
+        changed.partial = true
+        #expect(target.current(in: changed) == nil)
+        changed = board
+        changed.lanes[0].cards[1].head = "replacement"
+        #expect(target.current(in: changed) == nil)
+        changed = board
+        changed.lanes[0].cards[1].actions = [.init(id: "editReviewers", kind: .editReviewers, token: "changed")]
+        #expect(target.current(in: changed) == nil)
+        board.lanes[0].cards.removeLast()
+        #expect(target.current(in: board) == nil)
+        #expect(target.current(in: nil) == nil)
+    }
+
     @Test func reviewerSearchAcceptsOnlyTheFirstResponseForTheLatestQuery() async throws {
         let f = try PhoneFixture(), model = f.model
         let (board, action, transport) = await f.connectWithReviewerEditing()
