@@ -352,12 +352,12 @@ extension CodeHostService {
                   headPipeline.ref == nil || headPipeline.ref == recoveredPipeline.ref else { throw CancellationError() }
         }
 
-        try beforeWrite(trainPreparation?.latestNoteID)
         let permitsWrite: @MainActor @Sendable () -> Bool = {
             self.owns(final, userID: expectedUser.id) && permitsRequest(final) && shouldProceed()
         }
         return try await api.submitMerge(final, headSHA: headSHA, host: host, action: action,
-                                         expectedPolicy: expectedPolicy, shouldProceed: permitsWrite)
+            expectedPolicy: expectedPolicy, beforeWrite: { try beforeWrite(trainPreparation?.latestNoteID) },
+            shouldProceed: permitsWrite)
     }
 
     nonisolated static func isFullGitSHA(_ sha: String) -> Bool {

@@ -54,7 +54,7 @@ extension GitHubProvider {
     }
 
     func submitMerge(_ current: ChangeRequest, headSHA: String, host: String, action: MergeSubmissionAction,
-        expectedPolicy: MergeActionPolicy?,
+        expectedPolicy: MergeActionPolicy?, beforeWrite: @MainActor () throws -> Void,
         shouldProceed permitsWrite: @escaping CodeHostAuthorization) async throws -> MergeSubmissionState {
         guard let info = current.github, current.sha == headSHA, current.isReadyForMergeSubmission(action),
               !current.hasQueuedMerge, current.webURL.host == host, permitsWrite() else { throw CancellationError() }
@@ -71,13 +71,15 @@ extension GitHubProvider {
         }
         var input = ["pullRequestId": info.nodeID, "expectedHeadOid": headSHA]
         if info.queueEnabled {
-            try await mutate("enqueuePullRequest", input: input, host: host, preflight: preflight, shouldProceed: permitsWrite)
+            try await mutate("enqueuePullRequest", input: input, host: host, preflight: preflight,
+                beforeWrite: beforeWrite, shouldProceed: permitsWrite)
         } else {
             guard let method = info.mergeMethod else { throw CancellationError() }
             input["mergeMethod"] = method
             let operation = action == .enqueue ? "enablePullRequestAutoMerge" : "mergePullRequest"
             let record = try await mutate(operation, input: input, host: host,
-                returning: "record:pullRequest { id state }", preflight: preflight, shouldProceed: permitsWrite)
+                returning: "record:pullRequest { id state }", preflight: preflight,
+                beforeWrite: beforeWrite, shouldProceed: permitsWrite)
             guard record?.id == info.nodeID else { throw CodeHostError.decoding("GitHub did not confirm the PR identity") }
         }
         let after = try await pull(current.projectID, current.iid, host)

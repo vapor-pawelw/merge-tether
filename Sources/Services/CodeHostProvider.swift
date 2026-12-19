@@ -107,8 +107,9 @@ protocol CodeHostProvider: Sendable {
     func fetchProjectDefaultBranch(projectID: Int, host: String) async throws -> String?
     func resolveAutomationProject(path: String, host: String) async throws -> Int
     func fetchBranchHeadSHA(projectID: Int, branch: String, host: String) async throws -> String
+    /// Persist the replay guard once, after the provider's final reads and before dispatch.
     func submitMerge(_ current: ChangeRequest, headSHA: String, host: String, action: MergeSubmissionAction,
-        expectedPolicy: MergeActionPolicy?,
+        expectedPolicy: MergeActionPolicy?, beforeWrite: @MainActor () throws -> Void,
         shouldProceed permitsWrite: @escaping CodeHostAuthorization) async throws -> MergeSubmissionState
     func hasOwnThumbsUp(projectID: Int, iid: Int, noteID: Int, host: String, userID: Int) async throws -> Bool
     func addOwnThumbsUp(projectID: Int, iid: Int, noteID: Int, host: String, userID: Int,

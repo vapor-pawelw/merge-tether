@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Retry a GitHub merge after a connection failure during the last checks. If the merge was sent and the reply was lost, MergeTether still prevents a duplicate request.
 - GitLab commit mentions no longer interrupt inbox refreshes. Group and account to-dos without a project stay outside the repository board.
 - Merges and merge-train retries now stop if a review thread reopens during the final checks, even when its text stays the same.
 - The verifier writes new explanations, questions and decision options in the Mac app’s language, including those shown on a paired iPhone or iPad. Changing the language leaves saved results untouched.

@@ -663,7 +663,8 @@ struct GitLabProvider: CodeHostProvider {
     }
 
     func submitMerge(_ current: GitLabMergeRequest, headSHA: String, host: String, action: MergeSubmissionAction,
-                     expectedPolicy: GitLabMergeActionPolicy?, shouldProceed permitsWrite: @escaping CodeHostAuthorization) async throws -> MergeSubmissionState {
+                     expectedPolicy: GitLabMergeActionPolicy?, beforeWrite: @MainActor () throws -> Void,
+                     shouldProceed permitsWrite: @escaping CodeHostAuthorization) async throws -> MergeSubmissionState {
         let projectID = current.projectID, iid = current.iid
         struct MergeResult: Decodable {
             let projectID: Int
@@ -676,6 +677,9 @@ struct GitLabProvider: CodeHostProvider {
             }
         }
 
+        try Task.checkCancellation()
+        guard permitsWrite() else { throw CancellationError() }
+        try beforeWrite()
         if action == .enqueue {
             let usesTrain = expectedPolicy?.usesMergeTrain == true
             let endpoint = usesTrain ? "/projects/\(projectID)/merge_trains/merge_requests/\(iid)"

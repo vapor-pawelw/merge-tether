@@ -263,14 +263,17 @@ extension GitHubProviderTests {
         let action = try #require(policy.action)
         #expect(action == (kind == "direct" ? .mergeNow : .enqueue))
         await #expect(throws: (any Error).self) {
-            try await service.api.submitMerge(ready, headSHA: api.base, host: api.host, action: action, expectedPolicy: policy) { true }
+            try await service.api.submitMerge(ready, headSHA: api.base, host: api.host, action: action,
+                expectedPolicy: policy, beforeWrite: { Issue.record("Stale head reached the write boundary") }) { true }
         }
         #expect(api.operations == ["markPullRequestReadyForReview"])
+        var submissions = 0
         let observed = try await service.mergeMergeRequest(projectID: api.project, iid: api.iid, headSHA: api.head,
             host: api.host, expectedUser: .init(id: api.userID, username: api.login),
             expectedContext: .init(ready), expectedDiscussionFingerprint: ReviewVerdict.fingerprint([]),
             expectedSemanticContextFingerprint: ready.semanticContextFingerprint,
-            action: action, expectedPolicy: policy) { true }
+            action: action, expectedPolicy: policy, beforeWrite: { _ in submissions += 1 }) { true }
+        #expect(submissions == 1)
         let expected: MergeSubmissionState = kind == "direct" ? .merged : kind == "auto" ? .queued : .inTrain
         #expect(observed == expected)
     }
@@ -597,6 +600,52 @@ extension GitHubProviderTests {
 }
 
 extension GitHubProviderTests {
+    @Test(arguments: ["account", "pull", "response"])
+    func mergeReplayGuardSurvivesOnlyFailuresAfterDispatch(_ failure: String) async throws {
+        let suite = "GitHubMergeReceipt.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.manual, for: .codex)
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.authorID = api.userID
+        api.pendingReview = nil
+        let service = try await api.connect()
+        let monitor = AuthoredMergeRequestMonitor(settings: settings, glab: service)
+        let request = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        let dispatched = failure == "response"
+        var checkedDependencies = 0
+        var checkingWrite = false
+        var failedRead = false
+        api.onRead = { path in
+            // After the second dependency check, gh verifies the user and reads the PR again.
+            if path == "repositories/7" { checkedDependencies += 1 }
+            if checkedDependencies == 2, path == "user" { checkingWrite = true }
+            if checkingWrite, path == (failure == "account" ? "user" : "graphql"), !dispatched {
+                failedRead = true
+                throw InMemoryGitHub.Failure.offline
+            }
+        }
+        if dispatched { api.stopAfter = "mergePullRequest" }
+        let result = await monitor.mergeManually(request, action: .mergeNow)
+        #expect(failedRead == !dispatched)
+        #expect(result == (dispatched ? .uncertain : .changed))
+        #expect(api.operations == (dispatched ? ["mergePullRequest"] : []))
+        #expect(settings.mergeSubmissions.map(\.state) == (dispatched ? [.uncertain] : []))
+
+        // The PR still appears open after reconnecting, even if a response was lost.
+        api.onRead = nil
+        api.offline = false
+        api.merged = false
+        let restored = SettingsManager(defaults: defaults)
+        #expect(restored.mergeSubmissions.map(\.state) == (dispatched ? [.uncertain] : []))
+        let restarted = AuthoredMergeRequestMonitor(settings: restored, glab: try await api.connect())
+        let retry = await restarted.mergeManually(request, action: .mergeNow)
+        #expect(retry == (dispatched ? .uncertain : .merged))
+        #expect(api.operations == ["mergePullRequest"])
+    }
+
     @Test(arguments: ["retarget", "newDraft", "mergeRetarget", "lostPermission"])
     func finalAccountCheckCannotAuthorizeAChangedRequest(_ scenario: String) async throws {
         let api = InMemoryGitHub()
@@ -619,7 +668,8 @@ extension GitHubProviderTests {
         if merge {
             await #expect(throws: CancellationError.self) {
                 try await service.api.submitMerge(request, headSHA: api.head, host: api.host,
-                                                  action: .mergeNow, expectedPolicy: nil) { true }
+                    action: .mergeNow, expectedPolicy: nil,
+                    beforeWrite: { Issue.record("Changed PR reached the write boundary") }) { true }
             }
         } else {
             await #expect(throws: CancellationError.self) {

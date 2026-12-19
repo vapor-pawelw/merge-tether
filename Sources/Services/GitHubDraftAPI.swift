@@ -21,6 +21,7 @@ extension GitHubProvider {
     @discardableResult
     func mutate(_ name: String, input: [String: Any], host: String, returning: String = "",
                 preflight: (@MainActor () async throws -> Void)? = nil,
+                beforeWrite: @MainActor () throws -> Void = {},
                 shouldProceed: @escaping Authorization) async throws -> Mutation.Result.Record? {
         let type = name.prefix(1).uppercased() + name.dropFirst() + "Input"
         let operation = """
@@ -32,7 +33,8 @@ extension GitHubProvider {
         var variables = input
         variables["clientMutationId"] = identifier
         let result = try await write("graphql", host: host,
-            body: ["query": operation, "variables": ["input": variables]], preflight: preflight, shouldProceed: shouldProceed)
+            body: ["query": operation, "variables": ["input": variables]], preflight: preflight,
+            beforeWrite: beforeWrite, shouldProceed: shouldProceed)
         let mutation: Mutation = try graphValue(result)
         guard mutation.operation.clientMutationId == identifier else { throw CodeHostError.decoding("Unconfirmed GitHub mutation") }
         return mutation.operation.record

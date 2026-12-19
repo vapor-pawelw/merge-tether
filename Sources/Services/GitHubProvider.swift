@@ -260,6 +260,7 @@ struct GitHubProvider: CodeHostProvider {
     /// avoiding gh's typed-field conversions and @file expansion for user content.
     func write(_ path: String, host: String, method: String = "POST", body: [String: Any]? = nil,
                preflight: (@MainActor () async throws -> Void)? = nil,
+               beforeWrite: @MainActor () throws -> Void = {},
                shouldProceed: @escaping Authorization) async throws -> Data {
         let revision = service.accountRevision
         guard shouldProceed() else { throw CancellationError() }
@@ -278,7 +279,9 @@ struct GitHubProvider: CodeHostProvider {
         }
         try await preflight?()
         let current: Authorization = { self.service.accountRevision == revision && shouldProceed() }
+        try Task.checkCancellation()
         guard current() else { throw CancellationError() }
+        try beforeWrite()
         return try await request(path, host: host, arguments: args, timeout: Self.writeTimeout, authorize: current)
     }
 
