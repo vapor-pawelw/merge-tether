@@ -423,6 +423,9 @@ struct AutomationSettingsTab: View {
                     if editor.draft.autoReplyEnabled { Text(.AutomationProfiles.autoReplyHelp) }
                 }
                 .toggleStyle(.switch)
+                .accessibilityLabel(Text(.AutomationProfiles.enableAutoReply))
+                .accessibilityHint(Text(editor.draft.autoReplyEnabled
+                    ? .AutomationProfiles.autoReplyHelp : .PublicationPolicy.publicationDisabledHelp))
                 if editor.draft.autoReplyEnabled {
                     otherReviewThreads
                 } else {
