@@ -143,11 +143,12 @@ struct ReviewingContext {
     static func reviewWorkflow(for row: MergeRequestBoardSnapshot.Row,
                                entries: [MergeWorkflowActivityEntry]) -> MergeWorkflowActivityEntry? {
         guard let request = row.item.mergeRequest, let head = request.sha, !head.isEmpty else { return nil }
-        return entries.filter {
+        let id = row.id
+        let url = row.item.url
+        return entries.lazy.filter {
             let candidate = $0.event.mergeRequest
-            return $0.event.kind == .reviewUpdate && candidate.projectID == row.id.projectID
-                && candidate.iid == row.id.iid && candidate.webURL == row.item.url
-                && candidate.sha == head
+            return $0.event.kind == .reviewUpdate && candidate.mergeRequestID == id
+                && candidate.webURL == url && candidate.sha == head
         }.max { $0.createdAt < $1.createdAt }
     }
 

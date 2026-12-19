@@ -615,6 +615,10 @@ final class SettingsManager {
     var assistantHandoffs: [AssistantAutomationRunner.Handoff] = [] {
         didSet { changedMRKeys.insert(Key.assistantHandoffs) }
     }
+    @ObservationIgnored private let pendingAuditCache = ObservedPresentationCache<[AssistantAutomationRunner.Handoff]>()
+    var handoffsAwaitingAudit: [AssistantAutomationRunner.Handoff] {
+        pendingAuditCache.value { assistantHandoffs.filter { $0.execution?.pendingWorkerAudit != nil } }
+    }
     private(set) var assistantProcessStarts: [UUID: Date] = [:]
 
     func assistantProcessActivity(for jobID: UUID) -> @MainActor @Sendable (Date?) -> Void {

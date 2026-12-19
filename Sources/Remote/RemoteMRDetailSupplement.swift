@@ -48,7 +48,7 @@ import MergeTetherRemote
         }
         let reasons = RemoteBoardAdapter.detail(row.evidenceMatchesCatalogContext ? row.presented : item.presentingVerifiedAuthorFeedback())
         if !reasons.isEmpty { details.reasons = [reasons] }
-        let policy = MREffectivePolicySummary.presentation(row: row, monitor: monitor).0
+        let policy = MREffectivePolicySummary.presentation(for: presentation, monitor: monitor).rules
         details.policy = policy.clauses.map { String(localized: $0.message) }
         details.rules = policy.routineClauses.map { String(localized: $0.message) }
         details.automation = automationStatus(settings: monitor.settings, target: target, request: request)

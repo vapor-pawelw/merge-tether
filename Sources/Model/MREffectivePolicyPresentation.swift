@@ -77,9 +77,7 @@ struct MREffectivePolicyPresentation {
             scopeActive = scope?.active == true
             draftPaused = scope?.source == .draft
             workerAuditPending = target.map { target in
-                settings.assistantHandoffs.contains {
-                    $0.execution?.pendingWorkerAudit != nil && settings.scopedTarget(for: $0) == target
-                }
+                settings.handoffsAwaitingAudit.contains { settings.scopedTarget(for: $0) == target }
             } == true
             let publication = target.map { settings.publicationPolicy(for: $0) } ?? automation.automaticPublicationPolicy
             publicationMode = publication.mode

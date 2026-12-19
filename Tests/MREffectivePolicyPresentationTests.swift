@@ -328,7 +328,10 @@ struct MREffectivePolicyPresentationTests {
 
             // When SwiftUI evaluates and lays out the production adapter.
             let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [])
-            let view = NSHostingView(rootView: MREffectivePolicySummary(row: row, monitor: monitor).frame(width: 280))
+            let card = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
+            let prepared = MREffectivePolicySummary.presentation(for: card, monitor: monitor)
+            let view = NSHostingView(rootView: MREffectivePolicySummary(rowID: row.id, monitor: monitor,
+                prepared: prepared).frame(width: 280))
             #expect(view.fittingSize.height > 0)
 
             // Then rendering has made no GitLab request, job or persistence change.

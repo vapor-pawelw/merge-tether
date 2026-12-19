@@ -9,6 +9,54 @@ struct BoardPresentationCacheTests {
     private let host = "gitlab.example.test"
     private let username = "me"
 
+    @Test func rowsShareProjectedHistoryUntilTheRunOrAccountChanges() throws {
+        try fixture { monitor, settings, _ in
+            let mr = try request(1)
+            let job = AssistantAutomationRunner.Handoff(id: UUID(),
+                key: .init(assistant: .codex, work: .init(host: host, projectID: 1, iid: 1),
+                    username: username, workspace: "", access: .gitLabRead),
+                title: "Review", prompt: "Review", createdAt: .now, allowsPush: false,
+                execution: .init(state: .running), mergeRequestURL: mr.webURL, workflow: .review)
+            settings.assistantHandoffs = [job]
+            settings.workflowActivity = [.init(id: "review", event: .init(kind: .reviewUpdate, mergeRequest: mr,
+                identity: "review", context: ""), createdAt: .now, host: host, user: .init(id: 7, username: username),
+                state: .waitingForAssistant, assistantJobID: job.id)]
+            func row(_ request: GitLabMergeRequest) -> MergeRequestBoardSnapshot.Row {
+                .init(item: .init(id: request.mergeRequestID, title: request.title, url: request.webURL,
+                    mergeRequest: request), latestJob: nil, intents: [])
+            }
+            let first = monitor.boardRowInput(for: row(mr)).workflowEntries
+            let second = monitor.boardRowInput(for: row(mr)).workflowEntries
+            let unrelated = monitor.boardRowInput(for: row(try request(2)))
+            try #require(first.first?.state == .running)
+            #expect(unrelated.workflowEntries.isEmpty)
+            // Card and detail retain the same immutable projection for this request.
+            let shared = first.withUnsafeBufferPointer { lhs in
+                second.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
+            }
+            #expect(shared)
+            let jobs = monitor.assistantHandoffs
+            let sharedJobs = jobs.withUnsafeBufferPointer { lhs in
+                monitor.assistantHandoffs.withUnsafeBufferPointer { rhs in lhs.baseAddress == rhs.baseAddress }
+            }
+            #expect(sharedJobs)
+            settings.assistantHandoffs[0].execution?.state = .succeeded
+            #expect(monitor.boardRowInput(for: row(mr)).workflowEntries.first?.state == .completed)
+            #expect(monitor.assistantHandoffs.first?.execution?.state == .succeeded)
+            #expect(first.first?.state == .running)
+            let original = settings.workflowActivity[0].event
+            let other = try request(2)
+            settings.workflowActivity[0].event = .init(kind: .reviewUpdate, mergeRequest: other,
+                identity: "other", context: "")
+            #expect(monitor.boardRowInput(for: row(mr)).workflowEntries.isEmpty)
+            #expect(monitor.boardRowInput(for: row(other)).workflowEntries.first?.state == .skipped)
+            settings.workflowActivity[0].event = original
+            monitor.glab.currentUsername = "other"
+            #expect(monitor.boardRowInput(for: row(mr)).workflowEntries.isEmpty)
+            #expect(monitor.assistantHandoffs.isEmpty)
+        }
+    }
+
     @Test func aWarmBoardAndFrameImmediatelyReflectCatalogChanges() throws {
         try fixture { monitor, settings, delivery in
             let original = try request(1, title: "Before")

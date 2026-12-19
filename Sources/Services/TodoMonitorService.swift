@@ -24,6 +24,7 @@ final class TodoMonitorService {
     private var boardDisplayMetadata = MRDisplayMetadataCache()
     @ObservationIgnored private let boardProjectorCache: ObservedPresentationCache<MRBoardProjector?>
     @ObservationIgnored private let hiddenReviewAssignmentsCache: ObservedPresentationCache<[HiddenReview]>
+    @ObservationIgnored private let assistantHandoffsCache: ObservedPresentationCache<[AssistantAutomationRunner.Handoff]>
     @ObservationIgnored let boardSnapshotCache: ObservedPresentationCache<MergeRequestBoardSnapshot>
     @ObservationIgnored let commandCenterDisplayFrameCache: ObservedPresentationCache<CommandCenterDisplayFrame>
     @ObservationIgnored private var liveBoardPresentationRead: Bool?
@@ -102,7 +103,7 @@ final class TodoMonitorService {
             glab.currentUsername.map { .init(host: host, username: $0, revision: glab.accountRevision) }
         }
         let request = row.item.mergeRequest
-        let workflowEntries = authoredMergeRequests.workflow.entries
+        let workflowEntries = authoredMergeRequests.workflow.entriesByRequest[row.id] ?? []
         let publication = scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url)
             .map { settings.publicationPolicy(for: $0) }
         let aiFailure = account.map {
@@ -311,6 +312,7 @@ final class TodoMonitorService {
         boardProjectorCache = .init(scheduleNotification: schedulePresentationNotification)
         boardSnapshotCache = .init(scheduleNotification: schedulePresentationNotification)
         hiddenReviewAssignmentsCache = .init(scheduleNotification: schedulePresentationNotification)
+        assistantHandoffsCache = .init(scheduleNotification: schedulePresentationNotification)
         commandCenterDisplayFrameCache = .init(scheduleNotification: schedulePresentationNotification)
         self.settings = settings
         self.glab = glab
@@ -753,7 +755,7 @@ final class TodoMonitorService {
         }
         let items = (snapshot?.evidence ?? []) + (snapshot?.catalog ?? [])
         let requests = items.compactMap(\.mergeRequest) + input.authored.map(\.request) + input.retainedRequests
-        let workflowEntries = authoredMergeRequests.workflow.entries
+        let entriesByRequest = authoredMergeRequests.workflow.entriesByRequest
         var requestFacts = MRBoardProjector.RequestFacts.Index()
         for request in requests {
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
@@ -769,7 +771,8 @@ final class TodoMonitorService {
                     conflictFailed: authoredMergeRequests.conflictTaskFailed(for: request)
                         || (request.hasMergeConflict && authoredMergeRequests.conflictAutomationState(for: request) == nil),
                     conflictProcessing: automaticConflictIsProcessing(for: request),
-                    pipelineProcessing: authoredMergeRequests.workflow.isAutomaticallyProcessingPipeline(request, entries: workflowEntries),
+                    pipelineProcessing: authoredMergeRequests.workflow.isAutomaticallyProcessingPipeline(request,
+                        entries: entriesByRequest[request.mergeRequestID] ?? []),
                     workflowReadFailed: authoredMergeRequests.workflow.hasReadOnlyFailure(for: request),
                     aiOriginReadFailed: attention.aiOriginCoordinator.failure(work: work) != nil)
             }
@@ -781,7 +784,7 @@ final class TodoMonitorService {
                 item.feedback.compactMap(\.id), work: work, username: username, settings: settings))
         }
         input.feedbackLaunchFailures = feedbackLaunches.failures
-        input.workflowEntries = workflowEntries
+        input.workflowEntriesByRequest = entriesByRequest
         input.pipelineHandoffs = pipelineHandoffs
         input.handoffs = assistantHandoffs
         input.confirmationStates = attention.confirmationStates
@@ -1555,10 +1558,13 @@ final class TodoMonitorService {
     var attentionItems: [MergeRequestAttentionMonitor.ItemPresentation] { boardProjector?.attentionItems ?? [] }
 
     var assistantHandoffs: [AssistantAutomationRunner.Handoff] {
-        guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
-        let filter = glab.boardFilter
-        return settings.assistantHandoffs.filter {
-            settings.handoffMatchesAccount($0, host: host, username: username) && filter.includes($0.mergeRequestURL)
+        assistantHandoffsCache.value {
+            _ = glab.accountRevision
+            guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
+            let filter = glab.boardFilter
+            return settings.assistantHandoffs.filter {
+                settings.handoffMatchesAccount($0, host: host, username: username) && filter.includes($0.mergeRequestURL)
+            }
         }
     }
 

@@ -441,7 +441,7 @@ import MergeTetherRemote
                         card.actions.append(claim)
                     }
                     projectBoardActions(&card, model: presentation)
-                    projectPolicyHolds(&card, row: row, monitor: monitor)
+                    projectPolicyHolds(&card, model: presentation, monitor: monitor)
                     if card.boardTraits?.isNew == true, let action = reviewAssignmentAction(for: row, monitor: monitor, account: account) {
                         card.actions.append(action)
                     }
@@ -501,10 +501,11 @@ import MergeTetherRemote
         card.presentation?.statusContext = state.isEmpty ? nil : state
     }
 
-    private static func projectPolicyHolds(_ card: inout RemoteCard, row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService) {
+    private static func projectPolicyHolds(_ card: inout RemoteCard, model: MRCardPresentation, monitor: TodoMonitorService) {
+        let row = model.row
         var state = card.presentation?.statusContext ?? .init()
         var notices = state.notices ?? []
-        let policy = MREffectivePolicySummary.presentation(row: row, monitor: monitor).0.cardClauses
+        let policy = MREffectivePolicySummary.presentation(for: model, monitor: monitor).rules.cardClauses
         let displayed = Set(notices.map(\.title) + (card.presentation?.requirements ?? [])
             + [card.detail, card.presentation?.status, card.presentation?.nextStep, state.mergeStage?.title].compactMap { $0 })
         for clause in policy {

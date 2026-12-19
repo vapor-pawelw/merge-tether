@@ -13,9 +13,10 @@ struct CommandCenterMRCard: View {
     private var isNewReview: Bool { monitor.isNewReviewAssignment(row) }
 
     var body: some View {
+        let presentation = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: allowsRemoval)
         CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval, moveButtons: moveButtons,
             onAttention: onAttention, onDetails: onDetails, onActivate: activate, isNewReview: isNewReview,
-            presentation: .init(row: row, monitor: monitor, allowsRemoval: allowsRemoval))
+            presentation: presentation, policy: MREffectivePolicySummary.presentation(for: presentation, monitor: monitor))
     }
 
     func activate() {
@@ -59,6 +60,7 @@ private struct CommandCenterMRCardContent: View {
         monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url)
     }
     let presentation: MRCardPresentation
+    let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
     private var humanAction: MRHumanAction? { presentation.humanAction }
 
@@ -320,7 +322,7 @@ private struct CommandCenterMRCardContent: View {
     }
 
     private var automationHolds: some View {
-        MREffectivePolicySummary(row: row, monitor: monitor,
+        MREffectivePolicySummary(rowID: row.id, monitor: monitor, prepared: policy,
             excluding: [presentation.message, presentation.nextStep ?? "",
                 presentation.mergeStage.map { String(localized: $0.title) } ?? ""], holdsOnly: true)
     }
@@ -390,7 +392,7 @@ private struct CommandCenterMRCardContent: View {
             if finishedState == nil, let scopeTarget {
                 BoardAutomationToggle(monitor: monitor, target: scopeTarget,
                     projectPath: item.url.gitLabProjectPath, isDraft: isDraft,
-                    policy: MREffectivePolicySummary.presentation(row: row, monitor: monitor).0)
+                    policy: policy.rules)
             }
             CopyMergeRequestLinkButton(url: item.url, placement: .header)
             BoardActionsMenu { menuItems }

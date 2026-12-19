@@ -196,7 +196,7 @@ struct MRCardPresentation {
         let ready = input.assistantReady
         let target = monitor.scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url)
         let automatic = row.evidenceMatchesCatalogContext ? target.map {
-            row.item.draftIDsHandledAutomatically(automation: monitor.settings.configuredAutomation, target: $0,
+            row.item.draftIDsHandledAutomatically(automation: input.automation, target: $0,
                 assistantPreparing: ready || input.assistantChecking,
                 publicationPolicy: monitor.settings.publicationPolicy(for: $0))
         } ?? [] : []
@@ -222,14 +222,15 @@ struct MRCardPresentation {
         }
         if let approval = monitor.attention.approvalRetryNotice(for: row.item) { retries.append(approval) }
         if let feedback = monitor.feedbackRetryNotice(for: row.item) { retries.append(feedback) }
-        self.init(row: row, reviewingContext: MRBoardProjector.reviewingContext(for: row, input: input), allowsRemoval: allowsRemoval,
+        let reviewing = MRBoardProjector.reviewingContext(for: row, input: input)
+        self.init(row: row, reviewingContext: reviewing, allowsRemoval: allowsRemoval,
             assistantReady: ready, confirmationState: monitor.attention.confirmationStates[row.id],
             automaticallyPublishedDraftIDs: automatic,
             automaticConflictProgress: input.conflictProcessing,
             automaticPipelineProgress: input.pipelineProcessing,
             conflictReceipts: monitor.settings.conflictReceipts,
             preservedHumanAction: monitor.confirmedHumanAction(for: row),
-            isRefreshingAttention: MRBoardProjector.isRecheckingAttention(for: row, input: input),
+            isRefreshingAttention: MRBoardProjector.isRecheckingAttention(for: row, input: input, reviewing: reviewing),
             refreshFailures: MRBoardProjector.attentionRefreshFailures(for: row, input: input),
             showsReadProgress: monitor.showsRefreshProgress(for: row.id),
             automaticMergeProgress: row.displayRequest.map { monitor.authoredMergeRequests.isMerging($0) } ?? false,

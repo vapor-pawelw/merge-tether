@@ -93,27 +93,55 @@ final class MergeWorkflowAutomation {
         currentAdmissions.lazy.filter { $0.state == .queued && $0.deferredForCapacity != true }.prefix(24).count < 24
     }
 
+    /// Share the projection across rows. Admission and retry decisions still read the live journal.
+    private struct DisplayHistory {
+        let failures: [GitLabMergeRequestID: [MergeWorkflowActivityEntry]]
+        let byRequest: [GitLabMergeRequestID: [MergeWorkflowActivityEntry]]
+        let registered: [MergeWorkflowActivityEntry]
+        let projected: [MergeWorkflowActivityEntry]
+        let diagnostics: [Int]
+    }
+
+    @ObservationIgnored private let historyCache = ObservedPresentationCache<DisplayHistory>()
+    private var displayHistory: DisplayHistory {
+        historyCache.value {
+            let admissions = currentAdmissions
+            let jobs = WorkflowExecutionProjection.JobIndex(admissions.isEmpty ? [] : settings.assistantHandoffs)
+            let projected = admissions.map(jobs.entry)
+            // Keep the entire sequence for requests with failed reads. A later success
+            // for the same trigger and head supersedes the failure.
+            let failed = Set(admissions.lazy.filter { $0.state == .failed && $0.isReadOnlyFailure }
+                .map(\.event.mergeRequest.mergeRequestID))
+            let relevant = admissions.lazy.filter { failed.contains($0.event.mergeRequest.mergeRequestID) }
+            return DisplayHistory(failures: Dictionary(grouping: relevant, by: \.event.mergeRequest.mergeRequestID),
+                byRequest: Dictionary(grouping: projected, by: \.event.mergeRequest.mergeRequestID),
+                registered: admissions.filter { $0.state == .alreadyRegistered }, projected: projected,
+                diagnostics: projected.indices.filter { projected[$0].state == .alreadyRegistered })
+        }
+    }
+
+    /// Row state uses admission and execution facts only. Reservation messages are read live in entries.
+    var entriesByRequest: [GitLabMergeRequestID: [MergeWorkflowActivityEntry]] { displayHistory.byRequest }
+
     // Another installation can own the reservation, independently of observable app state.
     var needsLivePipelinePresentation: Bool {
-        currentAdmissions.contains { entry in
-            guard entry.state == .alreadyRegistered, entry.event.kind == .pipelineFailure,
+        displayHistory.registered.contains { entry in
+            guard entry.event.kind == .pipelineFailure,
                   let key = pipelineKey(entry) else { return false }
             return detector.hasActiveReservation(for: key) || AssistantAutomationRunner.isWorking(on: workKey(entry))
         }
     }
 
     var entries: [MergeWorkflowActivityEntry] {
-        let admissions = currentAdmissions
-        guard !admissions.isEmpty else { return [] }
-        let jobs = WorkflowExecutionProjection.JobIndex(settings.assistantHandoffs)
-        return admissions.map {
-            var entry = jobs.entry($0)
-            if entry.state == .alreadyRegistered, let key = pipelineKey(entry),
-               let diagnostic = detector.reservationSummary(for: key) {
-                entry.summary = diagnostic
+        let history = displayHistory
+        var entries = history.projected
+        for index in history.diagnostics {
+            if let key = pipelineKey(entries[index]), let diagnostic = detector.reservationSummary(for: key),
+               entries[index].summary != diagnostic {
+                entries[index].summary = diagnostic
             }
-            return entry
         }
+        return entries
     }
 
     var pendingPipelineHandoffs: [MergeWorkflowActivityEntry] {
@@ -150,9 +178,9 @@ final class MergeWorkflowAutomation {
     @ObservationIgnored var canStartAssistant: () -> Bool = { true }
 
     func hasReadOnlyFailure(for request: GitLabMergeRequest) -> Bool {
-        let current = currentAdmissions.filter {
-            $0.event.mergeRequest.projectID == request.projectID && $0.event.mergeRequest.iid == request.iid
-                && EvidenceContext.sameHead($0.event.mergeRequest.sha, request.sha)
+        guard let admissions = displayHistory.failures[request.mergeRequestID] else { return false }
+        let current = admissions.filter {
+            EvidenceContext.sameHead($0.event.mergeRequest.sha, request.sha)
                 && ($0.event.kind != .pipelineFailure || $0.event.pipelineID == request.headPipeline?.id)
         }
         // A newer result for the same trigger supersedes its older admission failure.

@@ -140,7 +140,7 @@ struct MRProgressPresentationTests {
         try #require(monitor.scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: item.url) == intent.target)
         let card = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@\(host)"), model: card)
-        let policy = MREffectivePolicySummary.presentation(row: row, monitor: monitor).0
+        let policy = MREffectivePolicySummary.presentation(for: card, monitor: monitor).rules
         var details = RemoteMRDetails(checkedAt: .now)
         RemoteMRDetailSupplement.append(to: &details, row: row, monitor: monitor, usage: nil, gitLabHistory: .init())
 

@@ -2,21 +2,24 @@ import SwiftUI
 
 /// Uses saved policy and account-bound display facts; rendering performs no reads or actions.
 struct MREffectivePolicySummary: View {
-    let row: MergeRequestBoardSnapshot.Row
+    typealias Presentation = (rules: MREffectivePolicyPresentation, submissionTitle: LocalizedStringResource?)
+
+    let rowID: GitLabMergeRequestID
     let monitor: TodoMonitorService
+    let prepared: Presentation
     var excluding: [String] = []
     /// Cards move routine rules into the automation toggle's help and keep only holds.
     var holdsOnly = false
 
     var body: some View {
-        let (presentation, submissionTitle) = Self.presentation(row: row, monitor: monitor)
+        let (presentation, submissionTitle) = prepared
         MREffectivePolicyView(presentation: presentation, holdsOnly: holdsOnly,
             excluding: excluding + (submissionTitle.map { [String(localized: $0)] } ?? []),
-            onAgentConfigured: { Task { await monitor.refreshFromGitLab(for: row.id) } })
+            onAgentConfigured: { Task { await monitor.refreshFromGitLab(for: rowID) } })
     }
 
-    static func presentation(row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService)
-        -> (MREffectivePolicyPresentation, LocalizedStringResource?) {
+    static func presentation(for card: MRCardPresentation, monitor: TodoMonitorService) -> Presentation {
+        let row = card.row
         let target = monitor.scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url)
         let request = row.displayRequest
         let status: AuthoredMergeRequestStatus?
@@ -27,11 +30,10 @@ struct MREffectivePolicySummary: View {
         }
         let catalogCurrent = monitor.attention.hasSyncedCurrentCatalog || monitor.authoredMergeRequests.hasSyncedCurrentCatalog
         let submission = status?.displayedSubmissionState ?? (catalogCurrent && request?.hasQueuedMerge == true ? .queued : .none)
-        let readState = MREffectivePolicyPresentation.ReadState(catalogCurrent: catalogCurrent, row: row,
-            input: monitor.boardRowInput(for: row))
         let input = MREffectivePolicyPresentation.Input(request: request, target: target, settings: monitor.settings,
             assistantReady: monitor.selectedAssistantReady || monitor.checkingSelectedAssistant,
-            readState: readState, submission: submission,
+            readState: .init(catalogCurrent: catalogCurrent, sameContext: row.evidenceMatchesCatalogContext,
+                readFailed: card.refreshFailed, rechecking: card.isRefreshingAttention), submission: submission,
             cliHold: MREffectivePolicyPresentation.cliHold(for: row, monitor: monitor))
         return (.init(input: input), status?.displayedSubmissionState.title)
     }

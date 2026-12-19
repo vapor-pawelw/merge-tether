@@ -34,9 +34,16 @@ struct CommandCenterMRDetail: View {
         // Resolve the shared board projection once, outside layout-driven child updates.
         let selected = CommandCenterDisplayFrame.Detail(item: item, board: monitor.boardSnapshot,
             host: monitor.glab.resolvedHost, username: monitor.glab.currentUsername)
-        let row = selected.row
-        let required = row?.presented.humanActionRequired ?? needsHumanAttention
-        CommandCenterMRDetailContent(item: selected.item, catalogRow: row, isReviewed: selected.isReviewed,
+        let jobs = jobs(for: selected.item)
+        let row = selected.row ?? .init(item: selected.item, latestJob: jobs.first,
+            intents: monitor.mrTodoIntents(for: selected.item),
+            pipelineEvidence: jobs.first.flatMap { monitor.currentRequest(for: $0) },
+            pipelineEvidenceCheckedAt: monitor.currentPipelineEvidenceDate)
+        let presentation = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: selected.isReviewed)
+        let required = selected.row?.presented.humanActionRequired ?? needsHumanAttention
+        CommandCenterMRDetailContent(item: selected.item, jobs: jobs, presentation: presentation,
+            policy: MREffectivePolicySummary.presentation(for: presentation, monitor: monitor),
+            isReviewed: selected.isReviewed,
             monitor: monitor, initialSection: initialSection, needsHumanAttention: required)
             .overlay(alignment: .bottomTrailing) {
                 if let notice = monitor.automationToggleNotices.current,
@@ -48,6 +55,14 @@ struct CommandCenterMRDetail: View {
             }
     }
 
+    private func jobs(for item: MergeRequestAttentionMonitor.Item) -> [AssistantAutomationRunner.Handoff] {
+        guard let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return [] }
+        let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: item.id.projectID, iid: item.id.iid)
+        return monitor.assistantHandoffs.filter { job in
+            job.key.work == work && job.key.username == target.username && !job.isObsoleteReminder
+        }.sorted { $0.createdAt > $1.createdAt }
+    }
+
     private var needsHumanAttention: Bool {
         guard let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return false }
         let key = "\(target.host)/\(target.username)/mr/\(item.id.projectID)/\(item.id.iid)"
@@ -57,7 +72,9 @@ struct CommandCenterMRDetail: View {
 
 private struct CommandCenterMRDetailContent: View {
     let item: MergeRequestAttentionMonitor.Item
-    let catalogRow: MergeRequestBoardSnapshot.Row?
+    let jobs: [AssistantAutomationRunner.Handoff]
+    let presentation: MRCardPresentation
+    let policy: MREffectivePolicySummary.Presentation
     let isReviewed: Bool
     let monitor: TodoMonitorService
     let initialSection: CommandCenterMRDetailSection
@@ -103,23 +120,8 @@ private struct CommandCenterMRDetailContent: View {
         return .init(host: target.host, username: target.username, projectID: item.id.projectID, iid: item.id.iid,
             title: request.title, url: item.url.absoluteString)
     }
-    private var work: AssistantAutomationRunner.MergeRequestWork? {
-        target.map { .init(host: $0.host, projectID: item.id.projectID, iid: item.id.iid) }
-    }
     private var presentationItem: MergeRequestAttentionMonitor.ItemPresentation { presentationRow.presented }
-    private var jobs: [AssistantAutomationRunner.Handoff] {
-        guard let work, let target else { return [] }
-        let matchingJobs = monitor.assistantHandoffs.filter { job in
-            guard job.key.work == work, job.key.username == target.username else { return false }
-            return !job.isObsoleteReminder
-        }
-        return matchingJobs.sorted { $0.createdAt > $1.createdAt }
-    }
-    private var presentationRow: MergeRequestBoardSnapshot.Row {
-        catalogRow ?? .init(item: item, latestJob: jobs.first, intents: monitor.mrTodoIntents(for: item),
-                pipelineEvidence: jobs.first.flatMap { monitor.currentRequest(for: $0) },
-                pipelineEvidenceCheckedAt: monitor.currentPipelineEvidenceDate)
-    }
+    private var presentationRow: MergeRequestBoardSnapshot.Row { presentation.row }
     private struct FeedbackDecisionConfirmation {
         let target: MRAutomationScope.Target
         var note: GitLabMergeRequestDiscussion.Note? = nil
@@ -188,7 +190,6 @@ private struct CommandCenterMRDetailContent: View {
         let citationContext = self.citationContext
         let discussions = discussionSnapshot
         let row = presentationRow
-        let presentation = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: isReviewed)
         let humanAction = presentation.humanAction
         let feedbackRecheck = activeFeedbackRecheck
         let showsDecisions = initialSection.showsNextStep(for: presentation, isRecheckingFeedback: feedbackRecheck != nil)
@@ -226,7 +227,7 @@ private struct CommandCenterMRDetailContent: View {
                                 textFont: .callout,
                                 coveredBlockers: shownRequirements(presentation)?.coveredBlockers ?? [],
                                 hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission, statusTrailer: {
-                                    MREffectivePolicySummary(row: presentationRow, monitor: monitor,
+                                    MREffectivePolicySummary(rowID: row.id, monitor: monitor, prepared: policy,
                                         excluding: [presentation.humanAction?.explanation ?? "",
                                             presentation.mergeStage.map { String(localized: $0.title) } ?? ""], holdsOnly: true)
                                 }, additionalActions: { _ in EmptyView() })
@@ -412,7 +413,7 @@ private struct CommandCenterMRDetailContent: View {
         HStack(spacing: 0) {
             if finishedState == nil, let target = monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) {
                 BoardAutomationToggle(monitor: monitor, target: target, projectPath: item.url.gitLabProjectPath,
-                    isDraft: presentationRow.isDraft, policy: automationPolicy)
+                    isDraft: presentationRow.isDraft, policy: policy.rules)
             }
             BoardPinButton(pin: .mergeRequest(host: monitor.glab.resolvedHost,
                 username: monitor.glab.currentUsername, projectID: item.id.projectID, iid: item.id.iid),
@@ -590,13 +591,6 @@ private struct CommandCenterMRDetailContent: View {
               !waiting.requirements.isEmpty else { return nil }
         return waiting
     }
-
-    /// Saved rules for this MR: in the automation toggle's help and under Details, not beside blockers.
-    private var automationPolicy: MREffectivePolicyPresentation {
-        MREffectivePolicySummary.presentation(row: presentationRow, monitor: monitor).0
-    }
-
-    private var routinePolicy: [LocalizedStringResource] { automationPolicy.routineClauses.map(\.message) }
 
     private var headerMenu: some View {
         BoardActionsMenu {
@@ -931,7 +925,7 @@ private struct CommandCenterMRDetailContent: View {
             CommentReviewImpactView(item: item, reReviewEnabled: monitor.settings.automation.autoReReviewEnabled)
             BoardMRIntentActions(row: presentationRow, monitor: monitor, excludingIntentID: excludingIntentID)
             ReReviewControls(item: presentationItem, monitor: monitor.attention, requireAssistant: { requireCodingAssistant(monitor) }, assistant: monitor.settings.automation.assistant,
-                hidesStaleResult: MRCardPresentation(row: presentationRow, monitor: monitor, allowsRemoval: isReviewed).working)
+                hidesStaleResult: presentation.working)
             InboxAttentionActions(item: presentationItem, monitor: monitor, feedbackAction: monitor.attentionFeedbackAction(for: item),
                 assistant: presentationRow.latestJob?.key.assistant ?? monitor.settings.automation.assistant,
                 onFeedback: { Task { await monitor.runAttentionFeedback(for: item) } },
@@ -950,6 +944,7 @@ private struct CommandCenterMRDetailContent: View {
     private var details: some View {
         DisclosureGroup(isExpanded: $detailsExpanded) {
             if detailsExpanded {
+                let routinePolicy = policy.rules.routineClauses.map(\.message)
                 VStack(alignment: .leading, spacing: 14) {
                     if let request = item.mergeRequest {
                         Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {

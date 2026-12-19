@@ -317,7 +317,7 @@ extension SettingsManager {
     /// A pending audit affects automatic execution for this account and MR until its reads recover.
     var effectiveAutomationScope: MRAutomationScope {
         var scope = automation.scope
-        for handoff in assistantHandoffs where handoff.execution?.pendingWorkerAudit != nil {
+        for handoff in handoffsAwaitingAudit {
             scope[scopedTarget(for: handoff)] = .paused
         }
         for target in ignoredMergeRequests { scope[target] = .paused }

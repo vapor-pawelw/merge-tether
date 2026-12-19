@@ -126,7 +126,7 @@ struct MRBoardProjector {
         var feedbackLaunchFailures: [MRFeedbackLaunchCoordinator.Failure] = []
         var feedbackDecisionRevisions: [Item.ID: String] = [:]
         var requestFacts: [RequestFacts] = []
-        var workflowEntries: [MergeWorkflowActivityEntry] = []
+        var workflowEntriesByRequest: [Item.ID: [MergeWorkflowActivityEntry]] = [:]
         var pipelineHandoffs: [MergeWorkflowActivityEntry] = []
         var handoffs: [AssistantAutomationRunner.Handoff] = []
         var confirmationStates: [Item.ID: MergeRequestAttentionMonitor.ConfirmationState] = [:]
@@ -287,9 +287,8 @@ struct MRBoardProjector {
         }
         let visible = items.compactMap { item -> ItemPresentation? in
             guard let target = scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url) else { return item }
-            let currentEvents = input.workflowEntries.filter {
-                $0.event.mergeRequest.projectID == item.id.projectID && $0.event.mergeRequest.iid == item.id.iid
-                    && $0.event.mergeRequest.sha == item.mergeRequest?.sha
+            let currentEvents = (input.workflowEntriesByRequest[item.id] ?? []).filter {
+                $0.event.mergeRequest.sha == item.mergeRequest?.sha
             }
             var failures = Set(MergeWorkflowTrigger.allCases.filter { trigger in
                 guard let entry = currentEvents.first(where: { $0.event.kind == trigger }) else { return false }
@@ -357,7 +356,7 @@ struct MRBoardProjector {
     func rowInput(for row: MergeRequestBoardSnapshot.Row) -> RowInput {
         let facts = facts(for: row.item.mergeRequest)
         let target = scopeTarget(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url)
-        return .init(account: input.account, automation: input.automation, workflowEntries: input.workflowEntries,
+        return .init(account: input.account, automation: input.automation, workflowEntries: input.workflowEntriesByRequest[row.id] ?? [],
             assistantReady: input.reviewAssistantReady, assistantChecking: input.assistantChecking,
             confirmationBusy: input.confirmationStates[row.id]?.isBusy == true,
             conflictProcessing: facts?.conflictProcessing == true, pipelineProcessing: facts?.pipelineProcessing == true,
@@ -367,8 +366,10 @@ struct MRBoardProjector {
     }
     static func reviewingContext(for row: MergeRequestBoardSnapshot.Row, input: RowInput) -> ReviewingContext {
         let workflow = ReviewingContext.reviewWorkflow(for: row, entries: input.workflowEntries)
-        let reasons = workflow.flatMap { entry in
-            MRAttentionRecord.sameContext(entry.event.mergeRequest, row.displayRequest) ? entry.event.reviewUpdateReasons : nil
+        let reasons: [ReviewLaunchReason] = workflow.flatMap { entry in
+            guard let reasons = entry.event.reviewUpdateReasons, !reasons.isEmpty,
+                  MRAttentionRecord.sameContext(entry.event.mergeRequest, row.displayRequest) else { return nil }
+            return reasons
         } ?? []
         return ReviewingContext(row: row, workflowState: workflow?.state, workflowReasons: reasons,
             checkingReviewChange: workflow?.event.reviewCheck != nil && !reasons.isEmpty,
@@ -390,11 +391,12 @@ struct MRBoardProjector {
             needsAIAssessment: input.publicationRequiresAI ?? input.automation.needsAIAssessment,
             aiOriginReadFailed: input.aiOriginReadFailed))
     }
-    static func isRecheckingAttention(for row: MergeRequestBoardSnapshot.Row, input: RowInput) -> Bool {
+    static func isRecheckingAttention(for row: MergeRequestBoardSnapshot.Row, input: RowInput,
+                                      reviewing: ReviewingContext? = nil) -> Bool {
         BoardAttentionPresenter.isRecheckingAttention(row: rowState(row, input: input), refresh: .init(
             catalogLoading: input.catalogLoading,
             providerChecking: input.assistantChecking && input.automation.hasAutomaticActionConsent,
-            reviewingVerifying: !row.item.isAuthored && reviewingContext(for: row, input: input).nextStep == .verifying))
+            reviewingVerifying: !row.item.isAuthored && (reviewing ?? reviewingContext(for: row, input: input)).nextStep == .verifying))
     }
     func reviewingContext(for row: MergeRequestBoardSnapshot.Row) -> ReviewingContext {
         Self.reviewingContext(for: row, input: rowInput(for: row))
