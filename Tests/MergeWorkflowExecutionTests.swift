@@ -3118,7 +3118,11 @@ import Testing
             try #require(automation.admit([event], host: f.host, user: f.user))
             automation.startNext()
             try await f.drain(automation)
-            if attempt == 0 { #expect(automation.entries.first?.state == expected) }
+            let entry = try #require(automation.entries.first)
+            #expect(entry.state == expected)
+            if attempt > 0 && expected == .failed {
+                #expect(entry.summary?.isEmpty == false)
+            }
             #expect(state.assistantHandoffs.isEmpty)
             #expect(changes == (expected == .completed ? 1 : 0))
             #expect(automation.isAutomaticallyProcessingPipeline(f.request) == (expected == .completed || expected == .alreadyRegistered))
