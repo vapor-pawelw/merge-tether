@@ -13,6 +13,32 @@ extension RemoteConnection: RemotePhoneTransport {}
 
 enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline, failed }
 
+/// The section menu and the scroll view must agree even while a card changes or its details are loading.
+struct RemoteCardSections {
+    let drafts: [RemoteDraft]
+    let details: RemoteMRDetails?
+    let manualReplyURL: URL?
+    let recoveryActions: [RemoteAction]
+    let actions: [RemoteAction]
+
+    var hasActions: Bool { details?.followUpRecovery != nil || !actions.isEmpty || manualReplyURL != nil }
+
+    init(card: RemoteCard, actionCard: RemoteCard?, details: RemoteMRDetails?) {
+        drafts = (actionCard ?? card).drafts
+        self.details = card.id.hasPrefix("mr:") ? details : nil
+        manualReplyURL = card.manualReplyURL
+        let available = actionCard?.actions ?? []
+        let recovery = self.details?.followUpRecovery?.orderedActions(in: available) ?? []
+        recoveryActions = recovery
+        // Draft, header and recovery controls already have their own placement.
+        actions = available.filter {
+            $0.kind != .deleteDraft && $0.kind != .ignoreReviewFinding && $0.kind != .publishDraft && $0.kind != .setCommentOrigin
+                && !$0.kind.isPersonalApproval && $0.kind != .editReviewers && $0.kind != .editCard && !$0.isAuthorFeedbackVerification
+                && $0.id != RemoteDraftPublication.actionID && !recovery.contains($0)
+        }
+    }
+}
+
 @MainActor @Observable final class RemotePhoneModel {
     let relayConfiguration: RemoteRelayConfiguration
     private(set) var relayMismatch = false

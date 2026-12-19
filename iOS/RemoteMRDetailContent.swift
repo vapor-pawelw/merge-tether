@@ -60,7 +60,7 @@ struct RemoteMRDetailContent: View {
                     ForEach(Array(details.feedback.enumerated()), id: \.offset) { _, field in fieldView(field) }
                 }
             }
-            .id(RemoteCardCTA.Destination.feedback)
+            .id(RemoteDetailAnchor.destination(.feedback))
             section(.RemoteDetail.remoteDetailDiscussions,
                     background: colorScheme == .light ? Color(white: 0.96) : sectionBackground,
                     expansion: $discussionsExpanded) {
@@ -90,7 +90,7 @@ struct RemoteMRDetailContent: View {
                     }
                 } else { unavailable }
             }
-            .id(RemoteCardCTA.Destination.discussions)
+            .id(RemoteDetailAnchor.destination(.discussions))
             section(.RemoteDetail.remoteDetailApprovals) {
                 if let approvals = details.approvals {
                     RemoteApprovalSummary(details: approvals)
@@ -152,7 +152,7 @@ struct RemoteMRDetailContent: View {
                     Divider()
                 } }
             }
-            .id(RemoteCardCTA.Destination.assistantRuns)
+            .id(RemoteDetailAnchor.destination(.assistantRuns))
             section(.RemoteDetail.remoteDetailUsage) {
                 if let usage = details.usage {
                     ForEach(Array(usage.enumerated()), id: \.offset) { _, field in fieldView(field) }
@@ -337,8 +337,6 @@ private struct RemoteActivityRow: View {
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 }
-
-enum RemoteDetailAnchor: Hashable { case approvals }
 
 private struct RemoteDiscussionCard: View {
     let thread: RemoteDetailThread

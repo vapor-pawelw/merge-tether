@@ -1,6 +1,11 @@
 import SwiftUI
 import MergeTetherRemote
 
+enum RemoteDetailAnchor: Hashable {
+    case destination(RemoteCardCTA.Destination)
+    case approvals
+}
+
 struct RemoteCardDetail: View {
     @Bindable var model: RemotePhoneModel
     let original: RemoteCard
@@ -9,7 +14,7 @@ struct RemoteCardDetail: View {
     @State private var openedReview = false
     @State private var initialActionChanged = false
     @State private var scrolledToInitialDestination = false
-    @State private var scrollTarget: RemoteCardCTA.Destination?
+    @State private var scrollTarget: RemoteDetailAnchor?
     @State private var confirmation: RemoteAction?
     @State private var confirmationCard: RemoteCard?
     @State private var approvalID: UUID?
@@ -48,77 +53,75 @@ struct RemoteCardDetail: View {
               supportsDetails: model.supportsDetails)
     }
     var body: some View {
-        let shown = model.displayedDetails(for: current)
+        let card = current
+        let sections = RemoteCardSections(card: card, actionCard: actionCard, details: model.displayedDetails(for: card))
+        let shown = sections.details
         let followUpRecovery = shown?.followUpRecovery
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    // Lazy: off-screen sections are not laid out again on each board update.
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            RemoteCardView(card: headerCard(shown), expanded: true, branches: shown?.branches,
-                                mergeRequestDescription: shown?.description, actionsModel: model)
-                            if followUpRecovery == nil, let verification = feedbackVerification {
-                                RemoteDetailActionButtons(actions: [verification], runningActionID: runningActionID,
-                                    onAction: showConfirmation)
-                                    .modifier(RemoteActionAvailability(state: model.state))
-                            }
-                            if current.id.hasPrefix("mr:") { detailReadStatus(shown) }
+            ScrollView(showsIndicators: false) {
+                // Lazy: off-screen sections are not laid out again on each board update.
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        RemoteCardView(card: headerCard(shown), expanded: true, branches: shown?.branches,
+                            mergeRequestDescription: shown?.description, actionsModel: model)
+                        if followUpRecovery == nil, let verification = feedbackVerification {
+                            RemoteDetailActionButtons(actions: [verification], runningActionID: runningActionID,
+                                onAction: showConfirmation)
+                                .modifier(RemoteActionAvailability(state: model.state))
                         }
-                        .id(RemoteCardCTA.Destination.overview)
-                        if current.primaryCTA?.destination == .setup {
-                            Text(.Remote.remoteSetupOnMac).foregroundStyle(.secondary).id(RemoteCardCTA.Destination.setup)
-                        } else if !model.isLoadingBoard(),
-                                  !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
-                                  current.primaryCTA?.destination == .actions {
-                            Text(.Remote.remoteCompleteOnMac).foregroundStyle(.secondary)
-                        }
-                        if initialActionChanged {
-                            Text(.Remote.remoteChanged).font(.callout).foregroundStyle(.orange)
-                        }
-                        if let summary = current.businessDecisions {
-                            RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
-                        }
-                        draftSection(shown).id(RemoteCardCTA.Destination.drafts)
-                        // Like the Mac detail, the decision and its controls lead; reference sections follow.
-                        actionSection(followUpRecovery).id(RemoteCardCTA.Destination.actions)
-                        if current.id.hasPrefix("mr:"), let details = shown {
-                            detailContent(details)
-                        }
+                        if current.id.hasPrefix("mr:") { detailReadStatus(shown) }
                     }
-                    .scrollTargetLayout()
-                    .frame(maxWidth: 680)
-                    .frame(maxWidth: .infinity)
-                    .padding(16)
-                }
-                .background(Color(uiColor: .systemGroupedBackground))
-                .scrollPosition(id: $scrollTarget, anchor: .top)
-                .task(id: shown != nil) {
-                    guard let selection = initialSelection else { return }
-                    if !appliedInitialAction {
-                        appliedInitialAction = true
-                        if selection.cta?.actionID != nil {
-                            if model.state.canAct(now: .now), let card = boardCard,
-                               let action = selection.action(in: card) {
-                                showConfirmation(action)
-                            } else { initialActionChanged = true }
-                        }
+                    .id(RemoteDetailAnchor.destination(.overview))
+                    if current.primaryCTA?.destination == .setup {
+                        Text(.Remote.remoteSetupOnMac).foregroundStyle(.secondary).id(RemoteDetailAnchor.destination(.setup))
+                    } else if !model.isLoadingBoard(),
+                              !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
+                              current.primaryCTA?.destination == .actions {
+                        Text(.Remote.remoteCompleteOnMac).foregroundStyle(.secondary)
                     }
-                    guard !scrolledToInitialDestination, !selection.needsDetails || shown != nil else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled else { return }
-                    scrollTarget = followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
-                        ? .overview : selection.destination
-                    scrolledToInitialDestination = true
+                    if initialActionChanged {
+                        Text(.Remote.remoteChanged).font(.callout).foregroundStyle(.orange)
+                    }
+                    if let summary = current.businessDecisions {
+                        RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
+                    }
+                    draftSection(sections).id(RemoteDetailAnchor.destination(.drafts))
+                    // Like the Mac detail, the decision and its controls lead; reference sections follow.
+                    actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
+                    if let shown { detailContent(shown) }
                 }
-                .task(id: detailIdentity) {
-                    guard current.id.hasPrefix("mr:") else { return }
-                    let seen = openedReview ? nil : initialSelection?.reviewSeenAction
-                    openedReview = true
-                    await model.requestDetails(card: current, acknowledgingReview: seen)
-                }
-                .toolbar { detailToolbar(proxy) }
+                .scrollTargetLayout()
+                .frame(maxWidth: 680)
+                .frame(maxWidth: .infinity)
+                .padding(16)
             }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .scrollPosition(id: $scrollTarget, anchor: .top)
+            .task(id: shown != nil) {
+                guard let selection = initialSelection else { return }
+                if !appliedInitialAction {
+                    appliedInitialAction = true
+                    if selection.cta?.actionID != nil {
+                        if model.state.canAct(now: .now), let card = boardCard,
+                           let action = selection.action(in: card) {
+                            showConfirmation(action)
+                        } else { initialActionChanged = true }
+                    }
+                }
+                guard !scrolledToInitialDestination, !selection.needsDetails || shown != nil else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                let inHeader = followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
+                scrollTarget = .destination(inHeader ? .overview : selection.destination)
+                scrolledToInitialDestination = true
+            }
+            .task(id: detailIdentity) {
+                guard current.id.hasPrefix("mr:") else { return }
+                let seen = openedReview ? nil : initialSelection?.reviewSeenAction
+                openedReview = true
+                await model.requestDetails(card: current, acknowledgingReview: seen)
+            }
+            .toolbar { detailToolbar(sections) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let result = model.state.result { actionResultNotice(result) }
                 if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
@@ -256,14 +259,14 @@ struct RemoteCardDetail: View {
     }
 
     @ToolbarContentBuilder
-    private func detailToolbar(_ proxy: ScrollViewProxy) -> some ToolbarContent {
+    private func detailToolbar(_ sections: RemoteCardSections) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button { dismiss() } label: { Image(systemName: "xmark") }
                 .accessibilityLabel(Text(.Remote.remoteClose))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if current.id.hasPrefix("mr:") { RemoteDetailRefreshButton(model: model, card: boardCard) }
-            sectionMenu(proxy)
+            sectionMenu(sections)
         }
     }
 
@@ -314,15 +317,21 @@ struct RemoteCardDetail: View {
         .background(.regularMaterial)
     }
 
-    private func sectionMenu(_ proxy: ScrollViewProxy) -> some View {
+    private func sectionMenu(_ sections: RemoteCardSections) -> some View {
         Menu {
-            Button(.RemoteDetail.remoteDetailOverview) { proxy.scrollTo(RemoteCardCTA.Destination.overview, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailPendingDrafts) { proxy.scrollTo(RemoteCardCTA.Destination.drafts, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailActions) { proxy.scrollTo(RemoteCardCTA.Destination.actions, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailFeedback) { proxy.scrollTo(RemoteCardCTA.Destination.feedback, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailDiscussions) { proxy.scrollTo(RemoteCardCTA.Destination.discussions, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailApprovals) { proxy.scrollTo(RemoteDetailAnchor.approvals, anchor: .top) }
-            Button(.RemoteDetail.remoteDetailActivity) { proxy.scrollTo(RemoteCardCTA.Destination.assistantRuns, anchor: .top) }
+            Button(.RemoteDetail.remoteDetailOverview) { scrollTarget = .destination(.overview) }
+            if !sections.drafts.isEmpty {
+                Button(.RemoteDetail.remoteDetailPendingDrafts) { scrollTarget = .destination(.drafts) }
+            }
+            if sections.hasActions {
+                Button(.RemoteDetail.remoteDetailActions) { scrollTarget = .destination(.actions) }
+            }
+            if sections.details != nil {
+                Button(.RemoteDetail.remoteDetailFeedback) { scrollTarget = .destination(.feedback) }
+                Button(.RemoteDetail.remoteDetailDiscussions) { scrollTarget = .destination(.discussions) }
+                Button(.RemoteDetail.remoteDetailApprovals) { scrollTarget = .approvals }
+                Button(.RemoteDetail.remoteDetailActivity) { scrollTarget = .destination(.assistantRuns) }
+            }
             if let boardCard, boardCard.hasAgentContext != nil {
                 Divider()
                 MRAgentContextMenuButton { agentContextEditor = model.agentContextTarget(for: boardCard) }
@@ -377,9 +386,11 @@ struct RemoteCardDetail: View {
     }
 
     @ViewBuilder
-    private func draftSection(_ details: RemoteMRDetails?) -> some View {
-        let drafts = (actionCard ?? current).drafts
+    private func draftSection(_ sections: RemoteCardSections) -> some View {
+        let drafts = sections.drafts
         if !drafts.isEmpty {
+            let details = sections.details
+            let actionCard = self.actionCard
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
@@ -503,24 +514,23 @@ struct RemoteCardDetail: View {
     }
 
     @ViewBuilder
-    private func actionSection(_ recovery: RemoteFollowUpRecovery?) -> some View {
-        let recoveryActions = recovery?.orderedActions(in: actionCard?.actions ?? []) ?? []
-        let actions = buttonActions.filter { !recoveryActions.contains($0) }
-        if recovery != nil || !actions.isEmpty || current.manualReplyURL != nil {
+    private func actionSection(_ sections: RemoteCardSections) -> some View {
+        if sections.hasActions {
+            let recovery = sections.details?.followUpRecovery
             VStack(alignment: .leading, spacing: 12) {
-                if let url = current.manualReplyURL {
+                if let url = sections.manualReplyURL {
                     Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
                         .frame(minHeight: 44)
                 }
                 if let recovery {
-                    RemoteFollowUpRecoverySection(recovery: recovery, actions: recoveryActions,
+                    RemoteFollowUpRecoverySection(recovery: recovery, actions: sections.recoveryActions,
                         runningActionID: runningActionID, state: model.state, onAction: showConfirmation)
                 }
-                if !actions.isEmpty {
+                if !sections.actions.isEmpty {
                     if recovery != nil { Divider() }
                     Text(.RemoteDetail.remoteDetailActions).font(.headline)
                         .accessibilityAddTraits(.isHeader)
-                    RemoteDetailActionButtons(actions: actions, runningActionID: runningActionID,
+                    RemoteDetailActionButtons(actions: sections.actions, runningActionID: runningActionID,
                         onAction: { action in
                             if action.id == RemoteAction.reviewSeenID
                                 || action.id == RemoteAction.finishedSeenID
@@ -534,15 +544,6 @@ struct RemoteCardDetail: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-        }
-    }
-
-    /// Draft-level actions live on their draft cards.
-    private var buttonActions: [RemoteAction] {
-        (actionCard?.actions ?? []).filter {
-            $0.kind != .deleteDraft && $0.kind != .ignoreReviewFinding && $0.kind != .publishDraft && $0.kind != .setCommentOrigin
-                && !$0.kind.isPersonalApproval && $0.kind != .editReviewers && $0.kind != .editCard && !$0.isAuthorFeedbackVerification
-                && $0.id != RemoteDraftPublication.actionID
         }
     }
 

@@ -3,6 +3,54 @@ import Testing
 import MergeTetherRemote
 
 @MainActor @Suite struct RemotePhoneModelTests {
+    @Test func detailSectionsMatchAvailableDraftsAndControlsWhileReadingDetails() {
+        var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app", url: nil,
+            actions: [.init(id: "origin", kind: .setCommentOrigin, token: "1"),
+                      .init(id: "reviewers", kind: .editReviewers, token: "2")])
+        let loading = RemoteCardSections(card: card, actionCard: card, details: nil)
+        #expect(loading.drafts.isEmpty)
+        #expect(!loading.hasActions)
+        #expect(loading.details == nil)
+
+        card.drafts = [.init(id: 1, body: "A private reply")]
+        card.actions.append(.init(id: "publishDraft:1", kind: .publishDraft, token: "3"))
+        let details = RemoteMRDetails(checkedAt: .now)
+        let drafts = RemoteCardSections(card: card, actionCard: card, details: details)
+        #expect(drafts.drafts == card.drafts)
+        #expect(!drafts.hasActions)
+        #expect(drafts.details == details)
+
+        let publish = RemoteAction(id: "publish", kind: .publish, token: "4")
+        card.actions.append(publish)
+        let active = RemoteCardSections(card: card, actionCard: card, details: details)
+        #expect(active.hasActions)
+        #expect(active.actions == [publish])
+        let removed = RemoteCardSections(card: card, actionCard: nil, details: details)
+        #expect(!removed.hasActions)
+        #expect(removed.drafts == card.drafts)
+    }
+
+    @Test func detailSectionsKeepManualRepliesAndRecoveryReachableWithoutOtherActions() throws {
+        var card = RemoteCard(id: "mr:1:42", title: "Test", project: "example/app",
+            url: try #require(URL(string: "https://gitlab.example.org/example/app/-/merge_requests/42")))
+        card.manualReplyNoteID = 5
+        let manual = RemoteCardSections(card: card, actionCard: card, details: nil)
+        #expect(manual.hasActions)
+        #expect(manual.manualReplyURL == card.manualReplyURL)
+
+        card.manualReplyNoteID = nil
+        var details = RemoteMRDetails(checkedAt: .now)
+        details.followUpRecovery = .init(stage: .stopped, reason: nil, diagnostics: nil, comments: [],
+            commentCount: nil, retryActionID: "job:retry")
+        #expect(RemoteCardSections(card: card, actionCard: card, details: details).hasActions)
+        let retry = RemoteAction(id: "job:retry", kind: .retryJob, token: "retry")
+        card.actions = [retry]
+        let recovery = RemoteCardSections(card: card, actionCard: card, details: details)
+        #expect(recovery.hasActions)
+        #expect(recovery.recoveryActions == [retry])
+        #expect(recovery.actions.isEmpty)
+    }
+
     @Test(arguments: [RemoteCommandResult.Status.changed, .uncertain, .queued])
     func refreshesGitLabAfterAnUnresolvedMergeWithoutRepeatingTheCommand(_ status: RemoteCommandResult.Status) async throws {
         let f = try PhoneFixture(), model = f.model
