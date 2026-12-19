@@ -410,7 +410,7 @@ private struct RemoteDiscussionCard: View {
             if let first = thread.notes.first {
                 noteHeader(first)
                 if !expanded {
-                    RemoteMarkdownText(source: first.body).font(.callout).lineLimit(3).foregroundStyle(.secondary)
+                    MRExpandableMarkdown(source: first.body, expanded: false).font(.callout).lineLimit(3).foregroundStyle(.secondary)
                     noteAuthorship(first)
                 }
             }
@@ -580,22 +580,8 @@ private struct RemoteOriginResumeBanner: View {
 /// The same Markdown formatting used by the Mac for GitLab content.
 struct RemoteMarkdownText: View {
     let source: String
-    @State private var rendered: Rendered?
-    private struct Rendered {
-        let source: String
-        let text: AttributedString?
-    }
     var body: some View {
-        Group {
-            if let rendered, rendered.source == source, let text = rendered.text { Text(text) }
-            else { Text(verbatim: source) }
-        }
-        .task(id: source) {
-            let input = source
-            let text = await Task.detached(priority: .userInitiated) { SafeMarkdown.render(input) }.value
-            guard !Task.isCancelled else { return }
-            rendered = Rendered(source: input, text: text)
-        }
+        MRExpandableMarkdown(source: source, expanded: true)
     }
 }
 

@@ -36,6 +36,7 @@ struct MRDiscussionThreadsView: View {
     var expansion: Binding<Bool>? = nil
     let onRefresh: () -> Void
     @State private var markdownCache = MRDiscussionMarkdownCache()
+    @State private var preparedInitialBodies = false
 
     var body: some View {
         let currentUser = self.currentUser
@@ -84,6 +85,43 @@ struct MRDiscussionThreadsView: View {
             Text(.MRDiscussions.mrDiscussionsUnavailable)
                 .font(.callout).foregroundStyle(.secondary)
         }
+        let bodies = initialLargeBodies
+        if bodies.isEmpty {
+            discussionRows(currentUser: currentUser)
+        } else {
+            // Present long, initially expanded draft threads together. Replacing placeholders
+            // one reply at a time shifts the document while the user is scrolling.
+            ProgressView().controlSize(.small)
+                .accessibilityLabel(Text(.MRDiscussions.mrDiscussionsLoading))
+                .task {
+                    for body in bodies {
+                        guard !Task.isCancelled else { return }
+                        _ = await markdownCache.render(body)
+                    }
+                    if !Task.isCancelled { preparedInitialBodies = true }
+                }
+        }
+        if hasLoaded && !showsLoadingProgress && snapshot.threads.isEmpty && snapshot.standaloneDrafts.isEmpty {
+            Text(.MRDiscussions.mrDiscussionsEmpty).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var initialLargeBodies: [String] {
+        guard !preparedInitialBodies else { return [] }
+        var bodies: [String] = []
+        func include(_ source: String?) {
+            if let source, MRDiscussionMarkdownCache.needsBackgroundFormatting(source) { bodies.append(source) }
+        }
+        for thread in snapshot.threads {
+            let expanded = (expandPendingDrafts && !thread.drafts.isEmpty) || navigation?.anchor.threadID == thread.id
+            if expanded { for note in thread.notes { include(note.body) } }
+            if expanded || selection != nil { for draft in thread.drafts { include(draft.note) } }
+        }
+        for draft in snapshot.standaloneDrafts { include(draft.note) }
+        return bodies
+    }
+
+    private func discussionRows(currentUser: PersonIdentity?) -> some View {
         // Lazy height estimates can keep the enclosing scroll view relaying out variable-height threads.
         VStack(alignment: .leading, spacing: 0) {
             ForEach(snapshot.threads) { thread in
@@ -116,9 +154,6 @@ struct MRDiscussionThreadsView: View {
                 RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.035))
                     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.1), lineWidth: 0.5) }
             }
-        }
-        if hasLoaded && !showsLoadingProgress && snapshot.threads.isEmpty && snapshot.standaloneDrafts.isEmpty {
-            Text(.MRDiscussions.mrDiscussionsEmpty).font(.callout).foregroundStyle(.secondary)
         }
     }
 
@@ -184,8 +219,8 @@ private struct MRDiscussionThreadView: View {
     var threadPublicationPaused = false
     var onSetThreadPublication: MRThreadPublicationAction? = nil
     let navigation: MRDiscussionNavigation?
-    @State private var isExpanded = false
-    @State private var appliedInitialExpansion = false
+    @State private var expansion: Bool?
+    private var isExpanded: Bool { expansion ?? (initiallyExpanded || navigation != nil) }
 
     private var stateLabel: LocalizedStringResource {
         switch thread.state {
@@ -206,7 +241,7 @@ private struct MRDiscussionThreadView: View {
         let comments = thread.notes.filter { $0.system != true }
         let summary = thread.replySummary(currentUsername: currentUsername)
         return VStack(alignment: .leading, spacing: 12) {
-            DisclosureGroup(isExpanded: $isExpanded) {
+            DisclosureGroup(isExpanded: Binding(get: { isExpanded }, set: { expansion = $0 })) {
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 12) {
                         // The first comment's author line stays in the header; its body continues here.
@@ -234,13 +269,8 @@ private struct MRDiscussionThreadView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            guard !appliedInitialExpansion else { return }
-            appliedInitialExpansion = true
-            if initiallyExpanded { isExpanded = true }
-        }
         .onChange(of: navigation, initial: true) { _, request in
-            if request != nil { isExpanded = true }
+            if request != nil { expansion = true }
         }
     }
 
@@ -292,7 +322,7 @@ private struct MRDiscussionThreadView: View {
                     extraContext: extraContexts.forNote(firstComment.id))
                     .foregroundStyle(thread.state == .resolved ? Color.secondary : Color.primary)
                 if !isExpanded, let body = firstComment.body {
-                    Text(markdownCache.preview(body)).font(.callout)
+                    markdownCache.content(body, expanded: false).font(.callout)
                         .foregroundStyle(thread.state == .resolved ? Color.secondary : Color.primary).lineLimit(2)
                         .padding(.top, 1)
                     MRDiscussionNoteAuthorship(origin: origin(of: firstComment), onSetOrigin: noteOriginAction(firstComment))
@@ -701,14 +731,24 @@ private struct ExtraContextButton: View {
     }
 }
 
+private extension MRDiscussionMarkdownCache {
+    @ViewBuilder
+    func content(_ source: String, expanded: Bool) -> some View {
+        let input = MRMarkdownInput(source, expanded: expanded)
+        if let formatted = immediateText(for: input) {
+            Text(formatted)
+        } else {
+            MRExpandableMarkdown(source: source, expanded: expanded, format: render)
+        }
+    }
+}
+
 private struct MRDiscussionBody: View {
     let source: String?
     let markdownCache: MRDiscussionMarkdownCache
-    private var rendered: AttributedString? { source.flatMap(markdownCache.render) }
     var body: some View {
         Group {
-            if let rendered { Text(rendered) }
-            else if let source { Text(verbatim: source) }
+            if let source { markdownCache.content(source, expanded: true) }
             else { Text(.MRDiscussions.mrDiscussionsBodyUnavailable).foregroundStyle(.secondary) }
         }
         .font(.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

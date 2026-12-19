@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Preview long descriptions and comments on Mac, iPhone and iPad without waiting for the full text to finish formatting.
 - Open cards and switch between requests faster when the agent has a long job history.
 - Skip redrawing attention badges and actions when a check returns the same results.
 - Avoid rewriting review history when a draft check finds no new drafts.

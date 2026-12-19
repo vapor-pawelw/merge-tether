@@ -3,42 +3,60 @@ import MergeTetherRemote
 
 @MainActor
 final class MRDiscussionMarkdownCache {
+    static func needsBackgroundFormatting(_ source: String) -> Bool { source.utf8.count > 2_048 }
+
     private struct Entry { let rendered: AttributedString? }
-    private static let previewCharacterLimit = 512
     private let capacity: Int
     private let maximumSourceBytes: Int
-    private let renderSource: (String) -> AttributedString?
+    private let renderSource: @Sendable (String) -> AttributedString?
     private var entries: [Data: Entry] = [:]
     private var accessOrder: [Data] = []
     private var retainedSourceBytes = 0
 
     init(capacity: Int = 128, maximumSourceBytes: Int = 2_097_152,
-         render: @escaping (String) -> AttributedString? = SafeMarkdown.render) {
+         render: @escaping @Sendable (String) -> AttributedString? = SafeMarkdown.render) {
         self.capacity = max(0, capacity)
         self.maximumSourceBytes = max(0, maximumSourceBytes)
         renderSource = render
     }
 
-    func preview(_ source: String) -> AttributedString {
-        // The collapsed header shows two lines, even for comments containing pages of Markdown.
-        let prefix = source.prefix(Self.previewCharacterLimit)
-        let isTruncated = prefix.endIndex != source.endIndex
-        let excerpt = isTruncated ? String(prefix) : source
-        var rendered = render(excerpt) ?? AttributedString(excerpt)
-        if isTruncated { rendered.append(AttributedString("…")) }
+    /// Keep the first layout of short replies and two-line previews stable. Large bodies
+    /// must never run the Markdown parser inside a scrolling view's layout pass.
+    func immediateText(for input: MRMarkdownInput) -> AttributedString? {
+        let large = Self.needsBackgroundFormatting(input.text)
+        if large && input.text.utf8.count > maximumSourceBytes { return nil }
+        let key = Data(input.text.utf8)
+        if let hit = cached(key) { return input.display(hit.rendered) }
+        guard !large else { return nil }
+        let rendered = renderSource(input.text)
+        remember(rendered, for: key)
+        return input.display(rendered)
+    }
+
+    func render(_ source: String) async -> AttributedString? {
+        guard !Task.isCancelled else { return nil }
+        let key = Data(source.utf8)
+        if let hit = cached(key) { return hit.rendered }
+        let rendered = await Self.format(source, using: renderSource)
+        guard !Task.isCancelled else { return nil }
+        remember(rendered, for: key)
         return rendered
     }
 
-    func render(_ source: String) -> AttributedString? {
-        // Swift String equality normalizes Unicode; comments must retain their exact source text.
-        let key = Data(source.utf8)
-        if let entry = entries[key] {
-            accessOrder.removeAll { $0 == key }
-            accessOrder.append(key)
-            return entry.rendered
-        }
-        let rendered = renderSource(source)
-        guard capacity > 0, maximumSourceBytes > 0, key.count <= maximumSourceBytes else { return rendered }
+    @concurrent private static func format(_ source: String, using render: @Sendable (String) -> AttributedString?) async -> AttributedString? {
+        guard !Task.isCancelled else { return nil }
+        return render(source)
+    }
+
+    private func cached(_ key: Data) -> Entry? {
+        guard let entry = entries[key] else { return nil }
+        accessOrder.removeAll { $0 == key }
+        accessOrder.append(key)
+        return entry
+    }
+
+    private func remember(_ rendered: AttributedString?, for key: Data) {
+        guard entries[key] == nil, capacity > 0, maximumSourceBytes > 0, key.count <= maximumSourceBytes else { return }
         while entries.count >= capacity || retainedSourceBytes + key.count > maximumSourceBytes {
             let oldest = accessOrder.removeFirst()
             entries.removeValue(forKey: oldest)
@@ -47,6 +65,5 @@ final class MRDiscussionMarkdownCache {
         entries[key] = Entry(rendered: rendered)
         accessOrder.append(key)
         retainedSourceBytes += key.count
-        return rendered
     }
 }

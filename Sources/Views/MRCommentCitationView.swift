@@ -35,9 +35,13 @@ struct MRCommentCitationView: View {
     private var author: PersonIdentity { .init(name: authorName, username: authorUsername, avatarURL: authorAvatarURL) }
 
     /// Short comments need no expand control.
-    private var isLong: Bool { quote.count > 220 || quote.filter(\.isNewline).count > 2 }
+    private var isLong: Bool {
+        let prefix = quote.prefix(221)
+        return prefix.count > 220 || prefix.lazy.filter(\.isNewline).prefix(3).count == 3
+    }
 
     var body: some View {
+        let isLong = self.isLong
         VStack(alignment: .leading, spacing: 5) {
             // The relation stays available as help and to VoiceOver instead of as a separate heading.
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -55,10 +59,8 @@ struct MRCommentCitationView: View {
             .accessibilityElement(children: .combine)
             .accessibilityHint(Text(relation))
             // Collapsed and expanded quotes share the same Markdown formatting.
-            Group {
-                if let rendered = SafeMarkdown.render(quote) { Text(rendered) } else { Text(verbatim: quote) }
-            }
-            .font(.callout).foregroundStyle(.primary.opacity(0.85)).textSelection(.enabled)
+            MRExpandableMarkdown(source: quote, expanded: isExpanded)
+                .font(.callout).foregroundStyle(.primary.opacity(0.85)).textSelection(.enabled)
                 .lineLimit(isExpanded || !isLong ? nil : 2).fixedSize(horizontal: false, vertical: true)
             if isLong || isExpanded {
                 Button { isExpanded.toggle() } label: {

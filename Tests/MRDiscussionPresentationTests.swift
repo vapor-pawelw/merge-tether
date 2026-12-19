@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MergeTetherRemote
+import os
 import SwiftUI
 import Testing
 @testable import MergeTether
@@ -198,77 +199,140 @@ struct MRDiscussionPresentationTests {
 
 @MainActor
 struct MRDiscussionMarkdownCacheTests {
-    @Test func collapsedPreviewOnlyRendersTheBeginningAndReusesItAfterTailEdits() {
-        var renderedSources: [String] = []
-        let cache = MRDiscussionMarkdownCache(render: { source in
-            renderedSources.append(source)
-            return SafeMarkdown.render(source)
-        })
+    @Test func collapsedDescriptionsAndCitationsBoundWorkAndKeepExactSourceIdentity() async throws {
+        let beginning = "**Feedback**\n\n" + String(repeating: "👩‍💻 ", count: 300)
+        let source = beginning + "Original ending"
+        let preview = MRMarkdownInput(source, expanded: false)
+        #expect(preview == MRMarkdownInput(beginning + "Edited ending", expanded: false))
+        #expect(preview != MRMarkdownInput(source, expanded: true))
+        #expect(MRMarkdownInput("é", expanded: true) != MRMarkdownInput("e\u{301}", expanded: true))
+        #expect(MRMarkdownInput("Short", expanded: false) == MRMarkdownInput("Short", expanded: true))
+        let renders = Renders()
+        let text = try #require(await preview.render(using: renders.format))
+        #expect(renders.sources == [String(source.prefix(512))])
+        #expect(String(text.characters).hasPrefix("Feedback\n\n👩‍💻 "))
+        #expect(String(text.characters).hasSuffix("…"))
+        let full = try #require(await MRMarkdownInput(source, expanded: true).render())
+        #expect(String(full.characters).hasSuffix("Original ending"))
+    }
+
+    @Test func collapsedFormattingUsesSafeLinksAndBoundedFallbackText() async throws {
+        let unsafe = MRMarkdownInput("[unsafe](file:///private/local) ![image](https://example.test/image.png)", expanded: false)
+        let rendered = try #require(await unsafe.render())
+        #expect(rendered.runs.allSatisfy { $0.link == nil && $0.imageURL == nil })
+        let source = String(repeating: "x", count: 700)
+        let preview = MRMarkdownInput(source, expanded: false)
+        let fallback = try #require(await preview.render { _ in nil })
+        #expect(String(fallback.characters) == String(source.prefix(512)) + "…")
+        #expect(MRMarkdownInput(source, expanded: true).placeholder == preview.placeholder)
+    }
+
+    @Test func aPreviewCutInsideAPublicationMarkerNeverDisplaysTheFragment() async throws {
+        let body = String(repeating: "x", count: 490)
+        let source = body + SafeMarkdown.publishAllOnlyMarker + "More"
+        let input = MRMarkdownInput(source, expanded: false)
+        #expect(input.placeholder == body + "…")
+        #expect(MRMarkdownInput(source, expanded: true).placeholder == input.placeholder)
+        let text = try #require(await input.render())
+        #expect(String(text.characters) == body + "…")
+    }
+
+    private struct Renders: Sendable {
+        private let log = OSAllocatedUnfairLock(initialState: [String]())
+        var sources: [String] { log.withLock { $0 } }
+        func format(_ body: String) -> AttributedString? {
+            #expect(!Thread.isMainThread)
+            log.withLock { $0.append(body) }
+            return SafeMarkdown.render(body)
+        }
+    }
+
+    @Test func collapsedPreviewOnlyRendersTheBeginningAndReusesItAfterTailEdits() async throws {
+        let renders = Renders()
+        let cache = MRDiscussionMarkdownCache(render: renders.format)
         let beginning = "**Feedback**\n\n" + String(repeating: "👩‍💻 ", count: 300)
         let source = beginning + "\n\nOriginal ending"
 
-        let preview = cache.preview(source)
-        #expect(cache.preview(beginning + "\n\nEdited ending") == preview)
-        #expect(renderedSources == [String(beginning.prefix(512))])
+        let input = MRMarkdownInput(source, expanded: false)
+        let preview = try #require(await input.render(using: cache.render))
+        let edited = MRMarkdownInput(beginning + "\n\nEdited ending", expanded: false)
+        #expect(await edited.render(using: cache.render) == preview)
+        #expect(renders.sources == [String(beginning.prefix(512))])
         #expect(String(preview.characters).hasPrefix("Feedback\n\n👩‍💻 "))
 
-        let expanded = cache.render(source)
+        let expanded = await MRMarkdownInput(source, expanded: true).render(using: cache.render)
         #expect(expanded.map { String($0.characters).hasSuffix("Original ending") } == true)
-        #expect(renderedSources.last == source)
+        #expect(renders.sources.last == source)
     }
 
-    @Test func collapsedPreviewFallsBackToABoundedPlainTextExcerpt() {
+    @Test func firstLayoutReusesShortTextAndLeavesLargeBodiesToTheWorker() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let cache = MRDiscussionMarkdownCache { text in
+            if text.utf8.count > 2_048 { #expect(!Thread.isMainThread) }
+            calls.withLock { $0.append(text) }
+            return SafeMarkdown.render(text)
+        }
+        let source = String(repeating: "x", count: 30_000)
+        let preview = MRMarkdownInput(source, expanded: false)
+        let reply = MRMarkdownInput("**Reply**", expanded: true)
+        #expect(cache.immediateText(for: preview)?.characters.last == "…")
+        #expect(cache.immediateText(for: reply).map { String($0.characters) } == "Reply")
+        #expect(cache.immediateText(for: reply) != nil)
+        let expanded = MRMarkdownInput(source, expanded: true)
+        #expect(cache.immediateText(for: expanded) == nil)
+        #expect(calls.withLock { $0 } == [String(source.prefix(512)), "**Reply**"])
+        _ = await expanded.render(using: cache.render)
+        #expect(cache.immediateText(for: expanded)?.characters.count == source.count)
+        _ = await expanded.render(using: cache.render)
+        #expect(calls.withLock { $0.count } == 3)
+    }
+
+    @Test func collapsedPreviewFallsBackToABoundedPlainTextExcerpt() async throws {
         let cache = MRDiscussionMarkdownCache(render: { _ in nil })
         let source = String(repeating: "x", count: 600)
 
-        #expect(String(cache.preview(source).characters) == String(source.prefix(512)) + "…")
-        #expect(String(cache.preview("Short text").characters) == "Short text")
+        let long = try #require(await MRMarkdownInput(source, expanded: false).render(using: cache.render))
+        let short = try #require(await MRMarkdownInput("Short text", expanded: false).render(using: cache.render))
+        #expect(String(long.characters) == String(source.prefix(512)) + "…")
+        #expect(String(short.characters) == "Short text")
     }
 
-    @Test func rendersHeadingsAndParagraphsInCommentBodies() {
-        let rendered = MRDiscussionMarkdownCache().render("# Feedback\n\nPlease update **this**.")
+    @Test func rendersHeadingsAndParagraphsInCommentBodies() async {
+        let rendered = await MRDiscussionMarkdownCache().render("# Feedback\n\nPlease update **this**.")
 
         #expect(rendered.map { String($0.characters) } == "Feedback\n\nPlease update this.")
     }
 
-    @Test func reusesSanitizedMarkdownUntilItsExactSourceChanges() {
-        var calls = 0
-        let cache = MRDiscussionMarkdownCache(render: { source in
-            calls += 1
-            return SafeMarkdown.render(source)
-        })
+    @Test func reusesSanitizedMarkdownUntilItsExactSourceChanges() async {
+        let renders = Renders()
+        let cache = MRDiscussionMarkdownCache(render: renders.format)
         let source = "**Feedback** [unsafe](file:///private/local) ![image](https://example.test/image.png)"
-        let rendered = cache.render(source)
-        #expect(cache.render(source) == rendered && calls == 1)
+        let rendered = await cache.render(source)
+        #expect(await cache.render(source) == rendered)
+        #expect(renders.sources == [source])
         #expect(rendered?.runs.allSatisfy { $0.link == nil && $0.imageURL == nil } == true)
-        #expect(cache.render("Edited **feedback**").map { String($0.characters) } == "Edited feedback")
-        #expect(calls == 2)
+        #expect(await cache.render("Edited **feedback**").map { String($0.characters) } == "Edited feedback")
+        #expect(renders.sources.count == 2)
     }
 
-    @Test func boundsRetainedBodiesAndEvictsTheLeastRecentlyUsedSource() {
-        var calls = 0
-        let cache = MRDiscussionMarkdownCache(capacity: 2, maximumSourceBytes: 12, render: { source in
-            calls += 1
-            return AttributedString(source)
-        })
-        _ = cache.render("first"); _ = cache.render("second"); _ = cache.render("first")
-        #expect(calls == 2)
-        _ = cache.render("third")
-        #expect(calls == 3)
-        _ = cache.render("first")
-        #expect(calls == 3)
-        _ = cache.render("second")
-        #expect(calls == 4)
+    @Test func boundsRetainedBodiesAndEvictsTheLeastRecentlyUsedSource() async {
+        let renders = Renders()
+        let cache = MRDiscussionMarkdownCache(capacity: 2, maximumSourceBytes: 12, render: renders.format)
+        for key in ["first", "second", "first", "third", "first", "second"] {
+            _ = await cache.render(key)
+        }
+        #expect(renders.sources == ["first", "second", "third", "second"])
         let oversized = String(repeating: "x", count: 13)
-        _ = cache.render(oversized); _ = cache.render(oversized)
-        #expect(calls == 6)
+        _ = await cache.render(oversized)
+        _ = await cache.render(oversized)
+        #expect(renders.sources.suffix(2) == [oversized, oversized])
     }
 
-    @Test func byteDistinctUnicodeSourcesKeepTheirOwnRenderedText() {
+    @Test func byteDistinctUnicodeSourcesKeepTheirOwnRenderedText() async {
         let cache = MRDiscussionMarkdownCache()
         let composed = "caf\u{00E9}"
         let decomposed = "cafe\u{0301}"
-        #expect(cache.render(composed).map { Array(String($0.characters).utf8) } == Array(composed.utf8))
-        #expect(cache.render(decomposed).map { Array(String($0.characters).utf8) } == Array(decomposed.utf8))
+        #expect(await cache.render(composed).map { Array(String($0.characters).utf8) } == Array(composed.utf8))
+        #expect(await cache.render(decomposed).map { Array(String($0.characters).utf8) } == Array(decomposed.utf8))
     }
 }
