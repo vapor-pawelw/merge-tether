@@ -41,6 +41,17 @@ class ReleaseScriptFixture(unittest.TestCase):
                               cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
 
 
+@unittest.skipUnless((REPO / "MergeTether.xcodeproj").is_dir(), "Requires a Tuist-generated project")
+class GeneratedBundleTests(unittest.TestCase):
+    def test_both_apps_use_the_shared_release_version_and_build(self):
+        for target in ("MergeTether", "MergeTetheriOS"):
+            with self.subTest(target=target):
+                path = REPO / "Derived" / "InfoPlists" / f"{target}-Info.plist"
+                info = plistlib.loads(path.read_bytes())
+                self.assertEqual(info.get("CFBundleShortVersionString"), "$(MARKETING_VERSION)")
+                self.assertEqual(info.get("CFBundleVersion"), "$(CURRENT_PROJECT_VERSION)")
+
+
 class ReleaseBuildTests(ReleaseScriptFixture):
     def setUp(self):
         super().setUp()
@@ -77,6 +88,7 @@ if '-exportArchive' in args:
     with zipfile.ZipFile(output / 'MergeTetheriOS.ipa', 'w') as archive:
         info = plistlib.loads((app / 'Info.plist').read_bytes())
         if os.environ.get('EXPORTED_WRONG_VERSION'): info['CFBundleShortVersionString'] = '0.1.0'
+        if os.environ.get('EXPORTED_MISSING_BUILD'): del info['CFBundleVersion']
         archive.writestr('Payload/MergeTetheriOS.app/Info.plist', plistlib.dumps(info))
     sys.exit(0)
 settings = dict(a.split('=', 1) for a in args if '=' in a and not a.startswith('platform='))
@@ -384,13 +396,16 @@ if os.environ.get('STAPLE_FAIL') and 'stapler' in sys.argv: sys.exit(1)
         self.assertFalse((self.root / "build-calls.jsonl").exists())
 
     def test_ios_export_inventory_and_exported_metadata_are_checked(self):
-        for key in ["NO_IPA", "EXPORTED_WRONG_VERSION"]:
+        for key, field in [("NO_IPA", None), ("EXPORTED_WRONG_VERSION", "CFBundleShortVersionString"),
+                           ("EXPORTED_MISSING_BUILD", "CFBundleVersion")]:
             with self.subTest(key=key):
                 self.env[key] = "1"
                 result = self.run_script("build-release.sh", "9.8.7", "--platform", "ios", "--relay-config", str(self.relay_config), "--team-id", "TEAM123",
                                          "--ios-signing-identity", "Apple Distribution: Fixture (TEAM123)",
                                          "--ios-export-options", self.ios_export_options())
                 self.assertNotEqual(result.returncode, 0)
+                if field:
+                    self.assertIn(field, result.stderr)
                 self.assertFalse(list((self.root / "release").glob("*.ipa")))
                 self.env.pop(key)
 
@@ -471,11 +486,6 @@ if os.environ.get('STAPLE_FAIL') and 'stapler' in sys.argv: sys.exit(1)
         self.assertEqual(generation["origin"], "https://user-default.example.test")
         self.assertEqual(self.packaged_info("9.8.7", unsigned=True)["MergeTetherRelayOrigin"],
                          "https://user-default.example.test")
-
-    def test_both_apps_bind_shared_version_build_settings(self):
-        source = (self.root / "Project.swift").read_text()
-        self.assertEqual(source.count('"CFBundleShortVersionString": .string("$(MARKETING_VERSION)")'), 2)
-        self.assertEqual(source.count('"CFBundleVersion": .string("$(CURRENT_PROJECT_VERSION)")'), 2)
 
 
 class ReleasePublicationTests(ReleaseScriptFixture):
@@ -760,22 +770,17 @@ class VersionSyncTests(ReleaseScriptFixture):
         (self.root / "CHANGELOG.md").write_text("## Unreleased\n\n- A release fixture.\n")
         self.executable("git", "import sys; sys.exit('unexpected git call')")
 
-    def test_sync_changes_shared_version_and_preserves_both_bundle_bindings(self):
-        original_build = re.search(r'"CURRENT_PROJECT_VERSION": "([^"]+)"', (self.root / "Project.swift").read_text())[1]
+    def test_sync_changes_only_the_marketing_version_by_default(self):
+        project = self.root / "Project.swift"
+        before = project.read_text()
+        changelog = (self.root / "CHANGELOG.md").read_bytes()
         result = self.run_script("sync-version-from-tag.sh", "v9.8.7")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        project = (self.root / "Project.swift").read_text()
-        self.assertIn('"MARKETING_VERSION": "9.8.7"', project)
-        self.assertIn(f'"CURRENT_PROJECT_VERSION": "{original_build}"', project)
-        self.assertEqual(project.count('"CFBundleShortVersionString": .string("$(MARKETING_VERSION)")'), 2)
-        self.assertEqual(project.count('"CFBundleVersion": .string("$(CURRENT_PROJECT_VERSION)")'), 2)
-        self.assertIn("publish-release.sh", result.stdout)
-
-    def test_sync_leaves_changelog_promotion_to_the_release_script(self):
-        before = (self.root / "CHANGELOG.md").read_bytes()
-        result = self.run_script("sync-version-from-tag.sh", "v9.8.7")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / "CHANGELOG.md").read_bytes(), before)
+        version = re.compile(r'"MARKETING_VERSION"\s*:\s*"([^"]+)"')
+        after = project.read_text()
+        self.assertEqual(version.findall(after), ["9.8.7"])
+        self.assertEqual(version.sub("", before), version.sub("", after))
+        self.assertEqual((self.root / "CHANGELOG.md").read_bytes(), changelog)
 
     def test_sync_sets_build_number_only_when_explicit(self):
         result = self.run_script("sync-version-from-tag.sh", "v9.8.7", "--build-number", "42")
