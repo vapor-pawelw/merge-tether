@@ -265,8 +265,13 @@ struct AutomationPresetProfilesTests {
         #expect(AutomationPreset.allCases == [.safe, .trusted, .full])
     }
 
-    @Test(arguments: [AutomationPreset.manual, .safe, .trusted, .full])
-    func applyingAProfileSetsItsExactAutomationBoundary(_ preset: AutomationPreset) throws {
+    private static let publicationDefaults: [(AutomationPreset, AutomationPublicationMode)] = [
+        (.manual, .manual), (.safe, .manual), (.trusted, .aiReplies), (.full, .all)
+    ]
+
+    @Test(arguments: publicationDefaults)
+    func applyingAProfileSetsItsExactAutomationBoundary(_ profile: (AutomationPreset, AutomationPublicationMode)) throws {
+        let (preset, publication) = profile
         var settings = AutomationSettings()
         settings.applyPreset(preset, for: .codex)
         let automatic = preset != .manual
@@ -279,7 +284,7 @@ struct AutomationPresetProfilesTests {
         #expect(settings.autoResolveOwnReviewThreads == publicActions && settings.autoResolveAcceptedFeedback == publicActions)
         #expect(settings.allowFollowUpPush == publicActions && settings.allowConflictPush == publicActions)
         #expect(settings.autoMergeEnabled == (preset == .full))
-        #expect(settings.publicationMode == preset.defaultPublicationMode)
+        #expect(settings.publicationMode == publication)
         #expect(settings.matchingPreset == preset)
         let loaded = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(settings))
         #expect(loaded == settings && loaded.matchingPreset == preset)
@@ -456,14 +461,17 @@ struct AutomationPresetProfilesTests {
         #expect(cancelled == Set(settings.assistantHandoffs.map(\.id)))
     }
 
-    @Test(arguments: [AutomationPreset.manual, .safe, .trusted, .full], [AutomationPublicationMode.all, .aiReplies, .filtered])
-    func publicationResetUsesTheExactChosenProfileAndRetainsDormantFilters(_ preset: AutomationPreset, _ before: AutomationPublicationMode) {
+    @Test(arguments: publicationDefaults, [AutomationPublicationMode.all, .aiReplies, .filtered])
+    func publicationResetUsesTheExactChosenProfileAndRetainsDormantFilters(
+        _ profile: (AutomationPreset, AutomationPublicationMode), _ before: AutomationPublicationMode
+    ) {
+        let (preset, publication) = profile
         var settings = AutomationSettings()
         settings.publicationMode = before
         settings.publicationRestrictions = .init(repositories: [.init(host: "gitlab.example.test", entityID: 1, label: "Repository")], requireAI: true)
         let filters = settings.publicationRestrictions
         settings.resetPublication(to: preset)
-        #expect(settings.publicationMode == preset.defaultPublicationMode)
+        #expect(settings.publicationMode == publication)
         #expect(settings.publicationRestrictions == filters)
         #expect(settings.packageDecision == .undecided)
     }
