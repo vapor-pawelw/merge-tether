@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - The verifier writes new explanations, questions and decision options in the Mac app’s language, including those shown on a paired iPhone or iPad. Changing the language leaves saved results untouched.
+- After a restart, a manually confirmed CI diagnosis that stopped during initial reads asks again once the same failed pipeline has been rechecked.
 - Workflow scans save queued work before advancing their checkpoints. Pauses, restarts and a full history preserve unstarted work, including CI waiting for another session to release its reservation.
 - A successful pipeline on the same commit now clears a stopped CI diagnosis started from a GitLab to-do. Review comments and unrelated failed work still hold automatic merge.
 - Details on iPhone and iPad now keep the GitHub pull request selected even when a GitLab request has the same project and request numbers.

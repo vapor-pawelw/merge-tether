@@ -140,3 +140,77 @@ struct PipelineAdmissionTests {
         #expect(f.writes.isEmpty)
     }
 }
+
+extension PipelineAdmissionTests {
+    @Test(arguments: [false, true])
+    func aFailedReadRetainsManualConsentButOnlyInTheSameSession(restart: Bool) async throws {
+        let f = try Fixture(automatic: false)
+        defer { f.close() }
+        let automation = f.make()
+        try await f.observe(automation)
+        let id = try #require(automation.pendingPipelineHandoffs.first?.id)
+        let base = try #require(f.gitlab.handler)
+        var remaining = ReadOnlyAssessmentRetry.maximumAttempts
+        f.gitlab.handler = { call in
+            if call.endpoint == "/projects/7/merge_requests/11", remaining > 0 {
+                remaining -= 1
+                return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+            }
+            return try await base(call)
+        }
+        automation.confirmPipelineHandoff(id)
+        try await f.drain(automation)
+        try #require(remaining == 0 && f.starts == 0)
+        try #require(automation.hasReadOnlyFailure(for: f.request))
+        #expect(!f.detector.hasActiveReservation(for: f.key))
+
+        f.date = f.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
+        let resumed = restart ? f.make(restart: true) : automation
+        try await f.observe(resumed)
+        resumed.retryReadOnlyFailures()
+        try await f.drain(resumed)
+        if restart {
+            #expect(f.starts == 0)
+            try #require(resumed.pendingPipelineHandoffs.map(\.id) == [id])
+            resumed.confirmPipelineHandoff(id)
+            try await f.drain(resumed)
+        }
+        #expect(resumed.pendingPipelineHandoffs.isEmpty)
+        #expect(f.starts == 1)
+        #expect(f.writes.isEmpty)
+    }
+
+    enum PendingChange: CaseIterable { case unchanged, newHead, retarget, claimed }
+
+    @Test(arguments: PendingChange.allCases)
+    func confirmedWorkWaitingForAnAgentNeedsFreshConsentForTheSameFailure(_ change: PendingChange) async throws {
+        let f = try Fixture(automatic: false)
+        defer { f.close() }
+        let automation = f.make()
+        automation.canStartAssistant = { false }
+        try await f.observe(automation)
+        let id = try #require(automation.pendingPipelineHandoffs.first?.id)
+        automation.confirmPipelineHandoff(id)
+        try #require(automation.entries.first?.state == .queued)
+        try #require(f.starts == 0)
+
+        var detail = String(decoding: try JSONEncoder().encode(f.request), as: UTF8.self)
+        switch change {
+        case .unchanged: break
+        case .newHead:
+            detail = detail.replacingOccurrences(of: try #require(f.request.sha), with: String(repeating: "b", count: 40))
+        case .retarget:
+            detail = detail.replacingOccurrences(of: "main", with: "release")
+        case .claimed:
+            let reservation = try #require(try f.detector.registerRun(for: f.key))
+            try f.detector.finishHandoff(for: reservation)
+        }
+        let current = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(detail.utf8))
+        let resumed = f.make(restart: true)
+        resumed.observe([current], host: f.host, user: f.user)
+        try await f.drain(resumed)
+        #expect(resumed.pendingPipelineHandoffs.map(\.id) == (change == .unchanged ? [id] : []))
+        #expect(f.starts == 0)
+        #expect(f.writes.isEmpty)
+    }
+}

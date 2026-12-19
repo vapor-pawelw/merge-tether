@@ -147,7 +147,8 @@ final class MergeWorkflowAutomation {
     @ObservationIgnored private var pendingObservation: (
         authored: [GitLabMergeRequest], host: String, user: GitLabAuthenticatedUser, revision: UInt64
     )?
-    private var confirmedPipelineHandoffs: Set<String> = []
+    // Permission belongs to this admission and signed-in session only.
+    private var confirmedPipelineHandoffs: [String: (createdAt: Date, accountRevision: UInt64)] = [:]
     @ObservationIgnored var onRemoteChange: (() -> Void)?
     @ObservationIgnored var canStartAssistant: () -> Bool = { true }
 
@@ -295,6 +296,7 @@ final class MergeWorkflowAutomation {
                 queue.update(entry, .skipped)
             }
         }
+        restoreConfirmationRequests(authored, user: user)
         reconsiderRegisteredPipelines()
         reconsiderSkippedPipelines(authored, user: user)
         let knownRuns = Set(settings.assistantHandoffs.lazy.filter {
@@ -343,9 +345,43 @@ final class MergeWorkflowAutomation {
             queue.update(entry, .alreadyRegistered)
             return
         }
-        confirmedPipelineHandoffs.insert(id)
+        confirmedPipelineHandoffs[id] = (entry.createdAt, glab.accountRevision)
         queue.update(entry, .queued)
         startNext()
+    }
+
+    private func hasConfirmation(for entry: MergeWorkflowActivityEntry) -> Bool {
+        guard let confirmation = confirmedPipelineHandoffs[entry.id] else { return false }
+        return confirmation.createdAt == entry.createdAt
+            && EvidenceContext.sameAccountRevision(confirmation.accountRevision, glab.accountRevision)
+    }
+
+    /// A retryable read proves there was no dispatch. It does not prove that the
+    /// new session has consent to take the pipeline.
+    private func restoreConfirmationRequests(_ authored: [GitLabMergeRequest], user: GitLabAuthenticatedUser) {
+        guard !settings.automation.autoClaimPipelineFailures else { return }
+        for entry in currentAdmissions where entry.event.kind == .pipelineFailure && entry.user == user {
+            guard entry.assistantJobID == nil, entry.pipelineClaimAssessment == nil, entry.phase != .dispatching,
+                  entry.state == .queued || (entry.state == .failed && entry.isReadOnlyFailure),
+                  !hasConfirmation(for: entry), let key = entry.pipelineKey,
+                  let current = authored.first(where: { $0.projectID == key.projectID && $0.iid == key.mergeRequestIID }),
+                  let pipeline = current.headPipeline else { continue }
+            let original = entry.event.mergeRequest
+            guard current.isOpen, settings.owns(current, userID: user.id),
+                  current.webURL.isGitLabMergeRequest(host: entry.host, iid: current.iid),
+                  MergeRequestDependencySummary.Context(original) == .init(current),
+                  pipeline.status == .failed, pipeline.id == key.pipelineID,
+                  pipeline.projectID == entry.event.pipelineProjectID,
+                  EvidenceContext.sameHead(pipeline.sha, original.headPipeline?.sha),
+                  !hasRecordedPipelineEffects(entry, key: key) else {
+                queue.update(entry, .skipped)
+                continue
+            }
+            guard let rule = configuredRule(for: entry.event), rule.mode == .assistant, rule.includes(current),
+                  settings.effectiveAutomationScope.permits(current, host: entry.host, username: user.username)
+            else { continue }
+            queue.update(entry, pipelineDisposition(entry, key: key))
+        }
     }
 
     private func reconsiderRegisteredPipelines() {
@@ -553,6 +589,8 @@ final class MergeWorkflowAutomation {
                 continue
             }
             guard !reviewIsHeldByIntakeFilter(next) else { continue }
+            if next.event.kind == .pipelineFailure, !settings.automation.autoClaimPipelineFailures,
+               !hasConfirmation(for: next) { continue }
             guard assistantCanStart else {
                 if next.waitingForCodingAssistant != true {
                     queue.mutate(next) { $0.waitingForCodingAssistant = true }
@@ -573,6 +611,11 @@ final class MergeWorkflowAutomation {
             let task = Task {
                 var held = deferred
                 defer {
+                    if next.event.kind == .pipelineFailure, !settings.workflowActivity.contains(where: {
+                        $0.matches(next) && ($0.state == .queued || $0.isReadOnlyFailure)
+                    }) {
+                        confirmedPipelineHandoffs.removeValue(forKey: next.id)
+                    }
                     if check != nil {
                         reviewChecks[next.id] = nil
                     } else {
@@ -1032,7 +1075,7 @@ final class MergeWorkflowAutomation {
             else { throw CancellationError() }
         }
         let confirmation: AssistantAutomationRunner.PipelineHandoffConfirmation?
-        if event.kind == .pipelineFailure, confirmedPipelineHandoffs.contains(entry.id) {
+        if event.kind == .pipelineFailure, hasConfirmation(for: entry) {
             guard let reservation = handoff, let token = reservation.reservationID,
                   let head = latest.sha, GlabService.isFullGitSHA(head) else {
                 throw AssistantJobExecutor.ExecutionError.contextUnavailable
@@ -1201,7 +1244,7 @@ final class MergeWorkflowAutomation {
             && (entry.event.kind != .blockerChange || entry.event.blockerDiagnosis != nil)
             && configuredRule(for: entry.event)?.mode == .assistant
             && (entry.event.kind != .pipelineFailure || settings.automation.autoClaimPipelineFailures
-                || confirmedPipelineHandoffs.contains(entry.id))
+                || hasConfirmation(for: entry))
     }
 }
 
