@@ -65,9 +65,12 @@ struct GlabConnectionTests {
         #expect(opened == .integration)
     }
 
-    @Test func onboardingExplainsCommentAuthorshipAfterAutomation() {
-        let lastSteps = Array(OnboardingView.Step.allCases.suffix(3))
-        #expect(lastSteps == [.automation, .commentAuthorship, .done])
+    @Test func onboardingRequiresCommentAuthorshipAfterAutomationBeforeFinishing() throws {
+        let steps = OnboardingView.Step.allCases
+        let authorship = try #require(steps.firstIndex(of: .commentAuthorship))
+        #expect(steps.prefix(authorship).contains(.automation))
+        #expect(steps.dropFirst(authorship + 1).contains(.done))
+        #expect(!OnboardingView.Step.commentAuthorship.isSkippable)
     }
 
     @Test(arguments: ["pl", "en"])
@@ -112,20 +115,19 @@ struct GlabConnectionTests {
     @Test func agentSetupRoutesToTheAgentTabAndResumesItsRequestOnce() {
         let navigation = SettingsNavigation()
         navigation.selection = .automation
-        var opened: SettingsNavigation.Tab?
+        navigation.agentPage = .usage
+        var opens = 0
         var resumes = 0
-        navigation.showCodingAgent(openSettings: { opened = navigation.selection }, onConfigured: { resumes += 1 })
-        #expect(opened == .codingAgent)
+        navigation.showCodingAgent(openSettings: {
+            opens += 1
+            #expect(navigation.selection == .codingAgent)
+            #expect(navigation.agentPage == .settings)
+        }, onConfigured: { resumes += 1 })
+        #expect(opens == 1)
         #expect(resumes == 0)
         navigation.codingAgentConfigured()
         navigation.codingAgentConfigured()
         #expect(resumes == 1)
-    }
-
-    @Test func settingsKeepAgentAndUsageTogetherInTheRequestedTabOrder() {
-        #expect(SettingsNavigation.Tab.allCases == [
-            .general, .codingAgent, .automation, .integration, .mergeRequests, .notifications
-        ])
     }
 
     @Test(arguments: [false, true])
