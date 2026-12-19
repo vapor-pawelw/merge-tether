@@ -2976,103 +2976,37 @@ import Testing
 
     @Test(arguments: [false, true])
     func pipelineDetailReadResumesWithoutAnotherFailureEvent(exhaustsRetries: Bool) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "PipelineDetailReadRetry.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
-        let user = GitLabAuthenticatedUser(id: 1, username: "me")
-        let source = String(repeating: "a", count: 40)
-        let pipeline = #"{"id":77,"project_id":7,"status":"failed","sha":"\#(source)","ref":"feature"}"#
-        let requestJSON = """
-        {"project_id":7,"iid":11,"author":{"id":1,"username":"me","name":"Me"},
-        "title":"Fixture","web_url":"https://\(host)/team/repo/-/merge_requests/11","state":"opened","draft":false,
-        "sha":"\(source)","source_project_id":7,"source_branch":"feature","target_project_id":7,
-        "target_branch":"main","has_conflicts":false,"labels":[],"head_pipeline":\(pipeline)}
-        """
-        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
-        let detector = ExistingPipelineWorkDetector(directory: directory.appending(path: "claims"),
-                                                    legacyDirectory: directory.appending(path: "legacy"))
-        let key = ExistingPipelineWorkDetector.Key(host: host, projectID: 7, mergeRequestIID: 11, pipelineID: 77)
-        let gitlab = InMemoryGitLab()
-        defer { gitlab.close() }
-        let glab = gitlab.service(host: host, username: user.username)
-        var failingReads = exhaustsRetries ? 3 : 1
-        gitlab.handler = { call in
-            if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output(host) }
-            if call.arguments == ["auth", "status"] { return InMemoryGitLab.output(error: "Logged in to \(host) as me") }
-            switch call.endpoint {
-            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
-            case "/projects/7/merge_requests/11": return InMemoryGitLab.output(requestJSON)
-            case "/projects/7/pipelines/77":
-                if failingReads > 0 {
-                    failingReads -= 1
-                    #expect(detector.status(for: key) == .unverified)
-                    return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
-                }
-                return InMemoryGitLab.output(pipeline)
-            case "/projects/7/repository/branches/feature": return try InMemoryGitLab.json(["commit": ["id": source]])
-            case let path where path.hasPrefix("/projects/7/pipelines/77/jobs?"):
-                return InMemoryGitLab.output(#"[{"id":88,"status":"failed","allow_failure":false,"failure_reason":"script_failure"}]"#)
-            case "/projects/7": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
-            case let path where path.contains("/diffs?") || path.contains("/blocks?")
-                || path.contains("/merge_requests?") || path.contains("/discussions?"):
-                return InMemoryGitLab.output("[]")
-            default: return try gitlab.unexpected(call)
-            }
-        }
-        let clock = ReadRetryClock()
-        var started: [AssistantAutomationRunner.Handoff] = []
-        let coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: defaults), execute: { handoff, _ in
-            #expect(handoff.pipelineReservation.map { detector.ownsReservation(for: $0) } == true)
-            started.append(handoff)
-            return .init(result: .init(status: .succeeded, summary: "Diagnosed failure"), output: "")
-        })
-        coordinator.onFinished = { handoff in
-            if let reservation = handoff.pipelineReservation { try? detector.finishHandoff(for: reservation) }
-        }
-        let settings = SettingsManager(defaults: defaults)
-        settings.automation.applyPreset(.full, for: .codex)
-        settings.glabPath = glab.glabPath
-        settings.save()
-        func poll(_ settings: SettingsManager) async throws -> [MergeWorkflowEvent] {
-            let automation = MergeWorkflowAutomation(settings: settings, glab: glab, detector: detector,
-                jobCoordinator: coordinator, retryWait: { _ in await Task.yield() }, now: { clock.date })
-            let monitor = MergeWorkflowMonitor(persistenceStore: settings.persistenceStore)
-            var events: [MergeWorkflowEvent] = []
-            await monitor.poll(glab: glab, host: host, user: user, authored: [request], enabled: [.pipelineFailure],
-                reviewSLA: 3_600, automationScope: settings.automation.scope) {
-                events.append($0)
-                automation.receive($0, host: host, user: user)
-            }
-            automation.startNext()
-            let deadline = ContinuousClock.now + .seconds(5)
-            while automation.entries.contains(where: { [.queued, .running, .waitingForAssistant].contains($0.state) }),
-                  ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
-            }
-            return events
-        }
+        // given
+        let f = try PipelineFailureFixture(pipelineID: 77, ref: "feature")
+        defer { f.close() }
+        f.failedJob = (88, "script_failure")
+        f.workerResult = .init(status: .succeeded, summary: "Diagnosed failure")
+        let failures = exhaustsRetries ? ReadOnlyAssessmentRetry.maximumAttempts : 1
+        try f.failReads(failures, at: "/projects/7/pipelines/77")
 
-        let first = try await poll(settings)
-        #expect(first.map(\.pipelineID) == [77])
-        #expect(first.map(\.jobID) == [88])
+        // when
+        let first = f.make()
+        try await f.observe(first)
+        let original = try #require(first.entries.first)
+        #expect(original.event.pipelineID == 77)
+        #expect(original.event.jobID == 88)
         if exhaustsRetries {
-            #expect(settings.workflowActivity.first?.isReadOnlyFailure == true)
-            #expect(started.isEmpty && detector.status(for: key) == .unverified)
-            clock.date = clock.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
+            try #require(original.isReadOnlyFailure)
+            #expect(f.starts == 0 && f.detector.status(for: f.key) == .unverified)
+            f.date = f.date.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown + 1)
+        } else {
+            #expect(f.starts == 1)
         }
-        let restored = SettingsManager(defaults: defaults)
-        let second = try await poll(restored)
+        let restored = f.make(restart: true)
+        try await f.observe(restored)
 
-        #expect(second.isEmpty)
-        #expect(restored.workflowActivity.map(\.id) == first.map(\.identity))
-        #expect(started.map { $0.pipelineReservation?.pipelineID } == [77])
-        #expect(started.first?.prompt.contains("Failed job IDs: 88") == true)
-        #expect(detector.status(for: key) == .registered)
-        #expect(!detector.hasActiveReservation(for: key))
-        #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+        // then
+        #expect(restored.entries.map(\.id) == [original.id])
+        #expect(f.launches.map { $0.pipelineReservation?.pipelineID } == [77])
+        #expect(f.launches.first?.prompt.contains("Failed job IDs: 88") == true)
+        #expect(f.detector.status(for: f.key) == .registered)
+        #expect(!f.detector.hasActiveReservation(for: f.key))
+        #expect(f.writes.isEmpty)
     }
 
     @Test(arguments: [2, 3])
@@ -3092,120 +3026,43 @@ import Testing
 
     @Test(arguments: ["script", "runner", "ambiguous", "legacy"])
     func refreshedJobsInSamePipelineAllowOneDiagnosisAfterConfirmedInfrastructureRetry(_ outcome: String) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "SamePipelineNewJobs.\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let host = "gitlab-\(UUID().uuidString.lowercased()).example.test"
-        let user = GitLabAuthenticatedUser(id: 1, username: "me")
-        let source = String(repeating: "a", count: 40)
-        let pipeline = """
-        {"id":100,"project_id":7,"status":"failed","sha":"\(source)","ref":"refs/merge-requests/11/head"}
-        """
-        let requestJSON = """
-        {"project_id":7,"iid":11,"author":{"id":1,"username":"me","name":"Me"},
-        "title":"Fixture","web_url":"https://\(host)/team/repo/-/merge_requests/11","state":"opened","draft":false,
-        "sha":"\(source)","source_project_id":7,"source_branch":"feature","target_project_id":7,
-        "target_branch":"main","has_conflicts":false,"labels":[],"head_pipeline":\(pipeline)}
-        """
-        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
-        let claims = directory.appending(path: "claims")
-        let legacy = directory.appending(path: "legacy")
-        let detector = ExistingPipelineWorkDetector(directory: claims, legacyDirectory: legacy)
-        let key = ExistingPipelineWorkDetector.Key(host: host, projectID: 7, mergeRequestIID: 11, pipelineID: 100)
-        let gitlab = InMemoryGitLab()
-        defer { gitlab.close() }
-        let glab = gitlab.service(host: host, username: user.username)
-        var jobID = 200
-        gitlab.handler = { call in
-            if call.arguments == ["config", "get", "host"] { return InMemoryGitLab.output(host) }
-            if call.arguments == ["auth", "status"] { return InMemoryGitLab.output(error: "Logged in to \(host) as me") }
-            switch call.endpoint {
-            case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
-            case "/projects/7/merge_requests/11": return InMemoryGitLab.output(requestJSON)
-            case "/projects/7/pipelines/100": return InMemoryGitLab.output(pipeline)
-            case "/projects/7/repository/branches/feature": return try InMemoryGitLab.json(["commit": ["id": source]])
-            case let path where path.hasPrefix("/projects/7/pipelines/100/jobs?"):
-                return try InMemoryGitLab.json([["id": jobID, "status": "failed", "allow_failure": false,
-                    "failure_reason": jobID == 200 || outcome == "runner" ? "runner_system_failure" : "script_failure"]])
-            case "/projects/7/jobs/200":
-                return try InMemoryGitLab.json(["id": 200, "status": "failed", "allow_failure": false,
-                    "failure_reason": "runner_system_failure", "pipeline": ["id": 100]])
-            case "/projects/7/jobs/200/retry":
-                #expect(call.method == "POST")
-                if outcome == "ambiguous" { return InMemoryGitLab.output(error: "network response lost", code: 1) }
-                return try InMemoryGitLab.json(["id": 201, "status": "pending"])
-            case "/projects/7": return InMemoryGitLab.output(#"{"default_branch":"main"}"#)
-            case let path where path.contains("/diffs?") || path.contains("/blocks?")
-                || path.contains("/merge_requests?") || path.contains("/discussions?"):
-                return InMemoryGitLab.output("[]")
-            default: return try gitlab.unexpected(call)
-            }
-        }
-        let initial = SettingsManager(defaults: defaults)
-        initial.automation.applyPreset(.full, for: .codex)
-        initial.automation.workflowRules[.pipelineFailure].projects = "team/repo"
-        initial.automation.workflowRules[.pipelineFailure].retryInfrastructureFailure = true
-        initial.glabPath = glab.glabPath
-        initial.save()
-        var launched: [AssistantAutomationRunner.Handoff] = []
-        let coordinator = AssistantJobCoordinator(execute: { handoff, _ in
-            #expect(handoff.pipelineReservation.map { detector.ownsReservation(for: $0) } == true)
-            launched.append(handoff)
-            return .init(result: .init(status: .blocked, summary: "Diagnosed fixture", blocker: "Fixture"), output: "")
-        })
-        coordinator.onFinished = { handoff in
-            if let reservation = handoff.pipelineReservation { try? detector.finishHandoff(for: reservation) }
-        }
-
-        @MainActor func poll(_ settings: SettingsManager) async throws -> [MergeWorkflowEvent] {
-            let automation = MergeWorkflowAutomation(settings: settings, glab: glab, detector: detector, jobCoordinator: coordinator)
-            let monitor = MergeWorkflowMonitor(persistenceStore: settings.persistenceStore)
-            var events: [MergeWorkflowEvent] = []
-            await monitor.poll(glab: glab, host: host, user: user, authored: [request], enabled: [.pipelineFailure],
-                reviewSLA: 3_600, automationScope: settings.automation.scope) {
-                events.append($0)
-                automation.receive($0, host: host, user: user)
-            }
-            automation.startNext()
-            for _ in 0..<300 where automation.entries.contains(where: { [.queued, .running, .waitingForAssistant].contains($0.state) }) {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            return events
-        }
-
-        let first = try await poll(initial)
-        #expect(first.map(\.jobID) == [200])
-        #expect(detector.status(for: key) == .registered)
-        #expect(launched.isEmpty)
-        #expect(initial.workflowActivity.first?.state == (outcome == "ambiguous" ? .failed : .completed))
-
+        // given
+        let f = try PipelineFailureFixture()
+        defer { f.close() }
+        try f.enableInfrastructureRetry(ambiguousResponse: outcome == "ambiguous")
+        let first = f.make()
+        try await f.observe(first)
+        let original = try #require(first.entries.first)
+        #expect(original.event.jobID == 200)
+        #expect(original.state == (outcome == "ambiguous" ? .failed : .completed))
+        #expect(f.detector.status(for: f.key) == .registered)
+        #expect(f.starts == 0)
         if outcome == "legacy" {
-            let inherited = ExistingPipelineWorkDetector(directory: legacy)
-            try #require(try inherited.registerHandoff(for: key))
-            try inherited.finishHandoff(for: key)
+            let inherited = ExistingPipelineWorkDetector(directory: f.legacyDirectory)
+            try #require(try inherited.registerHandoff(for: f.key))
+            try inherited.finishHandoff(for: f.key)
         }
-        jobID = 201
-        let restored = SettingsManager(defaults: defaults)
-        let second = try await poll(restored)
-        #expect(second.map(\.jobID) == [201])
-        #expect(second.first?.identity != first.first?.identity)
 
-        let restarted = SettingsManager(defaults: defaults)
-        let repeated = try await poll(restarted)
-        #expect(repeated.isEmpty)
+        // when
+        f.failedJob = (201, outcome == "runner" ? "runner_system_failure" : "script_failure")
+        let next = f.make(restart: true)
+        try await f.observe(next)
+        #expect(next.entries.map(\.event.jobID) == [201, 200])
+        #expect(next.entries.first?.id != original.id)
+        let repeated = f.make(restart: true)
+        try await f.observe(repeated)
+        #expect(repeated.entries.map(\.id) == next.entries.map(\.id))
+        f.failedJob.id = 202
+        let later = f.make(restart: true)
+        try await f.observe(later)
 
-        jobID = 202
-        let later = try await poll(SettingsManager(defaults: defaults))
-        #expect(later.map(\.jobID) == [202])
+        // then
+        #expect(later.entries.map(\.event.jobID) == [202, 201, 200])
         let shouldDiagnose = outcome == "script" || outcome == "runner"
-        #expect(launched.count == (shouldDiagnose ? 1 : 0))
-        if shouldDiagnose {
-            #expect(launched.first?.prompt.contains("Failed job IDs: 201") == true)
-        }
-        #expect(gitlab.requests.filter { $0.method == "POST" }.map(\.endpoint) == ["/projects/7/jobs/200/retry"])
-        #expect(!detector.hasActiveReservation(for: key))
+        #expect(f.starts == (shouldDiagnose ? 1 : 0))
+        if shouldDiagnose { #expect(f.launches.first?.prompt.contains("Failed job IDs: 201") == true) }
+        #expect(f.writes == ["/projects/7/jobs/200/retry"])
+        #expect(!f.detector.hasActiveReservation(for: f.key))
     }
 
     private func exercisePipelineRefresh(
