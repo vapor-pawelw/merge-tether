@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On iPhone and iPad, long action results scroll within the notice so the acknowledgement button and the screen behind it stay within reach.
 - After a manual refresh on iPhone or iPad, the next scheduled update uses the new deadline so it won’t immediately request the same board again.
 - On large boards, iPhone and iPad now check individual actions, reviewer searches and edits without copying every card.
 - On iPhone and iPad, long draft lists open at the first comment and load more as you scroll, including replies inside discussions. Regeneration buttons share a single check of the available drafts.

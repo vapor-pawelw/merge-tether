@@ -124,28 +124,21 @@ struct RemoteActionResultNotice: View {
     let result: RemoteCommandResult
     @State private var failedAcknowledgement: UUID?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
         layout {
-            HStack(alignment: .top, spacing: 10) {
-                statusIcon.font(.title3)
-                VStack(alignment: .leading, spacing: 3) {
-                    if let message = result.message { Text(verbatim: message) }
-                    else { Text(model.resultTitle) }
-                    if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
-                    if result.status != .running {
-                        Text(failedAcknowledgement == result.id
-                             ? .RemoteDetail.remoteDetailAcknowledgementFailed : .RemoteDetail.remoteDetailActionsPaused)
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
+            // A long result in a safe area inset must leave room for both the button and the screen below.
+            ViewThatFits(in: .vertical) {
+                summary
+                ScrollView { summary }
+                    .scrollIndicatorsFlash(onAppear: true)
+                    .id(result.id)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxHeight: verticalSizeClass == .compact ? 104 : 180)
             if result.status != .running {
                 Button(.RemoteDetail.remoteDetailAcknowledgeResult) {
                     guard model.state.result?.id == result.id else { return }
@@ -154,14 +147,34 @@ struct RemoteActionResultNotice: View {
                 }
                 .font(.subheadline.weight(.semibold))
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .frame(minHeight: 44)
-                .fixedSize()
+                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: true)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var summary: some View {
+        HStack(alignment: .top, spacing: 10) {
+            statusIcon.font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            VStack(alignment: .leading, spacing: 3) {
+                if let message = result.message { Text(verbatim: message) }
+                else { Text(model.resultTitle) }
+                if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
+                if result.status != .running {
+                    Text(failedAcknowledgement == result.id
+                         ? .RemoteDetail.remoteDetailAcknowledgementFailed : .RemoteDetail.remoteDetailActionsPaused)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var statusIcon: some View {
