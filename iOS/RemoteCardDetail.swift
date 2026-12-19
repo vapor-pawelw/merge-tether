@@ -125,7 +125,10 @@ struct RemoteCardDetail: View {
                 .toolbar { detailToolbar(sections, proxy: proxy) }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let result = model.state.result { actionResultNotice(result) }
+                if let result = model.state.result {
+                    RemoteActionResultNotice(model: model, result: result)
+                        .accessibilityIdentifier("remote.details.action-result")
+                }
                 if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
                 if model.expiredApprovalCardID == original.id {
                     expiredApprovalNotice
@@ -237,27 +240,6 @@ struct RemoteCardDetail: View {
         if model.state.board?.partial == true { return .Remote.remotePartial }
         if model.state.isRefreshing(now: now) { return .RemoteDetail.remoteDetailLoading }
         return .RemoteDetail.remoteDetailCommentEditingUnavailable
-    }
-
-    private func actionResultNotice(_ result: RemoteCommandResult) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                if let message = result.message { Text(verbatim: message) }
-                else { Text(model.resultTitle) }
-                if model.showsAutomaticApprovalOffResult { Text(.Board.boardApprovalsAutomationOff) }
-            }
-            .font(.callout).foregroundStyle(.secondary)
-            Spacer()
-            if result.status != .running {
-                Button(.Remote.remoteClose) { model.state.acknowledgeResult() }
-                    .frame(minHeight: 44)
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
-        .accessibilityIdentifier("remote.details.action-result")
     }
 
     @ToolbarContentBuilder
@@ -396,24 +378,26 @@ struct RemoteCardDetail: View {
         let regeneration = model.draftRegenerationTargets(for: original.id)
         RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
             let canAct = card != nil && model.state.canAct(now: now)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(.RemoteDetail.remoteDetailPendingDrafts).font(.headline)
+                            Text(drafts.count, format: .number)
+                                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
                         .accessibilityAddTraits(.isHeader)
-                    Text(drafts.count, format: .number)
-                        .font(.caption.weight(.medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(.secondary.opacity(0.08), in: Capsule())
-                }
-                Text(.RemoteDetail.remoteDetailPendingDraftsHelp)
-                    .font(.callout).foregroundStyle(.secondary)
+                        Label(.RemoteDetail.remoteDetailPendingDraftsHelp, systemImage: "lock")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     .fixedSize(horizontal: false, vertical: true)
-                draftRegenerationButton(regeneration)
+                    Spacer(minLength: 0)
+                    draftRegenerationButton(regeneration)
+                }
                 if let card, let publication = card.draftPublication,
                    let action = card.actions.first(where: { $0.id == RemoteDraftPublication.actionID }) {
-                    draftPublicationControls(card: card, publication: publication, action: action)
-                        .disabled(!canAct)
+                    draftPublicationControls(card: card, publication: publication, action: action, canAct: canAct)
                 }
             }
         }
@@ -438,7 +422,7 @@ struct RemoteCardDetail: View {
                         extraContext: details?.draftContexts?[String(draft.id)],
                         proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
                         replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
-                        canAct: card != nil && model.state.canAct(now: now),
+                        canAct: card != nil && model.state.canAct(now: now), canSelect: model.canEditDraftSelection,
                         runningActionID: runningActionID,
                         onAction: showConfirmation, onRegenerate: regenerateDraftAction(regeneration?.draft(draft.id)))
                 }
@@ -446,29 +430,37 @@ struct RemoteCardDetail: View {
         }
     }
 
-    private func draftPublicationControls(card: RemoteCard, publication: RemoteDraftPublication, action: RemoteAction) -> some View {
+    private func draftPublicationControls(card: RemoteCard, publication: RemoteDraftPublication,
+                                          action: RemoteAction, canAct: Bool) -> some View {
         let tokens = selectedDraftTokens ?? []
         let argument = publication.argument(selecting: tokens)
-        return ViewThatFits(in: .horizontal) {
-            HStack {
-                clearDraftSelection
-                publishSelection(card, action: action, argument: argument, count: tokens.count)
-            }
-            VStack(alignment: .leading) {
-                publishSelection(card, action: action, argument: argument, count: tokens.count)
-                clearDraftSelection
-            }
-        }
-        .disabled(tokens.isEmpty)
-    }
-
-    private var clearDraftSelection: some View {
-        Button { selectedDraftTokens = [] } label: {
-            Text(.DraftPublication.draftPublicationClearSelection)
+        let selection = Button {
+            let visible = Set(card.drafts.map(\.id))
+            selectedDraftTokens = tokens.isEmpty
+                ? Set(publication.drafts.filter { visible.contains($0.id) }.map(\.token)) : []
+        } label: {
+            Text(tokens.isEmpty ? .RemoteDetail.remoteDetailSelectAllDrafts : .RemoteDetail.remoteDetailClearDraftSelection)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .accessibilityLabel(Text(tokens.isEmpty ? .RemoteDetail.remoteDetailSelectAllDrafts : .DraftPublication.draftPublicationClearSelection))
+        .disabled(!model.canEditDraftSelection)
+        .accessibilityIdentifier("remote.toggle-draft-selection")
+        let publish = publishSelection(card, action: action, argument: argument, count: tokens.count)
+            .disabled(!canAct)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                selection
+                Spacer(minLength: 0)
+                publish
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                selection
+                publish
+            }
+        }
+        .font(.subheadline.weight(.medium))
     }
 
     private func publishSelection(_ card: RemoteCard, action: RemoteAction, argument: String?, count: Int) -> some View {
@@ -480,7 +472,8 @@ struct RemoteCardDetail: View {
                 argument: argument, selectionCount: count, warnings: warnings)
         } label: {
             RemoteActionProgressLabel(running: runningActionID == action.id) {
-                Label(.DraftPublication.draftPublicationPublishSelected(count), systemImage: "paperplane")
+                Label(count == 0 ? .RemoteCardActions.remoteCardActionsPublication
+                                 : .DraftPublication.draftPublicationPublishSelected(count), systemImage: "paperplane")
                     .frame(minHeight: 44)
             }
         }
@@ -500,11 +493,15 @@ struct RemoteCardDetail: View {
             .buttonStyle(.bordered)
         } else if let targets {
             Button { regenerationPresentation = .init(scope: targets.mergeRequest) } label: {
-                Label { Text(.DraftRegeneration.draftRegenerationMrAction) } icon: { CodingProviderIcon() }
-                    .frame(minHeight: 44)
+                ViewThatFits(in: .horizontal) {
+                    Label(.RemoteDetail.remoteDetailRegenerateDrafts, systemImage: "arrow.triangle.2.circlepath")
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .font(.subheadline.weight(.medium))
+                .frame(minWidth: 44, minHeight: 44)
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text(.DraftRegeneration.draftRegenerationMrAction))
             .disabled(!model.draftRegenerationIsAvailable)
             .accessibilityIdentifier("draft-regeneration.merge-request")
         }
@@ -576,15 +573,24 @@ struct RemoteCardDetail: View {
                     }
                 }
                 if let details = loadedDetails {
-                    HStack {
-                        Text(.RemoteDetail.remoteDetailChecked)
-                        Text(details.checkedAt, style: .relative)
-                    }.font(.caption).foregroundStyle(.secondary)
-                    if details.truncated {
-                        Text(.RemoteDetail.remoteDetailTruncated).foregroundStyle(.orange)
-                        if let url = current.url, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            if details.truncated {
+                                Text(.RemoteDetail.remoteDetailLimitedPreview).fontWeight(.medium)
+                            }
+                            HStack(spacing: 4) {
+                                Text(.RemoteDetail.remoteDetailChecked)
+                                Text(details.checkedAt, style: .relative)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                        if details.truncated, let url = current.url, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                            Spacer(minLength: 0)
                             Link(destination: url) { Label(.Remote.remoteOpen, systemImage: "arrow.up.right.square") }
+                                .font(.footnote.weight(.medium))
                                 .frame(minHeight: 44)
+                                .accessibilityHint(Text(.RemoteDetail.remoteDetailTruncated))
                         }
                     }
                 }

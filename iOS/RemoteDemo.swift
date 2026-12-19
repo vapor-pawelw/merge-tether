@@ -7,7 +7,8 @@ import MergeTetherRemote
         let arguments = CommandLine.arguments
         let staleDetails = arguments.contains("--remote-preview-stale-details")
         let draftPreview = arguments.contains("--remote-preview-draft") || staleDetails
-        let regenerationPreview = arguments.contains("--remote-preview-draft-regeneration")
+        let selectedDrafts = arguments.contains("--remote-preview-draft-selection")
+        let regenerationPreview = arguments.contains("--remote-preview-draft-regeneration") || selectedDrafts
         let businessPreview = arguments.contains("--remote-preview-business-decisions")
         let recoveryPreview = arguments.contains("--remote-preview-recovery")
         let manualDecisionPreview = arguments.contains("--remote-preview-manual-decision")
@@ -18,6 +19,7 @@ import MergeTetherRemote
         let previewBoard: RemoteBoard
         if businessPreview { previewBoard = DecisionPreview.board }
         else if recoveryPreview { previewBoard = recoveryBoard }
+        else if selectedDrafts { previewBoard = draftSelectionBoard }
         else if regenerationPreview { previewBoard = regenerationBoard }
         else if draftPreview { previewBoard = draftBoard }
         else if approvalPreview || manualDecisionPreview { previewBoard = approvalBoard(reset: arguments.contains("--remote-preview-approval-reset")) }
@@ -69,6 +71,36 @@ import MergeTetherRemote
         preview.lanes[1].cards[0].id = "mr:2:17"
         preview.lanes[1].cards[0].drafts = [.init(id: 3, body: "Please show an error after a failed checkout.")]
         preview.draftRegeneration = PreviewTransport.regenerationControl(batch: nil, data: nil)
+        return preview
+    }
+
+    private static var draftSelectionBoard: RemoteBoard {
+        var preview = regenerationBoard
+        var card = preview.lanes[0].cards[0]
+        card.title = "Handle a failed checkout retry"
+        card.drafts = [
+            .init(id: 1, body: "**Issue**\n\nA failed retry can hide the original confirmation. Could we keep the receipt visible until a new response arrives?", context: "Checkout.swift:201"),
+            .init(id: 2, body: "Please cover a second retry in the integration test.", context: "Tests/Checkout/PaymentConfirmationCoordinatorTests.swift:18"),
+            .init(id: 3, body: "Added a regression test for duplicate responses.", replyRecipients: [.init(name: "Alex Example", username: "reviewer1")]),
+            .init(id: 4, body: "Please keep the confirmation text visible at large Dynamic Type sizes.")
+        ]
+        card.detail = String(localized: .MRHumanAction.mrHumanActionPublication(card.drafts.count))
+        card.draftPublication = .init(drafts: card.drafts.map {
+            .init(id: $0.id, token: String(repeating: String($0.id), count: 64), selectedByDefault: true)
+        })
+        card.actions = [
+            .init(id: RemoteDraftPublication.actionID, kind: .publish, token: "selection",
+                confirmationText: String(localized: .CommentReview.commentReviewPublishSelectedHelp), requiresExplicitConfirmation: true),
+            .init(id: "enqueueMerge", kind: .enqueueMerge, token: "preview")
+        ] + card.drafts.map { .init(id: "ignoreReviewFinding:\($0.id)", kind: .ignoreReviewFinding, token: "preview") }
+        card.presentation?.pendingDrafts = String(localized: .Board.boardPendingDrafts(card.drafts.count))
+        card.presentation?.steps = [
+            String(localized: .CommentReview.commentReviewStepCommentReview),
+            String(localized: .CommentReview.commentReviewStepReviewVerdict),
+            String(localized: .CommentReview.commentReviewStepApproval)
+        ]
+        card.presentation?.currentStep = 0
+        preview.lanes = [.init(id: .own, cards: [card])]
         return preview
     }
 
@@ -195,6 +227,10 @@ import MergeTetherRemote
         activity: [.init(id: "run1", title: "Handle payment confirmation feedback", status: "Completed", summary: "Preserved the cached confirmation and added duplicate-response coverage.", createdAt: .now.addingTimeInterval(-900), head: card.head)],
         usage: [.init(label: "Reviewer / work agent", value: "$0.1420 · 2 agent requests"), .init(label: "Verifier", value: "$0.0081 · 4 agent requests")],
         branches: .init(source: sourceBranch, target: "main"))
+        if card.draftPublication != nil {
+            details.truncated = true
+            details.threads?[0].draftIDs = [3]
+        }
         if let people = card.presentation?.approvalPeople {
             details.approvals = .init(progress: card.approvals, people: people, historyAvailable: true,
                 viewerApprovalID: card.presentation?.viewerApprovalID)
@@ -377,7 +413,8 @@ import MergeTetherRemote
                 }
                 self.board = board
             }
-            await onMessage?(.init(type: .result, result: .init(id: command.id, status: .completed)))
+            let status: RemoteCommandResult.Status = command.actionID == "enqueueMerge" ? .inTrain : .completed
+            await onMessage?(.init(type: .result, result: .init(id: command.id, status: status)))
         }
     }
 
