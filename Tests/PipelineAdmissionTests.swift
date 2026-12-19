@@ -19,10 +19,11 @@ struct PipelineAdmissionTests {
             try f.detector.finishHandoff(for: reservation)
         }
         f.settings.automation.workflowRules[.reviewWaiting].mode = .notify
-        for index in 0..<120 {
-            original.receive(.init(kind: .reviewWaiting, mergeRequest: f.request, identity: "history-\(index)",
-                                   context: "History"), host: f.host, user: f.user)
+        let history = (0..<120).map { index in
+            MergeWorkflowEvent(kind: .reviewWaiting, mergeRequest: f.request, identity: "history-\(index)",
+                               context: "History")
         }
+        try #require(original.admit(history, host: f.host, user: f.user))
         if scenario == "held" {
             try #require(f.detector.hasActiveReservation(for: f.key))
             try FileManager.default.removeItem(at: lock)

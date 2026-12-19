@@ -75,8 +75,10 @@ struct MergeWorkflowAdmissionTests {
             return .init(result: .init(status: .succeeded, summary: "Done"), output: "")
         })
         let first = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
-        first.receive(.init(kind: trigger, mergeRequest: original, identity: "event", context: "Fixture",
-                            noteIDs: trigger == .newDiscussion ? [42] : []), host: host, user: user)
+        try #require(first.admit([
+            .init(kind: trigger, mergeRequest: original, identity: "event", context: "Fixture",
+                  noteIDs: trigger == .newDiscussion ? [42] : [])
+        ], host: host, user: user))
         if interruption == .pause || interruption == .unrelatedRule {
             try await drain(first, coordinator: coordinator)
             try #require(interrupted && starts == 0)

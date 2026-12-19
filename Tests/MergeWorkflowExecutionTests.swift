@@ -63,20 +63,24 @@ import Testing
         let statusChanges = ["security_policy_violations", "discussions_not_resolved", "mergeable"]
         for status in statusChanges {
             let request = try blockerRequest(status, from: stored.event.mergeRequest, base: base)
-            automation.receive(.init(kind: .blockerChange, mergeRequest: request, identity: status, context: status),
-                host: stored.host, user: stored.user)
+            try #require(automation.admit([
+                .init(kind: .blockerChange, mergeRequest: request, identity: status, context: status)
+            ], host: stored.host, user: stored.user))
         }
 
         let restarted = MergeWorkflowAutomation(settings: SettingsManager(defaults: defaults), glab: glab)
         let repeated = try blockerRequest("security_policy_violations", from: stored.event.mergeRequest, base: base)
-        restarted.receive(.init(kind: .blockerChange, mergeRequest: repeated, identity: "repeated", context: "Policy changed"),
-            host: stored.host, user: stored.user)
+        try #require(restarted.admit([
+            .init(kind: .blockerChange, mergeRequest: repeated, identity: "repeated", context: "Policy changed")
+        ], host: stored.host, user: stored.user))
         let newTarget = try blockerRequest("security_policy_violations", from: stored.event.mergeRequest, target: "release", base: base)
-        restarted.receive(.init(kind: .blockerChange, mergeRequest: newTarget, identity: "new-target", context: "New target"),
-            host: stored.host, user: stored.user)
+        try #require(restarted.admit([
+            .init(kind: .blockerChange, mergeRequest: newTarget, identity: "new-target", context: "New target")
+        ], host: stored.host, user: stored.user))
         let newBase = try blockerRequest("security_policy_violations", from: stored.event.mergeRequest, base: String(repeating: "c", count: 40))
-        restarted.receive(.init(kind: .blockerChange, mergeRequest: newBase, identity: "new-base", context: "New base"),
-            host: stored.host, user: stored.user)
+        try #require(restarted.admit([
+            .init(kind: .blockerChange, mergeRequest: newBase, identity: "new-base", context: "New base")
+        ], host: stored.host, user: stored.user))
 
         let rows = Dictionary(uniqueKeysWithValues: restarted.entries.map { ($0.id, $0.state) })
         #expect(rows == [
@@ -110,8 +114,9 @@ import Testing
         defer { gitlab.close() }
         let automation = MergeWorkflowAutomation(settings: SettingsManager(defaults: defaults),
             glab: gitlab.service(host: stored.host, username: stored.user.username))
-        automation.receive(.init(kind: .blockerChange, mergeRequest: partial, identity: "partial", context: "New observation"),
-            host: stored.host, user: stored.user)
+        try #require(automation.admit([
+            .init(kind: .blockerChange, mergeRequest: partial, identity: "partial", context: "New observation")
+        ], host: stored.host, user: stored.user))
         #expect(automation.entries.first?.state == .queued)
     }
 
@@ -143,9 +148,10 @@ import Testing
             .init(result: .init(status: .succeeded, summary: "Fixture"), output: "")
         })
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator, retryWait: { _ in })
-        automation.receive(.init(kind: .blockerChange, mergeRequest: blocked, identity: "blocker", context: "Investigate",
-            leftMergeTrain: leftTrain ? true : nil),
-            host: stored.host, user: stored.user)
+        try #require(automation.admit([
+            .init(kind: .blockerChange, mergeRequest: blocked, identity: "blocker", context: "Investigate",
+                  leftMergeTrain: leftTrain ? true : nil)
+        ], host: stored.host, user: stored.user))
         automation.startNext()
         let deadline = ContinuousClock.now + .seconds(5)
         while automation.entries.first.map({ [.queued, .running].contains($0.state) }) == true,
@@ -284,12 +290,13 @@ import Testing
             var events: [MergeWorkflowEvent] = []
             await monitor.poll(glab: glab, host: host, user: user, authored: [], enabled: [.reviewUpdate], reviewSLA: 3600,
                                pendingReviewChecks: automation.entries.map(\.event)) {
-                events.append($0)
+                events += $0
+                return true
             }
             return events
         }
         func dispatch(_ event: MergeWorkflowEvent) async throws {
-            automation.receive(event, host: host, user: user)
+            try #require(automation.admit([event], host: host, user: user))
             automation.startNext()
             let deadline = ContinuousClock.now + .seconds(5)
             while automation.entries.contains(where: { $0.id == event.identity && [.queued, .running].contains($0.state) }),
@@ -420,8 +427,9 @@ import Testing
         let deadline = ContinuousClock.now + .seconds(5)
         while held == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         try #require(held != nil)
-        automation.receive(first, host: host, user: user)
-        automation.receive(try event(12), host: host, user: user)
+        let second = try event(12)
+        try #require(automation.admit([first], host: host, user: user))
+        try #require(automation.admit([second], host: host, user: user))
         automation.startNext()
         while automation.entries.first?.state != .skipped, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
@@ -998,8 +1006,10 @@ import Testing
             })
         }
         let automation = make(settings)
-        automation.receive(.init(kind: .newDiscussion, mergeRequest: request, identity: "feedback-42",
-            context: "New discussion", noteIDs: [42]), host: stored.host, user: stored.user)
+        try #require(automation.admit([
+            .init(kind: .newDiscussion, mergeRequest: request, identity: "feedback-42",
+                  context: "New discussion", noteIDs: [42])
+        ], host: stored.host, user: stored.user))
         automation.startNext()
         try await automation.waitForAdmissions()
         #expect(settings.assistantHandoffs.isEmpty)
@@ -1063,9 +1073,10 @@ import Testing
             .init(result: .init(status: .succeeded, summary: "Review fixture"), output: "")
         })
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
-        automation.receive(.init(kind: .reviewUpdate, mergeRequest: reviewedRequest, identity: "pending-update",
-            context: "An earlier review did not cover the current discussions.", reviewUpdateReasons: [.discussionsChanged]),
-            host: host, user: user)
+        try #require(automation.admit([
+            .init(kind: .reviewUpdate, mergeRequest: reviewedRequest, identity: "pending-update",
+                  context: "An earlier review did not cover the current discussions.", reviewUpdateReasons: [.discussionsChanged])
+        ], host: host, user: user))
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: 7, iid: 11)
         let run = AssistantAutomationRunner.Handoff(id: UUID(),
             key: .init(assistant: .codex, work: work, username: user.username, workspace: "", access: .gitLabRead),
@@ -1142,7 +1153,7 @@ import Testing
                 retryWait: { _ in await Task.yield() }, now: { clock.date })
         }
         let initial = automation(for: settings)
-        initial.receive(event, host: host, user: user)
+        try #require(initial.admit([event], host: host, user: user))
         initial.startNext()
         try await initial.waitForAdmissions(including: coordinator)
 
@@ -1216,7 +1227,7 @@ import Testing
                 retryWait: { _ in await Task.yield() }, now: { clock.date })
         }
         let initial = make(settings)
-        initial.receive(event, host: host, user: user)
+        try #require(initial.admit([event], host: host, user: user))
         initial.startNext()
         try await initial.waitForAdmissions(including: coordinator)
         #expect(failures > 0)
@@ -1289,7 +1300,7 @@ import Testing
         }
         func reads() -> String { gitlab.text("reads") }
         let automation = make(settings)
-        automation.receive(event, host: original.host, user: original.user)
+        try #require(automation.admit([event], host: original.host, user: original.user))
         automation.startNext()
         try await automation.waitForAdmissions()
         if recovery == "account-change" {
@@ -1358,8 +1369,10 @@ import Testing
         let glab = gitlab.service(host: stored.host, username: stored.user.username)
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
         automation.canStartAssistant = { false }
-        automation.receive(.init(kind: .reviewUpdate, mergeRequest: stored.event.mergeRequest,
-            identity: "pending-review", context: "New commit"), host: stored.host, user: stored.user)
+        try #require(automation.admit([
+            .init(kind: .reviewUpdate, mergeRequest: stored.event.mergeRequest,
+                  identity: "pending-review", context: "New commit")
+        ], host: stored.host, user: stored.user))
         try #require(automation.entries.first?.state == .queued)
 
         if source == "toolbar" {
@@ -1635,8 +1648,9 @@ import Testing
             return .init(result: .init(status: .succeeded, summary: "Done"), output: "")
         })
         let blocker = try blockerRequest("security_policy_violations", from: request)
-        automation.receive(.init(kind: .blockerChange, mergeRequest: blocker, identity: "unrelated-admission", context: "Read failure"),
-            host: stored.host, user: stored.user)
+        try #require(automation.admit([
+            .init(kind: .blockerChange, mergeRequest: blocker, identity: "unrelated-admission", context: "Read failure")
+        ], host: stored.host, user: stored.user))
         automation.startNext()
         try await gitlab.waitFor("read-started")
         let replacement = try await AssistantAutomationRunner.retry(id, settings: settings,
@@ -1717,7 +1731,7 @@ import Testing
             return .init(result: .init(status: .succeeded, summary: "Review fixture"), output: "")
         })
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
-        automation.receive(blocked, host: host, user: stored.user)
+        try #require(automation.admit([blocked], host: host, user: stored.user))
         if scenario == "during-admission" {
             gitlab.write("hold-user")
             automation.startNext()
@@ -1726,7 +1740,7 @@ import Testing
         try #require(coordinator.schedule(existing, settings: settings))
         gitlab.remove("hold-user")
         gitlab.write("release-user")
-        automation.receive(independent, host: host, user: stored.user)
+        try #require(automation.admit([independent], host: host, user: stored.user))
         automation.startNext()
 
         let independentDeadline = ContinuousClock.now + .seconds(5)
@@ -1783,13 +1797,14 @@ import Testing
         }
         let glab = gitlab.service(host: stored.host, username: stored.user.username)
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
-        for index in 0..<24 {
-            automation.receive(.init(kind: .reviewUpdate, mergeRequest: request, identity: "old-\(index)",
-                context: "Older review"), host: stored.host, user: stored.user)
+        let earlierReviews = (0..<24).map { index in
+            MergeWorkflowEvent(kind: .reviewUpdate, mergeRequest: request, identity: "old-\(index)",
+                               context: "Older review")
         }
+        try #require(automation.admit(earlierReviews, host: stored.host, user: stored.user))
         let event = MergeWorkflowEvent(kind: trigger, mergeRequest: request, identity: "overflow", context: "Author work")
-        automation.receive(event, host: stored.host, user: stored.user)
-        automation.receive(event, host: stored.host, user: stored.user)
+        try #require(automation.admit([event], host: stored.host, user: stored.user))
+        try #require(automation.admit([event], host: stored.host, user: stored.user))
         try #require(automation.entries.filter { $0.id == event.identity }.map(\.state) == [.queued])
         #expect(automation.entries.first?.deferredForCapacity == true)
 
@@ -1824,17 +1839,18 @@ import Testing
         })
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
         let olderRequest = try await glab.fetchMergeRequest(projectID: 7, iid: 11, host: host)
-        for index in 0..<24 {
-            automation.receive(.init(kind: .reviewUpdate, mergeRequest: olderRequest, identity: "old-\(index)",
-                context: "Review an earlier reply"), host: host, user: user)
+        let earlierReviews = (0..<24).map { index in
+            MergeWorkflowEvent(kind: .reviewUpdate, mergeRequest: olderRequest, identity: "old-\(index)",
+                               context: "Review an earlier reply")
         }
+        try #require(automation.admit(earlierReviews, host: host, user: user))
         try #require(automation.entries.filter { $0.state == .queued }.count == 24)
         gitlab.write("current-head", head)
         let request = try await glab.fetchMergeRequest(projectID: 7, iid: 11, host: host)
         let deferred = MergeWorkflowEvent(kind: .reviewUpdate, mergeRequest: request, identity: "overflow",
             context: "Review the current commit and author reply", noteIDs: [42])
-        automation.receive(deferred, host: host, user: user)
-        automation.receive(deferred, host: host, user: user)
+        try #require(automation.admit([deferred], host: host, user: user))
+        try #require(automation.admit([deferred], host: host, user: user))
         try #require(automation.entries.filter { $0.id == deferred.identity }.map(\.state) == [.queued])
         #expect(settings.assistantHandoffs.isEmpty)
 
@@ -1890,8 +1906,9 @@ import Testing
         let original = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: coordinator)
         for iid in [11, 12] {
             let request = try await glab.fetchMergeRequest(projectID: 7, iid: iid, host: host)
-            original.receive(.init(kind: .reviewUpdate, mergeRequest: request, identity: "review-\(iid)", context: "New commit"),
-                host: host, user: user)
+            try #require(original.admit([
+                .init(kind: .reviewUpdate, mergeRequest: request, identity: "review-\(iid)", context: "New commit")
+            ], host: host, user: user))
         }
         #expect(original.entries.map(\.state) == [.queued, .queued])
         #expect(settings.assistantHandoffs.isEmpty)
@@ -1955,7 +1972,7 @@ import Testing
             .init(result: .init(status: .succeeded, summary: "Review fixture"), output: "")
         })
         let original = MergeWorkflowAutomation(settings: settings, glab: glab, jobCoordinator: originalCoordinator)
-        original.receive(event, host: host, user: user)
+        try #require(original.admit([event], host: host, user: user))
         original.startNext()
         try await original.waitForAdmissions(including: originalCoordinator)
         #expect(original.entries.first?.state == .completed)
@@ -2065,7 +2082,7 @@ import Testing
         // one incoming event must be able to reclaim all excess finished rows.
         settings.workflowActivity = (0..<(123 - outstanding.count)).map { activity("old-\($0)") } + outstanding
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
-        automation.receive(activity("first").event, host: stored.host, user: stored.user)
+        try #require(automation.admit([activity("first").event], host: stored.host, user: stored.user))
         let restored = SettingsManager(defaults: defaults)
         let resumed = MergeWorkflowAutomation(settings: restored, glab: glab)
         let retained = Set(outstanding.map(\.id))
@@ -2080,7 +2097,7 @@ import Testing
             restored.workflowActivity[index].state = .skipped
         }
         for id in ["second", "third"] {
-            resumed.receive(activity(id).event, host: stored.host, user: stored.user)
+            try #require(resumed.admit([activity(id).event], host: stored.host, user: stored.user))
         }
         #expect(restored.workflowActivity.count == 120)
         #expect(retained.isDisjoint(with: Set(restored.workflowActivity.map(\.id))))
@@ -2113,10 +2130,11 @@ import Testing
         defer { gitlab.close() }
         let glab = gitlab.service(host: parent.host, username: "me")
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
-        for index in 0..<125 {
-            automation.receive(.init(kind: .reviewWaiting, mergeRequest: parent.event.mergeRequest,
-                identity: "passive-\(index)", context: "History"), host: parent.host, user: parent.user)
+        let history = (0..<125).map { index in
+            MergeWorkflowEvent(kind: .reviewWaiting, mergeRequest: parent.event.mergeRequest, identity: "passive-\(index)",
+                               context: "History")
         }
+        try #require(automation.admit(history, host: parent.host, user: parent.user))
         let protected = execution != "terminal"
         #expect(settings.workflowActivity.count == 120)
         #expect(settings.workflowActivity.contains { $0.id == assessment.id && $0.assistantJobID == id } == protected)
@@ -2207,7 +2225,7 @@ import Testing
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab,
                                                 detector: .init(directory: root))
         let pending = try entry(jobID: nil)
-        automation.receive(pending.event, host: pending.host, user: pending.user)
+        try #require(automation.admit([pending.event], host: pending.host, user: pending.user))
         #expect(automation.entries.first?.state == .queued)
         #expect(automation.pendingPipelineHandoffs.isEmpty)
     }
@@ -2250,7 +2268,7 @@ import Testing
                                                                   mergeRequestIID: 11, pipelineID: 101))
         try FileManager.default.createDirectory(at: claim, withIntermediateDirectories: true)
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, detector: detector)
-        automation.receive(pending.event, host: pending.host, user: pending.user)
+        try #require(automation.admit([pending.event], host: pending.host, user: pending.user))
         #expect(automation.entries.first?.state == .alreadyRegistered)
         #expect(settings.assistantHandoffs.isEmpty)
     }
@@ -2304,7 +2322,7 @@ import Testing
         let glab = gitlab.service(host: stored.host, username: stored.user.username)
         let monitor = MergeWorkflowMonitor(persistenceStore: settings.persistenceStore)
         await monitor.poll(glab: glab, host: stored.host, user: stored.user,
-                           authored: [request], enabled: [.pipelineFailure], reviewSLA: 3600) { _ in }
+                           authored: [request], enabled: [.pipelineFailure], reviewSLA: 3600) { _ in true }
         gitlab.requests.removeAll()
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab, detector: detector)
 
@@ -2580,10 +2598,11 @@ import Testing
             let assessment = try #require(automation.entries.first { $0.pipelineClaimAssessment != nil })
             #expect(assessment.state == .running)
             #expect(settings.workflowActivity.first { $0.id == assessment.id }?.state == .waitingForAssistant)
-            for index in 0..<130 {
-                automation.receive(.init(kind: .reviewWaiting, mergeRequest: current, identity: "passive-\(index)",
-                                         context: "Passive history fixture"), host: host, user: old.user)
+            let history = (0..<130).map { index in
+                MergeWorkflowEvent(kind: .reviewWaiting, mergeRequest: current, identity: "passive-\(index)",
+                                   context: "Passive history fixture")
             }
+            try #require(automation.admit(history, host: host, user: old.user))
             #expect(automation.entries.contains { $0.id == assessment.id })
             #expect(automation.entries.contains { $0.id == id })
             releaseAssessment = true
@@ -2637,7 +2656,7 @@ import Testing
         glab.currentUsername = "me"
         let automation = MergeWorkflowAutomation(settings: settings, glab: glab)
         let pending = try waitingEntry(jobID: nil, state: .queued)
-        automation.receive(pending.event, host: pending.host, user: pending.user)
+        try #require(automation.admit([pending.event], host: pending.host, user: pending.user))
         #expect(automation.entries.first?.state == .preview)
         automation.startNext()
         #expect(automation.entries.first?.state == .preview)
@@ -3144,7 +3163,7 @@ import Testing
             let automation = f.make(settings: state)
             var changes = 0
             automation.onRemoteChange = { changes += 1 }
-            automation.receive(event, host: f.host, user: f.user)
+            try #require(automation.admit([event], host: f.host, user: f.user))
             automation.startNext()
             try await f.drain(automation)
             if attempt == 0 { #expect(automation.entries.first?.state == expected) }
@@ -3175,7 +3194,7 @@ import Testing
             }
             let automation = f.make(settings: state)
             automation.onRemoteChange = { Issue.record("Interrupted retry reported a remote change") }
-            automation.receive(event, host: f.host, user: f.user)
+            try #require(automation.admit([event], host: f.host, user: f.user))
             automation.startNext()
             try await f.drain(automation)
             if interruption == .persistenceFailure {

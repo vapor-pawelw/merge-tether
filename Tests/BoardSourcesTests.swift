@@ -601,7 +601,7 @@ struct BoardSourcesTests {
             try #require(connections.applyBoardSources([account: selection]))
             let monitor = MergeWorkflowMonitor(defaults: defaults)
             await monitor.poll(glab: service, host: host, user: .init(id: account.userID, username: account.username),
-                               authored: authored, enabled: [.pipelineFailure], reviewSLA: 7_200) { events.append($0) }
+                               authored: authored, enabled: [.pipelineFailure], reviewSLA: 7_200) { events += $0; return true }
         }
         try await poll(.all, authored: [failed])
         #expect(events.map(\.pipelineID) == [310])

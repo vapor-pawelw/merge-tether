@@ -3256,7 +3256,7 @@ import MergeTetherRemote
         var updates: [MergeWorkflowEvent] = []
         if bound {
             await workflow.poll(glab: harness.glab, host: host, user: user, authored: [],
-                enabled: [.reviewUpdate], reviewSLA: 3600) { updates.append($0) }
+                enabled: [.reviewUpdate], reviewSLA: 3600) { updates += $0; return true }
             try #require(updates.isEmpty)
         }
 
@@ -3269,7 +3269,7 @@ import MergeTetherRemote
         #expect(harness.monitor.currentOpenItems.first?.reviewingProgress == .needsReview)
         #expect(harness.log("approve.log").isEmpty)
         await workflow.poll(glab: harness.glab, host: host, user: user, authored: [],
-            enabled: [.reviewUpdate], reviewSLA: 3600) { updates.append($0) }
+            enabled: [.reviewUpdate], reviewSLA: 3600) { updates += $0; return true }
         #expect(updates.count == 1)
         #expect(updates.first?.context.contains("title and description") == true)
         #expect(updates.first?.reviewUpdateReasons == (bound ? [.metadataChanged] : [.metadataCoverageMissing]))
@@ -3289,7 +3289,7 @@ import MergeTetherRemote
         var updates: [MergeWorkflowEvent] = []
         func poll() async {
             await workflow.poll(glab: harness.glab, host: host, user: user, authored: [],
-                enabled: [.reviewUpdate], reviewSLA: 3600, reviewHistory: harness.settings.assistantHandoffs) { updates.append($0) }
+                enabled: [.reviewUpdate], reviewSLA: 3600, reviewHistory: harness.settings.assistantHandoffs) { updates += $0; return true }
         }
         await poll()
         #expect(updates.isEmpty)
