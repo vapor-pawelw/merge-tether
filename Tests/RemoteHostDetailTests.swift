@@ -486,6 +486,40 @@ import MergeTetherRemote
         #expect(f.readerCount == 1 && f.gitlab.requests.count == count)
     }
 
+    @Test func recoveryOnThePhoneRequiresSupportAndThePlanStillOfferedByTheMac() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let key = AssistantAutomationRunner.JobKey(assistant: .codex,
+            work: .init(host: "gitlab.example.test", projectID: 1, iid: 2), username: "me",
+            workspace: "", access: .gitLabRead)
+        let plan = AssistantJobRecovery(kind: "retryWithPlan", title: "Retry check",
+            plan: "Repeat the focused check with the pinned SDK.", risk: nil)
+        let job = AssistantAutomationRunner.Handoff(id: UUID(), key: key, title: "Check", prompt: "Check",
+            createdAt: .now, allowsPush: false,
+            execution: .init(state: .blocked, finishedAt: .now, blocker: "Check failed.", recovery: plan),
+            taskPrompt: "Check", mergeRequestURL: f.source.webURL, expectedHeadSHA: f.source.sha)
+        let settings = f.monitor.settings
+        settings.assistantHandoffs = [job]
+        let legacy = try await f.board(cardActions: true)
+        let regular = try #require(legacy.cards.first { $0.id == "mr:1:2" }?.actions.first { $0.kind == .retryJob })
+        #expect(regular.jobRecovery == nil)
+
+        let board = try await f.board(cardActions: true, extraCapabilities: [RemoteMessage.jobRecoveryCapability])
+        let card = try #require(board.cards.first { $0.id == "mr:1:2" })
+        let action = try #require(card.actions.first { $0.kind == .retryJob })
+        #expect(action.requiresExplicitConfirmation == true && action.token != regular.token)
+        #expect(action.jobRecovery != nil && action.confirmationText?.contains(plan.plan) == true)
+
+        f.transport.beforeSend = { message in
+            if message.type == .accepted { settings.assistantHandoffs[0].execution?.recovery = nil }
+        }
+        let command = RemoteCommand(hostSession: board.hostSession, account: board.account,
+            cardID: card.id, actionID: action.id, token: action.token, argument: RemoteJobRecovery.suggested)
+        await f.transport.onMessage?(.init(type: .command, command: command))
+        #expect(f.transport.messages.contains { $0.type == .accepted })
+        #expect(f.transport.messages.last?.result?.status == .changed)
+        #expect(settings.assistantHandoffs.map(\.id) == [job.id])
+    }
+
     @Test func phoneActivityDisplaysMacDiskAdmissionStatus() async throws {
         let f = try Fixture(); defer { f.clean() }
         let key = AssistantAutomationRunner.JobKey(assistant: .codex,
