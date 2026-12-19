@@ -2346,3 +2346,39 @@ extension MergeRequestTodoRoutingTests {
         #expect(f.gitlab.requests.filter { $0.method != "GET" }.map(\.endpoint) == ["/todos/\(event.id)/mark_as_done"])
     }
 }
+
+extension MergeRequestTodoRoutingTests {
+    @Test(arguments: ["/user", "/projects/7/pipelines/99", "/projects/7/repository/branches/feature"])
+    func acknowledgedPipelineIntentSurvivesATransientReadBeforeDispatch(_ endpoint: String) async throws {
+        let f = try fixture(owned: true)
+        defer { f.cleanup() }
+        try enablePipelineActions(f)
+        let event = todo(action: .buildFailed, suffix: "/pipelines")
+        let base = try #require(f.gitlab.handler)
+        var interrupted = false
+        f.gitlab.handler = { call in
+            if !interrupted, f.gitlab.has("acks"), call.method == "GET", call.endpoint == endpoint {
+                interrupted = true
+                return InMemoryGitLab.output(error: "HTTP 503 Service Unavailable", code: 1)
+            }
+            return try await base(call)
+        }
+        var launches = 0
+        let launcher: MergeRequestTodoRouter.Launcher = { intent, manual in
+            #expect(!manual && intent.kind == .pipeline)
+            launches += 1
+            return UUID()
+        }
+        let router = MergeRequestTodoRouter(settings: f.settings, glab: f.glab, canAutomate: { true }, launcher: launcher)
+        let accepted = await router.process([event], host: target.host, username: target.username, managed: [target])
+        try #require(accepted == [event.id] && interrupted && launches == 0)
+        let restored = SettingsManager(defaults: f.defaults)
+        try #require(restored.mrActionIntents.first?.state == .pending)
+        let restarted = MergeRequestTodoRouter(settings: restored, glab: f.glab, canAutomate: { true }, launcher: launcher)
+        _ = await restarted.process([], host: target.host, username: target.username, managed: [target])
+        _ = await restarted.process([], host: target.host, username: target.username, managed: [target])
+
+        #expect(launches == 1)
+        #expect(f.gitlab.requests.filter { $0.method != "GET" }.map(\.endpoint) == ["/todos/\(event.id)/mark_as_done"])
+    }
+}

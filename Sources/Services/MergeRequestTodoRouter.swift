@@ -468,10 +468,11 @@ final class MergeRequestTodoRouter {
         if original.kind != .followUp, !(await assistantReady()) { return }
         guard manual || shouldRunAutomatically(original.kind, request: original.request, target: original.target, workflowEventKind: original.workflowEventKind) else { return }
         do {
+            let pendingAdmission = !manual && original.state == .pending && original.jobID == nil
             let request: GitLabMergeRequest
             do {
                 request = try await glab.fetchMergeRequest(projectID: original.target.projectID, iid: iid, host: original.target.host)
-            } catch where !manual && original.state == .pending && original.jobID == nil {
+            } catch where pendingAdmission {
                 // Only this read can fail here. The persisted intent is still eligible on the next poll.
                 Log.monitor.debug("Could not refresh the queued MR action: \(String(describing: error), privacy: .private)")
                 return
@@ -508,10 +509,19 @@ final class MergeRequestTodoRouter {
                                                        workflowEventKind: original.workflowEventKind) else { return }
             }
             if original.kind == .pipeline, settings.automaticPublicWritesAllowed {
-                let user = try await glab.fetchAuthenticatedUser(host: original.target.host, expectedUsername: original.target.username)
-                if let proof = try await glab.staleFailedPipelineTarget(for: request, host: original.target.host, expectedUser: user) {
+                let proof: StalePipelineTarget?
+                do {
+                    let user = try await glab.fetchAuthenticatedUser(host: original.target.host, expectedUsername: original.target.username)
+                    proof = try await glab.staleFailedPipelineTarget(for: request, host: original.target.host, expectedUser: user)
+                } catch let error as GlabError where pendingAdmission && error.isTransientReadFailure {
+                    // The to-do was already acknowledged. Leave this intent pending
+                    // so the next poll can verify it without acknowledging it again.
+                    return
+                }
+                guard matchesCompletionSnapshot(original, job: originalJob) else { return }
+                if let proof {
                     try await glab.refreshStaleFailedPipeline(proof, for: request, host: original.target.host,
-                        expectedUser: user, settings: settings, shouldProceed: {
+                        expectedUser: proof.user, settings: settings, shouldProceed: {
                             isCurrentRun()
                                 && !self.settings.ignoredMergeRequests.contains(original.target)
                                 && invocationConfiguration.preservingScope(from: self.settings.automation) == self.settings.automation
