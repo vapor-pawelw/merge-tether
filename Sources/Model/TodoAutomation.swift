@@ -169,6 +169,12 @@ enum AutomationPublicationMode: String, CaseIterable, Codable, Hashable, Sendabl
     case all, filtered, aiReplies, manual, disabled
 }
 
+/// Only needed when saved exceptions alone cannot reconstruct the previous permissions.
+struct PausedPublicationRules: Codable, Equatable, Sendable {
+    let mode: AutomationPublicationMode
+    let independent: Bool
+}
+
 enum AutoApprovalThreshold: String, Codable, Sendable {
     case noMajorIssues, noCodeIssues, noIssues
 
@@ -275,6 +281,8 @@ struct AutomationSettings: Codable, Equatable, Sendable {
     }
     /// Explicit modes distinguish unconditional publication from legacy filtered flags.
     private var publicationPolicyMode: AutomationPublicationMode?
+    private(set) var publicationModeBeforeDisabling: AutomationPublicationMode?
+    private(set) var rulesBeforePublishAll: PausedPublicationRules?
     // Old saved rules remain gated by the public-actions setting until explicitly edited or reset.
     private(set) var hasIndependentPublicationRules = false
 
@@ -302,6 +310,42 @@ struct AutomationSettings: Codable, Equatable, Sendable {
                 publishAIRepliesWithoutConfirmation = false
             }
             publicationPolicyMode = newValue
+            publicationModeBeforeDisabling = nil
+            if newValue != .disabled && newValue != .all { rulesBeforePublishAll = nil }
+        }
+    }
+
+    /// Keep the persisted mode authoritative for workers and older installations.
+    var autoReplyEnabled: Bool {
+        get { publicationMode != .disabled }
+        set {
+            guard newValue != autoReplyEnabled else { return }
+            if newValue {
+                publicationMode = publicationModeBeforeDisabling ?? .manual
+            } else {
+                let previous = publicationMode
+                publicationMode = .disabled
+                publicationModeBeforeDisabling = previous
+            }
+        }
+    }
+
+    mutating func setPublishAllComments(_ enabled: Bool) {
+        guard autoReplyEnabled, enabled != publishesAllComments else { return }
+        if enabled {
+            // Legacy AI settings can be implicit. Drafts and the public-actions
+            // switch can also leave saved rules inactive. Restore either exactly.
+            if publicationMode != publicationRestrictions.conditionalMode
+                || (!allowAutomaticPublicActions && !hasIndependentPublicationRules) {
+                rulesBeforePublishAll = .init(mode: publicationMode, independent: hasIndependentPublicationRules)
+            }
+            configurePublicationRulesIndependently()
+            publicationMode = .all
+        } else if let previous = rulesBeforePublishAll {
+            hasIndependentPublicationRules = previous.independent
+            publicationMode = previous.mode
+        } else {
+            publicationMode = publicationRestrictions.conditionalMode
         }
     }
 
@@ -419,6 +463,8 @@ struct AutomationSettings: Codable, Equatable, Sendable {
 
     mutating func restoreProfilePublication(from snapshot: AutomationProfileSnapshot) {
         publicationMode = snapshot.publication
+        publicationModeBeforeDisabling = snapshot.publicationModeBeforeDisabling
+        rulesBeforePublishAll = snapshot.rulesBeforePublishAll
         hasIndependentPublicationRules = snapshot.independentPublicationRules ?? false
         publicationRestrictions.requireAI = snapshot.requireAI
         publicationRestrictions.allowBotReplies = snapshot.botReplies ?? false
@@ -562,6 +608,8 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         }
         projectPermissionsVersion = 1
         publicationPolicyMode = try values.decodeIfPresent(AutomationPublicationMode.self, forKey: .publicationPolicyMode)
+        publicationModeBeforeDisabling = try values.decodeIfPresent(AutomationPublicationMode.self, forKey: .publicationModeBeforeDisabling)
+        rulesBeforePublishAll = try values.decodeIfPresent(PausedPublicationRules.self, forKey: .rulesBeforePublishAll)
         hasIndependentPublicationRules = try values.decodeIfPresent(Bool.self, forKey: .hasIndependentPublicationRules) ?? false
         if publicationPolicyMode == nil, publicationMode == .filtered {
             // Removing a legacy condition must not revive the old publish-all flag.
@@ -642,6 +690,8 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         try values.encodeIfPresent(autoResolveAcceptedFeedback, forKey: .autoResolveAcceptedFeedback)
         try values.encodeIfPresent(publicationRestrictions, forKey: .publicationRestrictions)
         try values.encodeIfPresent(publicationPolicyMode, forKey: .publicationPolicyMode)
+        try values.encodeIfPresent(publicationModeBeforeDisabling, forKey: .publicationModeBeforeDisabling)
+        try values.encodeIfPresent(rulesBeforePublishAll, forKey: .rulesBeforePublishAll)
         if hasIndependentPublicationRules { try values.encode(true, forKey: .hasIndependentPublicationRules) }
         try values.encode(publishOtherReviewThreadReplies, forKey: .publishOtherReviewThreadReplies)
         try values.encodeIfPresent(baselinePreset, forKey: .baselinePreset)
@@ -663,7 +713,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
         case workerExecutionTimeout
         case autoVerifyReReview, codexVerificationModel, claudeVerificationModel, verificationThinking, aiCommentCriteria
         case autoResolveAcceptedFeedback, publicationRestrictions, publicationPolicyMode, hasIndependentPublicationRules, baselinePreset, projectPermissionsVersion, autoClaimPipelineFailures, startNewReviewsAutomatically, selectedPreset
-        case publishOtherReviewThreadReplies
+        case publishOtherReviewThreadReplies, publicationModeBeforeDisabling, rulesBeforePublishAll
     }
 
     private struct PublicationMigration: Decodable { let allowBotReplies: Bool? }
@@ -708,6 +758,7 @@ struct AutomationSettings: Codable, Equatable, Sendable {
             }
         }
         hasIndependentPublicationRules = false
+        rulesBeforePublishAll = nil
         publicationMode = preset.defaultPublicationMode
         publishOtherReviewThreadReplies = preset.defaultPublishOtherReviewThreadReplies
         baselinePreset = preset

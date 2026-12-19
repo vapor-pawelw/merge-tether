@@ -414,22 +414,18 @@ struct AutomationSettingsTab: View {
     }
 
     private var publicationFields: some View {
-        let restrictions = PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
+        let exceptions = PublicationRestrictionsSettingsView(automation: $editor.draft, globallyPaused: automationPaused,
             accountEdits: $editor.accountEdits, glab: monitor.glab, settings: monitor.settings)
         return Group {
             Section {
-                HStack {
-                    Picker(selection: $editor.draft.publicationChoice) {
-                        Text(.PublicationPolicy.publicationDisabled).tag(AutomationPublicationChoice.disabled)
-                        Text(.AutomationProfiles.actionPrivateDrafts).tag(AutomationPublicationChoice.drafts)
-                        Text(.AutomationProfiles.allEligible).tag(AutomationPublicationChoice.all)
-                        Text(.AutomationProfiles.matchingRules).tag(AutomationPublicationChoice.matching)
-                    } label: { Text(.AutomationProfiles.publishComments) }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
+                Toggle(isOn: $editor.draft.autoReplyEnabled) {
+                    Text(.AutomationProfiles.enableAutoReply)
+                    if editor.draft.autoReplyEnabled { Text(.AutomationProfiles.autoReplyHelp) }
                 }
-                if editor.draft.publicationChoice == .disabled {
+                .toggleStyle(.switch)
+                if editor.draft.autoReplyEnabled {
+                    otherReviewThreads
+                } else {
                     Label {
                         Text(.PublicationPolicy.publicationDisabledHelp)
                             .fixedSize(horizontal: false, vertical: true)
@@ -440,44 +436,87 @@ struct AutomationSettingsTab: View {
                     .padding(10)
                     .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
-                if editor.draft.publicationChoice == .matching { restrictions.replyDefaults }
-                if editor.draft.canConfigureOtherReviewThreadPublication {
-                    HStack {
-                        Toggle(isOn: $editor.draft.publishOtherReviewThreadReplies) {
-                            Text(.AutomationProfiles.correctionsInOtherThreads)
-                        }
-                        .toggleStyle(.checkbox)
-                        .help(Text(.PublicationPolicy.publicationOtherReviewThreadRepliesHelp))
-                        Spacer()
-                        AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) {
-                            editor.draft.publishOtherReviewThreadReplies = $0.defaultPublishOtherReviewThreadReplies
-                        }
-                    }
-                }
-            } footer: {
-                if let automaticWriteBlock, automaticWriteBlock != .privateMode {
-                    automaticWriteNote
-                } else if editor.draft.publicationChoice == .disabled {
-                    EmptyView()
-                } else if !editor.draft.allowAutomaticPublicActions {
-                    if editor.draft.publicationChoice == .drafts {
-                        Text(.AutomationProfiles.independentPublicationHelp)
-                    } else if !editor.draft.hasIndependentPublicationRules {
-                        Text(.PublicationPolicy.publicationSavedRulesInactive)
-                    } else if editor.draft.automaticPublicationPolicy.hasAutomaticPublication {
-                        Text(.AutomationProfiles.explicitPublicationNote)
-                    }
-                } else if editor.draft.publishesAllComments {
-                    Text(.AutomationProfiles.allCommentsHelp)
-                } else if editor.draft.publicationChoice == .drafts {
-                    Text(.Settings.settingsAutomationPublicationManualHelp)
-                } else {
-                    Text(.PublicationPolicy.publicationAutomaticAllHelp)
-                }
             }
-            if editor.draft.publicationChoice == .matching { restrictions }
+
+            if editor.draft.autoReplyEnabled {
+                Section {
+                    publishAll
+                    if editor.draft.publicationRulesPaused {
+                        HStack {
+                            Text(.PublicationPolicy.publicationSavedRulesInactive)
+                                .font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button { editor.draft.enableSavedPublicationRules() } label: {
+                                Text(.AutomationProfiles.enableSavedRules)
+                            }
+                        }
+                    }
+                    if editor.draft.showsPublicationExceptions {
+                        exceptions.replyDefaults.disabled(editor.draft.publicationRulesPaused)
+                    }
+                } footer: {
+                    publicationNotes
+                }
+                if editor.draft.showsPublicationExceptions { exceptions }
+            }
         }
         .disabled(automationPaused || !editor.draft.hasAutomaticActionConsent)
+    }
+
+    private var otherReviewThreads: some View {
+        HStack {
+            Toggle(isOn: $editor.draft.publishOtherReviewThreadReplies) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(.PublicationPolicy.publicationOtherReviewThreadReplies)
+                    Text(.PublicationPolicy.publicationOtherReviewThreadRepliesHelp)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .toggleStyle(.checkbox)
+            Spacer()
+            AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) {
+                editor.draft.publishOtherReviewThreadReplies = $0.defaultPublishOtherReviewThreadReplies
+            }
+        }
+    }
+
+    private var publishAll: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(.PublicationPolicy.publicationPublishAll)
+                Text(editor.draft.publishesAllComments ? .AutomationProfiles.allCommentsHelp : .AutomationProfiles.chooseACondition)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            AutomationDefaultsResetButton(preset: editor.draft.baselinePreset) { editor.draft.resetPublication(to: $0) }
+            Toggle(isOn: Binding(get: { editor.draft.publishesAllComments }, set: { editor.draft.setPublishAllComments($0) })) {
+                Text(.PublicationPolicy.publicationPublishAll)
+            }
+            .labelsHidden()
+            .toggleStyle(.switch)
+        }
+    }
+
+    @ViewBuilder
+    private var publicationNotes: some View {
+        if let automaticWriteBlock, automaticWriteBlock != .privateMode {
+            automaticWriteNote
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                if editor.draft.showsPublicationExceptions && editor.draft.automaticAIReplies
+                    && !editor.draft.publicationRestrictions.allowBotReplies {
+                    Text(.AutomationProfiles.botsQualifyAsAI)
+                }
+                if !editor.draft.allowAutomaticPublicActions {
+                    Text(AutomationDefaultActions(configuration: editor.draft).publishesWithOtherPublicActionsOff
+                         ? .AutomationProfiles.explicitPublicationNote : .AutomationProfiles.independentPublicationHelp)
+                }
+                Text(.PublicationPolicy.publicationAutomaticAllHelp)
+            }
+        }
     }
 
     private var automationPaused: Bool { !settings.automationGloballyEnabled }
@@ -716,7 +755,7 @@ struct AutomationSettingsTab: View {
 
         var showsPublicPermission: Bool {
             switch self {
-            case .publication, .approval, .pushes, .merge: true
+            case .approval, .pushes, .merge: true
             default: false
             }
         }
@@ -729,7 +768,7 @@ struct AutomationSettingsTab: View {
             case .feedback: .AutomationProfiles.authorFeedbackSection
             case .workflow: .AutomationProfiles.eventsAndCI
             case .pushes: .AutomationProfiles.pushesAndConflicts
-            case .publication: .AutomationProfiles.publishComments
+            case .publication: .AutomationProfiles.comments
             case .approval: .AutomationProfiles.approveRequests
             case .merge: .AutomationProfiles.mergeRequests
             case .advanced: .Settings.settingsAutomationPageAdvanced
@@ -762,11 +801,15 @@ struct AutomationDefaultActions {
             ? policy.publicationMode : .manual
     }
 
+    var publishesWithOtherPublicActionsOff: Bool {
+        !policy.allowAutomaticPublicActions && publication != .disabled && publication != .manual
+    }
+
     var publicationLabel: LocalizedStringResource {
         switch publication {
         case .disabled: .PublicationPolicy.publicationDisabled
         case .manual: .AutomationProfiles.actionPrivateDrafts
-        case .all: .AutomationProfiles.allEligible
+        case .all: .PublicationPolicy.publicationPublishAll
         case .aiReplies, .filtered:
             if policy.publicationRestrictions.accountRules.contains(where: \.canPublish) { .PublicationPolicy.publicationAccounts }
             else if policy.publicationRestrictions.hasIdentityConditions { .AutomationProfiles.byFilter }

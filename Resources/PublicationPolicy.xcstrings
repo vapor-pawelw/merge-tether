@@ -10,7 +10,7 @@
     "publication.accountDefault.%@": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default (%@)"}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślnie (%@)"}}}},
     "publication.accountBotHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Treat this account as a bot locally. The service can also identify bots independently."}}, "pl": {"stringUnit": {"state": "translated", "value": "Traktuj to konto lokalnie jako bota. Serwis może też samodzielnie rozpoznać bota."}}}},
     "publication.accounts": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publication by account"}}, "pl": {"stringUnit": {"state": "translated", "value": "Publikacja według kont"}}}},
-    "publication.accountsHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Review findings follow the merge request author. Replies follow the authors of the comments you’re replying to. Draft verification still applies."}}, "pl": {"stringUnit": {"state": "translated", "value": "Uwagi z przeglądu podlegają regule autora merge requesta. Odpowiedzi podlegają regułom autorów komentarzy, na które odpowiadasz. Szkice nadal przechodzą weryfikację."}}}},
+    "publication.accountsHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "New findings use the MR author’s rule. Replies use the comment author’s rule."}}, "pl": {"stringUnit": {"state": "translated", "value": "O publikacji nowych uwag decyduje reguła dla autora MR-a, a odpowiedzi – reguła dla autora komentarza."}}}},
     "publication.accountBot": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bot"}}, "pl": {"stringUnit": {"state": "translated", "value": "Bot"}}}},
     "publication.accountReviewFindings": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "New review findings on their MRs"}}, "pl": {"stringUnit": {"state": "translated", "value": "Nowe uwagi z przeglądu ich MR-ów"}}}},
     "publication.accountReplies": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Replies to their comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi na ich komentarze"}}}},
@@ -37,9 +37,9 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Publikuj odpowiedzi na komentarze wyglądające na AI"}}
       }
     },
-    "publication.savedRulesInactive": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved rules are currently inactive. Editing a rule enables these publication settings."}}, "pl": {"stringUnit": {"state": "translated", "value": "Zapisane reguły są teraz nieaktywne. Zmiana reguły włącza te ustawienia publikacji."}}}},
+    "publication.savedRulesInactive": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Saved rules are paused. Enable them to edit, then apply your changes."}}, "pl": {"stringUnit": {"state": "translated", "value": "Zapisane reguły są wstrzymane. Włącz je, sprawdź ustawienia i zastosuj zmiany."}}}},
     "publication.replyRules": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Automatic reply rules"}}, "pl": {"stringUnit": {"state": "translated", "value": "Reguły autopublikacji odpowiedzi"}}}},
-    "publication.publishAll": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish all comments"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj wszystkie komentarze"}}}},
+    "publication.publishAll": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Publish all"}}, "pl": {"stringUnit": {"state": "translated", "value": "Publikuj wszystko"}}}},
     "publication.defaultSettings": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Default auto-publishing"}}, "pl": {"stringUnit": {"state": "translated", "value": "Domyślna autopublikacja"}}}},
     "publication.otherReviewThreadReplies": {
       "extractionState": "manual",
@@ -47,13 +47,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatically publish corrections in other reviewers’ threads"
+            "value": "Allow publishing replies in other reviewers’ threads"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automatycznie publikuj sprostowania w cudzych wątkach"
+            "value": "Zezwalaj na publikację odpowiedzi w wątkach innych recenzentów"
           }
         }
       }
@@ -64,13 +64,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When you review someone else’s merge request, MergeTether can publish a reply that corrects a material factual error in an open thread started by another participant. The selected publication mode and its filters still apply."
+            "value": "When off, factual corrections and answers to direct questions on MRs you review stay in drafts."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gdy przeglądasz cudzy merge request, MergeTether może opublikować sprostowanie istotnego błędu rzeczowego w otwartym wątku innego uczestnika. Nadal obowiązuje wybrany tryb publikacji i jego filtry."
+            "value": "Po wyłączeniu tej opcji sprostowania i odpowiedzi na pytania w recenzowanych MR-ach pozostają szkicami."
           }
         }
       }
@@ -101,8 +101,8 @@
     },
     "publication.noConditions": {
       "extractionState": "manual",
-      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "No conditions are selected. Automatic publication stays blocked until you add a condition or choose another mode." } },
-        "pl": {"stringUnit": {"state": "translated", "value": "Nie wybrano warunków. Automatyczna publikacja pozostaje wstrzymana do czasu dodania warunku lub wybrania innego trybu."}} }
+      "localizations": { "en": { "stringUnit": { "state": "translated", "value": "No exceptions are selected. Add a rule or turn on Publish all to publish automatically." } },
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie wybrano wyjątków. Aby publikować automatycznie, dodaj regułę lub włącz „Publikuj wszystko”."}} }
     },
     "publication.noConditionsShort": {
       "extractionState": "manual",
@@ -436,7 +436,7 @@
       }
     },
     "publication.allowBotReplies": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Auto-publish replies to bots"}}, "pl": {"stringUnit": {"state": "translated", "value": "Autopublikuj odpowiedzi na komentarze botów"}}}},
-    "publication.botRepliesHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "In conditional modes, accounts confirmed as bots by account metadata or your local bot list can qualify through this separate permission. Their comments stay classified as Bot; no distinction between scripts and AI is needed. Repository and author filters still apply. Each incoming comment must qualify; a human follow-up can keep the reply private. All eligible comments already includes bot replies."}}, "pl": {"stringUnit": {"state": "translated", "value": "W trybach warunkowych konta potwierdzone jako boty przez metadane serwisu lub lokalną listę botów mogą kwalifikować się dzięki temu odrębnemu uprawnieniu. Ich komentarze zachowują klasyfikację „Bot” niezależnie od udziału skryptów lub AI. Nadal obowiązują filtry repozytoriów i autorów. Każdy przychodzący komentarz musi się kwalifikować. Późniejszy komentarz człowieka może sprawić, że odpowiedź pozostanie prywatna. Tryb wszystkich kwalifikujących się komentarzy już obejmuje odpowiedzi do botów."}}}},
+    "publication.botRepliesHelp": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Accounts marked as bots by the service or by you qualify under the bot rule. They can also qualify under the AI rule. Each incoming comment must meet your rules, so a human follow-up can keep a reply private."}}, "pl": {"stringUnit": {"state": "translated", "value": "Reguła botów obejmuje konta oznaczone jako boty przez serwis lub przez Ciebie. Mogą też spełniać regułę AI. Każdy przychodzący komentarz musi spełniać reguły, więc po dopisku człowieka odpowiedź może pozostać prywatna."}}}},
     "publication.botRepliesShort": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Bot replies"}}, "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedzi do botów"}}}}
   }
 }

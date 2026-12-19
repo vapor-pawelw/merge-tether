@@ -122,24 +122,51 @@ struct AutomationSettingsScopeTests {
         #expect(settings.automation == saved)
     }
 
+    @Test(arguments: [false, true])
+    func publishAllRoundTripDoesNotActivatePausedAccountRulesOrPublicActions(usingReset: Bool) throws {
+        var draft = AutomationSettings()
+        draft.applyPreset(.safe, for: .codex)
+        let account = PublicationIdentity(host: "gitlab.example.test", entityID: 7, label: "@reviewer")
+        draft.publicationRestrictions.accountRules = [.init(accountID: 3, identity: account, reviewFindings: .on, replies: .always)]
+        let original = draft
+
+        if usingReset { draft.resetPublication(to: .full) }
+        else { draft.setPublishAllComments(true) }
+        #expect(AutomationDefaultActions(configuration: draft).publication == .all)
+        #expect(!draft.allowAutomaticPublicActions)
+        draft.publicationExceptions.accountRules.removeAll()
+        draft.autoReplyEnabled = false
+        draft.setPublishAllComments(false)
+        draft.publicationExceptions.requireAI = true
+        draft = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(draft))
+        #expect(!draft.autoReplyEnabled)
+        draft.autoReplyEnabled = true
+        #expect(draft.publishesAllComments)
+        draft.setPublishAllComments(false)
+
+        #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
+        #expect(draft == original)
+    }
+
     @Test func disablingCommentsDoesNotChangeLegacyDraftsOrOtherProfilePermissions() throws {
         var draft = AutomationSettings()
         draft.applyPreset(.safe, for: .codex)
         let legacy = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(draft))
-        #expect(legacy.publicationChoice == .drafts)
+        #expect(legacy.autoReplyEnabled && legacy.showsPublicationExceptions)
         #expect(legacy.publicationMode.rawValue == "manual")
-        draft.publicationChoice = .disabled
+        draft.autoReplyEnabled = false
         #expect(draft.matchingPreset == nil)
         #expect(!draft.hasIndependentPublicationRules)
         #expect(AutomationDefaultActions(configuration: draft).publication == .disabled)
+        #expect(!AutomationDefaultActions(configuration: draft).publishesWithOtherPublicActionsOff)
         let snapshot = try #require(AutomationProfileSnapshot.custom(from: draft))
         draft.applyPreset(.trusted, for: .codex)
         snapshot.apply(to: &draft)
-        #expect(draft.publicationChoice == .disabled)
+        #expect(!draft.autoReplyEnabled && !draft.showsPublicationExceptions)
         #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
         #expect(draft.authorFeedback.isEnabled)
         #expect(!draft.allowFollowUpPush)
-        draft.publicationChoice = .drafts
+        draft.autoReplyEnabled = true
         #expect(draft.matchingPreset == .safe)
     }
 
@@ -168,57 +195,144 @@ struct AutomationSettingsScopeTests {
         #expect(defaults().findings == .disabled)
         draft.publicationRestrictions.sourceCommentAuthors = [.init(host: identity.host, entityID: 8, label: "@other")]
         #expect(defaults().replies == .draft)
-        draft.publicationChoice = .disabled
-        draft.publicationChoice = .matching
+        draft.autoReplyEnabled = false
+        draft.autoReplyEnabled = true
         #expect(draft.publicationRestrictions.accountRules.first?.replies == .always)
     }
 
-    @Test func switchingCommentModesPreservesFilterChoicesAndLegacyAIReplies() {
+    @Test(arguments: [AutomationPublicationMode.manual, .aiReplies, .filtered, .all])
+    func autoReplyRestoresTheEnabledPolicyAcrossRestartAndProfileChanges(_ mode: AutomationPublicationMode) throws {
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        draft.publicationMode = mode
+        draft.publicationRestrictions.repositories = [
+            .init(host: "gitlab.example.test", entityID: 1, label: "team/project")
+        ]
+        let original = draft
+        #expect(draft.autoReplyEnabled)
+        #expect(draft.showsPublicationExceptions == (mode != .all))
+        draft.autoReplyEnabled = false
+        #expect(!draft.autoReplyEnabled && !draft.showsPublicationExceptions)
+        #expect(draft.publicationMode == .disabled)
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+
+        let data = try JSONEncoder().encode(draft)
+        draft = try JSONDecoder().decode(AutomationSettings.self, from: data)
+        let snapshot = try #require(AutomationProfileSnapshot.custom(from: draft))
+        draft.applyPreset(.safe, for: .codex)
+        snapshot.apply(to: &draft)
+        #expect(!draft.autoReplyEnabled && draft.authorFeedback.isEnabled)
+        draft.autoReplyEnabled = true
+        #expect(draft.publicationMode == original.publicationMode)
+        #expect(draft.publicationRestrictions == original.publicationRestrictions)
+        #expect(draft.hasIndependentPublicationRules == original.hasIndependentPublicationRules)
+    }
+
+    @Test func legacyDisabledWithoutAPreviousModeResumesWithDrafts() throws {
+        let data = Data(#"{"packageDecision":"enabled","publicationPolicyMode":"disabled","publicationRestrictions":{"requireAI":true}}"#.utf8)
+        var draft = try JSONDecoder().decode(AutomationSettings.self, from: data)
+        #expect(!draft.autoReplyEnabled)
+        draft.autoReplyEnabled = true
+        #expect(draft.publicationMode == .manual && draft.showsPublicationExceptions)
+        #expect(draft.publicationRulesPaused)
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+        draft.enableSavedPublicationRules()
+        #expect(draft.automaticAIReplies && !draft.publicationRulesPaused)
+    }
+
+    @Test func switchingCommentSettingsPreservesFilterChoicesAndLegacyAIReplies() {
         var draft = AutomationSettings()
         draft.applyPreset(.trusted, for: .codex)
         draft.publicationRestrictions = .init(repositories: [
             .init(host: "gitlab.example.org", entityID: 1, label: "team/repository")
         ], requireAI: false, allowBotReplies: true)
         let original = draft
-        #expect(draft.publicationChoice == .matching)
+        #expect(draft.showsPublicationExceptions && draft.publicationExceptions.requireAI)
         #expect(draft == original)
-        draft.publicationChoice = .drafts
-        #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
-        draft.publicationChoice = .all
+        draft.setPublishAllComments(true)
+        #expect(!draft.showsPublicationExceptions)
         #expect(AutomationDefaultActions(configuration: draft).publication == .all)
-        draft.publicationChoice = .matching
-        #expect(draft.publicationMode == .aiReplies)
+        draft.autoReplyEnabled = false
+        draft.autoReplyEnabled = true
+        #expect(draft.publishesAllComments)
+        draft.setPublishAllComments(false)
+        #expect(draft.publicationMode == .aiReplies && draft.showsPublicationExceptions)
         #expect(draft.automaticAIReplies && draft.publicationRestrictions.allowBotReplies)
         #expect(draft.publicationRestrictions.repositories == original.publicationRestrictions.repositories)
         #expect(!draft.hasIndependentPublicationRules)
+        #expect(draft == original)
     }
 
-    @Test func emptyCommentRulesKeepDraftsPrivateAndNeverEnableOtherActions() throws {
+    @Test(arguments: [AutomationPublicationMode.filtered, .aiReplies, .manual], [false, true])
+    func togglingPublishAllTwiceLeavesNoUnsavedChanges(_ mode: AutomationPublicationMode, requireAI: Bool) {
+        var draft = AutomationSettings()
+        draft.applyPreset(.trusted, for: .codex)
+        draft.publicationMode = mode
+        draft.publicationRestrictions = .init(requireAI: requireAI)
+        let original = draft
+
+        draft.setPublishAllComments(true)
+        draft.setPublishAllComments(false)
+
+        #expect(draft == original)
+    }
+
+    @Test func editingExceptionsFromDraftsNeverEnablesOtherActions() throws {
         var draft = AutomationSettings()
         draft.applyPreset(.safe, for: .codex)
-        draft.publicationChoice = .matching
+        #expect(draft.showsPublicationExceptions && !draft.publicationRulesPaused)
+        draft.publicationExceptions.allowBotReplies = true
         let saved = try JSONDecoder().decode(AutomationSettings.self, from: JSONEncoder().encode(draft))
-        #expect(saved.publicationChoice == .matching)
-        #expect(saved.publicationMode == .filtered && !saved.automaticPublicationPolicy.hasAutomaticPublication)
-        #expect(AutomationDefaultActions(configuration: saved).publication == .manual)
-        draft.publicationChoice = .all
+        #expect(saved.publicationMode == .filtered && saved.automaticPublicationPolicy.allowsBotReplies)
+        #expect(saved.hasGlobalPublicationConsent && !saved.allowAutomaticPublicActions)
+        draft.publicationExceptions.allowBotReplies = false
+        #expect(draft.showsPublicationExceptions && !draft.automaticPublicationPolicy.hasAutomaticPublication)
+        draft.publicationExceptions.requireAI = true
+        #expect(draft.automaticAIReplies)
+        draft.publicationExceptions.requireAI = false
+        #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
+        draft.setPublishAllComments(true)
         let actions = AutomationDefaultActions(configuration: draft)
-        #expect(actions.publication == .all && !draft.allowAutomaticPublicActions)
+        #expect(actions.publication == .all && actions.publishesWithOtherPublicActionsOff)
         #expect(actions.merge == .off && actions.approval == .off)
         #expect(!actions.followUpPush && !actions.conflictPush)
-        draft.publicationChoice = .drafts
+        draft.setPublishAllComments(false)
         #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
     }
 
-    @Test func readingSavedRulesAndReselectingTheSameModeDoesNotGrantConsent() {
+    @Test func addingScopeFromDraftsRequiresExplicitPermissionToPublish() {
+        var draft = AutomationSettings()
+        draft.applyPreset(.safe, for: .codex)
+        let identity = PublicationIdentity(host: "gitlab.example.org", entityID: 7, label: "@reviewer")
+        draft.publicationExceptions.mergeRequestAuthors = [identity]
+        #expect(!draft.publicationRestrictions.publishesWithinFilters)
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+        draft.publicationExceptions.accountRules = [.init(accountID: 3, identity: identity, reviewFindings: .on)]
+        #expect(draft.automaticPublicationPolicy.hasAutomaticPublication)
+        #expect(!draft.automaticPublicationPolicy.requiresAI)
+        draft.publicationExceptions.accountRules.removeAll()
+        #expect(!draft.automaticPublicationPolicy.hasAutomaticPublication)
+        draft.publicationExceptions.publishWithinFilters = true
+        #expect(draft.automaticPublicationPolicy.hasAutomaticPublication)
+    }
+
+    @Test func readingAndTogglingSavedInactiveRulesDoesNotGrantConsent() {
         var draft = AutomationSettings()
         draft.applyPreset(.trusted, for: .codex)
         draft.allowAutomaticPublicActions = false
         let original = draft
-        #expect(draft.publicationChoice == .matching)
-        draft.publicationChoice = .matching
+        #expect(draft.showsPublicationExceptions && draft.publicationRulesPaused)
+        draft.autoReplyEnabled = true
+        draft.setPublishAllComments(false)
+        draft.publicationExceptions.allowBotReplies = false
         #expect(draft == original && !draft.hasGlobalPublicationConsent)
         #expect(AutomationDefaultActions(configuration: draft).publication == .manual)
+        draft.setPublishAllComments(true)
+        #expect(draft.publishesAllComments && draft.hasGlobalPublicationConsent)
+        draft.setPublishAllComments(false)
+        #expect(draft == original)
+        draft.enableSavedPublicationRules()
+        #expect(draft.hasGlobalPublicationConsent && !draft.allowAutomaticPublicActions)
     }
 
     @Test func overviewShowsDefaultsForEachPreset() {

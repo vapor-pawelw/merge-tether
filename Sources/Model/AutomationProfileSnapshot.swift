@@ -29,6 +29,8 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
     let pipelineOwnership: Bool
     private(set) var startNewReviews: Bool?
     let publication: AutomationPublicationMode
+    let publicationModeBeforeDisabling: AutomationPublicationMode?
+    let rulesBeforePublishAll: PausedPublicationRules?
     let independentPublicationRules: Bool?
     let requireAI: Bool
     let botReplies: Bool?
@@ -60,6 +62,8 @@ struct AutomationProfileSnapshot: Codable, Equatable, Sendable {
         pipelineOwnership = configuration.autoClaimPipelineFailures
         startNewReviews = configuration.startNewReviewsAutomatically
         publication = configuration.publicationMode
+        publicationModeBeforeDisabling = configuration.publicationModeBeforeDisabling
+        rulesBeforePublishAll = configuration.rulesBeforePublishAll
         independentPublicationRules = configuration.hasIndependentPublicationRules ? true : nil
         requireAI = configuration.publicationRestrictions.requireAI
         botReplies = configuration.publicationRestrictions.allowBotReplies

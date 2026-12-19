@@ -24,11 +24,11 @@ struct AutomaticPublicationPolicyTests {
         let policy = restored.publicationPolicy(for: target)
         #expect(policy.mode == disabled)
         #expect(!policy.hasAutomaticPublication)
-        #expect(!restored.automation.canConfigureOtherReviewThreadPublication)
+        #expect(!restored.automation.autoReplyEnabled)
         let reply = try draft()
         #expect(!restored.automation.publishesAutomatically(any: [reply]))
         #expect(try !policy.couldAllow(draft(authorID: 7), request: request(), userID: 7, host: host))
-        restored.automation.publicationChoice = .matching
+        restored.automation.autoReplyEnabled = true
         #expect(restored.publicationPolicy(for: target).hasAutomaticPublication)
         #expect(restored.threadPublicationPermissions(for: target) == ["thread": .on])
     }
@@ -366,15 +366,16 @@ struct AutomaticPublicationPolicyTests {
 
         settings.publishOtherReviewThreadReplies = true
         let optedIn = settings.automaticPublicationPolicy
-        #expect(settings.canConfigureOtherReviewThreadPublication == (mode != .manual))
+        #expect(settings.autoReplyEnabled)
         #expect(optedIn.allows(reply, request: mr, discussions: [foreignThread], userID: 3, host: host, aiNoteIDs: [40]) == (mode != .manual))
         #expect(optedIn.allows(reply, request: mr, discussions: [foreignThread], userID: 3, host: host, aiNoteIDs: []) == (mode == .all))
 
         settings.allowAutomaticPublicActions = false
-        #expect(!settings.canConfigureOtherReviewThreadPublication)
+        #expect(settings.autoReplyEnabled && !settings.hasGlobalPublicationConsent)
         settings.allowAutomaticPublicActions = true
         settings.publicationRestrictions = .init()
-        #expect(settings.canConfigureOtherReviewThreadPublication == (mode == .all || mode == .aiReplies))
+        #expect(settings.autoReplyEnabled)
+        #expect(settings.automaticPublicationPolicy.hasAutomaticPublication == (mode == .all || mode == .aiReplies))
     }
 
     @Test func unrestrictedAllModePreservesGeneralDraftsButManualNeverPublishes() throws {

@@ -89,6 +89,9 @@ struct AutomaticPublicationRestrictions: Codable, Equatable, Sendable {
     var publishesWithinFilters: Bool { hasIdentityConditions && (publishWithinFilters ?? true) }
     var hasDefaultConditions: Bool { requireAI || allowBotReplies || publishesWithinFilters }
     var hasConditions: Bool { hasDefaultConditions || accountRules.contains(where: \.canPublish) }
+    var conditionalMode: AutomationPublicationMode {
+        requireAI ? .aiReplies : hasConditions ? .filtered : .manual
+    }
 
     static func defaults(for preset: AutomationPreset?) -> Self {
         .init(requireAI: preset == .full || preset == .checkpoints || preset == .trusted,
@@ -335,26 +338,52 @@ extension AutomationSettings {
               allowsOtherReviewThreadReplies: publishOtherReviewThreadReplies)
     }
 
-    var canConfigureOtherReviewThreadPublication: Bool {
-        hasGlobalPublicationConsent && automaticPublicationPolicy.hasAutomaticPublication
-    }
-
     var needsAIAssessment: Bool { automaticPublicationPolicy.requiresAI }
     var publishesAllComments: Bool { publicationMode == .all }
+    var showsPublicationExceptions: Bool { autoReplyEnabled && !publishesAllComments }
+
+    /// Old Drafts configurations and rules saved with public actions off can
+    /// contain permissions that the user has not enabled for publication.
+    var publicationRulesPaused: Bool {
+        (publicationMode == .manual && publicationRestrictions.hasConditions)
+            || (!hasGlobalPublicationConsent && automaticPublicationPolicy.hasAutomaticPublication)
+    }
+
+    mutating func enableSavedPublicationRules() {
+        guard publicationRulesPaused else { return }
+        configurePublicationRulesIndependently()
+        if publicationMode == .manual { setConditionalPublication(aiReplies: publicationRestrictions.requireAI) }
+    }
+
+    /// Project the implicit AI setting of legacy profiles without saving a change on read.
+    var publicationExceptions: AutomaticPublicationRestrictions {
+        get {
+            var rules = publicationRestrictions
+            if publicationMode == .aiReplies { rules.requireAI = true }
+            return rules
+        }
+        set {
+            guard showsPublicationExceptions, !publicationRulesPaused else { return }
+            var rules = newValue
+            if rules.publishWithinFilters == nil {
+                // New scope filters only limit the current grants. Preserve an
+                // existing filter-only grant from before this choice was explicit.
+                rules.publishWithinFilters = publicationRestrictions.publishesWithinFilters
+                    && !automaticAIReplies && !publicationRestrictions.allowBotReplies
+            }
+            publicationRestrictions = rules
+            if rules.hasConditions { setAutomaticAIReplies(rules.requireAI) }
+            else { publicationMode = .manual }
+        }
+    }
+
     var automaticAIReplies: Bool {
-        switch publicationMode {
+        let mode = publishesAllComments ? rulesBeforePublishAll?.mode ?? .all : publicationMode
+        return switch mode {
         case .all, .filtered: publicationRestrictions.requireAI
         case .aiReplies: true
         case .manual, .disabled: false
         }
-    }
-
-    mutating func setPublishAllComments(_ enabled: Bool) {
-        configurePublicationRulesIndependently()
-        if enabled {
-            publicationRestrictions.requireAI = automaticAIReplies
-            publicationMode = .all
-        } else { setConditionalPublication(aiReplies: automaticAIReplies) }
     }
 
     mutating func setAutomaticAIReplies(_ enabled: Bool) {
@@ -372,13 +401,19 @@ extension AutomationSettings {
 
     private mutating func setConditionalPublication(aiReplies: Bool) {
         publicationRestrictions.requireAI = aiReplies
-        publicationMode = aiReplies ? .aiReplies : publicationRestrictions.hasConditions ? .filtered : .manual
+        publicationMode = publicationRestrictions.conditionalMode
     }
 
     mutating func resetPublication(to preset: AutomationPreset) {
-        configurePublicationRulesIndependently()
-        if preset == .checkpoints { setPublishAllComments(false) }
-        else { publicationMode = preset.defaultPublicationMode }
+        guard autoReplyEnabled else { return }
+        switch preset {
+        case .full: setPublishAllComments(true)
+        case .checkpoints: setPublishAllComments(false)
+        case .trusted:
+            configurePublicationRulesIndependently()
+            publicationMode = preset.defaultPublicationMode
+        case .safe, .manual: publicationMode = .manual
+        }
     }
 
     mutating func resetPublicationRestrictions() {

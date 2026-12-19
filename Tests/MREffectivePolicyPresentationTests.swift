@@ -356,26 +356,27 @@ struct MREffectivePolicyPresentationTests {
     }
 
     @Test(arguments: AutomationPublicationMode.allCases)
-    func renderingExplicitPublicationFiltersPreservesDormantValuesAndMakesNoRequests(_ mode: AutomationPublicationMode) throws {
-        try fixture { settings, _, _ in
+    func renderingCommentSwitchesPreservesDormantValuesAndMakesNoRequests(_ mode: AutomationPublicationMode) throws {
+        try fixture { settings, defaults, domain in
             var draft = settings.automation
             draft.applyPreset(.full, for: .codex)
             draft.publicationRestrictions = .init(repositories: [
                 .init(host: target.host, entityID: 1, label: "Custom repository")
             ], requireAI: false)
             draft.publicationMode = mode
-            let before = draft
             let gitlab = InMemoryGitLab()
             defer { gitlab.close() }
             let glab = gitlab.service(host: target.host, username: target.username)
-            let restrictions = PublicationRestrictionsSettingsView(automation: Binding(get: { draft }, set: { draft = $0 }),
-                globallyPaused: false, accountEdits: .constant(.init()), glab: glab, settings: settings)
-            let view = NSHostingView(rootView: Form {
-                restrictions.replyDefaults
-                restrictions
-            }.frame(width: 650))
+            let monitor = TodoMonitorService(settings: settings, glab: glab)
+            defer { monitor.stopTimer() }
+            let editor = SettingsPolicyEditor(settings: settings)
+            editor.draft = draft
+            let before = (defaults.persistentDomain(forName: domain) ?? [:]) as NSDictionary
+            let view = NSHostingView(rootView: AutomationSettingsTab(monitor: monitor, initialPage: .publication, editor: editor)
+                .frame(width: 650))
             #expect(view.fittingSize.height > 0)
-            #expect(draft == before && gitlab.requests.isEmpty)
+            #expect(editor.draft == draft && gitlab.requests.isEmpty)
+            #expect((defaults.persistentDomain(forName: domain) ?? [:]) as NSDictionary == before)
         }
     }
 

@@ -1,33 +1,5 @@
 import SwiftUI
 
-enum AutomationPublicationChoice: Hashable { case disabled, drafts, all, matching }
-
-extension AutomationSettings {
-    /// AI-only replies and other filters share one editor. Keep the saved conditions
-    /// when choosing drafts or all, including the implicit AI condition of older profiles.
-    var publicationChoice: AutomationPublicationChoice {
-        get {
-            switch publicationMode {
-            case .disabled: .disabled
-            case .manual: .drafts
-            case .aiReplies, .filtered: .matching
-            case .all: .all
-            }
-        }
-        set {
-            guard newValue != publicationChoice else { return }
-            if publicationMode == .aiReplies { publicationRestrictions.requireAI = true }
-            if newValue == .matching || newValue == .all { configurePublicationRulesIndependently() }
-            switch newValue {
-            case .disabled: publicationMode = .disabled
-            case .drafts: publicationMode = .manual
-            case .matching: publicationMode = publicationRestrictions.requireAI ? .aiReplies : .filtered
-            case .all: publicationMode = .all
-            }
-        }
-    }
-}
-
 struct PublicationAccountEdits {
     typealias ID = ReviewParticipationPreferences.AIReplyTrust.ID
     var removed: Set<ID> = []
@@ -65,37 +37,20 @@ struct PublicationRestrictionsSettingsView: View {
     let glab: GlabService
     let settings: SettingsManager
 
-    private var requiresAI: Bool { automation.automaticAIReplies }
-    private var restrictions: AutomaticPublicationRestrictions { automation.publicationRestrictions }
+    private var restrictions: AutomaticPublicationRestrictions { automation.publicationExceptions }
+    private var requiresAI: Bool { restrictions.requireAI }
     private var defaults: AutomaticPublicationRestrictions { .defaults(for: automation.baselinePreset) }
 
     private var filters: Binding<AutomaticPublicationRestrictions> {
         Binding(get: { restrictions }, set: { updated in
-            editConditions {
-                $0.publicationRestrictions = updated
-                $0.publicationFiltersChanged()
-            }
+            guard !globallyPaused else { return }
+            automation.publicationExceptions = updated
         })
-    }
-
-    /// Keep the editor open after removing the last condition. An empty filter publishes nothing.
-    private func editConditions(_ edit: (inout AutomationSettings) -> Void) {
-        guard !globallyPaused, automation.publicationChoice == .matching else { return }
-        var updated = automation
-        edit(&updated)
-        if updated.publicationRestrictions.publishWithinFilters == nil {
-            updated.publicationRestrictions.publishWithinFilters = restrictions.publishesWithinFilters
-                && !requiresAI && !restrictions.allowBotReplies
-        }
-        if updated.publicationMode == .manual { updated.publicationMode = .filtered }
-        automation = updated
     }
 
     var replyDefaults: some View {
         Group {
-            Toggle(isOn: Binding(get: { requiresAI }, set: { enabled in
-                editConditions { $0.setAutomaticAIReplies(enabled) }
-            })) {
+            Toggle(isOn: filters.requireAI) {
                 Text(.AutomationProfiles.replyToAIComments)
             }
             .toggleStyle(.checkbox)
@@ -128,13 +83,9 @@ struct PublicationRestrictionsSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.top, 8)
                 } label: { Text(.AutomationProfiles.publicationConditionsHelp) }
-            } footer: {
-                if !automation.automaticPublicationPolicy.hasAutomaticPublication {
-                    Text(.AutomationProfiles.chooseACondition)
-                }
             }
         }
-        .disabled(globallyPaused || automation.publicationChoice != .matching)
+        .disabled(globallyPaused || !automation.showsPublicationExceptions || automation.publicationRulesPaused)
     }
 
     private var identityFilters: some View {
@@ -156,12 +107,9 @@ struct PublicationRestrictionsSettingsView: View {
                     .toggleStyle(.checkbox)
                 }
                 Button {
-                    editConditions {
-                        let rules = $0.publicationRestrictions.accountRules
-                        $0.resetPublicationRestrictions()
-                        $0.publicationRestrictions.accountRules = rules
-                        $0.publicationFiltersChanged()
-                    }
+                    var reset = defaults
+                    reset.accountRules = restrictions.accountRules
+                    filters.wrappedValue = reset
                 } label: { Text(.PublicationPolicy.publicationResetFilters) }
                     .disabled(!restrictions.hasIdentityConditions && requiresAI == defaults.requireAI
                         && restrictions.allowBotReplies == defaults.allowBotReplies)

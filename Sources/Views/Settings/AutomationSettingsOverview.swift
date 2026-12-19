@@ -21,7 +21,7 @@ struct AutomationSettingsOverview: View {
                     agentTasks
                     publicActions
                 }
-                if !configuration.allowAutomaticPublicActions && actions.publication != .manual {
+                if actions.publishesWithOtherPublicActionsOff {
                     Label(.AutomationProfiles.explicitPublicationNote, systemImage: "info.circle")
                         .foregroundStyle(.secondary).font(.callout)
                 }
