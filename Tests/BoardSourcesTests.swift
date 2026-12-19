@@ -331,6 +331,46 @@ struct BoardSourcesTests {
          "target": ["id": 10, "iid": 13, "title": "Change", "state": "opened", "draft": false]]
     }
 
+    @Test func gitlabProjectlessAndOutOfScopeTodosKeepTheirIDsWithoutBlockingTheInbox() async throws {
+        defer { cleanup() }
+        let connections = try await setup()
+        let service = connections.gitLab.glab
+        let account = try #require(service.boardAccount)
+        let first = try JSONSerialization.data(withJSONObject: [todo(1, "engineering/client")])
+        let sha = String(repeating: "a", count: 40)
+        var commit = todo(2, "outside/project")
+        commit["target_type"] = "Commit"
+        commit["action_name"] = "mentioned"
+        commit["target_url"] = "https://\(host)/outside/project/-/commit/\(sha)"
+        commit["target"] = ["id": sha, "title": "Check change"]
+        var epic = todo(3, "engineering/client")
+        epic.removeValue(forKey: "project")
+        epic["group"] = ["id": 55, "full_path": "engineering"] as [String: Any]
+        epic["target_type"] = "Epic"
+        epic["action_name"] = "mentioned"
+        epic["target_url"] = "https://\(host)/groups/engineering/-/epics/13"
+        var key = epic
+        key.removeValue(forKey: "group")
+        key["id"] = 4
+        key["target_type"] = "Key"
+        key["action_name"] = "ssh_key_expired"
+        key["target_url"] = "https://\(host)/-/user_settings/ssh_keys/7"
+        key["target"] = ["id": 7]
+        let next = try JSONSerialization.data(withJSONObject: [commit, epic, key, todo(5, "engineering/app")])
+        lab.handler = { request in
+            guard request.command.contains("/todos?"), request.method == "GET" else { return try self.lab.unexpected(request) }
+            return .init(stdout: first + next, stderr: "", exitCode: 0)
+        }
+        try #require(connections.applyBoardSources([account: .selected(personal: false, groups: ["engineering"])]))
+        let selected = try await service.api.fetchInbox(host: host).get()
+        #expect(selected.todos.map(\.id) == [1, 5])
+        #expect(selected.excludedIDs == [2, 3, 4])
+        try #require(connections.applyBoardSources([account: .all]))
+        let all = try await service.api.fetchInbox(host: host).get()
+        #expect(all.todos.map(\.id) == [1, 2, 5])
+        #expect(all.excludedIDs == [3, 4])
+    }
+
     @Test func gitlabRestrictsGroupQueriesAndFiltersPersonalListingsAndTodos() async throws {
         defer { cleanup() }
         let connections = try await setup()

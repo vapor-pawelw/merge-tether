@@ -24,6 +24,8 @@ When you upgrade, existing connected accounts keep **Everything**. New accounts 
 
 MergeTether uses owner-qualified GitHub searches and group-scoped GitLab listings. With personal GitLab projects selected it filters the account’s role listings locally. Both providers return a shared notification feed, which MergeTether filters before loading event details. An empty selection makes no board listing or notification requests.
 
+GitLab commit to-dos follow the source selection for their project. Group and account to-dos without a project, such as group epics and SSH key reminders, stay in GitLab even when you select **Everything**. MergeTether keeps their pending IDs during refresh and leaves these to-dos untouched.
+
 ## Use the board
 
 The filter selects all services, GitHub or GitLab. GitHub uses `#123` for pull requests and GitLab uses `!123` for merge requests. You can paste a pull request or merge request URL to track it. With both services connected, a repository name or numeric ID also needs a service selection. Inbox actions, manual order, pins, drafts, activity and jobs stay with their originating account.

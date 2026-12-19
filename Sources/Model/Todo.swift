@@ -51,7 +51,33 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
     }
 
     struct Target: Codable, Hashable, Sendable {
-        let id: Int?
+        enum Identifier: Codable, Hashable, Sendable {
+            case number(Int)
+            case commit(String)
+
+            init(from decoder: Decoder) throws {
+                let value = try decoder.singleValueContainer()
+                if let number = try? value.decode(Int.self) {
+                    self = .number(number)
+                } else {
+                    let sha = try value.decode(String.self)
+                    guard CodeHostService.isFullGitSHA(sha) else {
+                        throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid commit SHA")
+                    }
+                    self = .commit(sha)
+                }
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var value = encoder.singleValueContainer()
+                switch self {
+                case .number(let id): try value.encode(id)
+                case .commit(let sha): try value.encode(sha)
+                }
+            }
+        }
+
+        let id: Identifier?
         let iid: Int?
         let title: String?
         let state: String?
@@ -71,7 +97,7 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.id = try c.decodeIfPresent(Int.self, forKey: .id)
+            self.id = try c.decodeIfPresent(Identifier.self, forKey: .id)
             self.iid = try c.decodeIfPresent(Int.self, forKey: .iid)
             self.title = try c.decodeIfPresent(String.self, forKey: .title)
             self.state = try c.decodeIfPresent(String.self, forKey: .state)
@@ -89,7 +115,7 @@ struct Todo: Identifiable, Codable, Hashable, Sendable {
             workInProgress: Bool?,
             author: Author? = nil
         ) {
-            self.id = id
+            self.id = id.map(Identifier.number)
             self.iid = iid
             self.title = title
             self.state = state

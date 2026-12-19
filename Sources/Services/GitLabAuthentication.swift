@@ -125,25 +125,6 @@ extension CodeHostService {
 
     // MARK: - Pure helpers (used by the service and tests)
 
-    nonisolated static func decodeTodos(_ data: Data) throws -> [Todo] {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom { decoder in
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            let primary = ISO8601DateFormatter()
-            primary.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = primary.date(from: raw) { return date }
-            let fallback = ISO8601DateFormatter()
-            fallback.formatOptions = [.withInternetDateTime]
-            if let date = fallback.date(from: raw) { return date }
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Invalid ISO8601 date: \(raw)"
-            )
-        }
-        return try GlabPaginatedJSON.decode(Todo.self, from: data, decoder: decoder)
-    }
-
     nonisolated static func parseHost(from url: URL?) -> String? {
         guard let url, let host = url.host, !host.isEmpty else { return nil }
         return host

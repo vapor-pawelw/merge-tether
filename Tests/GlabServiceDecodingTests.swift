@@ -26,6 +26,46 @@ struct GlabServiceDecodingTests {
         #expect(try GlabService.decodeTodos(output).map(\.id) == Self.todos.map(\.id))
     }
 
+    @Test("a commit SHA on a later page keeps the other to-dos and the commit link")
+    func decodesCommitAlongsideProjectTodos() throws {
+        let url = try #require(Bundle.module.url(forResource: "todos", withExtension: "json"))
+        let first = try Data(contentsOf: url)
+        let sha = String(repeating: "a", count: 40)
+        let link = "https://gitlab.example.test/team/app/-/commit/\(sha)"
+        let next = """
+        [{"id":91,"action_name":"mentioned","target_type":"Commit","target_url":"\(link)",
+          "body":"Please check","state":"pending","created_at":"2026-03-20T13:00:00Z",
+          "project":{"id":7,"name_with_namespace":"Team / App","path_with_namespace":"team/app"},
+          "author":{"id":15,"username":"other","name":"Other"},"target":{"id":"\(sha)","title":"Test commit"}}]
+        """
+        let todos = try GlabService.decodeTodos(first + Data(next.utf8))
+        #expect(todos.map(\.id) == Self.todos.map(\.id) + [91])
+        let commit = try #require(todos.last)
+        #expect(commit.targetType == .commit)
+        #expect(commit.targetURL.absoluteString == link)
+        #expect(commit.displayTitle == "Test commit")
+        #expect(commit.mergeRequestID == nil)
+        let target = try JSONEncoder().encode(commit.target)
+        let encoded = try #require(JSONSerialization.jsonObject(with: target) as? [String: Any])
+        #expect(encoded["id"] as? String == sha)
+    }
+
+    @Test("malformed MRs still fail the complete read", arguments: ["missing-project", "text-target-id"])
+    func malformedMergeRequestIsNotSkipped(_ defect: String) throws {
+        let url = try #require(Bundle.module.url(forResource: "todos", withExtension: "json"))
+        let first = try Data(contentsOf: url)
+        let rows = try #require(JSONSerialization.jsonObject(with: first) as? [[String: Any]])
+        var mr = try #require(rows.first { ($0["target_type"] as? String) == "MergeRequest" })
+        mr["id"] = 91
+        if defect == "missing-project" {
+            mr.removeValue(forKey: "project")
+        } else {
+            mr["target"] = ["id": String(repeating: "a", count: 40), "iid": 1369] as [String: Any]
+        }
+        let next = try JSONSerialization.data(withJSONObject: [mr])
+        #expect(throws: DecodingError.self) { try GlabService.decodeTodos(first + next) }
+    }
+
     @Test("maps top-level fields correctly for a review request")
     func topLevelMapping() {
         let mr = Self.todos.first { $0.id == 10001 }!
