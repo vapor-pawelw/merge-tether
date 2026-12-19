@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Inbox and draft lists on iPhone and iPad load cards as you scroll, including draft replies inside discussions. VoiceOver reads inbox counts in English and Polish, and draft counts use the correct plural forms.
 - In Details on iPhone and iPad, the section menu lists available sections and jumps to their headings even in long conversations. Status labels and comment controls fit at larger text sizes. Tap a file name to read or copy the full path and line number.
 - On iPhone and iPad, large text has more room for draft headings, counts and publication buttons. Publication and regeneration controls turn off when the board expires.
-- Reviewer search on iPhone and iPad shows results as soon as they arrive and drops replies for superseded queries or changed cards.
+- Reviewer search on iPhone and iPad shows results as soon as they arrive and drops replies for superseded queries or changed cards. Long names and usernames wrap at larger text sizes.
 - On iPhone and iPad, short action results fit their text and long results scroll. Loading details no longer covers the acknowledgement or reload button.
 - On Mac, iPhone and iPad, requests with no required approvals show a green zero and the same filled checkmark as requests that meet their approval requirements.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.

@@ -143,6 +143,10 @@ struct ReviewerPicker: View {
     @State private var loadedQuery: String?
     @State private var matches: [ReviewerCandidate] = []
     @State private var loadFailed = false
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .callout) private var maximumResultsHeight: CGFloat = 160
+    #endif
     @FocusState private var focused: Bool
 
     private var query: String {
@@ -159,24 +163,39 @@ struct ReviewerPicker: View {
     }
 
     var body: some View {
+        let choices = self.choices
+        #if os(iOS)
+        let searchLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
+            : AnyLayout(HStackLayout())
+        #else
+        let searchLayout = HStackLayout()
+        #endif
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            searchLayout {
                 TextField(String(localized: .Board.boardReviewersSearch), text: $input)
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     #if os(iOS)
+                    .controlSize(.large)
                     .textInputAutocapitalization(.never)
                     #endif
                     .focused($focused)
                     .onKeyPress(.upArrow) { moveSelection(by: -1) }
                     .onKeyPress(.downArrow) { moveSelection(by: 1) }
                     .onSubmit {
+                        let choices = self.choices
                         if choices.indices.contains(selection) { add(choices[selection]) }
                     }
-                if editing.supportsBatch {
-                    Button(.Board.boardReviewersDone, action: onDone)
-                } else {
-                    Button(.Remote.remoteCancel) { state.finishAdding() }
+                Button {
+                    if editing.supportsBatch { onDone() }
+                    else { state.finishAdding() }
+                } label: {
+                    Text(editing.supportsBatch ? .Board.boardReviewersDone : .Remote.remoteCancel)
+                        #if os(iOS)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                        .foregroundStyle(.tint)
+                        #endif
                 }
             }
             if !state.pendingAdditions.isEmpty { pendingAdditions }
@@ -191,37 +210,7 @@ struct ReviewerPicker: View {
             } else if !query.isEmpty && choices.isEmpty {
                 Text(.Board.boardReviewersNoMatches).foregroundStyle(.secondary)
             } else if !choices.isEmpty {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(choices.enumerated()), id: \.element.id) { index, person in
-                                Button { add(person) } label: {
-                                    HStack(spacing: 8) {
-                                        let identity = PersonIdentity(name: person.name, username: person.username)
-                                        PersonAvatar(url: person.avatarURL, size: 28, initials: identity.initials)
-                                            .accessibilityHidden(true)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(verbatim: person.name).font(.callout)
-                                            Text(verbatim: "@\(person.username)").font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 5)
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                    .background {
-                                        if index == selection { RoundedRectangle(cornerRadius: 5).fill(.secondary.opacity(0.12)) }
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .id(person.id)
-                            }
-                        }
-                    }
-                    .onChange(of: selection) { _, index in
-                        if choices.indices.contains(index) { scroll.scrollTo(choices[index].id) }
-                    }
-                }
-                .frame(height: min(CGFloat(choices.count) * 48 - 4, 145))
+                results(choices)
             }
         }
         .font(.callout)
@@ -229,6 +218,49 @@ struct ReviewerPicker: View {
         .task(id: query) { await load(query) }
         .defaultFocus($focused, true)
         .onAppear { focused = true }
+    }
+
+    private func results(_ choices: [ReviewerCandidate]) -> some View {
+        let rows = VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { index, person in
+                Button { add(person) } label: {
+                    HStack(spacing: 8) {
+                        let identity = PersonIdentity(name: person.name, username: person.username)
+                        PersonAvatar(url: person.avatarURL, size: 28, initials: identity.initials)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: person.name).font(.callout)
+                            Text(verbatim: "@\(person.username)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background {
+                        if index == selection { RoundedRectangle(cornerRadius: 5).fill(.secondary.opacity(0.12)) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .id(person.id)
+            }
+        }
+        let scrollable = ScrollViewReader { scroll in
+            ScrollView { rows }
+                .onChange(of: selection) { _, index in
+                    if choices.indices.contains(index) { scroll.scrollTo(choices[index].id) }
+                }
+        }
+        #if os(iOS)
+        // A single result can take several lines at larger text sizes.
+        return ViewThatFits(in: .vertical) {
+            rows.fixedSize(horizontal: false, vertical: true)
+            scrollable
+        }
+        .frame(maxHeight: maximumResultsHeight)
+        .fixedSize(horizontal: false, vertical: true)
+        #else
+        return scrollable.frame(height: min(CGFloat(choices.count) * 48 - 4, 145))
+        #endif
     }
 
     private var pendingAdditions: some View {
@@ -255,6 +287,7 @@ struct ReviewerPicker: View {
     }
 
     private func moveSelection(by offset: Int) -> KeyPress.Result {
+        let choices = self.choices
         guard !choices.isEmpty else { return .ignored }
         selection = min(max(selection + offset, 0), choices.count - 1)
         return .handled
