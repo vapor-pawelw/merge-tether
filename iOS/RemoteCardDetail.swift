@@ -126,13 +126,15 @@ struct RemoteCardDetail: View {
                 .toolbar { detailToolbar(sections, proxy: proxy) }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let result = model.state.result {
-                    RemoteActionResultNotice(model: model, result: result)
-                        .accessibilityIdentifier("remote.details.action-result")
-                }
-                if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
-                if model.expiredApprovalCardID == original.id {
-                    expiredApprovalNotice
+                VStack(spacing: 0) {
+                    // The reload notice can wait for acknowledgement when both actions need the same space.
+                    if let result = model.state.result {
+                        RemoteActionResultNotice(model: model, result: result)
+                            .accessibilityIdentifier("remote.details.action-result")
+                    } else if model.expiredApprovalCardID == original.id {
+                        expiredApprovalNotice
+                    }
+                    if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
                 }
             }
             .navigationTitle(Text(verbatim: current.mergeRequestIID.map {
@@ -290,10 +292,12 @@ struct RemoteCardDetail: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("remote.approval.expired")
-            Button(.RemoteSecurity.remoteSecurityReloadCurrentCommit) {
+            Button {
                 Task { await model.reloadAfterApprovalExpiry(cardID: original.id) }
+            } label: {
+                Text(.RemoteSecurity.remoteSecurityReloadCurrentCommit)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .frame(minHeight: 44)
             .accessibilityIdentifier("remote.approval.reload")
         }
         .padding(.horizontal, 16)

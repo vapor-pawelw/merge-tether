@@ -139,6 +139,7 @@ struct RemoteActionResultNotice: View {
                     .id(result.id)
             }
             .frame(maxHeight: verticalSizeClass == .compact ? 104 : 180)
+            .fixedSize(horizontal: false, vertical: true)
             if result.status != .running {
                 Button(.RemoteDetail.remoteDetailAcknowledgeResult) {
                     guard model.state.result?.id == result.id else { return }

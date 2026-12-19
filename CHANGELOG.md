@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In Details on iPhone and iPad, the section menu lists available sections and jumps to their headings even in long conversations. Status labels and comment controls fit at larger text sizes. Tap a file name to read or copy the full path and line number.
 - On iPhone and iPad, large text has more room for draft headings, counts and publication buttons. Publication and regeneration controls turn off when the board expires.
 - Reviewer search on iPhone and iPad shows results as soon as they arrive and drops replies for superseded queries or changed cards.
-- On iPhone and iPad, long action results scroll within the notice so you can still reach the acknowledgement button and keep reading the screen below.
+- On iPhone and iPad, short action results fit their text and long results scroll. Loading details no longer covers the acknowledgement or reload button.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.
 - On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.
 - In pull request details on Mac, you can discard an empty pending GitHub review that blocks approval. MergeTether checks for new drafts before discarding it.
