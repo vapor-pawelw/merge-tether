@@ -1,14 +1,32 @@
 import SwiftUI
 import MergeTetherRemote
 
-struct RemoteLaneBoard: View {
+private extension RemoteLaneID {
+    func fittedTitle(_ count: Int) -> some View {
+        let full = countedTitle(count)
+        return ViewThatFits(in: .horizontal) {
+            full.fixedSize()
+            switch self {
+            case .own: Text(.Remote.remoteLaneMine(count))
+            case .reviewed: Text(.Remote.remoteLaneReviews(count))
+            default: full
+            }
+        }
+        .monospacedDigit()
+        .accessibilityLabel(full)
+    }
+}
+
+struct RemoteLaneBoard<Notices: View>: View {
     let lanes: [RemoteLane]
+    let singleColumn: Bool
     let onOpen: (RemoteCard) -> Void
     let onOpenCTA: (RemoteCard, RemoteCardCTA) -> Void
     let model: RemotePhoneModel
     let hiddenReviews: [RemoteCard]
     let hiddenOwn: [RemoteCard]
     var onRefresh: (() async -> Void)? = nil
+    @ViewBuilder let scrollingNotices: () -> Notices
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var visibleLane: RemoteLaneID?
@@ -21,18 +39,23 @@ struct RemoteLaneBoard: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let compact = geometry.size.width < 700
+            let compact = geometry.size.width < 700 || singleColumn
             let showsLaneSwitch = compact && lanes.count > 1
             VStack(spacing: 8) {
                 if showsLaneSwitch {
                     HStack(spacing: 8) {
-                        laneSwitch
-                        if let lane = visibleLane ?? lanes.first?.id {
-                            RemoteLaneFilterMenu(lane: lane, selection: filter(for: lane),
+                        if let lane = lanes.first(where: { $0.id == visibleLane }) ?? lanes.first {
+                            if dynamicTypeSize >= .xxLarge || lanes.count > 2 {
+                                lanePicker(lane)
+                            } else {
+                                laneSwitch
+                            }
+                            RemoteLaneFilterMenu(lane: lane.id, selection: filter(for: lane.id),
                                 supportsReviewBoard: supportsReviewBoard)
                         }
                     }
                     .padding(.horizontal, 16)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 GeometryReader { area in
                     laneScroll(size: area.size, compact: compact, showsLaneHeader: !showsLaneSwitch)
@@ -51,35 +74,59 @@ struct RemoteLaneBoard: View {
         dragSession.finish()
     }
 
+    private func visibleCount(in lane: RemoteLane) -> Int {
+        guard let filter = filters[lane.id], filter.isActive else { return lane.cards.count }
+        return lane.cards.count(where: filter.matches)
+    }
+
+    private func selectLane(_ lane: RemoteLaneID) {
+        withAnimation(reduceMotion ? nil : .default) { visibleLane = lane }
+    }
+
+    private func lanePicker(_ current: RemoteLane) -> some View {
+        let count = visibleCount(in: current)
+        return Menu {
+            Picker(selection: Binding(get: { current.id }, set: { selectLane($0) })) {
+                ForEach(lanes) { lane in
+                    lane.id.countedTitle(visibleCount(in: lane)).tag(lane.id)
+                }
+            } label: { Text(.Board.boardTitle) }
+        } label: {
+            HStack(spacing: 8) {
+                current.id.fittedTitle(count)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(minHeight: 44)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .accessibilityLabel(current.id.countedTitle(count))
+        .accessibilityIdentifier("remote.lane.picker")
+    }
+
     private var laneSwitch: some View {
         let selectedLane = visibleLane ?? lanes.first?.id
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
+        return HStack(spacing: 8) {
             ForEach(lanes) { lane in
                 let selected = lane.id == selectedLane
-                let visibleCount = lane.cards.count(where: (filters[lane.id] ?? .init()).matches)
+                let visibleCount = visibleCount(in: lane)
                 Button {
-                    withAnimation(reduceMotion ? nil : .default) { visibleLane = lane.id }
+                    selectLane(lane.id)
                 } label: {
-                    let label = VStack(spacing: 2) {
-                        Text(lane.id.title)
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.75)
-                        Text(verbatim: "(\(visibleCount.formatted()))")
-                            .monospacedDigit()
-                    }
-                    // Use the bold label to size the button in both selection states.
-                    label.font(.subheadline.weight(.bold))
-                        .hidden()
-                        .overlay {
-                            label.font(.subheadline.weight(selected ? .bold : .medium))
-                        }
+                    lane.id.countedTitle(visibleCount)
+                        .font(.subheadline.weight(selected ? .bold : .medium))
+                        .monospacedDigit()
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
                         .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
                         .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.07),
                                     in: RoundedRectangle(cornerRadius: 12))
                         .contentShape(Rectangle())
@@ -100,19 +147,22 @@ struct RemoteLaneBoard: View {
     }
 
     private func laneScroll(size: CGSize, compact: Bool, showsLaneHeader: Bool) -> some View {
-        let laneWidth = max(1, compact ? size.width - 32 : min(360, (size.width - 46) / 2))
+        let contentWidth = max(1, size.width - 32)
+        let columnWidth = lanes.count > 1 ? (contentWidth - 14) / 2 : contentWidth
+        let laneWidth = compact ? contentWidth : min(540, columnWidth)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(lanes) { lane in
                     RemoteLaneView(lane: lane, showsHeader: showsLaneHeader, onOpen: onOpen, onOpenCTA: onOpenCTA,
                         model: model, dragSession: dragSession, filter: filter(for: lane.id), supportsReviewBoard: supportsReviewBoard,
                         hiddenCards: lane.id == .own ? hiddenOwn : lane.id == .reviewed ? hiddenReviews : [],
-                        onRefresh: onRefresh)
+                        onRefresh: onRefresh, scrollingNotices: scrollingNotices)
                         .frame(width: laneWidth, height: max(1, size.height - 12))
                         .id(lane.id)
                 }
             }
             .scrollTargetLayout()
+            .frame(minWidth: contentWidth)
             .padding(.bottom, 12)
         }
         .contentMargins(.horizontal, 16, for: .scrollContent)
@@ -121,7 +171,7 @@ struct RemoteLaneBoard: View {
     }
 }
 
-private struct RemoteLaneView: View {
+private struct RemoteLaneView<Notices: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let lane: RemoteLane
     let showsHeader: Bool
@@ -134,13 +184,14 @@ private struct RemoteLaneView: View {
     let hiddenCards: [RemoteCard]
     @State private var hiddenExpanded = false
     var onRefresh: (() async -> Void)? = nil
+    @ViewBuilder let scrollingNotices: () -> Notices
 
     var body: some View {
-        let cards = lane.cards.filter(filter.matches)
+        let cards = filter.isActive ? lane.cards.filter(filter.matches) : lane.cards
         VStack(alignment: .leading, spacing: 16) {
             if showsHeader {
                 HStack(spacing: 12) {
-                    lane.id.countedTitle(cards.count).font(.headline).monospacedDigit()
+                    lane.id.fittedTitle(cards.count).font(.headline)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("remote.lane.header.\(lane.id.rawValue)")
                     Spacer()
@@ -172,6 +223,7 @@ private struct RemoteLaneView: View {
             hasPromotedReview: cards.contains { $0.orderGroup?.automationEnabled == false && !isInactive($0) })
         let cardPositions = positions(in: cards)
         return LazyVStack(spacing: 0) {
+            scrollingNotices()
             if cards.isEmpty && (hiddenCards.isEmpty || filter.isActive) {
                 Text(filter.isActive ? .Board.boardFiltersEmpty : .Remote.remoteEmpty)
                     .foregroundStyle(.secondary).padding(.top, 30)

@@ -5,6 +5,8 @@ struct RemoteBoardView: View {
     @Bindable var model: RemotePhoneModel
     @Environment(CrashReporting.self) private var crashReporting
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var pairingSheet = false
     @State private var selected: RemoteCardSelection?
     @State private var showingInbox = false
@@ -36,6 +38,7 @@ struct RemoteBoardView: View {
     }
 
     var body: some View {
+        let scrollsBoardNotices = shouldScrollBoardNotices
         NavigationStack {
             Group {
                 if !model.paired { RemotePairingView(model: model) }
@@ -53,35 +56,22 @@ struct RemoteBoardView: View {
                     }
                 } else if let board = model.state.board {
                     VStack(alignment: .leading, spacing: 12) {
-                        connectionStatus
-                        if let notice = model.hiddenCardNotice {
-                            Text(.Board.boardReviewAssignmentHidden(notice.title))
-                                .font(.subheadline)
-                                .padding(.horizontal)
-                                .task(id: notice.id) {
-                                    do { try await Task.sleep(for: .seconds(8)) }
-                                    catch { return }
-                                    model.dismissHiddenCardNotice(notice.id)
-                                }
-                        }
-                        if board.automationPaused == true {
-                            Text(.Remote.remoteAutomationPaused).font(.caption).foregroundStyle(.orange).padding(.horizontal)
-                        }
-                        if board.partial {
-                            Text(board.refreshing == true ? .Remote.remoteBoardRefreshing : .Remote.remotePartial)
-                                .font(.caption).foregroundStyle(board.refreshing == true ? Color.secondary : Color.orange).padding(.horizontal)
-                        }
-                        if let batch = model.draftRegenerationBatch {
-                            draftRegenerationStatus(batch)
-                        }
-                        RemoteLaneBoard(lanes: board.lanes.filter { $0.id != .other }, onOpen: { selected = .init(card: $0) },
+                        if !scrollsBoardNotices { boardNotices(board) }
+                        RemoteLaneBoard(lanes: board.lanes.filter { $0.id != .other }, singleColumn: scrollsBoardNotices,
+                            onOpen: { selected = .init(card: $0) },
                             onOpenCTA: { selected = .init(card: $0, cta: $1) },
                             model: model, hiddenReviews: board.hiddenReviews ?? [], hiddenOwn: board.hiddenOwn ?? [],
-                            onRefresh: { await model.refreshContent() })
-                        if let updated = board.updatedAt {
-                            HStack { Text(.Remote.remoteUpdated); Text(updated, style: .relative) }
-                                .font(.caption2).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 4)
-                        }
+                            onRefresh: { await model.refreshContent() }) {
+                                if scrollsBoardNotices {
+                                    VStack(alignment: .leading, spacing: 12) {
+                                        crashPrompt
+                                        boardNotices(board)
+                                        lastUpdate(board)
+                                    }
+                                    .padding(.bottom, 12)
+                                }
+                            }
+                        if !scrollsBoardNotices { lastUpdate(board) }
                     }
                 } else {
                     RemoteDeadlineTimeline(nextChange: model.nextConnectionChange(after:)) { now in
@@ -104,12 +94,7 @@ struct RemoteBoardView: View {
             }
             .background(Color(uiColor: .systemGroupedBackground))
             .safeAreaInset(edge: .top, spacing: 0) {
-                if crashReporting.needsConsent {
-                    RemoteCrashReportingPrompt(
-                        onReview: { settingsRoute = .crashReporting },
-                        onDecline: { crashReporting.setEnabled(false) }
-                    )
-                }
+                if !scrollsBoardNotices { crashPrompt }
             }
             .safeAreaInset(edge: .bottom) {
                 if model.error && !model.paired { Text(.Remote.remoteError).font(.caption).foregroundStyle(.red).padding() }
@@ -145,6 +130,12 @@ struct RemoteBoardView: View {
             .sheet(item: $regenerationPresentation) { model.draftRegenerationSheet($0) }
             .sheet(item: $settingsRoute, onDismiss: handleSettingsAction) { route in
                 RemoteSettingsView(model: model, route: route, onAction: { pendingSettingsAction = $0 })
+            }
+            .task(id: model.hiddenCardNotice?.id) {
+                guard let id = model.hiddenCardNotice?.id else { return }
+                do { try await Task.sleep(for: .seconds(8)) }
+                catch { return }
+                model.dismissHiddenCardNotice(id)
             }
             .onChange(of: model.pairingRevision) {
                 pairingSheet = false; selected = nil; showingInbox = false; pendingInboxCard = nil
@@ -189,6 +180,58 @@ struct RemoteBoardView: View {
             } message: {
                 Text(.Remote.remoteBoardOrderRejectedHelp)
             }
+        }
+    }
+
+    // Keep room for the cards even when a consent prompt or an offline message spans several lines.
+    private var shouldScrollBoardNotices: Bool {
+        guard dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact
+                || (horizontalSizeClass == .compact && dynamicTypeSize >= .xxLarge),
+              model.paired, let board = model.state.board, board.connectedServices != [] else { return false }
+        return board.lanes.contains { $0.id != .other }
+    }
+
+    @ViewBuilder private var crashPrompt: some View {
+        if crashReporting.needsConsent {
+            RemoteCrashReportingPrompt(
+                onReview: { settingsRoute = .crashReporting },
+                onDecline: { crashReporting.setEnabled(false) }
+            )
+        }
+    }
+
+    @ViewBuilder private func boardNotices(_ board: RemoteBoard) -> some View {
+        connectionStatus
+        if let notice = model.hiddenCardNotice {
+            Text(.Board.boardReviewAssignmentHidden(notice.title))
+                .font(.subheadline)
+                .padding(.horizontal)
+        }
+        if board.automationPaused == true {
+            Text(.Remote.remoteAutomationPaused).font(.caption).foregroundStyle(.orange).padding(.horizontal)
+        }
+        if board.partial {
+            Text(board.refreshing == true ? .Remote.remoteBoardRefreshing : .Remote.remotePartial)
+                .font(.caption).foregroundStyle(board.refreshing == true ? Color.secondary : Color.orange).padding(.horizontal)
+        }
+        if let batch = model.draftRegenerationBatch {
+            draftRegenerationStatus(batch)
+        }
+    }
+
+    @ViewBuilder private func lastUpdate(_ board: RemoteBoard) -> some View {
+        if let updated = board.updatedAt {
+            HStack {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Image(systemName: "clock.arrow.circlepath").accessibilityLabel(Text(.Remote.remoteUpdated))
+                } else {
+                    Text(.Remote.remoteUpdated)
+                }
+                Text(updated, style: .relative)
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+            .padding(.horizontal).padding(.bottom, 4)
+            .accessibilityElement(children: .combine)
         }
     }
 
@@ -260,15 +303,23 @@ struct RemoteBoardView: View {
             let status = model.connectionStatus(now: now)
             let refreshing = model.isLoadingBoard(now: now)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Label(status.title, systemImage: status.symbol)
-                        .foregroundStyle(status == .connected ? .green : .secondary)
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
+                layout {
+                    HStack(spacing: 6) {
+                        Label {
+                            Text(status.title)
+                        } icon: {
+                            Image(systemName: status.symbol).foregroundStyle(status == .connected ? .green : .secondary)
+                        }
                         .accessibilityIdentifier("remote.connection.status")
-                    ProgressView().controlSize(.mini).frame(width: 16, height: 16)
-                        .opacity(refreshing ? 1 : 0).accessibilityHidden(!refreshing)
-                        .accessibilityLabel(Text(.Remote.remoteRefreshData))
-                        .accessibilityIdentifier("remote.refresh.progress")
-                    Spacer()
+                        if refreshing {
+                            ProgressView().controlSize(.mini).frame(width: 16, height: 16)
+                                .accessibilityLabel(Text(.Remote.remoteRefreshData))
+                                .accessibilityIdentifier("remote.refresh.progress")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if status == .offline || status == .failed { reconnectButton }
                 }
                 if status != .connected {
@@ -354,6 +405,7 @@ extension RemotePhoneModel {
 
 struct RemoteCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var agentContextEditor: RemoteAgentContextTarget?
     let card: RemoteCard
     var expanded = false
@@ -426,7 +478,7 @@ struct RemoteCardView: View {
                     VStack(alignment: .leading, spacing: 8) { cardActions }
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.roundedRectangle(radius: 10))
-                        .controlSize(.regular)
+                        .controlSize(.large)
                         .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -734,12 +786,12 @@ struct RemoteCardView: View {
                 if card.needsAttention == true {
                     MergeRequestAttentionCallout(message: card.detail)
                         .font((expanded ? Font.callout : .subheadline).weight(.medium))
-                        .lineLimit(expanded ? nil : 2)
+                        .lineLimit(expanded || dynamicTypeSize >= .xxLarge ? nil : 2)
                         .padding(.bottom, hasSupportingInformation ? 8 : 0)
                 } else {
                     Text(verbatim: card.detail)
                         .font(expanded ? .callout : .subheadline)
-                        .lineLimit(expanded ? nil : 2)
+                        .lineLimit(expanded || dynamicTypeSize >= .xxLarge ? nil : 2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .modifier(MRDetailStatusCard(isPresented: expanded))
@@ -896,7 +948,8 @@ struct RemoteCardView: View {
         Text(verbatim: card.title)
             .font(expanded ? .title3.weight(.semibold) : .headline)
             .foregroundStyle(.primary)
-            .lineLimit(expanded ? nil : 2).fixedSize(horizontal: false, vertical: true)
+            .lineLimit(expanded || dynamicTypeSize >= .xxLarge ? nil : 2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 /// The automation order with the current step emphasised, matching the Mac card.

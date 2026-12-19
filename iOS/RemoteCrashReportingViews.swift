@@ -3,17 +3,20 @@ import SwiftUI
 struct RemoteCrashReportingPrompt: View {
     let onReview: () -> Void
     let onDecline: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 8) {
             Button(action: onReview) {
                 HStack(spacing: 12) {
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.tint)
-                        .frame(width: 36, height: 36)
-                        .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityHidden(true)
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.tint)
+                            .frame(width: 36, height: 36)
+                            .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityHidden(true)
+                    }
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(.CrashReporting.crashReportingTitle)
@@ -34,6 +37,7 @@ struct RemoteCrashReportingPrompt: View {
             Button(action: onDecline) {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
                     .background(.quaternary, in: Circle())
