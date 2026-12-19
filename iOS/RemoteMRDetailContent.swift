@@ -81,8 +81,9 @@ struct RemoteMRDetailContent: View {
                     // Long conversations: only threads near the viewport are built and measured.
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(threads) { thread in
+                            let draftIDs = Set(thread.draftIDs ?? [])
                             RemoteDiscussionCard(thread: thread, mergeRequestURL: card.url,
-                                drafts: card.drafts.filter { thread.draftIDs?.contains($0.id) == true },
+                                drafts: draftIDs.isEmpty ? [] : card.drafts.filter { draftIDs.contains($0.id) },
                                 draftContexts: details.draftContexts ?? [:], proposalIDs: proposalIDs,
                                 publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin,
                                 onChooseCommentOrigin: onChooseCommentOrigin)
@@ -380,11 +381,15 @@ private struct RemoteDiscussionCard: View {
                     }
                 }.padding(.top, 12)
             }
-            ForEach(drafts) { draft in
-                RemoteDraftCard(draft: draft, extraContext: draftContexts[String(draft.id)],
-                    proposedSolution: proposalIDs.contains(draft.id), canAct: false, onAction: { _ in })
-                    .padding(.top, 12)
-                    .accessibilityIdentifier("remote.thread-draft.\(draft.id)")
+            if !drafts.isEmpty {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(drafts) { draft in
+                        RemoteDraftCard(draft: draft, extraContext: draftContexts[String(draft.id)],
+                            proposedSolution: proposalIDs.contains(draft.id), canAct: false, onAction: { _ in })
+                            .accessibilityIdentifier("remote.thread-draft.\(draft.id)")
+                    }
+                }
+                .padding(.top, 12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

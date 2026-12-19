@@ -14,7 +14,6 @@ struct RemoteCardDetail: View {
     @State private var openedReview = false
     @State private var initialActionChanged = false
     @State private var scrolledToInitialDestination = false
-    @State private var scrollTarget: RemoteDetailAnchor?
     @State private var confirmation: RemoteAction?
     @State private var confirmationCard: RemoteCard?
     @State private var approvalID: UUID?
@@ -58,72 +57,73 @@ struct RemoteCardDetail: View {
         let shown = sections.details
         let followUpRecovery = shown?.followUpRecovery
         NavigationStack {
-            ScrollView(showsIndicators: false) {
-                // Lazy: off-screen sections are not laid out again on each board update.
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        RemoteCardView(card: headerCard(shown), expanded: true, branches: shown?.branches,
-                            mergeRequestDescription: shown?.description, actionsModel: model)
-                        if followUpRecovery == nil, let verification = feedbackVerification {
-                            RemoteDetailActionButtons(actions: [verification], runningActionID: runningActionID,
-                                onAction: showConfirmation)
-                                .modifier(RemoteActionAvailability(state: model.state))
+            // Use one-shot jumps for both entry points. Tracking a position can drift as lazy rows are measured.
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    // Give section anchors stable frames while draft, discussion and activity rows load lazily.
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            RemoteCardView(card: headerCard(shown), expanded: true, branches: shown?.branches,
+                                mergeRequestDescription: shown?.description, actionsModel: model)
+                            if followUpRecovery == nil, let verification = feedbackVerification {
+                                RemoteDetailActionButtons(actions: [verification], runningActionID: runningActionID,
+                                    onAction: showConfirmation)
+                                    .modifier(RemoteActionAvailability(state: model.state))
+                            }
+                            if current.id.hasPrefix("mr:") { detailReadStatus(shown) }
                         }
-                        if current.id.hasPrefix("mr:") { detailReadStatus(shown) }
+                        .id(RemoteDetailAnchor.destination(.overview))
+                        if current.primaryCTA?.destination == .setup {
+                            Text(.Remote.remoteSetupOnMac).foregroundStyle(.secondary).id(RemoteDetailAnchor.destination(.setup))
+                        } else if !model.isLoadingBoard(),
+                                  !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
+                                  current.primaryCTA?.destination == .actions {
+                            Text(.Remote.remoteCompleteOnMac).foregroundStyle(.secondary)
+                        }
+                        if initialActionChanged {
+                            Text(.Remote.remoteChanged).font(.callout).foregroundStyle(.orange)
+                        }
+                        if let summary = current.businessDecisions {
+                            RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
+                        }
+                        if !sections.drafts.isEmpty {
+                            draftSection(sections)
+                        }
+                        // Like the Mac detail, the decision and its controls lead; reference sections follow.
+                        actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
+                        if let shown { detailContent(shown) }
                     }
-                    .id(RemoteDetailAnchor.destination(.overview))
-                    if current.primaryCTA?.destination == .setup {
-                        Text(.Remote.remoteSetupOnMac).foregroundStyle(.secondary).id(RemoteDetailAnchor.destination(.setup))
-                    } else if !model.isLoadingBoard(),
-                              !current.actions.contains(where: { $0.kind != .setCommentOrigin && $0.kind != .editReviewers && $0.kind != .editCard }),
-                              current.primaryCTA?.destination == .actions {
-                        Text(.Remote.remoteCompleteOnMac).foregroundStyle(.secondary)
-                    }
-                    if initialActionChanged {
-                        Text(.Remote.remoteChanged).font(.callout).foregroundStyle(.orange)
-                    }
-                    if let summary = current.businessDecisions {
-                        RemoteBusinessDecisionButton(model: model, card: current, summary: summary)
-                    }
-                    if !sections.drafts.isEmpty {
-                        draftSection(sections)
-                    }
-                    // Like the Mac detail, the decision and its controls lead; reference sections follow.
-                    actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
-                    if let shown { detailContent(shown) }
+                    .frame(maxWidth: 680)
+                    .frame(maxWidth: .infinity)
+                    .padding(16)
                 }
-                .scrollTargetLayout()
-                .frame(maxWidth: 680)
-                .frame(maxWidth: .infinity)
-                .padding(16)
-            }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .scrollPosition(id: $scrollTarget, anchor: .top)
-            .task(id: shown != nil) {
-                guard let selection = initialSelection else { return }
-                if !appliedInitialAction {
-                    appliedInitialAction = true
-                    if selection.cta?.actionID != nil {
-                        if model.state.canAct(now: .now), let card = boardCard,
-                           let action = selection.action(in: card) {
-                            showConfirmation(action)
-                        } else { initialActionChanged = true }
+                .background(Color(uiColor: .systemGroupedBackground))
+                .task(id: shown != nil) {
+                    guard let selection = initialSelection else { return }
+                    if !appliedInitialAction {
+                        appliedInitialAction = true
+                        if selection.cta?.actionID != nil {
+                            if model.state.canAct(now: .now), let card = boardCard,
+                               let action = selection.action(in: card) {
+                                showConfirmation(action)
+                            } else { initialActionChanged = true }
+                        }
                     }
+                    guard !scrolledToInitialDestination, !selection.needsDetails || shown != nil else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    let inHeader = followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
+                    proxy.scrollTo(RemoteDetailAnchor.destination(inHeader ? .overview : selection.destination), anchor: .top)
+                    scrolledToInitialDestination = true
                 }
-                guard !scrolledToInitialDestination, !selection.needsDetails || shown != nil else { return }
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                let inHeader = followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
-                scrollTarget = .destination(inHeader ? .overview : selection.destination)
-                scrolledToInitialDestination = true
+                .task(id: detailIdentity) {
+                    guard current.id.hasPrefix("mr:") else { return }
+                    let seen = openedReview ? nil : initialSelection?.reviewSeenAction
+                    openedReview = true
+                    await model.requestDetails(card: current, acknowledgingReview: seen)
+                }
+                .toolbar { detailToolbar(sections, proxy: proxy) }
             }
-            .task(id: detailIdentity) {
-                guard current.id.hasPrefix("mr:") else { return }
-                let seen = openedReview ? nil : initialSelection?.reviewSeenAction
-                openedReview = true
-                await model.requestDetails(card: current, acknowledgingReview: seen)
-            }
-            .toolbar { detailToolbar(sections) }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let result = model.state.result { actionResultNotice(result) }
                 if current.id.hasPrefix("mr:"), shown == nil { detailLoadingBanner }
@@ -261,14 +261,14 @@ struct RemoteCardDetail: View {
     }
 
     @ToolbarContentBuilder
-    private func detailToolbar(_ sections: RemoteCardSections) -> some ToolbarContent {
+    private func detailToolbar(_ sections: RemoteCardSections, proxy: ScrollViewProxy) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button { dismiss() } label: { Image(systemName: "xmark") }
                 .accessibilityLabel(Text(.Remote.remoteClose))
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if current.id.hasPrefix("mr:") { RemoteDetailRefreshButton(model: model, card: boardCard) }
-            sectionMenu(sections)
+            sectionMenu(sections) { proxy.scrollTo($0, anchor: .top) }
         }
     }
 
@@ -319,20 +319,20 @@ struct RemoteCardDetail: View {
         .background(.regularMaterial)
     }
 
-    private func sectionMenu(_ sections: RemoteCardSections) -> some View {
+    private func sectionMenu(_ sections: RemoteCardSections, scrollTo: @escaping (RemoteDetailAnchor) -> Void) -> some View {
         Menu {
-            Button(.RemoteDetail.remoteDetailOverview) { scrollTarget = .destination(.overview) }
+            Button(.RemoteDetail.remoteDetailOverview) { scrollTo(.destination(.overview)) }
             if !sections.drafts.isEmpty {
-                Button(.RemoteDetail.remoteDetailPendingDrafts) { scrollTarget = .destination(.drafts) }
+                Button(.RemoteDetail.remoteDetailPendingDrafts) { scrollTo(.destination(.drafts)) }
             }
             if sections.hasActions {
-                Button(.RemoteDetail.remoteDetailActions) { scrollTarget = .destination(.actions) }
+                Button(.RemoteDetail.remoteDetailActions) { scrollTo(.destination(.actions)) }
             }
             if sections.details != nil {
-                Button(.RemoteDetail.remoteDetailFeedback) { scrollTarget = .destination(.feedback) }
-                Button(.RemoteDetail.remoteDetailDiscussions) { scrollTarget = .destination(.discussions) }
-                Button(.RemoteDetail.remoteDetailApprovals) { scrollTarget = .approvals }
-                Button(.RemoteDetail.remoteDetailActivity) { scrollTarget = .destination(.assistantRuns) }
+                Button(.RemoteDetail.remoteDetailFeedback) { scrollTo(.destination(.feedback)) }
+                Button(.RemoteDetail.remoteDetailDiscussions) { scrollTo(.destination(.discussions)) }
+                Button(.RemoteDetail.remoteDetailApprovals) { scrollTo(.approvals) }
+                Button(.RemoteDetail.remoteDetailActivity) { scrollTo(.destination(.assistantRuns)) }
             }
             if let boardCard, boardCard.hasAgentContext != nil {
                 Divider()
@@ -419,28 +419,29 @@ struct RemoteCardDetail: View {
         }
         .id(RemoteDetailAnchor.destination(.drafts))
 
-        // Keep rows in the parent lazy stack. A nested stack can move the scroll target as its height changes.
-        ForEach(drafts) { draft in
-            RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
-                let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
-                RemoteDraftCard(draft: draft,
-                    ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
-                    publishAction: actionCard?.draftPublication == nil
-                        ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,
-                    selection: entry.map { entry in
-                        Binding(get: { selectedDraftTokens?.contains(entry.token) == true }, set: { enabled in
-                            var tokens = selectedDraftTokens ?? []
-                            if enabled { tokens.insert(entry.token) }
-                            else { tokens.remove(entry.token) }
-                            selectedDraftTokens = tokens
-                        })
-                    },
-                    extraContext: details?.draftContexts?[String(draft.id)],
-                    proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
-                    replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
-                    canAct: card != nil && model.state.canAct(now: now),
-                    runningActionID: runningActionID,
-                    onAction: showConfirmation, onRegenerate: regenerateDraftAction(regeneration?.draft(draft.id)))
+        LazyVStack(alignment: .leading, spacing: 16) {
+            ForEach(drafts) { draft in
+                RemoteDeadlineTimeline(nextChange: model.state.nextTimeChange(after:)) { now in
+                    let entry = actionCard?.draftPublication?.drafts.first { $0.id == draft.id }
+                    RemoteDraftCard(draft: draft,
+                        ignoreFindingAction: actionCard?.actions.first { $0.kind == .ignoreReviewFinding && $0.id == "ignoreReviewFinding:\(draft.id)" },
+                        publishAction: actionCard?.draftPublication == nil
+                            ? actionCard?.actions.first { $0.kind == .publishDraft && $0.id == "publishDraft:\(draft.id)" } : nil,
+                        selection: entry.map { entry in
+                            Binding(get: { selectedDraftTokens?.contains(entry.token) == true }, set: { enabled in
+                                var tokens = selectedDraftTokens ?? []
+                                if enabled { tokens.insert(entry.token) }
+                                else { tokens.remove(entry.token) }
+                                selectedDraftTokens = tokens
+                            })
+                        },
+                        extraContext: details?.draftContexts?[String(draft.id)],
+                        proposedSolution: details?.proposedSolutionDraftIDs?.contains(draft.id) == true,
+                        replyThread: details?.threads?.first { $0.draftIDs?.contains(draft.id) == true },
+                        canAct: card != nil && model.state.canAct(now: now),
+                        runningActionID: runningActionID,
+                        onAction: showConfirmation, onRegenerate: regenerateDraftAction(regeneration?.draft(draft.id)))
+                }
             }
         }
     }
