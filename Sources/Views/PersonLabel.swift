@@ -217,6 +217,7 @@ extension RemotePeopleMessage {
 
 struct PeopleMessageLabel: View {
     let message: RemotePeopleMessage
+    var nameLineLimit: Int? = 1
 
     var body: some View {
         StatusFlowLayout(spacing: 4) {
@@ -224,7 +225,8 @@ struct PeopleMessageLabel: View {
             ForEach(Array(message.people.prefix(2).enumerated()), id: \.offset) { index, person in
                 HStack(spacing: index == 0 ? 0 : 4) {
                     if index == 1, message.remainingCount == 0 { Text(verbatim: message.conjunction) }
-                    PersonLabel(person: .init(person), showsAvatar: false, showsHandleWhenUnnamed: true, showsViewerSuffix: true)
+                    PersonLabel(person: .init(person), showsAvatar: false, showsHandleWhenUnnamed: true,
+                        showsViewerSuffix: true, nameLineLimit: nameLineLimit)
                         .fontWeight(.semibold)
                         .foregroundStyle(Color.accentColor)
                     if index == 0, message.remainingCount > 0 { Text(verbatim: ",") }

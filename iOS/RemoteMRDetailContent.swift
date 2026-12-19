@@ -213,7 +213,8 @@ struct RemoteMRDetailContent: View {
         VStack(alignment: .leading, spacing: 5) {
             if let person, personIsLabel {
                 HStack(spacing: 8) {
-                    PersonLabel(person: person, avatarSize: 20, showsViewerSuffix: true).font(.subheadline.weight(.medium))
+                    PersonLabel(person: person, avatarSize: 20, showsViewerSuffix: true, nameLineLimit: nil)
+                        .font(.subheadline.weight(.medium))
                     if let url = safeLink(field.url, to: card.url) {
                         Spacer(minLength: 4)
                         Link(destination: url) { Image(systemName: "arrow.up.right.square") }
@@ -226,9 +227,9 @@ struct RemoteMRDetailContent: View {
                     .font(.subheadline.weight(.medium)).frame(minHeight: 44, alignment: .leading)
             } else { Text(verbatim: field.label).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
             if let person, !personIsLabel {
-                PersonLabel(person: person, avatarSize: 20).font(.callout)
+                PersonLabel(person: person, avatarSize: 20, nameLineLimit: nil).font(.callout)
             } else if let message = field.peopleMessage {
-                PeopleMessageLabel(message: message).font(.callout)
+                PeopleMessageLabel(message: message, nameLineLimit: nil).font(.callout)
                 if let supportingText = field.supportingText {
                     Text(verbatim: supportingText).font(.callout).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -401,6 +402,7 @@ private struct RemoteDiscussionCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 threadStatus
                     .padding(.trailing, expandButtonSize + 8)
+                    .frame(minHeight: expandButtonSize, alignment: .leading)
                     .overlay(alignment: .trailing) { expandButton }
                 threadPublicationMenu
             }
@@ -467,25 +469,23 @@ private struct RemoteDiscussionCard: View {
     }
 
     private func noteHeader(_ note: RemoteDetailNote) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            StatusFlowLayout(spacing: note.authorKind == .automation ? 8 : 6) {
-                PersonLabel(person: .init(name: note.author, username: note.username, avatarURL: note.avatarURL), avatarSize: 20,
-                            fallback: Text(.RemoteDetail.remoteDetailUnknownAuthor))
-                    .font(.callout.weight(.medium))
-                if note.authorKind == .automation {
-                    Label(.AuthorFeedback.authorFeedbackBotAuthor, systemImage: "gearshape")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHint(Text(.RemoteDetail.remoteDetailBotOriginHelp))
-                }
+        StatusFlowLayout(spacing: 8, centerRows: true) {
+            PersonLabel(person: .init(name: note.author, username: note.username, avatarURL: note.avatarURL), avatarSize: 20,
+                        fallback: Text(.RemoteDetail.remoteDetailUnknownAuthor), nameLineLimit: nil)
+                .font(.callout.weight(.medium))
+            if note.authorKind == .automation {
+                Label(.AuthorFeedback.authorFeedbackBotAuthor, systemImage: "gearshape")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHint(Text(.RemoteDetail.remoteDetailBotOriginHelp))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             if let date = note.createdAt {
                 Text(date, format: .dateTime.month().day().hour().minute())
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    .padding(.top, 2)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func noteContent(_ note: RemoteDetailNote) -> some View {
@@ -586,7 +586,7 @@ struct RemoteMarkdownText: View {
     }
 }
 
-private struct RemoteDiscussionLocationLabel: View {
+struct RemoteDiscussionLocationLabel: View {
     let full: String
     @State private var showingFullPath = false
 
@@ -595,17 +595,30 @@ private struct RemoteDiscussionLocationLabel: View {
             Text(verbatim: full.split(separator: "/").last.map(String.init) ?? full)
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle)
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .discussionControl()
+        .accessibilityLabel(Text(verbatim: full))
         .accessibilityHint(Text(.RemoteDetail.remoteDetailShowFullPath))
         .popover(isPresented: $showingFullPath) {
-            Text(verbatim: full).font(.callout.monospaced()).textSelection(.enabled)
-                .frame(width: 260, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .presentationCompactAdaptation(.popover)
+            ViewThatFits(in: .vertical) {
+                path
+                ScrollView { path }
+                    .frame(width: 292)
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxHeight: 320)
+            .presentationCompactAdaptation(.popover)
         }
+    }
+
+    private var path: some View {
+        Text(verbatim: full).font(.callout.monospaced()).textSelection(.enabled)
+            .frame(width: 260, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
     }
 }
 

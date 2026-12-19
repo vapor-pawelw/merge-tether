@@ -54,17 +54,21 @@ struct CommentAuthorshipControl: View {
         } label: {
             #if os(iOS)
             HStack(spacing: 5) {
-                current
-                Image(systemName: "chevron.down").imageScale(.small)
+                current.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.down").imageScale(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             }
             .font(.caption)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             #else
             current
             #endif
         }
         .menuOrder(.fixed)
         .controlSize(.small)
+        #if os(macOS)
         .fixedSize(horizontal: true, vertical: false)
+        #endif
         .disabled(onSelect == nil)
         .accessibilityLabel(Text(.CommentAuthorship.commentAuthorshipQuestion))
         .accessibilityValue(current)
@@ -108,6 +112,9 @@ struct ThreadPublicationMenu: View {
             HStack(spacing: 4) {
                 if dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: "paperplane")
+                        #if os(iOS)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        #endif
                 } else {
                     Text(.CommentAuthorship.commentAuthorshipThreadPublication)
                     Text(verbatim: "·")
@@ -116,21 +123,35 @@ struct ThreadPublicationMenu: View {
                     .fontWeight(.medium)
                 Image(systemName: "chevron.down")
                     .imageScale(.small)
+                    #if os(iOS)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    #endif
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            #if os(macOS)
             .lineLimit(1)
+            #else
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            #endif
             .padding(.horizontal, 7)
             .padding(.vertical, 5)
             .background(.quaternary, in: Capsule())
             .contentShape(Capsule())
+            #if os(iOS)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
         }
         #if os(macOS)
         .menuStyle(.button)
         .menuIndicator(.hidden)
         #endif
         .buttonStyle(.plain)
+        #if os(macOS)
         .fixedSize(horizontal: true, vertical: false)
+        #endif
         .disabled(globallyPaused || onSelect == nil)
         .help(Text(globallyPaused ? .CommentAuthorship.commentAuthorshipAutomationPaused
             : .CommentAuthorship.commentAuthorshipThreadPublicationHelp))

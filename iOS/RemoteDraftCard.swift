@@ -61,7 +61,7 @@ struct RemoteDraftCard: View {
                let message = RemotePeopleMessage(.Board.boardReplyTo, people: recipients.map(PersonIdentity.init)) {
                 // A reply's thread ID means nothing to people; name who it answers instead.
                 Label {
-                    PeopleMessageLabel(message: message)
+                    PeopleMessageLabel(message: message, nameLineLimit: nil)
                 } icon: {
                     Image(systemName: "arrowshape.turn.up.left")
                 }
@@ -161,13 +161,12 @@ private struct RemoteDraftReplyContext: View {
             Label(.RemoteDetail.remoteDetailReplyingTo, systemImage: "quote.bubble")
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             if let location = thread.location {
-                Text(verbatim: location).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                RemoteDiscussionLocationLabel(full: location)
             }
             ForEach(expanded ? thread.notes : Array(thread.notes.prefix(1))) { note in
                 VStack(alignment: .leading, spacing: 6) {
                     PersonLabel(person: .init(name: note.author, username: note.username, avatarURL: note.avatarURL),
-                                avatarSize: 16, fallback: Text(.RemoteDetail.remoteDetailUnknownAuthor))
+                                avatarSize: 16, fallback: Text(.RemoteDetail.remoteDetailUnknownAuthor), nameLineLimit: nil)
                         .font(.caption.weight(.medium))
                     RemoteMarkdownText(source: note.body).font(.callout).lineSpacing(3)
                         .lineLimit(expanded ? nil : 4).textSelection(.enabled)
