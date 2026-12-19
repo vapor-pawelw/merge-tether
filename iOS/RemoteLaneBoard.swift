@@ -20,8 +20,7 @@ private extension RemoteLaneID {
 struct RemoteLaneBoard<Notices: View>: View {
     let lanes: [RemoteLane]
     let singleColumn: Bool
-    let onOpen: (RemoteCard) -> Void
-    let onOpenCTA: (RemoteCard, RemoteCardCTA) -> Void
+    @Binding var selection: RemoteCardSelection?
     let model: RemotePhoneModel
     let hiddenReviews: [RemoteCard]
     let hiddenOwn: [RemoteCard]
@@ -153,7 +152,7 @@ struct RemoteLaneBoard<Notices: View>: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 14) {
                 ForEach(lanes) { lane in
-                    RemoteLaneView(lane: lane, showsHeader: showsLaneHeader, onOpen: onOpen, onOpenCTA: onOpenCTA,
+                    RemoteLaneView(lane: lane, showsHeader: showsLaneHeader, selection: $selection,
                         model: model, dragSession: dragSession, filter: filter(for: lane.id), supportsReviewBoard: supportsReviewBoard,
                         hiddenCards: lane.id == .own ? hiddenOwn : lane.id == .reviewed ? hiddenReviews : [],
                         onRefresh: onRefresh, scrollingNotices: scrollingNotices)
@@ -175,8 +174,7 @@ private struct RemoteLaneView<Notices: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let lane: RemoteLane
     let showsHeader: Bool
-    let onOpen: (RemoteCard) -> Void
-    let onOpenCTA: (RemoteCard, RemoteCardCTA) -> Void
+    @Binding var selection: RemoteCardSelection?
     let model: RemotePhoneModel
     let dragSession: BoardDragSession<RemoteBoardOrderMove.Source>
     @Binding var filter: RemoteBoardLaneFilter
@@ -297,8 +295,7 @@ private struct RemoteLaneView<Notices: View>: View {
 
     @ViewBuilder private func boardCard(_ card: RemoteCard) -> some View {
         let source = model.state.canAct() ? model.state.board?.orderSource(for: card) : nil
-        let content = RemoteCardView(card: card, onOpen: { onOpen(card) }, onOpenCTA: { onOpenCTA(card, $0) },
-            actionsModel: model)
+        let content = RemoteCardView(card: card, selection: $selection, actionsModel: model)
         if let source {
             content.modifier(RemoteBoardOrderDrag(source: source, session: dragSession))
                 .padding(.vertical, 6)

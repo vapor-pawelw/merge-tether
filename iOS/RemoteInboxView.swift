@@ -4,8 +4,7 @@ import MergeTetherRemote
 struct RemoteInboxView: View {
     let cards: [RemoteCard]?
     let onRetry: () -> Void
-    let onOpen: (RemoteCard) -> Void
-    let onOpenCTA: (RemoteCard, RemoteCardCTA) -> Void
+    @Binding var selection: RemoteCardSelection?
     let model: RemotePhoneModel
     var onRefresh: (() async -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
@@ -122,9 +121,7 @@ struct RemoteInboxView: View {
         if !cards.isEmpty {
             Section {
                 ForEach(cards) { card in
-                    RemoteCardView(card: card, onOpen: { onOpen(card) },
-                        onOpenCTA: { onOpenCTA(card, $0) },
-                        actionsModel: model)
+                    RemoteCardView(card: card, selection: $selection, actionsModel: model)
                 }
             } header: {
                 HStack(spacing: 8) {

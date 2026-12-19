@@ -58,8 +58,7 @@ struct RemoteBoardView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if !scrollsBoardNotices { boardNotices(board) }
                         RemoteLaneBoard(lanes: board.lanes.filter { $0.id != .other }, singleColumn: scrollsBoardNotices,
-                            onOpen: { selected = .init(card: $0) },
-                            onOpenCTA: { selected = .init(card: $0, cta: $1) },
+                            selection: $selected,
                             model: model, hiddenReviews: board.hiddenReviews ?? [], hiddenOwn: board.hiddenOwn ?? [],
                             onRefresh: { await model.refreshContent() }) {
                                 if scrollsBoardNotices {
@@ -242,8 +241,10 @@ struct RemoteBoardView: View {
         .popover(isPresented: $showingInbox, arrowEdge: .top) {
             RemoteInboxView(cards: model.state.inboxCards,
                 onRetry: retryInbox,
-                onOpen: { pendingInboxCard = .init(card: $0); showingInbox = false },
-                onOpenCTA: { pendingInboxCard = .init(card: $0, cta: $1); showingInbox = false },
+                selection: Binding(get: { pendingInboxCard }, set: {
+                    pendingInboxCard = $0
+                    showingInbox = false
+                }),
                 model: model,
                 onRefresh: { await model.refreshContent() })
             .frame(idealWidth: 520, idealHeight: 680)
@@ -329,18 +330,14 @@ struct RemoteBoardView: View {
 
 private struct RemoteCardCTAButton: View {
     let cta: RemoteCardCTA
-    let state: RemotePhoneState?
+    let state: RemotePhoneState
     var action: RemoteAction? = nil
     var running = false
     let onTap: () -> Void
 
     var body: some View {
         if cta.actionID != nil {
-            if let state {
-                RemoteDeadlineTimeline(nextChange: state.nextTimeChange(after:)) { now in
-                    button.disabled(!state.canAct(now: now))
-                }
-            } else { button.disabled(true) }
+            button.modifier(RemoteActionAvailability(state: state))
         } else { button }
     }
 
@@ -398,12 +395,36 @@ struct RemoteCardView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var agentContextEditor: RemoteAgentContextTarget?
     let card: RemoteCard
-    var expanded = false
-    var branches: RemoteDetailBranches? = nil
-    var mergeRequestDescription: String? = nil
-    var onOpen: (() -> Void)?
-    var onOpenCTA: ((RemoteCardCTA) -> Void)? = nil
-    var actionsModel: RemotePhoneModel? = nil
+    let expanded: Bool
+    let branches: RemoteDetailBranches?
+    let mergeRequestDescription: String?
+    let actionsModel: RemotePhoneModel
+    private let selection: Binding<RemoteCardSelection?>?
+    private let viewer: String?
+    private let showsRepositoryService: Bool
+
+    init(card: RemoteCard, expanded: Bool = false, branches: RemoteDetailBranches? = nil,
+         mergeRequestDescription: String? = nil, selection: Binding<RemoteCardSelection?>? = nil,
+         actionsModel: RemotePhoneModel) {
+        self.card = card
+        self.expanded = expanded
+        self.branches = branches
+        self.mergeRequestDescription = mergeRequestDescription
+        self.selection = selection
+        self.actionsModel = actionsModel
+        // A new snapshot timestamp alone shouldn't invalidate the contents of every card.
+        self.viewer = card.viewer(in: actionsModel.state.board?.account ?? "")
+        self.showsRepositoryService = actionsModel.showsRepositoryService
+    }
+
+    private var onOpen: (() -> Void)? {
+        guard let selection else { return nil }
+        return { selection.wrappedValue = .init(card: card) }
+    }
+    private var onOpenCTA: ((RemoteCardCTA) -> Void)? {
+        guard let selection else { return nil }
+        return { selection.wrappedValue = .init(card: card, cta: $0) }
+    }
     private var primaryCTA: RemoteCardCTA? { card.primaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var secondaryCTA: RemoteCardCTA? { card.presentation?.secondaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var additionalCTAs: [RemoteCardCTA] { (card.presentation?.additionalCTAs ?? []).filter { !$0.duplicatesCardTap } }
@@ -429,26 +450,23 @@ struct RemoteCardView: View {
             : Color(red: 0.38, green: 0.27, blue: 0.52)
     }
     private var acknowledgement: RemoteAction? {
-        guard actionsModel != nil else { return nil }
-        return card.actions.first {
+        card.actions.first {
             $0.kind == .markDone && ((card.id.hasPrefix("completion:") && $0.id == "seen")
                 || (card.id.hasPrefix("todo:") && $0.id == "markDone"))
         }
     }
     private var inlineApproval: RemoteAction? {
-        guard actionsModel != nil else { return nil }
-        return card.actions.first { $0.kind == .personalApprove && $0.label != nil }
+        card.actions.first { $0.kind == .personalApprove && $0.label != nil }
     }
     private var hasCardActions: Bool {
         primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
             || !additionalCTAs.isEmpty || card.manualReplyURL != nil || card.businessDecisions != nil
     }
     private var activationTitle: LocalizedStringResource {
-        actionsModel != nil && card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
+        card.reviewSeenAction != nil ? .Board.boardReviewAssignmentSeen : .Board.boardDetails
     }
     private var activation: (() -> Void)? {
         guard let onOpen else { return nil }
-        guard let actionsModel else { return onOpen }
         return { Task { await actionsModel.activateCard(card, showDetails: onOpen) } }
     }
 
@@ -464,7 +482,7 @@ struct RemoteCardView: View {
                 }
             } else {
                 compactContent
-                if onOpen != nil && hasCardActions {
+                if selection != nil && hasCardActions {
                     VStack(alignment: .leading, spacing: 8) { cardActions }
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.roundedRectangle(radius: 10))
@@ -483,9 +501,7 @@ struct RemoteCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("remote.card.\(card.id)")
         .sheet(item: $agentContextEditor) { target in
-            if let actionsModel {
-                RemoteAgentContextContent(target: target, model: actionsModel, card: card)
-            }
+            RemoteAgentContextContent(target: target, model: actionsModel, card: card)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.14), lineWidth: 1)
@@ -493,12 +509,12 @@ struct RemoteCardView: View {
                 .allowsHitTesting(false)
         }
         .environment(\.gitLabPersonSourceURL, card.url)
-        .environment(\.gitLabViewerUsername, card.viewer(in: actionsModel?.state.board?.account ?? ""))
+        .environment(\.gitLabViewerUsername, viewer)
     }
 
     @ViewBuilder
     private var cardActions: some View {
-        if let actionsModel, let summary = card.businessDecisions {
+        if let summary = card.businessDecisions {
             RemoteBusinessDecisionButton(model: actionsModel, card: card, summary: summary)
         }
         if let url = card.manualReplyURL {
@@ -506,12 +522,12 @@ struct RemoteCardView: View {
                 .accessibilityIdentifier("remote.open-feedback.\(card.id)")
         }
         if let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
-        if let action = inlineApproval, let actionsModel {
+        if let action = inlineApproval {
             RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
                                           dismissOnApproval: false, minimumLabelHeight: nil)
         }
         if let secondary = secondaryCTA {
-            if let actionsModel, card.id.hasPrefix("completion:"),
+            if card.id.hasPrefix("completion:"),
                let action = card.actions.first(where: { $0.id == secondary.actionID && $0.kind == .markDone }) {
                 Button {
                     Task { await actionsModel.perform(card: card, action: action) }
@@ -523,13 +539,13 @@ struct RemoteCardView: View {
                 }
                 .modifier(RemoteActionAvailability(state: actionsModel.state))
             } else {
-                RemoteCardCTAButton(cta: secondary, state: actionsModel?.state,
+                RemoteCardCTAButton(cta: secondary, state: actionsModel.state,
                                     action: card.actions.first { $0.id == secondary.actionID }) { onOpenCTA?(secondary) }
                     .accessibilityIdentifier("remote.secondary-cta.\(card.id)")
             }
         }
         ForEach(Array(additionalCTAs.enumerated()), id: \.offset) { _, cta in boardCTA(cta) }
-        if let action = acknowledgement, let actionsModel {
+        if let action = acknowledgement {
             let pending = actionsModel.pendingActionCard?.id == card.id ? actionsModel.state.pending : nil
             let todoRead = card.id.hasPrefix("todo:")
             Button {
@@ -547,11 +563,11 @@ struct RemoteCardView: View {
     }
 
     private func boardCTA(_ cta: RemoteCardCTA, prominent: Bool = false) -> some View {
-        let pending = actionsModel?.pendingActionCard.flatMap { $0.id == card.id ? $0.actions : nil }
+        let pending = actionsModel.pendingActionCard.flatMap { $0.id == card.id ? $0.actions : nil }
         let action = (pending ?? card.actions).first { $0.id == cta.actionID }
-        let button = RemoteCardCTAButton(cta: cta, state: actionsModel?.state,
-            action: action, running: action != nil && pending != nil && actionsModel?.state.pending?.actionID == action?.id) {
-                if let actionsModel, let action, action.id == RemoteAction.finishedSeenID {
+        let button = RemoteCardCTAButton(cta: cta, state: actionsModel.state,
+            action: action, running: action != nil && pending != nil && actionsModel.state.pending?.actionID == action?.id) {
+                if let action, action.id == RemoteAction.finishedSeenID {
                     Task { await actionsModel.perform(card: card, action: action) }
                 } else { onOpenCTA?(cta) }
             }
@@ -613,7 +629,7 @@ struct RemoteCardView: View {
                 dependencyBadge
                 newReviewBadge
             }
-            if card.hasAgentContext == true, let actionsModel {
+            if card.hasAgentContext == true {
                 RemoteAgentContextBadge(card: card, model: actionsModel, editor: $agentContextEditor)
             }
         }
@@ -680,7 +696,7 @@ struct RemoteCardView: View {
         RemoteCardReference {
             if !card.project.isEmpty {
                 RemoteRepositoryLabel(name: card.repositoryName, path: card.project,
-                    service: actionsModel?.showsRepositoryService == true ? card.service : nil)
+                    service: showsRepositoryService ? card.service : nil)
             }
         } metadata: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -878,7 +894,7 @@ struct RemoteCardView: View {
     private func activityText(_ status: String, since startedAt: Date?) -> some View {
         HStack(spacing: 5) {
             Text(verbatim: status)
-            if let startedAt, let actionsModel {
+            if let startedAt {
                 RemoteDeadlineTimeline(nextChange: actionsModel.nextConnectionChange(after:)) { now in
                     if actionsModel.connectionStatus(now: now) == .connected {
                         Text(startedAt, style: .timer).monospacedDigit()
