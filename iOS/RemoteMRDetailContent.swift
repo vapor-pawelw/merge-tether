@@ -351,6 +351,7 @@ private struct RemoteDiscussionCard: View {
     var onChooseCommentOrigin: ((RemoteCommentOriginRequest) -> Void)? = nil
     var initiallyExpanded = false
     @State private var expansion: Bool?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private let expandButtonSize: CGFloat = 44
     private var expanded: Bool { expansion ?? initiallyExpanded }
     private var color: Color {
@@ -406,9 +407,6 @@ private struct RemoteDiscussionCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 threadStatus
-                    .padding(.trailing, expandButtonSize + 8)
-                    .frame(minHeight: expandButtonSize, alignment: .leading)
-                    .overlay(alignment: .trailing) { expandButton }
                 threadPublicationMenu
             }
             if let location = thread.location { RemoteDiscussionLocationLabel(full: location) }
@@ -422,25 +420,44 @@ private struct RemoteDiscussionCard: View {
         }
     }
 
-    private var threadStatus: some View {
-        StatusFlowLayout {
-            Label(state, systemImage: thread.state == .resolved ? "checkmark.bubble" : "bubble.left")
-                .font(.caption.weight(.medium)).foregroundStyle(color)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(color.opacity(0.07), in: Capsule())
-            if let feedback = thread.feedback { feedbackBadge(feedback) }
-            if thread.showsPublishedReply {
-                Text(replyTitle).font(.caption).foregroundStyle(Color.blue)
-                    .accessibilityHint(Text(.RemoteDetail.remoteDetailReplyPublishedHelp))
+    @ViewBuilder private var threadStatus: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            HStack(spacing: 8) {
+                stateBadge.labelStyle(.titleOnly)
+                Spacer(minLength: 0)
+                expandButton
             }
-            if thread.draftCount > 0 {
-                HStack(spacing: 5) {
-                    Label(.RemoteDetail.remoteDetailDraft, systemImage: "square.and.pencil")
-                    Text(thread.draftCount, format: .number)
-                }.font(.caption).foregroundStyle(.tint)
+            StatusFlowLayout { threadIndicators }
+                .labelStyle(.titleOnly)
+        } else {
+            StatusFlowLayout {
+                stateBadge
+                threadIndicators
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, expandButtonSize + 8)
+            .frame(minHeight: expandButtonSize, alignment: .leading)
+            .overlay(alignment: .trailing) { expandButton }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var stateBadge: some View {
+        Label(state, systemImage: thread.state == .resolved ? "checkmark.bubble" : "bubble.left")
+            .font(.caption.weight(.medium)).foregroundStyle(dynamicTypeSize.isAccessibilitySize ? Color.primary : color)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(color.opacity(0.07), in: Capsule())
+    }
+
+    @ViewBuilder private var threadIndicators: some View {
+        if let feedback = thread.feedback { feedbackBadge(feedback) }
+        if thread.showsPublishedReply {
+            Text(replyTitle).font(.caption).foregroundStyle(Color.blue)
+                .accessibilityHint(Text(.RemoteDetail.remoteDetailReplyPublishedHelp))
+        }
+        if thread.draftCount > 0 {
+            Label(.Board.boardCompactDrafts(thread.draftCount), systemImage: "square.and.pencil")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder private var threadPublicationMenu: some View {
@@ -534,8 +551,10 @@ private struct RemoteDiscussionCard: View {
         if let badge {
             let explanation: LocalizedStringResource = feedback == .addressed
                 ? .RemoteDetail.remoteDetailFeedbackAddressedHelp : .RemoteDetail.remoteDetailFeedbackHelp
-            Label(badge.title, systemImage: badge.symbol).font(.caption.weight(.medium)).foregroundStyle(badge.color)
-                .padding(.horizontal, 7).padding(.vertical, 3).background(badge.color.opacity(0.08), in: Capsule())
+            Label(badge.title, systemImage: badge.symbol).font(.caption.weight(.medium))
+                .foregroundStyle(dynamicTypeSize.isAccessibilitySize ? Color.primary : badge.color)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(badge.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHint(Text(explanation))
         }
     }

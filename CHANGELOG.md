@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On large boards, iPhone and iPad now check individual actions, reviewer searches and edits without copying every card.
 - On iPhone and iPad, long draft lists open at the first comment and load more as you scroll, including replies inside discussions. Regeneration buttons share a single check of the available drafts.
 - On iPhone and iPad, draft buttons move below the label when space is tight. Selection, publication and regeneration controls turn off when the board expires.
-- On iPhone and iPad, long names, dates and comment menus fit within discussions and draft replies. Tap a file name to read and copy the full path, including the line number.
+- On iPhone and iPad, long names, dates, status labels and comment menus fit within discussions and draft replies. Draft counts use the correct plural forms. Tap a file name to read and copy the full path, including the line number.
 - On iPhone and iPad, the board waits for the connection to be ready and keeps its refresh schedule after a brief interruption, avoiding duplicate requests.
 - On iPhone and iPad, refreshing the board prepares each column in one pass and skips rebuilding unchanged cards when only the last update time changes.
 - On iPhone and iPad, card headers wrap long names and repository references around the available actions. Drafts and hidden cards have clearer text, and Restore stays within the card at large text sizes.
