@@ -257,8 +257,7 @@ struct RemoteDraftRegenerationTargets {
     private var approvalConfirmation: ApprovalConfirmation?
     private(set) var expiredApprovalCardID: String?
     private var lastPersonalApproval: (id: UUID, kind: RemoteActionKind)?
-    @ObservationIgnored private var reviewerSearch: RemoteReviewerSearch?
-    @ObservationIgnored private var reviewerResults: RemoteReviewerResults?
+    @ObservationIgnored private var reviewerSearch: (request: RemoteReviewerSearch, read: AsyncStream<RemoteReviewerResults>.Continuation)?
     @ObservationIgnored private var reviewerAvatars: (request: RemoteReviewerSearch, urls: Set<URL>)?
 
     var completedPersonalApproval: RemoteActionKind? {
@@ -506,10 +505,11 @@ struct RemoteDraftRegenerationTargets {
                     return
                 }
                 if message.type == .reviewerResults {
-                    if let result = message.reviewerResults, let search = self.reviewerSearch, result.id == search.id,
-                       let board = self.state.board, search.matches(board) {
-                        self.reviewerResults = result
-                        self.reviewerAvatars = (search, Set(result.avatarThumbnailURLs))
+                    if let result = message.reviewerResults, let search = self.reviewerSearch, result.id == search.request.id,
+                       let board = self.state.board, search.request.matches(board),
+                       case .enqueued = search.read.yield(result) {
+                        search.read.finish()
+                        self.reviewerAvatars = (search.request, Set(result.avatarThumbnailURLs))
                         self.pruneAvatarThumbnails()
                     }
                     return
@@ -523,6 +523,9 @@ struct RemoteDraftRegenerationTargets {
                         self.acceptedCardChange = nil
                     }
                     if let board = self.state.board {
+                        if let search = self.reviewerSearch, !search.request.matches(board) {
+                            self.finishReviewerSearch()
+                        }
                         self.rememberViewedCommentOriginContext(on: board)
                         if board.partial, board.refreshing != true {
                             if let edit = self.queuedCommentOrigins.first, edit.context.belongs(to: board) {
@@ -1040,28 +1043,36 @@ struct RemoteDraftRegenerationTargets {
         }
         return result
     }
+    private func finishReviewerSearch() {
+        reviewerSearch?.read.finish()
+        reviewerSearch = nil
+    }
+
     func searchReviewers(card: RemoteCard, action: RemoteAction, query: String) async throws -> [ReviewerCandidate] {
+        try Task.checkCancellation()
         guard state.isConnected(now: now()), let board = state.board, let connection else { throw RemoteProtocolError.invalid }
         let request = RemoteReviewerSearch(board: board, card: card, action: action, query: query)
         guard request.matches(board) else { throw RemoteProtocolError.invalid }
-        let revision = connectionRevision
-        reviewerSearch = request
-        reviewerResults = nil
+        finishReviewerSearch()
+        let (responses, read) = AsyncStream<RemoteReviewerResults>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        reviewerSearch = (request, read)
         defer {
-            if reviewerSearch == request { reviewerSearch = nil; reviewerResults = nil }
+            if reviewerSearch?.request.id == request.id { finishReviewerSearch() }
         }
         try await connection.send(.init(type: .reviewerSearch, cachedAvatarURLs: Array(avatarThumbnails.keys.prefix(64)),
             reviewerSearch: request))
-        let deadline = ContinuousClock.now + .seconds(18)
-        while ContinuousClock.now < deadline, revision == connectionRevision, reviewerSearch == request {
-            try Task.checkCancellation()
-            if let results = reviewerResults {
-                guard let candidates = results.candidates else { throw RemoteProtocolError.invalid }
-                return candidates
-            }
-            try await Task.sleep(for: .milliseconds(75))
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(18)) } catch { return }
+            read.finish()
         }
-        throw RemoteProtocolError.invalid
+        defer { timeout.cancel() }
+        var iterator = responses.makeAsyncIterator()
+        let results = await iterator.next()
+        try Task.checkCancellation()
+        guard reviewerSearch?.request.id == request.id, state.isConnected(now: now()),
+              let current = state.board, request.matches(current),
+              let candidates = results?.candidates else { throw RemoteProtocolError.invalid }
+        return candidates
     }
 
     func changeReviewers(_ changes: [ReviewerChange], card: RemoteCard, action: RemoteAction) async -> RemoteCommandResult.Status {
@@ -1105,6 +1116,7 @@ struct RemoteDraftRegenerationTargets {
     // MARK: - MR agent context
 
     private func resetEditorReads() {
+        finishReviewerSearch()
         supportsBusinessDecisions = false
         for read in decisionReads.values { read.finish() }
         decisionReads.removeAll()

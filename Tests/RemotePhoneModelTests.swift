@@ -386,13 +386,7 @@ import MergeTetherRemote
         let f = try PhoneFixture(), model = f.model
         let avatar = try #require(URL(string: "https://gitlab.example.org/reviewer.png"))
         let unrelated = try #require(URL(string: "https://gitlab.example.org/unrelated.png"))
-        let action = RemoteAction(id: "editReviewers", kind: .editReviewers, token: "edit")
-        var board = f.board
-        board.lanes[0].cards[0].actions = [action]
-        model.connect()
-        await model.refresh()
-        await f.reply(board: board, capabilities: [RemoteMessage.reviewerBatchCapability])
-        let transport = f.transports[0]
+        let (board, action, transport) = await f.connectWithReviewerEditing()
         let candidate = ReviewerCandidate(id: 7, name: "Alice", username: "alice", avatarURL: avatar)
         transport.onReviewerSearch = { [weak transport] request in
             await transport?.onMessage?(.init(type: .reviewerResults,
@@ -411,6 +405,73 @@ import MergeTetherRemote
         #expect(model.avatarThumbnails == [avatar: jpeg])
         model.disconnect()
         #expect(model.avatarThumbnails.isEmpty)
+    }
+
+    @Test func reviewerSearchRejectsAReplyWhenTheCardChangesBeforeDelivery() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let (board, action, transport) = await f.connectWithReviewerEditing()
+        transport.onReviewerSearch = { [weak transport] request in
+            let candidate = ReviewerCandidate(id: 7, name: "Alice", username: "alice")
+            await transport?.onMessage?(.init(type: .reviewerResults,
+                reviewerResults: .init(id: request.id, candidates: [candidate])))
+            // The refreshed card no longer allows reviewer changes by the time the editor resumes.
+            var changed = board
+            changed.lanes[0].cards[0].actions = []
+            await model.refresh()
+            await f.reply(board: changed)
+        }
+        defer { transport.onReviewerSearch = nil }
+        do {
+            _ = try await model.searchReviewers(card: board.cards[0], action: action, query: "alice")
+            Issue.record("The editor received results for an obsolete action")
+        } catch RemoteProtocolError.invalid {}
+        #expect(transport.sent.contains { $0.reviewerSearch != nil })
+    }
+
+    @Test func reviewerSearchAcceptsOnlyTheFirstResponseForTheLatestQuery() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let (board, action, transport) = await f.connectWithReviewerEditing()
+        let card = board.cards[0]
+        let first = Task { try? await model.searchReviewers(card: card, action: action, query: "a") }
+        defer { first.cancel() }
+        let previous = try await transport.waitForReviewerSearch()
+        let candidate = ReviewerCandidate(id: 7, name: "Alice", username: "alice")
+        transport.onReviewerSearch = { [weak transport] request in
+            await transport?.onMessage?(.init(type: .reviewerResults,
+                reviewerResults: .init(id: previous.id, candidates: [])))
+            await transport?.onMessage?(.init(type: .reviewerResults,
+                reviewerResults: .init(id: request.id, candidates: [candidate])))
+            await transport?.onMessage?(.init(type: .reviewerResults,
+                reviewerResults: .init(id: request.id, candidates: [])))
+        }
+        let current = try await model.searchReviewers(card: card, action: action, query: "alice")
+        #expect(current == [candidate])
+        #expect(await first.value == nil)
+    }
+
+    @Test func cancellingAReviewerSearchLeavesTheNextQueryUsable() async throws {
+        let f = try PhoneFixture(), model = f.model
+        let (board, action, transport) = await f.connectWithReviewerEditing()
+        let card = board.cards[0]
+        let search = Task { try await model.searchReviewers(card: card, action: action, query: "a") }
+        defer { search.cancel() }
+        let cancelled = try await transport.waitForReviewerSearch()
+        search.cancel()
+        do {
+            _ = try await search.value
+            Issue.record("A cancelled reviewer search returned candidates")
+        } catch is CancellationError {}
+        let candidate = ReviewerCandidate(id: 8, name: "Bob", username: "bob")
+        transport.onReviewerSearch = { [weak transport] request in
+            Task { @MainActor in
+                await transport?.onMessage?(.init(type: .reviewerResults,
+                    reviewerResults: .init(id: cancelled.id, candidates: [])))
+                await transport?.onMessage?(.init(type: .reviewerResults,
+                    reviewerResults: .init(id: request.id, candidates: [candidate])))
+            }
+        }
+        let next = try await model.searchReviewers(card: card, action: action, query: "bob")
+        #expect(next == [candidate])
     }
 
     @Test func phoneKeepsOnlyBoundedThumbnailsForTheAcceptedBoard() async throws {
@@ -1837,6 +1898,15 @@ import MergeTetherRemote
         board.lanes[0].cards[0].actions = [.init(id: "approve", kind: .approve, token: "approval-token")]
         return board
     }
+    func connectWithReviewerEditing() async -> (RemoteBoard, RemoteAction, PhoneTransport) {
+        let action = RemoteAction(id: "editReviewers", kind: .editReviewers, token: "edit")
+        var board = self.board
+        board.lanes[0].cards[0].actions = [action]
+        model.connect()
+        await model.refresh()
+        await reply(board: board, capabilities: [RemoteMessage.reviewerBatchCapability])
+        return (board, action, transports[0])
+    }
     func reply(board supplied: RemoteBoard? = nil, capabilities: [String]? = nil) async {
         let transport = transports.last!
         await transport.onMessage?(.init(type: .snapshot, challenge: transport.sent.last?.challenge, board: supplied ?? board, capabilities: capabilities))
@@ -1854,6 +1924,11 @@ import MergeTetherRemote
     var onDecisionRequest: ((UUID, RemoteBusinessDecisionRequest) async -> Void)?
     var sendBarrier: CheckedContinuation<Void, any Error>?
     var suspendSend = false
+    func waitForReviewerSearch() async throws -> RemoteReviewerSearch {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while sent.last?.reviewerSearch == nil, ContinuousClock.now < deadline { await Task.yield() }
+        return try #require(sent.last?.reviewerSearch)
+    }
     func start() {}
     func stop() { stopped = true; onStatus?(false, false) }
     func send(_ message: RemoteMessage) async throws {
