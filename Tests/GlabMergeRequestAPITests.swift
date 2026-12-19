@@ -669,3 +669,41 @@ struct GlabMergeRequestAPITests {
         #expect(FileManager.default.fileExists(atPath: executable.path + "-merged") == expectMerge)
     }
 }
+
+extension GlabMergeRequestAPITests {
+    @Test(arguments: ["assigned", "missingAssignees", "differentHead", "retargeted", "differentAuthor"])
+    func duplicateOwnershipListingsPreserveOnlyMatchingMergeQueueEvidence(_ scenario: String) async throws {
+        let suite = "OwnedQueueEvidence.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.treatAssignedMergeRequestsAsOwn = true
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: host, username: "alice")
+        glab.ownershipSettings = settings
+        let original = assignmentRequest(iid: 12, authored: true)
+        var duplicate = try #require(JSONSerialization.jsonObject(with: Data(original.utf8)) as? [String: Any])
+        duplicate["merge_when_pipeline_succeeds"] = true
+        duplicate["labels"] = ["other-response"]
+        if scenario == "missingAssignees" { duplicate["assignees"] = nil }
+        if scenario == "differentHead" { duplicate["sha"] = String(repeating: "f", count: 40) }
+        if scenario == "retargeted" { duplicate["target_branch"] = "release" }
+        if scenario == "differentAuthor" { duplicate["author"] = ["id": 4, "username": "other", "name": "Other"] }
+        var unassigned = duplicate
+        unassigned["iid"] = 13
+        unassigned["web_url"] = "https://\(host)/group/repo/-/merge_requests/13"
+        unassigned["assignees"] = nil
+        gitlab.handler = { call in
+            if call.endpoint.contains("scope=created_by_me") { return InMemoryGitLab.output("[\(original)]") }
+            if call.endpoint.contains("assignee_id=8") { return try InMemoryGitLab.json([duplicate, unassigned]) }
+            return try gitlab.unexpected(call)
+        }
+
+        let owned = try await glab.fetchOwnedMergeRequests(userID: 8, host: host)
+
+        #expect(owned.map(\.iid) == [12])
+        #expect(owned.first?.labels == [])
+        #expect(owned.first?.hasQueuedMerge == ["assigned", "missingAssignees"].contains(scenario))
+    }
+}

@@ -212,7 +212,7 @@ struct ChangeRequest: Codable, Sendable {
     let hasConflicts: Bool?
     let labels: [String]
     let blockingDiscussionsResolved: Bool?
-    let mergeWhenPipelineSucceeds: Bool?
+    var mergeWhenPipelineSucceeds: Bool?
     let headPipeline: Pipeline?
     let reviewers: [Todo.Author]?
     let assignees: [Todo.Author]?

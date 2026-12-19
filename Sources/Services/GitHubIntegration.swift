@@ -73,9 +73,9 @@ extension GitHubProvider {
         try await search(.authored, host: host)
     }
 
-    func fetchAssignedMergeRequests(userID: Int, host: String) async throws -> [ChangeRequest] {
+    func fetchAssignmentCandidates(userID: Int, host: String) async throws -> [ChangeRequest] {
         guard userID > 0, service.ownershipSettings?.treatAssignedMergeRequestsAsOwn == true else { return [] }
-        return try await search(.assigned, host: host).filter { $0.assignees?.contains { $0.id == userID } == true }
+        return try await search(.assigned, host: host)
     }
 
     func fetchReviewAssignedMergeRequests(userID: Int, host: String) async throws -> [ChangeRequest] {
