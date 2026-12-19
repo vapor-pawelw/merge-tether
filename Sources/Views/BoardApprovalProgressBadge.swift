@@ -49,11 +49,9 @@ struct BoardApprovalProgressBadge: View {
         progress?.viewerApproval(username: viewerUsername, reviewers: reviewers ?? [], isOwnMergeRequest: isOwnMergeRequest)
     }
     private var assignedReviewerCount: Int? { MergeRequestApprovalProgress.assignedReviewerCount(reviewers) }
-    private var satisfied: Bool {
-        progress?.isSatisfied ?? false
-    }
     var approvalColor: ApprovalBadgeColor {
-        .init(received: progress?.completed ?? 0, required: progress?.required, isSatisfied: satisfied)
+        .init(received: progress?.completed ?? 0, required: progress?.required,
+              requirementsSatisfied: progress?.requirementsSatisfied)
     }
     private var requiredApprovalPending: Bool {
         guard let progress, progress.required > 0 else { return false }
@@ -79,24 +77,20 @@ struct BoardApprovalProgressBadge: View {
     }
 
     var body: some View {
-        if personalAction != nil || reviewerEditing != nil || automaticApprovalOff
-            || (progress.map { $0.required > 0 || $0.completed > 0 } ?? true)
-            || viewerApproval != nil || assignedReviewerCount != nil {
-            if readOnly {
-                badge
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(label)
-                    .help(label)
-            } else {
-                interactiveBadge
-            }
+        if readOnly {
+            badge
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .help(label)
+        } else {
+            interactiveBadge
         }
     }
 
     private var badge: some View {
         HStack(spacing: 4) {
             HStack(spacing: 3) {
-                Image(systemName: satisfied ? "checkmark.seal.fill" : "checkmark.seal").accessibilityHidden(true)
+                Image(systemName: approvalColor.isSatisfied ? "checkmark.seal.fill" : "checkmark.seal").accessibilityHidden(true)
                 if let progress, progress.required == 0 {
                     Text(verbatim: "\(progress.completed)")
                 } else if let progress {

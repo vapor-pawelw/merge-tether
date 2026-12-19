@@ -6,8 +6,9 @@ import Testing
 @MainActor struct BoardApprovalProgressTests {
     @Test func usesSecondaryColorWhenApprovalProgressIsUnknown() {
         let environment = EnvironmentValues()
-        #expect(BoardApprovalProgressBadge(progress: nil).approvalColor.resolve(in: environment)
-            == Color.secondary.resolve(in: environment))
+        let color = BoardApprovalProgressBadge(progress: nil).approvalColor
+        #expect(!color.isSatisfied)
+        #expect(color.resolve(in: environment) == Color.secondary.resolve(in: environment))
     }
 
     @Test(arguments: [ColorScheme.light, .dark])
@@ -19,7 +20,7 @@ import Testing
             ? Color(red: 0.79, green: 0.70, blue: 0.32)
             : Color(red: 0.46, green: 0.38, blue: 0.04)
         let cases: [(Int, Int, Color)] = [
-            (0, 0, .secondary),
+            (0, 0, .green),
             (1, 0, .green),
             (0, 2, .secondary),
             (1, 100, orange),
@@ -44,14 +45,21 @@ import Testing
         var progress = try #require(MergeRequestApprovalProgress(completed: completed, required: 7))
         progress.requirementsSatisfied = false
         let environment = EnvironmentValues()
-        let actual = BoardApprovalProgressBadge(progress: progress).approvalColor.resolve(in: environment)
-        #expect(actual == Color.green.resolve(in: environment))
+        let color = BoardApprovalProgressBadge(progress: progress).approvalColor
+        #expect(!color.isSatisfied)
+        #expect(color.resolve(in: environment) == Color.green.resolve(in: environment))
     }
 
-    @Test func hidesTheCounterWhenGitLabRequiresNoApprovals() {
-        let view = NSHostingView(rootView: BoardApprovalProgressBadge(
-            progress: MergeRequestApprovalProgress(completed: 0, required: 0)))
-        #expect(view.fittingSize == .zero)
+    @Test(arguments: [true, false])
+    func showsZeroOptionalApprovalsLikeAMetRequirement(readOnly: Bool) throws {
+        var progress = try #require(MergeRequestApprovalProgress(completed: 0, required: 0))
+        progress.requirementsSatisfied = true
+        let badge = BoardApprovalProgressBadge(progress: progress, readOnly: readOnly)
+        let met = BoardApprovalProgressBadge(progress: .init(completed: 2, required: 2))
+        let environment = EnvironmentValues()
+        #expect(NSHostingView(rootView: badge).fittingSize.width > 0)
+        #expect(badge.approvalColor.isSatisfied && met.approvalColor.isSatisfied)
+        #expect(badge.approvalColor.resolve(in: environment) == met.approvalColor.resolve(in: environment))
     }
 
     @Test func showsRequiredAndUnknownCounters() {
@@ -136,11 +144,10 @@ import Testing
 
     @Test func showsAnApprovalThatNoLongerCountsEvenWithoutRequiredApprovals() {
         let value = progress(approvedBy: [], resetFor: [me], completed: 0, required: 0)
-        let hidden = NSHostingView(rootView: BoardApprovalProgressBadge(progress: value))
+        let plain = NSHostingView(rootView: BoardApprovalProgressBadge(progress: value))
         let reviewed = NSHostingView(rootView: BoardApprovalProgressBadge(progress: value,
             viewerUsername: "me", isOwnMergeRequest: false))
-        #expect(hidden.fittingSize == .zero)
-        #expect(reviewed.fittingSize.width > 0)
+        #expect(reviewed.fittingSize.width > plain.fittingSize.width)
     }
 
     private func row(author: String, isAuthored: Bool) throws -> MergeRequestBoardSnapshot.Row {

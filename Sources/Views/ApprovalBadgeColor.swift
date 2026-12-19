@@ -3,7 +3,13 @@ import SwiftUI
 struct ApprovalBadgeColor: ShapeStyle {
     let received: Int
     let required: Int?
-    let isSatisfied: Bool
+    let requirementsSatisfied: Bool?
+
+    // Both apps show a filled seal when no approvals are required, even before anyone approves.
+    var isSatisfied: Bool {
+        guard let required, required == 0 || received > 0 else { return false }
+        return requirementsSatisfied ?? (received >= required)
+    }
 
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
         if isSatisfied { return Color.green.resolve(in: environment) }

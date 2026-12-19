@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On Mac, iPhone and iPad, requests with no required approvals show a green zero and the same filled checkmark as requests that meet their approval requirements.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.
 - On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.
 - In pull request details on Mac, you can discard an empty pending GitHub review that blocks approval. MergeTether checks for new drafts before discarding it.
