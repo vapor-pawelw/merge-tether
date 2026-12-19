@@ -624,8 +624,11 @@ enum AssistantAutomationRunner {
         var pipelineDiagnosis: ForeignPipelineDiagnosis?
         var estimatedRepositoryBytes: Int64?
         var dependsOnAssignment = false
-        if foreignDiagnosis || jobCoordinator == nil || configurationSnapshot != nil || blockerDiagnosis != nil || reviewAssignment != nil
-            || (reviewRetry != nil && glab != nil) {
+        // A routed diagnosis needs the source head even when the caller supplied
+        // a coordinator. A reservation alone only identifies the pipeline.
+        let needsPipelineHead = diagnosesPipeline && pipelineReservation != nil && expectedHeadSHA == nil
+        if foreignDiagnosis || needsPipelineHead || jobCoordinator == nil || configurationSnapshot != nil
+            || blockerDiagnosis != nil || reviewAssignment != nil || (reviewRetry != nil && glab != nil) {
             let service = try settings.workerService(host: work.host, requestURL: mergeRequestURL, supplied: glab)
             let snapshot: (request: GitLabMergeRequest, user: GitLabAuthenticatedUser)
             do {

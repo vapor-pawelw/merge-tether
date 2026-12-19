@@ -1,6 +1,7 @@
 import Foundation
 
-/// Reconciles presentation from current evidence without rewriting a worker's recorded result.
+/// The board, To-Do reconciliation and the merge gate retire the same CI-only failures.
+/// This never changes the worker result or releases its reservation.
 enum PipelineJobReconciliation {
     static func matchingDetails(_ displayed: GitLabMergeRequest?, details: GitLabMergeRequest?,
                                 checkedAt: Date?, job: AssistantAutomationRunner.Handoff?) -> GitLabMergeRequest? {
@@ -26,13 +27,30 @@ enum PipelineJobReconciliation {
         [.success, .running, .pending, .created, .preparing, .waitingForResource].contains(status)
     }
 
+    /// A build notification records where the work came from. A reviewer's note is separate work.
+    private static func hasOnlyPipelineEvents(_ job: AssistantAutomationRunner.Handoff,
+                                              request: GitLabMergeRequest) -> Bool {
+        guard let events = job.feedbackTodos, !events.isEmpty else { return true }
+        guard job.taskIntent == .pipelineDiagnosis, job.workflow == .followUp,
+              job.mergeRequestURL == request.webURL, job.draftRepair == nil,
+              job.execution?.pendingWorkerAudit == nil, job.execution?.remoteEffects?.isEmpty != false,
+              job.execution?.businessDecisionNoteIDs?.isEmpty != false,
+              let pipeline = request.headPipeline, pipeline.status == .success,
+              pipeline.projectID == request.projectID,
+              EvidenceContext.sameHead(pipeline.sha, request.sha) else { return false }
+        return events.allSatisfy {
+            $0.action == .buildFailed && $0.linkedNoteID == nil
+                && $0.targetURL.gitLabTodoMergeRequestURL(host: job.key.work.host, iid: request.iid) == request.webURL
+        }
+    }
+
     static func isObsolete(_ job: AssistantAutomationRunner.Handoff?, request: GitLabMergeRequest?) -> Bool {
         guard let job, let request, let prior = job.pipelineReservation,
               let state = job.operationalExecution?.state, !state.isActive,
               [.blocked, .failed, .interrupted, .cancelled].contains(state),
               !job.allowsPush, job.workflow != .review, job.reviewModel == nil,
               (job.feedbackNoteIDs ?? []).isEmpty, (job.verifiedFeedbackNotes ?? [:]).isEmpty,
-              (job.feedbackTodos ?? []).isEmpty,
+              (job.verifiedFeedbackDigests ?? [:]).isEmpty, hasOnlyPipelineEvents(job, request: request),
               job.key.work.host == prior.host, job.key.work.projectID == prior.projectID,
               job.key.work.iid == prior.mergeRequestIID,
               request.projectID == prior.projectID, request.iid == prior.mergeRequestIID,

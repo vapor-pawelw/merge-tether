@@ -477,3 +477,32 @@ struct StalePipelineJobTests {
         #expect(restored.assistantHandoffs.first { $0.id == stopped.id }?.execution?.state == .blocked)
     }
 }
+
+extension StalePipelineJobTests {
+    @Test(arguments: ["same", "new", "mixed", "otherMR", "linkedNote", "remoteEffect", "decision", "otherTask", "wrongHead"])
+    func onlyAnUnmixedBuildNotificationCanRetireAStoppedDiagnosis(_ scenario: String) throws {
+        let live = try request(pipelineID: scenario == "new" ? 11 : 10)
+        var stopped = job()
+        stopped.taskIntent = scenario == "otherTask" ? nil : .pipelineDiagnosis
+        let target = switch scenario {
+        case "otherMR": live.webURL.deletingLastPathComponent().appending(path: "12/pipelines")
+        case "linkedNote": try #require(URL(string: live.webURL.absoluteString + "#note_42"))
+        default: live.webURL.appending(path: "pipelines")
+        }
+        stopped.feedbackTodos = [.init(id: 1, targetURL: target, actorID: 2, action: .buildFailed, createdAt: .now, updatedAt: nil)]
+        if scenario == "mixed" {
+            stopped.feedbackTodos?.append(.init(id: 2, targetURL: live.webURL, actorID: 2,
+                                                action: .mentioned, createdAt: .now, updatedAt: nil))
+        }
+        if scenario == "remoteEffect" { stopped.execution?.remoteEffects = [.changedDraft] }
+        if scenario == "decision" { stopped.execution?.businessDecisionNoteIDs = [42] }
+        if scenario == "wrongHead" { stopped.expectedHeadSHA = String(repeating: "b", count: 40) }
+
+        let (row, _) = try projection(live, jobs: [stopped], details: live)
+        let blocked = AssistantJobExecution.hasUnfinishedWork(in: [stopped], for: stopped.key.work,
+            username: "me", currentRequest: live)
+        #expect(blocked == !["same", "new"].contains(scenario))
+        #expect(row.stoppedJobNeedsAttention == blocked)
+        #expect(stopped.execution?.state == .blocked)
+    }
+}

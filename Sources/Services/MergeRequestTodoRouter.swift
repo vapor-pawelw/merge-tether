@@ -888,6 +888,9 @@ final class MergeRequestTodoRouter {
                 successfulPipeline = (try? await glab.verifiedSuccessfulPipeline(for: request, host: host)) != nil
                 guard !Task.isCancelled, isCurrent(host, username), glab.accountRevision == revision,
                       matchesCompletionSnapshot(original, job: job) else { continue }
+                if let job, job.pipelineReservation != nil, job.execution?.state != .succeeded {
+                    successfulPipeline = successfulPipeline && PipelineJobReconciliation.isObsolete(job, request: request)
+                }
             }
             let resolvedByState = !request.isOpen
                 || successfulPipeline
@@ -990,7 +993,12 @@ final class MergeRequestTodoRouter {
               current.noteIDs == original.noteIDs, current.state == original.state else { return false }
         let currentJob = original.jobID.flatMap { id in settings.assistantHandoffs.first { $0.id == id } }
         guard currentJob?.id == job?.id && currentJob?.execution?.state == job?.execution?.state else { return false }
-        if let job, job.execution?.state == .blocked {
+        if original.kind == .pipeline, let job {
+            guard let currentJob, currentJob.key == job.key, currentJob.execution == job.execution,
+                  currentJob.expectedHeadSHA == job.expectedHeadSHA, currentJob.taskIntent == job.taskIntent,
+                  currentJob.pipelineReservation == job.pipelineReservation, currentJob.feedbackTodos == job.feedbackTodos,
+                  currentJob.feedbackNoteIDs == job.feedbackNoteIDs else { return false }
+        } else if let job, job.execution?.state == .blocked {
             guard let currentJob, currentJob.key == job.key, currentJob.workflow == job.workflow,
                   currentJob.expectedHeadSHA == job.expectedHeadSHA, currentJob.feedbackNoteIDs == job.feedbackNoteIDs,
                   currentJob.allowsPush == job.allowsPush, currentJob.pipelineReservation == nil,
@@ -1141,6 +1149,7 @@ final class MergeRequestTodoRouter {
         let reservation = try Self.reservePipeline(for: intent, manual: manual,
             treatAssignedMergeRequestsAsOwn: settings.treatAssignedMergeRequestsAsOwn)
         let foreignDiagnosis = intent.kind == .pipeline && workflow == .review
+        let bindHead = intent.kind == .pipeline || intent.reviewAssignment != nil
         let retryOf: UUID? = if manual, intent.kind == .followUp, intent.state == .failed, let previous,
             previous.key.work == work, previous.key.username == intent.target.username, previous.workflow == .followUp,
             let state = previous.execution?.state, !state.isActive, state != .succeeded, state != .feedbackResolved,
@@ -1155,8 +1164,8 @@ final class MergeRequestTodoRouter {
             pipelineReservation: reservation,
             feedbackNoteIDs: intent.noteIDs.sorted(), feedbackTodos: intent.sourceEvents, isReview: intent.kind == .review,
             mrWorkflow: workflow, manual: manual,
-            expectedHeadSHA: foreignDiagnosis || intent.reviewAssignment != nil ? intent.headSHA : nil, jobCoordinator: jobCoordinator,
-            glab: foreignDiagnosis || intent.reviewAssignment != nil ? glab.freshSession() : nil, retryOf: retryOf, taskIntent: taskIntent,
+            expectedHeadSHA: bindHead ? intent.headSHA : nil, jobCoordinator: jobCoordinator,
+            glab: bindHead ? glab.freshSession() : nil, retryOf: retryOf, taskIntent: taskIntent,
             foreignPipeline: foreignDiagnosis ? intent.request.headPipeline : nil, workflowEventKind: intent.workflowEventKind,
             reviewLaunchReasons: intent.reviewLaunchReasons, reviewAssignment: manual ? nil : intent.reviewAssignment)
         transferred = true
