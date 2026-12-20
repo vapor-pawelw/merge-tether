@@ -68,7 +68,7 @@ let project = Project(
     settings: .settings(
         base: [
             "SWIFT_VERSION": "6.0",
-            "MARKETING_VERSION": "2.1.0",
+            "MARKETING_VERSION": "2.2.0",
             "CURRENT_PROJECT_VERSION": "1",
             "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) $(MERGETETHER_BUILD_TIME_CONDITION)",
             "LOCALIZATION_PREFERS_STRING_CATALOGS": "YES",
