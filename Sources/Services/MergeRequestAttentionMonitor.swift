@@ -428,6 +428,7 @@ final class MergeRequestAttentionMonitor {
         verifyActionPrompt: @escaping AutomaticActionPromptVerifier.Verify = AutomaticActionPromptVerifier.verify,
         verifyReReview: ReReviewCoordinator.Verify? = nil,
         verifyAuthorFeedback: ReReviewCoordinator.Verify? = nil,
+        authorFeedbackRetryWait: @escaping ReadOnlyAssessmentRetry.Wait = ReadOnlyAssessmentRetry.wait,
         verificationExecutableResolver: ReReviewVerifier.ExecutableResolver? = nil,
         verifyDraftProofRecovery: @escaping DraftProofRecoveryCoordinator.Verify = {
             try await DraftProofRecoveryVerifier.verify($0, assistant: $1, model: $2)
@@ -526,7 +527,8 @@ final class MergeRequestAttentionMonitor {
             try await ReReviewVerifier.verifySingleAttempt($0, assistant: $1, model: $2, executableResolver: verificationExecutableResolver)
         }
         self.authorFeedbackCoordinator = settings.map { AuthorFeedbackCoordinator(settings: $0, glab: glab,
-            canAutomate: canAutomate, verify: feedbackVerifier, assessmentDirectory: authorFeedbackAssessmentDirectory) }
+            canAutomate: canAutomate, verify: feedbackVerifier, retryWait: authorFeedbackRetryWait,
+            assessmentDirectory: authorFeedbackAssessmentDirectory) }
         self.verifiedReplyDrafts = settings.map { VerifiedAuthorReplyDrafts(settings: $0, glab: glab, directory: followUpDirectory) }
         let feedbackCoordinator = self.authorFeedbackCoordinator
         self.reReviewCoordinator = settings.map { ReReviewCoordinator(settings: $0, glab: glab,

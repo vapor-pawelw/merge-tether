@@ -266,8 +266,10 @@ struct ReReviewVerifierTests {
             #expect(provider == assistant)
             return script
         }
+        let feedbackDelays = RetryDelays()
         let monitor = MergeRequestAttentionMonitor(glab: glab, settings: settings,
-            canAutomate: { _ in true }, verificationExecutableResolver: executableResolver)
+            canAutomate: { _ in true }, authorFeedbackRetryWait: { await feedbackDelays.record($0) },
+            verificationExecutableResolver: executableResolver)
         let coordinator = try #require(monitor.authorFeedbackCoordinator)
         defer { coordinator.cancel() }
         let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(requestJSON.utf8))
@@ -281,6 +283,7 @@ struct ReReviewVerifierTests {
         #expect(coordinator.status(projectID: 1, iid: 2)?.phase == .failed)
         let feedbackAttempts = try String(contentsOf: counter, encoding: .utf8)
         #expect(feedbackAttempts == "3")
+        #expect(await feedbackDelays.values == [.seconds(2), .seconds(8)])
         #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
 
         try Data("0".utf8).write(to: counter)
@@ -288,12 +291,15 @@ struct ReReviewVerifierTests {
         let input = ReReviewVerifier.Input(authorID: 3, headSHA: head, title: request.title, diff: "Synthetic source",
             discussions: discussions, target: .init(host: "gitlab.example.test", projectID: 1, iid: 2,
                 url: request.webURL, expectedUsername: "me"))
+        let standaloneDelays = RetryDelays()
         do {
-            _ = try await ReReviewVerifier.verify(input, assistant: assistant, model: "fixture", executableResolver: executableResolver)
+            _ = try await ReReviewVerifier.run(input, assistant: assistant, model: "fixture", executable: script,
+                retryWait: { await standaloneDelays.record($0) })
             Issue.record("The synthetic failing provider unexpectedly succeeded")
         } catch { #expect(error as? ReReviewVerifier.VerificationError == .failed) }
         let standaloneAttempts = try String(contentsOf: counter, encoding: .utf8)
         #expect(standaloneAttempts == "2")
+        #expect(await standaloneDelays.values == [.seconds(1)])
     }
 
     @Test(arguments: [AutomationAssistant.codex, .claude])
