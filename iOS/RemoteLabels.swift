@@ -16,14 +16,6 @@ extension RemoteCard {
 }
 
 extension RemoteLaneID {
-    func countedTitle(_ count: Int) -> Text {
-        switch self {
-        case .own: Text(.Board.boardLaneOwn(count))
-        case .reviewed: Text(.Board.boardLaneReviewing(count))
-        default: Text(verbatim: "\(String(localized: title)) (\(count.formatted()))")
-        }
-    }
-
     var title: LocalizedStringResource {
         switch self {
         case .ready: .Remote.remoteReady
@@ -31,8 +23,8 @@ extension RemoteLaneID {
         case .todos: .Remote.remoteTodos
         case .drafts: .Remote.remoteDrafts
         case .other: .Remote.remoteOther
-        case .own: .Remote.remoteOwn
-        case .reviewed: .Remote.remoteReviewed
+        case .own: .Board.boardLaneOwn
+        case .reviewed: .Board.boardLaneReviewing
         }
     }
 }

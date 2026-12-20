@@ -931,28 +931,25 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Pokaż czas od otrzymania aktualizacji" } }
       }
     },
-    "board.lane.own.%lld": {
+    "board.lane.own": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "My merge requests (%lld)"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Moje merge requesty (%lld)"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Mine"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Moje"}}
       }
     },
-    "board.lane.reviewing.%lld": {
+    "board.lane.reviewing": {
       "extractionState": "manual",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reviewing (%lld)"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Do przeglądu (%lld)"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Reviewing"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Do przeglądu"}}
+      }
+    },
+    "board.lane.menuEntry.%@.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ · %lld"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%@ · %lld"}}
       }
     },
     "board.lane.ownEmpty": {

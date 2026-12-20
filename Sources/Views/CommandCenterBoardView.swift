@@ -15,8 +15,8 @@ struct CommandCenterBoardView: View {
     private enum Lane: Hashable {
         case own, reviewing
 
-        func title(count: Int) -> LocalizedStringResource {
-            self == .own ? .Board.boardLaneOwn(count) : .Board.boardLaneReviewing(count)
+        var title: LocalizedStringResource {
+            self == .own ? .Board.boardLaneOwn : .Board.boardLaneReviewing
         }
 
         var symbol: String { self == .own ? "arrow.triangle.pull" : "text.magnifyingglass" }
@@ -66,12 +66,14 @@ struct CommandCenterBoardView: View {
     @State private var selected: Selection?
     @State private var showingAdd = false
     @State private var compactLane: Lane = .own
+    @FocusState private var focusedLane: Lane?
     @State private var laneFilters: [Lane: MRBoardLaneFilter] = [:]
     @State private var expandedHiddenLanes: Set<Lane> = []
     @State private var detailPopoverPresented = false
     @State private var dragSession = BoardDragSession<BoardCardDrag>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
 
     private func account(_ owner: TodoMonitorService) -> GlabService.AuthedHost? {
         guard let host = owner.glab.resolvedHost, let username = owner.glab.currentUsername else { return nil }
@@ -372,6 +374,31 @@ struct CommandCenterBoardView: View {
         }
     }
 
+    private func compactLanePicker(selectedCount: Int) -> some View {
+        HStack(spacing: 2) {
+            ForEach([Lane.own, .reviewing], id: \.self) { candidate in
+                let selected = candidate == compactLane
+                let count = selected ? selectedCount : visibleRows(in: candidate, matching: laneFilters[candidate] ?? .init()).count
+                BoardLaneButton(title: candidate.title, count: count, isSelected: selected) {
+                    compactLane = candidate
+                }
+                .focused($focusedLane, equals: candidate)
+            }
+        }
+        .padding(2)
+        .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+        .fixedSize()
+        .onMoveCommand { direction in
+            guard direction == .left || direction == .right else { return }
+            let leading: MoveCommandDirection = layoutDirection == .leftToRight ? .left : .right
+            compactLane = direction == leading ? .own : .reviewing
+            focusedLane = compactLane
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(.Board.boardTitle))
+        .accessibilityIdentifier("command-center.board-lane")
+    }
+
     private func lane(_ lane: Lane, contentWidth: CGFloat, leadingInset: CGFloat, compact: Bool = false) -> some View {
         let reviewing = lane == .reviewing
         let filter = Binding(get: { laneFilters[lane] ?? .init() }, set: { laneFilters[lane] = $0 })
@@ -402,20 +429,12 @@ struct CommandCenterBoardView: View {
             VStack(spacing: 0) {
                 HStack {
                     if compact {
-                        Picker(selection: $compactLane) {
-                            ForEach([Lane.own, .reviewing], id: \.self) { candidate in
-                                let count = candidate == lane ? rows.count
-                                    : visibleRows(in: candidate, matching: laneFilters[candidate] ?? .init()).count
-                                Text(candidate.title(count: count)).tag(candidate)
-                            }
-                        } label: { Text(.Board.boardTitle) }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .fixedSize()
-                        .accessibilityIdentifier("command-center.board-lane")
+                        compactLanePicker(selectedCount: rows.count)
                     } else {
-                        Label { Text(lane.title(count: rows.count)).monospacedDigit() } icon: { Image(systemName: lane.symbol) }
-                            .font(.subheadline.weight(.semibold))
+                        Label {
+                            BoardLaneLabel(title: lane.title, count: rows.count)
+                        } icon: { Image(systemName: lane.symbol) }
+                        .font(.subheadline.weight(.semibold))
                     }
                     Spacer()
                     HStack(spacing: 0) {

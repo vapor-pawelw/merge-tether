@@ -1,22 +1,6 @@
 import SwiftUI
 import MergeTetherRemote
 
-private extension RemoteLaneID {
-    func fittedTitle(_ count: Int) -> some View {
-        let full = countedTitle(count)
-        return ViewThatFits(in: .horizontal) {
-            full.fixedSize()
-            switch self {
-            case .own: Text(.Remote.remoteLaneMine(count))
-            case .reviewed: Text(.Remote.remoteLaneReviews(count))
-            default: full
-            }
-        }
-        .monospacedDigit()
-        .accessibilityLabel(full)
-    }
-}
-
 struct RemoteLaneBoard<Notices: View>: View {
     let lanes: [RemoteLane]
     let singleColumn: Bool
@@ -46,7 +30,10 @@ struct RemoteLaneBoard<Notices: View>: View {
                             if dynamicTypeSize >= .xxLarge || lanes.count > 2 {
                                 lanePicker(lane)
                             } else {
-                                laneSwitch
+                                ViewThatFits(in: .horizontal) {
+                                    laneSwitch
+                                    lanePicker(lane)
+                                }
                             }
                             RemoteLaneFilterMenu(lane: lane.id, selection: filter(for: lane.id),
                                 supportsReviewBoard: supportsReviewBoard)
@@ -88,12 +75,13 @@ struct RemoteLaneBoard<Notices: View>: View {
         return Menu {
             Picker(selection: Binding(get: { current.id }, set: { selectLane($0) })) {
                 ForEach(lanes) { lane in
-                    lane.id.countedTitle(visibleCount(in: lane)).tag(lane.id)
+                    Text(.Board.boardLaneMenuEntry(String(localized: lane.id.title), visibleCount(in: lane)))
+                        .tag(lane.id)
                 }
             } label: { Text(.Board.boardTitle) }
         } label: {
             HStack(spacing: 8) {
-                current.id.fittedTitle(count)
+                BoardLaneLabel(title: current.id.title, count: count, isSelected: true)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .multilineTextAlignment(.leading)
@@ -105,7 +93,8 @@ struct RemoteLaneBoard<Notices: View>: View {
             .frame(minHeight: 44)
             .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
         }
-        .accessibilityLabel(current.id.countedTitle(count))
+        .accessibilityLabel(Text(current.id.title))
+        .accessibilityValue(Text(count, format: .number))
         .accessibilityIdentifier("remote.lane.picker")
     }
 
@@ -113,27 +102,9 @@ struct RemoteLaneBoard<Notices: View>: View {
         let selectedLane = visibleLane ?? lanes.first?.id
         return HStack(spacing: 8) {
             ForEach(lanes) { lane in
-                let selected = lane.id == selectedLane
-                let visibleCount = visibleCount(in: lane)
-                Button {
+                BoardLaneButton(title: lane.id.title, count: visibleCount(in: lane), isSelected: lane.id == selectedLane) {
                     selectLane(lane.id)
-                } label: {
-                    lane.id.countedTitle(visibleCount)
-                        .font(.subheadline.weight(selected ? .bold : .medium))
-                        .monospacedDigit()
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-                        .background(selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.07),
-                                    in: RoundedRectangle(cornerRadius: 12))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(lane.id.countedTitle(visibleCount))
-                .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("remote.lane.switch.\(lane.id.rawValue)")
             }
         }
@@ -191,7 +162,8 @@ private struct RemoteLaneView<Notices: View>: View {
         VStack(alignment: .leading, spacing: 16) {
             if showsHeader {
                 HStack(spacing: 12) {
-                    lane.id.fittedTitle(cards.count).font(.headline)
+                    BoardLaneLabel(title: lane.id.title, count: cards.count)
+                        .font(.headline)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -367,54 +367,6 @@
         }
       }
     },
-    "remote.own": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "My merge requests"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moje merge requesty"
-          }
-        }
-      }
-    },
-    "remote.reviewed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reviewing"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Do przeglądu"
-          }
-        }
-      }
-    },
-    "remote.lane.mine.%lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Mine (%lld)" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Moje (%lld)" } }
-      }
-    },
-    "remote.lane.reviews.%lld": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Reviews (%lld)" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Do oceny (%lld)" } }
-      }
-    },
     "remote.publish": {
       "extractionState": "manual",
       "localizations": {
