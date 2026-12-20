@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- The macOS build is signed ad hoc. If macOS blocks the first launch, use **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
+
+- Connect GitHub.com or GitHub Enterprise with `gh` alongside GitLab. Filter one Mac or phone board by service, handle unread notifications, review pull requests and use the same automation profile for both accounts.
+- Use OpenCode for merge-request jobs, verification and board questions. Select OpenCode and enter a provider/model in **Settings → Agent**.
+
+- Preserve local files that Git ignores, including custom scripts under build folders, when reclaiming an idle checkout.
+
 - Keep repeat reviews scoped to the last verified review when you switch coding agents and the target and requirements still match.
 
 - Large boards on iPhone and iPad skip redraws of unchanged cards and avatars. Opening Details and checking actions no longer require a copy of every card.
@@ -20,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Mac, iPhone and iPad, requests with no required approvals show a green zero and the same filled checkmark as requests that meet their approval requirements.
 - On iPhone and iPad, Details explains how to unlock actions after a command finishes. You can select drafts while reading the result and find each draft’s actions in one menu. Jumping from drafts to Actions no longer stalls on iPad.
 - On Mac, the board reuses attention results while the same set of requests and account data is on screen. This speeds up repeated checks on large boards.
-- In pull request details on Mac, you can discard an empty pending GitHub review that blocks approval. MergeTether checks for new drafts before discarding it.
+- When an empty pending GitHub review blocks approval, Mac Details opens the pull request so you can check and discard the review on GitHub.
 - If you launch MergeTether offline, the Mac app retries the connection in the background and refreshes your selected repositories once it verifies the account.
 - On Mac, **Mark all read** leaves newer GitHub events unread when a thread changes while you’re clearing your inbox.
 - Retry a GitHub merge after a connection failure during the last checks. If the merge was sent and the reply was lost, MergeTether still prevents a duplicate request.
@@ -77,8 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Workers clean up private build output and Flutter package caches after verification, including failed checks. They record Docker images acquired for the run and check whether they can safely remove them.
 - MergeTether removes idle checkouts when a request closes, merges or leaves your board. This also covers historical runs, partial and sparse clones, bare repositories and failed checks. The run folder keeps local edits, unpublished commits and unfinished conflict resolutions.
 
-## 2.1.0 - 2026-12-16
-
+### Changes prepared for 2.1.0
 
 - Publish selected drafts from iPhone and iPad Details using the Mac’s publication checks. Read-only agent work leaves publication available. While an agent prepares drafts, both apps warn you and require one-time confirmation. New arrivals stay private and edits require another review.
 - The companion displays the Mac’s publication outcome and can mark a draft MR ready whenever the same action is eligible on the Mac.
@@ -87,13 +93,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - GitHub PR refreshes request smaller pages and retry the affected page after HTTP 502 or 504. The diagnostics report shows notification status separately from PR refresh status.
 - Start an MR conversation in OpenCode Desktop or OpenCode CLI. Choose the default in **Settings → Agent** or pick either destination from the MR menu.
 
-- Use OpenCode for merge-request jobs, verification and board questions. Select OpenCode and enter a provider/model in **Settings → Agent**.
 - Copy GitHub refresh diagnostics from the warning banner or the Mac board’s More actions menu. The report shows active requests, timings and recent failure reasons.
 - Changes to the agent, its models, reasoning and task timeouts take effect when you close Mac Settings. The Agent banner offers **Apply Now**.
 - Fixed macOS Debug and Release build failures with the Swift 6.3.1 compiler.
 - Show compact, high-contrast GitHub and GitLab logos next to repository names on Mac and phone when both services have board sources.
 - Fixed an intermittent stop when publishing selected comments on Mac while the board was refreshing. Details now checks the discussion you saw against the server and shows how many publications were confirmed and why any stopped.
-- Connect GitHub.com or GitHub Enterprise with `gh` alongside GitLab. Filter one Mac or phone board by service, handle unread notifications, review pull requests and use the same automation profile for both accounts.
 - Choose either service, both or **Skip** during setup. The empty board links directly to **Settings → Connections**. Upgrading keeps the existing GitLab connection.
 - Choose personal repositories, GitHub organizations and GitLab groups, or **Everything** per account. The Mac and phone board, notifications and new automation use those sources. Existing connected accounts keep **Everything**. New accounts start empty. Confirm during setup or choose **Apply** in **Settings → Connections**.
 - See whether `gh` and `glab` are installed before connecting. Sign in through Terminal and return to check the account automatically. GitHub defaults to `github.com` and shows a domain field when you select Enterprise with a custom domain.
