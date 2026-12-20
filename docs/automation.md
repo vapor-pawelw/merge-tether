@@ -652,7 +652,7 @@ default. Turning it off stops issue discovery and hides issue tags on Mac and
 from subsequent iPhone board and detail refreshes. Turning it back on can reuse
 confirmed results.
 
-Mac and iPhone show a tag when a task is in scope. Hover over or click an
+Mac and iPhone show a tag when a task is in scope. Click an
 actionable tag on Mac, or tap it on iPhone, to see the issue references and
 available titles. Use the issue link or the copy control in its row. Copying
 shows a short confirmation. On iPhone, the list also shows the full path for
@@ -746,7 +746,7 @@ The MR Event log records the verifier outcome and reason. A decision may be reus
 
 Each threshold considers active discussions from every participant, including general comments. The review can classify a discussion as having no remaining finding while it is still open in GitLab. The reviewer checks the full exchange and verifies that the concern is addressed for the current MR. An agreed condition for a later rollout can qualify when the follow-up is documented and the MR can safely merge without activating the affected behavior. Substantive concerns from any participant, unmet approval or merge requirements and unresolved uncertainty about major issues still block automatic approval. GitLab's discussion requirements still govern merge. A resolved thread and all its replies are excluded from the review. Resolved discussions remain visible in GitLab. An existing private reply in a resolved thread stays private until you handle it.
 
-When MergeTether automatically approves under a threshold that allows remaining findings, hover over or select the approvals badge on the card or in MR Details to see a note for the approved revision. The local automation event log retains that approval and links to the review run.
+When MergeTether automatically approves under a threshold that allows remaining findings, select the approvals badge on the card or in MR Details to see a note for the approved revision. The local automation event log retains that approval and links to the review run.
 
 Automatic approval also has these requirements.
 

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On Mac, badges for approvals, assignees, issues, dependencies and agent context open on click. Press Escape or click outside to close the popover. Hover over a name or repository to see the username or full path.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
 
 ## 2.2.0 - 2026-12-20

@@ -56,30 +56,6 @@ struct BoardMRReferenceLine: View {
     }
 }
 
-struct MRRepositoryPathPopover: ViewModifier {
-    let path: String
-    var dependencyHelp: Text? = nil
-    @State private var showsPath = false
-
-    func body(content: Content) -> some View {
-        content
-            .contentShape(Rectangle())
-            .onHover { showsPath = $0 && !path.isEmpty }
-            .popover(isPresented: $showsPath, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(verbatim: path).font(.callout.monospaced())
-                    if let dependencyHelp {
-                        dependencyHelp.font(.callout)
-                    }
-                }
-                .foregroundStyle(.primary)
-                .frame(maxWidth: 360, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
-            }
-    }
-}
-
 struct BoardDraftBadge: View {
     var tint: Color = .secondary
 
@@ -109,7 +85,6 @@ struct BoardCardAuthor: View {
         HStack(spacing: 6) {
             PersonLabel(person: author.person, contentOpacity: contentOpacity)
                 .font(.caption).foregroundStyle(.secondary)
-                .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel)
             if !assignees.isEmpty {
                 BoardAssigneesBadge(assignees: assignees.map(\.person), contentOpacity: contentOpacity)
@@ -134,19 +109,9 @@ struct MRDependencyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let iid, summary?.predecessors.isEmpty != false {
-                let numberLabel = service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid))
-                let pathLabel = CodeHostGlyph.repositoryAccessibilityLabel(repositoryPath,
-                    service: showsRepositoryService ? service : nil)
-                referenceLine(Text(verbatim: "\(service.numberPrefix)\(iid)"))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(pathLabel), \(numberLabel)"))
-            } else {
-                let description = description
-                if !description.characters.isEmpty || !repositoryName.isEmpty {
-                    referenceLine(Text(description), hasReference: !description.characters.isEmpty)
-                }
-            }
+            reference
+                .contentShape(Rectangle())
+                .help(referenceHelp)
             if let notice = summary?.notice {
                 Text(verbatim: notice).font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -155,23 +120,39 @@ struct MRDependencyRow: View {
         }
     }
 
-    @ViewBuilder private func referenceLine(_ reference: Text, hasReference: Bool = true) -> some View {
+    @ViewBuilder private var reference: some View {
+        if let iid, summary?.predecessors.isEmpty != false {
+            let numberLabel = service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid))
+            let pathLabel = CodeHostGlyph.repositoryAccessibilityLabel(repositoryPath,
+                service: showsRepositoryService ? service : nil)
+            referenceLine(Text(verbatim: "\(service.numberPrefix)\(iid)"))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(pathLabel), \(numberLabel)"))
+        } else {
+            let description = description
+            if !description.characters.isEmpty || !repositoryName.isEmpty {
+                referenceLine(Text(description), hasReference: !description.characters.isEmpty)
+            }
+        }
+    }
+
+    private func referenceLine(_ reference: Text, hasReference: Bool = true) -> some View {
         let repository = Text(verbatim: repositoryName).foregroundStyle(Color.accentColor)
         let separator = Text(verbatim: repositoryName.isEmpty || !hasReference ? "" : " ")
         let reference = reference.monospacedDigit().foregroundStyle(.secondary)
-        let line = HStack(alignment: .firstTextBaseline, spacing: 4) {
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
             if showsRepositoryService && !repositoryName.isEmpty { CodeHostGlyph(service: service) }
             Text("\(repository)\(separator)\(reference)")
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
                 .opacity(contentOpacity)
         }
+    }
 
-        if repositoryPath.isEmpty {
-            line.help(dependencyHelp ?? Text(verbatim: ""))
-        } else {
-            line.modifier(MRRepositoryPathPopover(path: repositoryPath, dependencyHelp: dependencyHelp))
-        }
+    private var referenceHelp: Text {
+        let path = Text(verbatim: repositoryPath)
+        guard let dependencyHelp else { return path }
+        return repositoryPath.isEmpty ? dependencyHelp : Text("\(path)\n\(dependencyHelp)")
     }
 
     private var dependencyHelp: Text? {

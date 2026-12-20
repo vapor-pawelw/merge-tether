@@ -23,7 +23,7 @@ GROUPS = {
     "presentation": ["MRBoardGroupingTests", "MRHumanActionTests", "MRProgressPresentationTests", "NewReviewIntakeTests",
                      "MergeRequestBoardSnapshotTests", "InboxSnapshotTests", "RemoteBoardAdapterTests",
                      "ConfirmedAttentionSnapshotTests", "UserAttentionTests", "ReviewingContextTests",
-                     "BoardRefreshStateTests", "BoardCardPinTests", "InboxTodoStoreTests",
+                     "BoardRefreshStateTests", "BoardCardPinTests", "BoardBadgePopoverTests", "InboxTodoStoreTests",
                      "MRActivityTimelineTests", "BoardApprovalProgressTests", "CommentReviewSnapshotTests",
                      "AuthorFeedbackCoordinatorTests", "BoardPresentationCacheTests", "CommandCenterDisplayFrameTests",
                      "ConfirmationQueueTests", "MRBoardManualOrderTests", "MRBoardProjectorTests",

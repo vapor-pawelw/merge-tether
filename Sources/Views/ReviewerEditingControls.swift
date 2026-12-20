@@ -72,12 +72,10 @@ struct ReviewerRemovalButton: View {
     let person: ReviewerCandidate
     let revealed: Bool
     let state: ReviewerEditorState
-    var onSelect: () -> Void = {}
     @FocusState private var focused: Bool
 
     var body: some View {
         Button(role: .destructive) {
-            onSelect()
             state.pendingRemoval = person
         } label: {
             Image(systemName: "xmark.circle.fill")

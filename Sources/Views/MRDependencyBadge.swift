@@ -3,56 +3,37 @@ import MergeTetherRemote
 
 struct MRDependencyBadge: View {
     let dependencies: RemoteMRDependencies
+    #if os(iOS)
     @State private var isPresented = false
-    #if os(macOS)
-    @State private var pinned = false
-    @State private var badgeHovered = false
-    @State private var popoverHovered = false
-    @State private var hoverTask: Task<Void, Never>?
     #endif
 
     var body: some View {
         if !dependencies.predecessors.isEmpty || dependencies.notice != nil {
-            badge
-                #if os(macOS)
-                .onHover { badgeHovered = $0; updateHover() }
-                .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-                    popover.onHover { popoverHovered = $0; updateHover() }
-                }
-                .onChange(of: isPresented) { _, visible in
-                    if !visible { hoverTask?.cancel(); popoverHovered = false; pinned = false }
-                }
-                .onDisappear { hoverTask?.cancel(); isPresented = false }
-                #else
-                .popover(isPresented: $isPresented) {
-                    popover.presentationCompactAdaptation(.popover)
-                }
-                #endif
+            badge.accessibilityIdentifier("mr.dependencies.badge")
         }
     }
 
     private var badge: some View {
         let blocked = dependencies.predecessors.contains(where: \.isCurrent)
         let tint: Color = blocked ? .red : .orange
-        return Button {
-            #if os(macOS)
-            hoverTask?.cancel()
-            pinned = true
-            #endif
-            isPresented = true
-        } label: {
-            Text(blocked ? .Board.boardCompactBlocked : .MRDependencies.mrDependenciesBadge)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(tint)
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(tint.opacity(0.12), in: Capsule())
-                .fixedSize()
-                #if os(iOS)
-                .cardMetadataHitArea()
-                #endif
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("mr.dependencies.badge")
+        let label = Text(blocked ? .Board.boardCompactBlocked : .MRDependencies.mrDependenciesBadge)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5).padding(.vertical, 2)
+            .background(tint.opacity(0.12), in: Capsule())
+            .fixedSize()
+        #if os(macOS)
+        let help = dependencies.notice.map { Text(verbatim: $0) }
+            ?? Text(blocked ? .MergeActions.mergeActionsDependencies : .MRDependencies.mrDependenciesLastKnown)
+        return BoardBadgePopover { label } popover: { popover }
+            .help(help)
+        #else
+        return Button { isPresented = true } label: { label.cardMetadataHitArea() }
+            .buttonStyle(.plain)
+            .popover(isPresented: $isPresented) {
+                popover.presentationCompactAdaptation(.popover)
+            }
+        #endif
     }
 
     private var popover: some View {
@@ -106,17 +87,4 @@ struct MRDependencyBadge: View {
         if !predecessor.isCurrent { reasons.append(.MRDependencies.mrDependenciesLastKnown) }
         return reasons.map { String(localized: $0) }.joined(separator: " · ")
     }
-
-    #if os(macOS)
-    private func updateHover() {
-        hoverTask?.cancel()
-        guard !pinned else { return }
-        let hovering = badgeHovered || popoverHovered
-        hoverTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(hovering ? 250 : 180))
-            guard !Task.isCancelled else { return }
-            isPresented = hovering
-        }
-    }
-    #endif
 }

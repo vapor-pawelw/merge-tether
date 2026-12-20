@@ -83,7 +83,9 @@ struct PersonLabel: View {
 
     @Environment(\.gitLabPersonSourceURL) private var sourceURL
     @Environment(\.gitLabViewerUsername) private var viewerUsername
+    #if os(iOS)
     @State private var showsHandle = false
+    #endif
 
     private var profileURL: URL? {
         RemotePerson(name: person.name, username: person.username).profileURL(on: sourceURL)
@@ -119,23 +121,21 @@ struct PersonLabel: View {
 
     @ViewBuilder private func labeled(_ name: String) -> some View {
         #if os(macOS)
+        let help = Text(verbatim: person.handle ?? "")
         Group {
             if let profileURL {
                 Link(destination: profileURL) { content(name).foregroundStyle(Color.accentColor) }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
+                    .help(help)
                     .accessibilityHint(Text(.Board.boardPersonOpenProfile))
             } else {
                 content(name)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
+                    .help(help)
             }
         }
-            .contentShape(Rectangle())
-            .onHover { showsHandle = $0 && person.handle != nil }
-            .popover(isPresented: $showsHandle, arrowEdge: .bottom) {
-                if let handle = person.handle { handlePopover(name, handle: handle) }
-            }
+        .contentShape(Rectangle())
+        .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
         #else
         if let handle = person.handle {
             Button { showsHandle = true } label: {
@@ -159,12 +159,12 @@ struct PersonLabel: View {
         #endif
     }
 
+    #if os(iOS)
     private func handlePopover(_ name: String, handle: String) -> some View {
         HStack(spacing: 10) {
             PersonAvatar(url: person.avatarURL, size: 36, initials: person.initials).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name).font(.headline)
-                #if os(iOS)
                 if let profileURL {
                     Link(destination: profileURL) {
                         Label { Text(verbatim: handle) } icon: { Image(systemName: "arrow.up.right.square") }
@@ -176,9 +176,6 @@ struct PersonLabel: View {
                 } else {
                     handleText(handle)
                 }
-                #else
-                handleText(handle)
-                #endif
             }
         }
         .foregroundStyle(Color.primary)
@@ -189,6 +186,7 @@ struct PersonLabel: View {
         Text(verbatim: handle).font(.callout.monospaced()).foregroundStyle(Color.secondary)
             .textSelection(.enabled)
     }
+    #endif
 }
 
 extension PersonIdentity {

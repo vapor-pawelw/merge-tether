@@ -28,10 +28,6 @@ struct BoardApprovalProgressBadge: View {
     var automaticApprovalOff = false
     var readOnly = false
     @State private var showingPeople = false
-    @State private var pinned = false
-    @State private var badgeHovered = false
-    @State private var peopleHovered = false
-    @State private var hoverTask: Task<Void, Never>?
     @State private var pendingAction: Action?
     @State private var reviewerEditor = ReviewerEditorState()
 
@@ -107,29 +103,17 @@ struct BoardApprovalProgressBadge: View {
     }
 
     private var interactiveBadge: some View {
-        Button {
-            hoverTask?.cancel()
-            pinned = true
-            showingPeople = true
-        } label: {
-            badge
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .help(label)
-        .onHover { badgeHovered = $0; updateHover() }
-        .popover(isPresented: $showingPeople, arrowEdge: .bottom) {
-            approvalPopover.onHover { peopleHovered = $0; updateHover() }
-        }
-        .onChange(of: showingPeople) { _, visible in
-            if !visible {
-                hoverTask?.cancel(); peopleHovered = false; pinned = false
-                reviewerEditor.finishAdding()
+        Button { showingPeople.toggle() } label: { badge }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .help(label)
+            .boardBadgePopover(isPresented: $showingPeople) { approvalPopover }
+            .onChange(of: showingPeople) { _, visible in
+                if !visible { reviewerEditor.finishAdding() }
             }
-        }
-        .onDisappear { hoverTask?.cancel(); showingPeople = false; reviewerEditor.finishAdding() }
-        .modifier(ReviewerSaveErrorAlert(state: reviewerEditor, editorClosed: !showingPeople))
-        .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingAction))
+            .onDisappear { reviewerEditor.finishAdding() }
+            .modifier(ReviewerSaveErrorAlert(state: reviewerEditor, editorClosed: !showingPeople))
+            .modifier(PersonalMRApprovalConfirmation(pendingAction: $pendingAction))
     }
 
     /// Your avatar with a corner glyph, after a divider, so it reads as part of the approvals badge.
@@ -175,7 +159,6 @@ struct BoardApprovalProgressBadge: View {
                     }
                     if let action = personalAction {
                         Button(role: action.change == .remove ? .destructive : nil) {
-                            hoverTask?.cancel()
                             pendingAction = action
                             showingPeople = false
                         } label: { Text(action.change.title) }
@@ -188,7 +171,6 @@ struct BoardApprovalProgressBadge: View {
                             }
                         } else {
                             Button(.Board.boardReviewersAdd) {
-                                pinPeople()
                                 reviewerEditor.startAdding(using: reviewerEditing)
                             }
                             .disabled(reviewerEditor.isSaving)
@@ -215,7 +197,7 @@ struct BoardApprovalProgressBadge: View {
                 }
                 ForEach(people) { person in
                     let assigned = reviewerEditing == nil ? nil : assignedReviewers.first { $0.id == person.id }
-                    BoardApprovalPersonRow(reviewer: assigned, editor: reviewerEditor, onSelect: pinPeople) {
+                    BoardApprovalPersonRow(reviewer: assigned, editor: reviewerEditor) {
                         PersonLabel(person: person.author.person, avatarSize: 20)
                             .font(.callout).foregroundStyle(.primary)
                         if person.id == viewerApproval?.author.id {
@@ -243,22 +225,6 @@ struct BoardApprovalProgressBadge: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: min(360, CGFloat(max(people.count, 1)) * 36 + (progress == nil ? 48 : 0)))
-    }
-
-    private func pinPeople() {
-        hoverTask?.cancel()
-        pinned = true
-    }
-
-    private func updateHover() {
-        hoverTask?.cancel()
-        guard !pinned else { return }
-        let hovering = badgeHovered || peopleHovered
-        hoverTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(hovering ? 250 : 180))
-            guard !Task.isCancelled else { return }
-            showingPeople = hovering
-        }
     }
 }
 
@@ -297,7 +263,6 @@ struct PersonalMRApprovalConfirmation: ViewModifier {
 private struct BoardApprovalPersonRow<Name: View, Status: View>: View {
     let reviewer: ReviewerCandidate?
     let editor: ReviewerEditorState
-    let onSelect: () -> Void
     @ViewBuilder let name: Name
     @ViewBuilder let status: Status
     @State private var hovered = false
@@ -306,7 +271,7 @@ private struct BoardApprovalPersonRow<Name: View, Status: View>: View {
         HStack(spacing: 6) {
             name
             if let reviewer {
-                ReviewerRemovalButton(person: reviewer, revealed: hovered, state: editor, onSelect: onSelect)
+                ReviewerRemovalButton(person: reviewer, revealed: hovered, state: editor)
             }
             Spacer(minLength: 18)
             status

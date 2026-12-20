@@ -25,9 +25,6 @@ struct BoardAssigneesBadge: View {
                 assigneeList
             }
             .fixedSize()
-            #if os(macOS)
-            .boardHeaderControlHover()
-            #endif
             .accessibilityIdentifier("mr.assignees")
             .accessibilityLabel(Text(.Board.boardAssignees))
             .accessibilityValue(Text(assignees.count, format: .number))
