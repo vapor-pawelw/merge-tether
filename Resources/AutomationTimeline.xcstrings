@@ -1,0 +1,309 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "active": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "In progress"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "W toku"}}
+      }
+    },
+    "afterLogin.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign in to %@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do %@"}}
+      }
+    },
+    "approveIfClear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Approve if checks pass"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zatwierdzenie, jeśli brak blokad"}}
+      }
+    },
+    "authorReplied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Author replied"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
+      }
+    },
+    "awaitingReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reply to"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odbiorcy odpowiedzi ·"}}
+      }
+    },
+    "awaitLimit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Wait for limit reset"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odnowienie limitu"}}
+      }
+    },
+    "before": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Previous"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Poprzednio"}}
+      }
+    },
+    "checkAfterCI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check merge if CI passes"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Po sukcesie sprawdzę scalenie"}}
+      }
+    },
+    "checkMerge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check merge requirements"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie warunków scalenia"}}
+      }
+    },
+    "checkResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check result"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ocena wyniku"}}
+      }
+    },
+    "checkReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie review"}}
+      }
+    },
+    "conflicts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Resolve conflicts"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Rozwiązywanie konfliktów"}}
+      }
+    },
+    "discussions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check discussions"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Kontrola dyskusji"}}
+      }
+    },
+    "discussionsChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Discussion changed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana w dyskusji"}}
+      }
+    },
+    "failedCI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pipeline failed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Błąd pipeline’u"}}
+      }
+    },
+    "failure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "CI"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "CI"}}
+      }
+    },
+    "feedback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Address feedback"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Praca nad uwagami"}}
+      }
+    },
+    "inspectCI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Investigate failure"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź przyczynę"}}
+      }
+    },
+    "manualApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Manual approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ręczne zatwierdzenie"}}
+      }
+    },
+    "mergeRequested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Merge requested"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zlecono scalenie"}}
+      }
+    },
+    "newCommit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New commit"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit"}}
+      }
+    },
+    "next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Next"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dalej"}}
+      }
+    },
+    "noFindings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No objections"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Brak zastrzeżeń"}}
+      }
+    },
+    "now": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Now"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Teraz"}}
+      }
+    },
+    "paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Paused"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wstrzymano"}}
+      }
+    },
+    "pipeline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check CI"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie CI"}}
+      }
+    },
+    "queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Queued"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "W kolejce"}}
+      }
+    },
+    "review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Code review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przegląd kodu"}}
+      }
+    },
+    "reviewComments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review comments"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Oceń komentarze"}}
+      }
+    },
+    "reviewDrafts.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Review %lld draft"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Review %lld drafts"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Oceń %lld szkic"}},
+              "few": {"stringUnit": {"state": "translated", "value": "Oceń %lld szkice"}},
+              "many": {"stringUnit": {"state": "translated", "value": "Oceń %lld szkiców"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Oceń szkice (%lld)"}}
+            }
+          }
+        }
+      }
+    },
+    "reviewIfNeeded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review if needed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Review, jeśli potrzebne"}}
+      }
+    },
+    "reviewReadiness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check review readiness"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Gotowość do review"}}
+      }
+    },
+    "reviewRequested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review requested"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Prośba o review"}}
+      }
+    },
+    "runningCI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "CI running"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwa CI"}}
+      }
+    },
+    "updatedTarget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Target changed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana gałęzi docelowej"}}
+      }
+    },
+    "verifyChanges": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Verify changes"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja zmian"}}
+      }
+    },
+    "verifyDrafts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check drafts"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie szkiców"}}
+      }
+    },
+    "verifyFeedback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check feedback"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Analiza uwag"}}
+      }
+    },
+    "waitForAgent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for an agent"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na agenta"}}
+      }
+    },
+    "waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam"}}
+      }
+    },
+    "yourTurn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your turn"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twój ruch"}}
+      }
+    }
+  },
+  "version": "1.0"
+}

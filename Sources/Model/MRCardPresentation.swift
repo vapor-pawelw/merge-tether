@@ -16,7 +16,11 @@ enum MergeRequestFinishedState: String, Error {
 /// The visible text and attention treatment shared by the Mac card and phone snapshot.
 @MainActor
 struct MRCardPresentation {
-    struct Chip { let title: LocalizedStringResource; let symbol: String }
+    struct Chip {
+        let title: LocalizedStringResource
+        let symbol: String
+        var timelineElement: RemoteCardStepStyle.Element?
+    }
     enum MergeStage: Equatable {
         case merging, inTrain, queued
 
@@ -135,6 +139,8 @@ struct MRCardPresentation {
     let mergeControls: MRManualMergePresentation
     let confirmedSubmission: MergeSubmissionState?
     let cardActivity: CardActivity
+    let timelinePolicy: TimelinePolicy
+    let timelineReviewReasons: [ReviewLaunchReason]
     private let workerStartedAt: Date?
     private let automaticMergePolicyHold: LocalizedStringResource?
     private var item: MergeRequestAttentionMonitor.ItemPresentation { row.presented }
@@ -149,8 +155,15 @@ struct MRCardPresentation {
          showsReadProgress: Bool = true, automaticMergeProgress: Bool = false,
          cliHoldKind: AssistantCLIHealthIssue.Kind? = nil, assistant: AutomationAssistant = .codex,
          mergeStatus: AuthoredMergeRequestStatus? = nil, showsAutomaticMergePolicyHold: Bool = true,
-         hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryNotices: [String] = []) {
+         hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryNotices: [String] = [],
+         timelinePolicy: TimelinePolicy? = nil, workflows: [MergeWorkflowActivityEntry] = []) {
         self.row = row; self.reviewingContext = reviewingContext; self.allowsRemoval = allowsRemoval
+        self.timelinePolicy = timelinePolicy ?? .init(enabled: !row.isDraft)
+        if let job = row.latestJob, job.operationalExecution?.state.isActive == true {
+            timelineReviewReasons = job.reviewReasons(workflows: workflows, intents: row.intents)
+        } else {
+            timelineReviewReasons = reviewingContext.reviewReasons
+        }
         self.preservedHumanAction = preservedHumanAction; self.isRefreshingAttention = isRefreshingAttention
         self.refreshFailures = refreshFailures
         if MergeRequestFinishedState(row.displayRequest) == nil {
@@ -238,7 +251,8 @@ struct MRCardPresentation {
             assistant: input.automation.assistant, mergeStatus: mergeStatus,
             showsAutomaticMergePolicyHold: showsAutomaticMergePolicyHold,
             hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
-            workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries)
+            workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries,
+            timelinePolicy: .init(row: row, target: target, settings: monitor.settings), workflows: input.workflowEntries)
     }
 
     var mergeStage: MergeStage? {
@@ -356,6 +370,11 @@ struct MRCardPresentation {
         humanAction?.draftPublicationShortcut(for: item.drafts)
     }
 
+    var cardPendingDrafts: MRPendingDraftsSummary? {
+        guard finishedState == nil, !working else { return nil }
+        return .init(item: row.item, countAlreadyShown: humanAction?.draftCountInMessage)
+    }
+
     var confirmationOffers: ConfirmationOffers {
         .init(evidence: row.item, offersPublishShortcut: draftPublicationShortcut == .publishAll,
             contextMatches: row.evidenceMatchesCatalogContext, blocked: actionsBlocked)
@@ -443,7 +462,10 @@ struct MRCardPresentation {
               !waitingStatus.requirements.isEmpty else { return nil }
         return waitingStatus
     }
-    var cardNextStep: String? { reviewCompletionInDetailsOnly ? nil : nextStep }
+    var cardNextStep: String? {
+        guard !reviewCompletionInDetailsOnly, let nextStep, nextStep != message else { return nil }
+        return nextStep
+    }
     var showsManualApprovalShortcut: Bool {
         boardPrimary == .workflow && allowsRemoval && !actionsBlocked && !refreshFailed && humanAction == nil
             && reviewingContext.approvalFindingBlock != nil
@@ -503,32 +525,13 @@ struct MRCardPresentation {
         guard finishedState == nil else { return nil }
         if item.manualReplies != nil, item.drafts.isEmpty { return String(localized: item.commentReviewMessage) }
         if item.requiresCommentReview || item.draftCount > 0 {
+            guard canShowTimeline, let kind = humanAction?.kind, kind == .publication || kind == .commentReview else { return nil }
             return String(localized: item.isAuthored ? .CommentReview.commentReviewAfterOwn : .CommentReview.commentReviewAfterReviewed)
         }
         if let reviewActionReason { return reviewActionReason }
         return finishedState == nil && allowsRemoval && humanAction == nil && !busy
             && !(quietReadCheck && reviewingContext.status == .activityUnknown)
             ? String(localized: reviewingContext.nextStepMessage) : nil
-    }
-    /// The automation order with the step that currently holds the MR; Comment review is
-    /// still open whenever this chain shows, so it is the current step.
-    struct StepChain: Equatable {
-        let steps: [LocalizedStringResource]
-        let current: Int
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.current == rhs.current && lhs.steps.map { String(localized: $0) } == rhs.steps.map { String(localized: $0) }
-        }
-    }
-    var stepChain: StepChain? {
-        guard finishedState == nil, item.requiresCommentReview || item.draftCount > 0 else { return nil }
-        let current: LocalizedStringResource = item.manualReplies != nil && item.drafts.isEmpty
-            ? .CommentReview.commentReviewManualRepliesStep : .CommentReview.commentReviewStepCommentReview
-        let steps: [LocalizedStringResource] = item.isAuthored
-            ? [current, .CommentReview.commentReviewStepReReviewReadiness,
-               .CommentReview.commentReviewStepMergeChecks]
-            : [.CommentReview.commentReviewStepCommentReview, .CommentReview.commentReviewStepReviewVerdict,
-               .CommentReview.commentReviewStepApproval]
-        return .init(steps: steps, current: 0)
     }
     var actionLabel: LocalizedStringResource? {
         guard finishedState == nil else { return nil }
@@ -539,6 +542,11 @@ struct MRCardPresentation {
         }
         return humanAction?.actionLabel ?? (allowsRemoval ? reviewingContext.actionLabel : nil)
     }
+    func chips(for timeline: RemoteCardStepStyle?) -> [Chip] {
+        guard let timeline else { return chips }
+        return chips.filter { !timeline.covers($0.timelineElement) }
+    }
+
     var chips: [Chip] {
         guard finishedState == nil else { return [] }
         var result: [Chip] = []
@@ -550,14 +558,11 @@ struct MRCardPresentation {
         let pipeline = row.currentPipelineRequest?.headPipeline
         if let pipeline,
            [.running, .pending, .created, .preparing, .waitingForResource].contains(pipeline.status) {
-            result.append(.init(title: .Board.boardCompactPipelineRunning, symbol: "clock"))
+            result.append(.init(title: .Board.boardCompactPipelineRunning, symbol: "clock", timelineElement: .pipeline))
         } else if automaticPipelineProgress {
-            result.append(.init(title: .PipelineAutomation.pipelineHandling, symbol: "gearshape"))
+            result.append(.init(title: .PipelineAutomation.pipelineHandling, symbol: "gearshape", timelineElement: .pipeline))
         } else if item.failedPipeline || pipeline?.status == .failed {
-            result.append(.init(title: .Board.boardCompactPipelineFailed, symbol: "xmark.circle"))
-        }
-        if humanAction == nil, !busy, !allowsRemoval, item.draftCount > 0 {
-            result.append(.init(title: .Board.boardCompactDrafts(item.draftCount), symbol: "text.bubble"))
+            result.append(.init(title: .Board.boardCompactPipelineFailed, symbol: "xmark.circle", timelineElement: .pipeline))
         }
         var visible = Array(result.prefix(2))
         if let assignmentClaimConfirmation { visible.append(assignmentClaimConfirmation) }

@@ -152,7 +152,12 @@ public struct RemoteCardCTA: Codable, Equatable, Sendable {
 public struct RemoteCardChip: Codable, Equatable, Sendable {
     public var title: String
     public var symbol: String
-    public init(title: String, symbol: String) { self.title = title; self.symbol = symbol }
+    public var timelineElement: RemoteCardStepStyle.Element?
+    public init(title: String, symbol: String, timelineElement: RemoteCardStepStyle.Element? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.timelineElement = timelineElement
+    }
 }
 
 public struct RemoteCardStatusContext: Codable, Equatable, Sendable {
@@ -195,6 +200,29 @@ public struct RemotePeopleMessage: Codable, Equatable, Sendable {
     }
 }
 
+/// Optional board presentation. Details and older clients retain the full status and action text.
+public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
+    public enum Phase: String, Codable, Sendable { case active, queued, action, waiting, paused, failed }
+    public enum Element: String, Codable, Sendable {
+        case status, attention, requirements, mergeStage, pipeline, launchReason
+    }
+
+    public let phase: Phase
+    public let badge: String
+    public let replaces: [Element]
+
+    public init(phase: Phase, badge: String, replaces: [Element]) {
+        self.phase = phase
+        self.badge = badge
+        self.replaces = replaces
+    }
+
+    public func covers(_ element: Element?) -> Bool {
+        guard let element else { return false }
+        return replaces.contains(element)
+    }
+}
+
 public struct RemoteCardText: Codable, Equatable, Sendable {
     public var author: String?
     /// Optional so older paired installations keep decoding snapshots.
@@ -226,6 +254,7 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     /// The automation order behind `nextStep`, with the current step's index.
     public var steps: [String]?
     public var currentStep: Int?
+    public var stepStyle: RemoteCardStepStyle?
     /// Unpublished drafts and who still has no published reply; older phones ignore it.
     public var pendingDrafts: String?
     public var pendingDraftsPeopleMessage: RemotePeopleMessage?

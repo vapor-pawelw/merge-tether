@@ -343,7 +343,7 @@ import MergeTetherRemote
                         item.authorFeedbackStatus?.fingerprint ?? ""] + feedbackIDs
                     card = self.card(item, account: account, extraActions: extras, context: context,
                         failedFollowUp: followUp, confirmations: presentation.confirmationOffers)
-                    card = self.presentation(card, model: presentation)
+                    card = self.presentation(card, model: presentation, decisionHoldsWork: decisions.primary?.holdsWork == true)
                     projectActivity(&card, presentation: presentation, monitor: monitor)
                     if includesReviewBoard {
                         card.boardTraits = .init(needsAttention: row.needsAttention,
@@ -379,7 +379,8 @@ import MergeTetherRemote
                         continue
                     }
                     card = mergePresentation(card, item: item, controls: presentation.mergeControls,
-                        waitingStatus: presentation.cardWaitingRequirements)
+                        waitingStatus: presentation.cardWaitingRequirements,
+                        explainedBlockers: presentation.explainedBlockers(card.presentation?.stepStyle))
                     let busy = presentation.actionsBlocked
                     if busy { card.removeActions { _ in true } }
                     else {
@@ -705,7 +706,8 @@ import MergeTetherRemote
     }
 
     private static func mergePresentation(_ original: RemoteCard, item: MergeRequestAttentionMonitor.Item,
-                                          controls: MRManualMergePresentation, waitingStatus: MRWaitingStatus?) -> RemoteCard {
+                                          controls: MRManualMergePresentation, waitingStatus: MRWaitingStatus?,
+                                          explainedBlockers: Set<MergeRequestBlocker> = []) -> RemoteCard {
         guard item.isAuthored, let request = item.mergeRequest, request.isOpen else { return original }
         let checked = controls.status
         var state = original.presentation?.statusContext ?? .init()
@@ -745,6 +747,7 @@ import MergeTetherRemote
         if card.presentation?.working == true || state.refreshFailureHelp != nil {
             return card
         }
+        if case .prerequisite(let reason) = blocker, explainedBlockers.contains(reason) { return card }
         let dependencyHold = waitingStatus?.hasCurrentDependencyHold == true
             && checked?.request.detailedMergeStatus == .mergeRequestBlocked
         let knownMergeFailure = checked?.blockers.contains { reason in
@@ -1119,7 +1122,7 @@ import MergeTetherRemote
         return presentation(original, model: model)
     }
 
-    static func presentation(_ original: RemoteCard, model: MRCardPresentation) -> RemoteCard {
+    static func presentation(_ original: RemoteCard, model: MRCardPresentation, decisionHoldsWork: Bool = false) -> RemoteCard {
         var card = original
         card.title = model.row.displayTitle
         card.project = model.row.displayURL.gitLabProjectPath
@@ -1176,9 +1179,11 @@ import MergeTetherRemote
         let finished = MergeRequestFinishedState(model.row.displayRequest)
         let draftBadge = finished.map { String(localized: $0.badge) }
             ?? (model.row.isDraft ? String(localized: .Menu.menuMrDraftBadge) : nil)
-        let chips: [RemoteCardChip] = model.chips.map { .init(title: String(localized: $0.title), symbol: $0.symbol) }
-        let steps = model.stepChain.map { $0.steps.map { String(localized: $0) } }
-        let pendingDrafts = finished != nil || model.working ? nil : MRPendingDraftsSummary(item: model.row.item)
+        let chain = decisionHoldsWork ? nil : model.stepChain
+        let chips: [RemoteCardChip] = model.chips.map {
+            .init(title: String(localized: $0.title), symbol: $0.symbol, timelineElement: $0.timelineElement)
+        }
+        let pendingDrafts = model.cardPendingDrafts
         let repository = card.project.split(separator: "/").last ?? Substring(card.project)
         let retryCTA: RemoteCardCTA? = model.showsRunAlongsideRetry
             ? .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewRun), destination: .assistantRuns) : nil
@@ -1194,13 +1199,14 @@ import MergeTetherRemote
             secondaryCTA: retryCTA,
             authorUsername: authorUsername, authorAvatarURL: authorAvatarURL,
             requirements: waiting?.requirements.map { String(localized: $0) },
-            steps: steps, currentStep: model.stepChain?.current,
+            steps: chain?.labels, currentStep: chain?.current,
             pendingDrafts: pendingDrafts.map { String(localized: $0.message) },
             statusSymbol: refreshFailed ? "arrow.clockwise" : model.activityEffect?.symbol,
             approvalPeople: model.row.evidenceMatchesCatalogContext ? original.presentation?.approvalPeople : nil,
             viewerApprovalID: model.row.evidenceMatchesCatalogContext ? original.presentation?.viewerApprovalID : nil,
             assignedReviewerCount: MergeRequestApprovalProgress.assignedReviewerCount(model.row.displayRequest?.reviewers),
             assignees: displayAssignees(for: model.row.displayRequest))
+        card.presentation?.stepStyle = chain?.style
         card.presentation?.statusPeopleMessage = model.statusPeopleMessage
         card.presentation?.nextStepExplainsStatus = model.nextStepExplainsReviewStatus ? true : nil
         card.presentation?.reviewCompletionInDetailsOnly = model.reviewCompletionInDetailsOnly ? true : nil

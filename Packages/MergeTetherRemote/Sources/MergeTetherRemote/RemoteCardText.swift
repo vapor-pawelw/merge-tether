@@ -1,6 +1,21 @@
 import Foundation
 
 public extension RemoteCardText {
+    /// Only a complete, renderable timeline may replace other information on the board.
+    var timelineStyle: RemoteCardStepStyle? {
+        guard let stepStyle, let steps, let currentStep, (2...3).contains(steps.count),
+              (0...1).contains(currentStep), steps.count - currentStep <= 2,
+              steps.allSatisfy({ !$0.isEmpty }), !stepStyle.badge.isEmpty,
+              !stepStyle.replaces.contains(.requirements) || requirements?.count == 1,
+              statusContext?.finished == nil, statusContext?.refreshFailureHelp == nil else { return nil }
+        return stepStyle
+    }
+
+    var boardChips: [RemoteCardChip] {
+        guard let style = timelineStyle else { return chips }
+        return chips.filter { !style.covers($0.timelineElement) }
+    }
+
     var showsDraftStyle: Bool {
         // Older Macs only sent the translated badge. These were the two supported locales.
         isDraft ?? (draftBadge == "DRAFT" || draftBadge == "SZKIC")
@@ -110,8 +125,15 @@ public extension RemoteCard {
         return presentation?.nextStep
     }
 
-    var boardStatus: String? { presentation?.reviewCompletionInDetailsOnly == true ? nil : visibleStatus }
-    var boardNextStep: String? { presentation?.reviewCompletionInDetailsOnly == true ? nil : visibleNextStep }
+    var boardStatus: String? {
+        guard presentation?.reviewCompletionInDetailsOnly != true,
+              presentation?.timelineStyle?.replaces.contains(.status) != true else { return nil }
+        return visibleStatus
+    }
+    var boardNextStep: String? {
+        guard presentation?.reviewCompletionInDetailsOnly != true, presentation?.timelineStyle == nil else { return nil }
+        return visibleNextStep
+    }
 
     /// Policy lines already stated by the card itself, mirroring the Mac summary's exclusions.
     func visiblePolicy(_ policy: [String]) -> [String] {

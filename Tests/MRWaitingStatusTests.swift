@@ -4,6 +4,51 @@ import MergeTetherRemote
 @testable import MergeTether
 
 @MainActor @Suite struct MRWaitingStatusTests {
+    @Test(arguments: [true, false])
+    func aSingleReviewerWaitKeepsThePersonAndOnlyShowsKnownNeighbors(_ requested: Bool) throws {
+        var item = try fixture()
+        item.approvalProgress = .init(completed: 2, required: 2)
+        item.reReviewRequested = requested
+        let snapshot = row(item)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+            allowsRemoval: false, assistantReady: true, timelinePolicy: .init(enabled: true, merge: true))
+        let timeline = try #require(model.stepChain)
+        #expect(timeline.current == (requested ? 1 : 0))
+        #expect(timeline.labels[timeline.current] == "Awaiting confirmation from Alice")
+        #expect(timeline.labels.last == "Check merge requirements")
+        #expect(timeline.style.phase == .waiting)
+        #expect(model.boardPrimary == .none)
+    }
+
+    @Test(arguments: ["current", "old", "paused", "blocked"])
+    func ongoingCIOnlyPredictsAMergeCheckWhenItIsTheCurrentHold(_ scenario: String) throws {
+        let sample = try fixture()
+        let original = try #require(sample.mergeRequest)
+        let head = try #require(original.sha)
+        var fields = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        fields["head_pipeline"] = ["id": 42, "status": "running",
+                                   "sha": scenario == "old" ? String(repeating: "b", count: 40) : head]
+        fields["detailed_merge_status"] = "ci_still_running"
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: fields))
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: true)
+        if scenario == "blocked" { item.approvalProgress = .init(completed: 0, required: 2) }
+        let snapshot = row(item)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+            allowsRemoval: false, assistantReady: true, timelinePolicy: .init(enabled: true, merge: scenario != "paused"))
+        if scenario == "current" {
+            #expect(model.stepChain?.labels == ["CI running", "Check merge if CI passes"])
+            let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+            let text = try #require(phone.presentation)
+            #expect(text.chips.map(\.title) == ["CI running"])
+            #expect(text.boardChips.isEmpty)
+            let boardChips = model.chips(for: model.stepChain?.style)
+            #expect(boardChips.isEmpty)
+        } else {
+            #expect(model.stepChain == nil)
+        }
+    }
+
     @Test(arguments: ["current", "missing", "stale", "unavailable", "hidden"], [true, false])
     func answeredFeedbackAndAReportedDependencyHoldNeedCurrentDependencyEvidence(_ evidence: String,
                                                                                 _ discussionsBlocked: Bool) throws {
@@ -68,6 +113,8 @@ import MergeTetherRemote
         #expect(waiting.approvalProgress?.completed == 0 && waiting.approvalProgress?.required == 2)
         #expect(waiting.awaitingRequiredApprovals)
         #expect(waiting.requirements.map { String(localized: $0) } == ["Awaiting confirmation from Alice", "Needs 2 more approvals"])
+        #expect(MRCardPresentation(row: model.row, reviewingContext: model.reviewingContext,
+            allowsRemoval: false, assistantReady: true, timelinePolicy: .init(enabled: true, merge: true)).stepChain == nil)
         #expect(waiting.coveredBlockers == [.discussions, .approvals])
         #expect(model.status == "Awaiting confirmation from Alice · Needs 2 more approvals")
         #expect(model.humanAction == nil && !model.working)

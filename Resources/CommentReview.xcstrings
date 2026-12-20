@@ -410,10 +410,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Comment review \u2192 re-review readiness \u2192 merge checks"
+            "value": "After comment review, MergeTether checks whether the MR is ready for another review."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przegląd komentarzy → gotowość do ponownego przeglądu → kontrole scalania"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Po przeglądzie komentarzy MergeTether sprawdzi, czy MR jest gotowy do ponownego review."}}
       }
     },
     "commentReview.afterReviewed": {
@@ -422,10 +422,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Comment review \u2192 review verdict and discussion checks \u2192 approval"
+            "value": "After comment review, MergeTether checks the review verdict and open discussions."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przegląd komentarzy → wynik przeglądu i kontrola dyskusji → zatwierdzenie"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Po przeglądzie komentarzy MergeTether sprawdzi wynik review i otwarte dyskusje."}}
       }
     },
     "commentReview.publishSelected.%lld": {
@@ -450,78 +450,6 @@
           }
         },
         "pl": {"variations": {"plural": {"one": {"stringUnit": {"state": "translated", "value": "Opublikuj %lld komentarz i kontynuuj"}}, "few": {"stringUnit": {"state": "translated", "value": "Opublikuj %lld komentarze i kontynuuj"}}, "many": {"stringUnit": {"state": "translated", "value": "Opublikuj %lld komentarzy i kontynuuj"}}, "other": {"stringUnit": {"state": "translated", "value": "Opublikuj komentarze (%lld) i kontynuuj"}}}}}
-      }
-    },
-    "commentReview.step.commentReview": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Comment review"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Przegląd komentarzy"}}
-      }
-    },
-    "commentReview.step.reReviewReadiness": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Re-review readiness"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Gotowość do ponownego przeglądu"}}
-      }
-    },
-    "commentReview.step.mergeChecks": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merge checks"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kontrole scalania"}}
-      }
-    },
-    "commentReview.step.reviewVerdict": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review verdict and discussion checks"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Wynik przeglądu i kontrola dyskusji"}}
-      }
-    },
-    "commentReview.step.approval": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Approval"
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Zatwierdzenie"}}
-      }
-    },
-    "commentReview.stepsHelp": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automation order for this merge request. The highlighted step is the current one."
-          }
-        },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kolejność automatyzacji tego merge requesta. Wyróżniono bieżący krok."}}
       }
     }
   },

@@ -3,6 +3,53 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func timelineOnlyCompactsAnIntactBoardCardAndKeepsDetailsAndActions() throws {
+        var card = RemoteCard(id: "mr:1:2", title: "Test", project: "example/app", url: nil,
+            actions: [.init(id: "stop", kind: .stopJob, token: "task")],
+            presentation: .init(repository: "app", status: "Reviewing", nextStep: "Check result",
+                                working: true, steps: ["Review", "Check result"], currentStep: 0))
+        let legacy = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(legacy.presentation?.stepStyle == nil)
+        #expect(legacy.boardStatus == "Reviewing")
+        card.presentation?.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
+        let copy = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(copy == card)
+        #expect(copy.boardStatus == nil)
+        #expect(copy.boardNextStep == nil)
+        #expect(copy.visibleStatus == "Reviewing")
+        #expect(copy.visibleNextStep == "Check result")
+        #expect(copy.detailContextDigest == legacy.detailContextDigest)
+        #expect(copy.actions == legacy.actions)
+
+        card.presentation?.currentStep = 7
+        #expect(card.boardStatus == "Reviewing")
+        card.presentation?.steps = nil
+        #expect(card.boardNextStep == "Check result")
+    }
+
+    @Test func aSecondMergeRequirementCannotBeHiddenByTheReviewTimeline() {
+        var text = RemoteCardText(repository: "app", requirements: ["Waiting for a reviewer"],
+                                  steps: ["Waiting for a reviewer", "Check merge"], currentStep: 0)
+        text.stepStyle = .init(phase: .waiting, badge: "Waiting", replaces: [.status, .requirements])
+        #expect(text.timelineStyle != nil)
+        text.requirements?.append("Check merge permissions")
+        #expect(text.timelineStyle == nil)
+    }
+
+    @Test func onlyTheCompactTimelineCanReplaceACorrespondingChip() throws {
+        let failed = RemoteCardChip(title: "CI failed", symbol: "xmark.circle", timelineElement: .pipeline)
+        let independent = RemoteCardChip(title: "Conflict", symbol: "arrow.triangle.branch")
+        var text = RemoteCardText(repository: "app", chips: [failed, independent],
+                                  steps: ["Pipeline failed", "Investigate failure"], currentStep: 0)
+        #expect(text.boardChips == text.chips)
+        text.stepStyle = .init(phase: .failed, badge: "CI", replaces: [.attention, .pipeline])
+        let copy = try JSONDecoder().decode(RemoteCardText.self, from: JSONEncoder().encode(text))
+        #expect(copy.chips == [failed, independent])
+        #expect(copy.boardChips == [independent])
+        text.steps = nil
+        #expect(text.boardChips == text.chips)
+    }
+
     @Test func boardAvatarsPrioritizeVisibleAuthorsAndIncludeOnlyAssigneesFromHiddenCards() throws {
         let urls = try (1...10).map { try #require(URL(string: "https://gitlab.example.org/avatar/\($0)")) }
         func person(_ index: Int) -> RemotePerson { .init(name: "User", username: nil, avatarURL: urls[index]) }

@@ -15,7 +15,11 @@ import MergeTetherRemote
     }
 
     var awaitingRequiredApprovals: Bool {
-        guard let progress = approvalProgress, progress.required > 0 else { return false }
+        Self.awaitsApprovals(approvalProgress)
+    }
+
+    static func awaitsApprovals(_ progress: MergeRequestApprovalProgress?) -> Bool {
+        guard let progress, progress.required > 0 else { return false }
         return progress.requirementsSatisfied == false
             || (progress.requirementsSatisfied != true && progress.completed < progress.required)
     }

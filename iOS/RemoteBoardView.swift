@@ -762,13 +762,15 @@ struct RemoteCardView: View {
     }
     private var informationRows: some View {
         let status = displayedStatus
+        let timeline = expanded ? nil : card.presentation?.timelineStyle
+        let covered = timeline?.replaces ?? []
         let explanation = status != nil && card.presentation?.nextStepExplainsStatus == true
             && card.presentation?.steps?.isEmpty != false ? visibleNextStep : nil
         return Group {
-            if let stage = statusContext?.mergeStage {
+            if let stage = statusContext?.mergeStage, !covered.contains(.mergeStage) {
                 mergeStage(stage)
             }
-            if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString {
+            if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString, !covered.contains(.attention) {
                 if card.needsAttention == true {
                     MergeRequestAttentionCallout(message: card.detail)
                         .font((expanded ? Font.callout : .subheadline).weight(.medium))
@@ -783,7 +785,7 @@ struct RemoteCardView: View {
                         .modifier(MRDetailStatusCard(isPresented: expanded))
                 }
             }
-            if let requirements = card.presentation?.requirements, !requirements.isEmpty {
+            if let requirements = card.presentation?.requirements, !requirements.isEmpty, !covered.contains(.requirements) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(requirements.enumerated()), id: \.offset) { index, line in
                         if index == 0, let message = requirementPeopleMessage {
@@ -829,13 +831,19 @@ struct RemoteCardView: View {
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
             if expanded, let dependencies = card.dependencies { RemoteMRDependencyRow(dependencies: dependencies) }
-            if let steps = card.presentation?.steps, !steps.isEmpty {
+            if let timeline, let steps = card.presentation?.steps, let current = card.presentation?.currentStep {
+                MRCardTimeline(steps: steps, current: current, style: timeline, startedAt: statusContext?.activityStartedAt)
+                if !covered.contains(.launchReason), let reason = statusContext?.activityDetail {
+                    Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                }
+            } else if card.presentation?.stepStyle == nil, let steps = card.presentation?.steps, !steps.isEmpty {
                 RemoteStepChain(steps: steps, current: card.presentation?.currentStep ?? 0)
                     .font(expanded ? .callout : .caption)
             } else if explanation == nil, let nextStep = visibleNextStep {
                 nextStepText(nextStep)
             }
-            if let chips = card.presentation?.chips {
+            if let presentation = card.presentation {
+                let chips = expanded ? presentation.chips : presentation.boardChips
                 let notices = statusContext?.notices ?? []
                 if !chips.isEmpty || !notices.isEmpty {
                     StatusFlowLayout(spacing: 5) {
