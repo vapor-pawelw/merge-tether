@@ -85,14 +85,14 @@ extension GitHubProvider {
         var counts = ReviewApprovalCounts(githubApprovals: people, required: required, satisfied: satisfied,
             project: projectID, number: iid, canApprove: !facts.viewerDidAuthor && pending.isEmpty)
         if pending.count == 1, let review = pending.first, review.body.isEmpty, review.comments.totalCount == 0,
-           !review.id.isEmpty, !review.updatedAt.isEmpty, facts.state == "OPEN", !facts.id.isEmpty,
+           !review.id.isEmpty, facts.state == "OPEN", !facts.id.isEmpty,
            !facts.baseRefName.isEmpty, CodeHostService.isFullGitSHA(facts.headRefOid), CodeHostService.isFullGitSHA(facts.baseRefOid),
            revision == service.accountRevision, let store = try? draftStore(projectID, iid, host),
            review.author?.databaseId == store.key.userID, !draftLocked(store),
            let state = try? store.load(), state.transaction == nil {
             counts.emptyGitHubReview = .init(host: host, userID: store.key.userID, accountRevision: revision,
                 requestID: .init(projectID: projectID, iid: iid), pullID: facts.id, head: facts.headRefOid,
-                base: facts.baseRefOid, target: facts.baseRefName, reviewID: review.id, updatedAt: review.updatedAt)
+                base: facts.baseRefOid, target: facts.baseRefName)
         }
         var reviewers: [Int: ChangeReviewer] = [:]
         for review in history where review.state != "PENDING" {

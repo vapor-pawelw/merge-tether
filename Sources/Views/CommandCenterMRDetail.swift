@@ -218,8 +218,12 @@ private struct CommandCenterMRDetailContent: View {
                        let request = row.displayRequest, review.matches(request),
                        monitor.glab.accountRevision == review.accountRevision, monitor.glab.resolvedHost == review.host,
                        monitor.glab.authenticatedUserID == review.userID, item.drafts.isEmpty {
-                        EmptyGitHubReviewNotice(review: review, url: request.webURL, monitor: monitor)
-                            .id(review)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(.DraftPublication.draftPublicationEmptyReview).font(.callout)
+                            Link(destination: request.webURL) {
+                                Text(.DraftPublication.draftPublicationOpenGitHub)
+                            }
+                        }
                     }
                     if finishedState == nil {
                         VStack(alignment: .leading, spacing: 8) {
@@ -1399,54 +1403,4 @@ private struct CommandCenterMRDetailContent: View {
     }
 
 
-}
-
-private struct EmptyGitHubReviewNotice: View {
-    let review: GitHubEmptyReview
-    let url: URL
-    let monitor: TodoMonitorService
-    @State private var confirming = false
-    @State private var discarding = false
-    @State private var failed = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(.DraftPublication.draftPublicationEmptyReview)
-                .font(.callout)
-            HStack {
-                Button(role: .destructive) { confirming = true } label: {
-                    Text(.DraftPublication.draftPublicationDiscardEmptyReview)
-                }
-                .disabled(discarding)
-                if discarding { ProgressView().controlSize(.small) }
-            }
-            if failed {
-                Text(.DraftPublication.draftPublicationDiscardFailed)
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .alert(Text(.DraftPublication.draftPublicationDiscardTitle), isPresented: $confirming) {
-            Button(role: .cancel) {} label: { Text(.Menu.menuScopeCancel) }
-                .keyboardShortcut(.defaultAction)
-            Button(role: .destructive) { discard() } label: {
-                Text(.DraftPublication.draftPublicationDiscardEmptyReview)
-            }
-        } message: { Text(.DraftPublication.draftPublicationDiscardMessage) }
-    }
-
-    private func discard() {
-        guard !discarding else { return }
-        discarding = true
-        failed = false
-        Task {
-            defer { discarding = false }
-            do {
-                try await monitor.glab.discardEmptyGitHubReview(review) {
-                    monitor.sessionEnabled && monitor.glab.boardFilter.includes(url)
-                }
-            } catch { failed = true }
-            guard monitor.glab.accountRevision == review.accountRevision, monitor.sessionEnabled else { return }
-            await monitor.refreshFromGitLab(for: review.requestID)
-        }
-    }
 }

@@ -209,11 +209,6 @@ final class InMemoryGitHub {
             throw Failure.unexpected
         }
         switch name {
-        case "deletePullRequestReview":
-            guard let id = pendingReview, input["pullRequestReviewId"] as? String == "review\(id)",
-                  pending.isEmpty, summary.isEmpty else { throw Failure.unexpected }
-            response["record"] = review(id)
-            pendingReview = nil
         case "deletePullRequestReviewComment":
             try setComment(input["id"] as? String, remove: true)
         case "updatePullRequestReviewComment":

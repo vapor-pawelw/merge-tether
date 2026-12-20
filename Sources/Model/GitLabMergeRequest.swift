@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// A pending GitHub review may outlive its last comment. This is the exact
-/// review offered for manual discard, never an instruction to submit it.
+/// A pending GitHub review may outlive its last comment. Scope the notice to the
+/// pull request and signed-in session where the empty review was observed.
 struct GitHubEmptyReview: Hashable, Sendable {
     let host: String
     let userID: Int
@@ -12,8 +12,6 @@ struct GitHubEmptyReview: Hashable, Sendable {
     let head: String
     let base: String
     let target: String
-    let reviewID: String
-    let updatedAt: String
 
     func matches(_ request: ChangeRequest) -> Bool {
         request.isOpen && request.mergeRequestID == requestID && request.github?.nodeID == pullID
