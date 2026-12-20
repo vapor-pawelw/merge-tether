@@ -204,17 +204,50 @@ enum ReviewVerdictStore {
         try persist(JSONEncoder().encode(verdict), to: url)
     }
 
+    struct ReviewPromptBaseline {
+        let headSHA: String
+        let needsMetadataReview: Bool
+    }
+
+    @MainActor
+    static func reviewPromptBaseline(host: String, projectID: Int, iid: Int, user: GitLabAuthenticatedUser,
+                                     settings: SettingsManager, current: EvidenceContext?,
+                                     in directory: URL = directory) -> ReviewPromptBaseline? {
+        guard let verdict = authenticatedReview(host: host, projectID: projectID, iid: iid, user: user,
+            settings: settings, priorProviderScope: current, in: directory) else { return nil }
+        let needsMetadataReview = current?.semanticContext.map {
+            verdict.requiresFreshReview(forSemanticContext: $0.rawValue)
+        } ?? false
+        return .init(headSHA: verdict.headSHA, needsMetadataReview: needsMetadataReview)
+    }
+
     @MainActor
     static func authenticatedVerdict(host: String, projectID: Int, iid: Int, user: GitLabAuthenticatedUser,
                                      settings: SettingsManager?, in directory: URL = directory) -> ReviewVerdict? {
+        authenticatedReview(host: host, projectID: projectID, iid: iid, user: user,
+            settings: settings, priorProviderScope: nil, in: directory)
+    }
+
+    @MainActor
+    private static func authenticatedReview(host: String, projectID: Int, iid: Int, user: GitLabAuthenticatedUser,
+                                            settings: SettingsManager?, priorProviderScope: EvidenceContext?,
+                                            in directory: URL) -> ReviewVerdict? {
         guard let verdict = verdict(host: host, projectID: projectID, iid: iid, user: user, in: directory),
               let runID = verdict.runID, let settings,
               let run = settings.assistantHandoffs.first(where: { $0.id == runID }),
               run.key.work == .init(host: host, projectID: projectID, iid: iid),
               run.accountUserID.map({ $0 == user.id }) ?? (run.key.username == verdict.username),
-              run.key.assistant == settings.automation.assistant, run.execution?.state == .succeeded,
-              AssistantAutomationRunner.recordsReviewVerdict(for: run, history: settings.assistantHandoffs),
-              AssistantJobJournal.reviewVerdict(for: run, settings: settings) == verdict else { return nil }
+              run.execution?.state == .succeeded,
+              AssistantAutomationRunner.recordsReviewVerdict(for: run, history: settings.assistantHandoffs) else { return nil }
+        if run.key.assistant != settings.automation.assistant {
+            // Earlier coverage can narrow a new prompt when the target and requirements still agree.
+            guard let priorProviderScope, let currentTarget = priorProviderScope.target,
+                  verdict.evidenceContext.binds(to: priorProviderScope, policy: .semanticText),
+                  let reviewedTarget = AssistantJobJournal.reviewTarget(for: run),
+                  reviewedTarget.headSHA == verdict.headSHA,
+                  reviewedTarget.evidenceContext.target == currentTarget else { return nil }
+        }
+        guard AssistantJobJournal.reviewVerdict(for: run, settings: settings) == verdict else { return nil }
         return verdict
     }
 

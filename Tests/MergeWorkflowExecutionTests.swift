@@ -790,7 +790,9 @@ import Testing
     }
 
     @Test(arguments: ["manual-same-head", "manual-edited-description", "manual-full", "manual-diagnosis",
-        "todo-diagnosis", "todo-genuine", "monitor-diagnosis", "monitor-genuine"])
+        "manual-switched-same-head", "manual-switched-new-head", "manual-switched-retargeted",
+        "manual-switched-unbound", "manual-switched-full",
+        "todo-diagnosis", "todo-genuine", "todo-switched", "monitor-diagnosis", "monitor-genuine"])
     func reviewEntryPointsUseOnlyGenuineCodeReviewEvidence(_ route: String) async throws {
         let suite = "WorkflowReviewEntryPoint.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -802,7 +804,9 @@ import Testing
         let user = GitLabAuthenticatedUser(id: 1, username: "me")
         let diagnosed = route.hasSuffix("diagnosis")
         let changedDescription = route == "manual-edited-description"
+        let switchedAssistant = route.contains("-switched")
         let sameHead = route == "manual-same-head" || changedDescription || route == "manual-full"
+            || (route.hasPrefix("manual-switched-") && route != "manual-switched-new-head")
         let reviewedHead = String(repeating: "a", count: 40)
         let head = sameHead ? reviewedHead : String(repeating: "b", count: 40)
         let pastTask = diagnosed
@@ -813,7 +817,7 @@ import Testing
                 workspace: "", access: .gitLabRead), title: "Previously completed", prompt: pastTask, createdAt: Date(),
             allowsPush: false, execution: .init(state: .succeeded), taskPrompt: pastTask, mergeRequestURL: url,
             workflow: .review, manual: diagnosed, expectedHeadSHA: reviewedHead)
-        let gitlab = reviewRetryGitLab(host: host, url: url, currentHead: head)
+        let gitlab = reviewRetryGitLab(host: host, url: url, currentHead: reviewedHead, includeDiffRefs: switchedAssistant)
         defer { gitlab.close() }
         let glab = gitlab.service(host: host, username: user.username)
         let request = try await glab.fetchMergeRequest(projectID: 7, iid: 11, host: host)
@@ -828,10 +832,18 @@ import Testing
         try FileManager.default.createDirectory(at: verdictFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(verdict).write(to: verdictFile)
         try await AssistantJobJournal.save(.init(result: .init(status: .succeeded, summary: "Finished"), output: ""),
-            for: past, reviewVerdict: verdict)
+            for: past, reviewVerdict: verdict,
+            reviewTarget: route == "manual-switched-unbound" ? nil : ReviewTargetBinding(request))
         settings.assistantHandoffs = [past]
         #expect((ReviewVerdictStore.authenticatedVerdict(host: host, projectID: 7, iid: 11,
             user: user, settings: settings) != nil) == !diagnosed)
+        if switchedAssistant {
+            settings.automation.assistant = .claude
+            #expect(ReviewVerdictStore.authenticatedVerdict(host: host, projectID: 7, iid: 11,
+                user: user, settings: settings) == nil)
+        }
+        gitlab.write("current-head", head)
+        if route == "manual-switched-retargeted" { gitlab.write("retargeted") }
         if changedDescription { gitlab.write("changed-description") }
 
         settings.glabPath = glab.glabPath
@@ -873,7 +885,10 @@ import Testing
             var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 7, iid: 11), title: request.title, url: url)
             item.mergeRequest = request
             if route == "manual-full" { await monitor.resetReviewState(for: item) }
-            else { await monitor.runReview(for: item, reviewReasons: [.discussionsChanged]) }
+            else {
+                await monitor.runReview(for: item, fromScratch: route == "manual-switched-full",
+                    reviewReasons: [.discussionsChanged])
+            }
         } else {
             let todo = try #require(GlabService.decodeTodos(Data("""
                 [{"id":42,"action_name":"review_requested","target_type":"MergeRequest","target_url":"\(url.absoluteString)",
@@ -888,13 +903,20 @@ import Testing
                 settings: settings, glab: glab, isPending: { true })
         }
         let started = try #require(settings.assistantHandoffs.first { $0.id != past.id })
-        let expectedReason: ReviewLaunchReason = if route == "manual-full" { .fullReview }
+        let fromScratch = route == "manual-full" || route == "manual-switched-full"
+        let expectedReason: ReviewLaunchReason = if fromScratch { .fullReview }
             else if route.hasPrefix("manual-") { .discussionsChanged }
             else { .reviewRequested }
         #expect(started.reviewLaunchReasons == [expectedReason])
-        #expect(started.prompt.contains("Full review from scratch") == (route == "manual-full"))
-        #expect(started.prompt.contains("Do not raise new findings about unchanged code") == (route == "manual-same-head"))
-        #expect(started.prompt.contains(reviewedHead) == (sameHead || route == "todo-genuine"))
+        #expect(started.prompt.contains("Full review from scratch") == fromScratch)
+        let discussionOnly = route == "manual-same-head" || route == "manual-switched-same-head"
+        #expect(started.prompt.contains("Do not raise new findings about unchanged code") == discussionOnly)
+        #expect(started.prompt.contains(reviewedHead) == (sameHead || route == "todo-genuine"
+            || route == "manual-switched-new-head" || route == "todo-switched"))
+        if switchedAssistant {
+            #expect(started.key.assistant == .claude)
+            #expect(started.prompt.contains("Incremental re-review") == (route == "manual-switched-new-head" || route == "todo-switched"))
+        }
         if changedDescription {
             #expect(started.taskPrompt?.contains("title and description") == true)
             #expect(started.taskPrompt?.contains("current requirements against") == true)
@@ -903,7 +925,8 @@ import Testing
         await coordinator.waitForTermination()
     }
 
-    private func reviewRetryGitLab(host: String, url: URL, currentHead: String, failedPipeline: Bool = false) -> InMemoryGitLab {
+    private func reviewRetryGitLab(host: String, url: URL, currentHead: String, failedPipeline: Bool = false,
+                                   includeDiffRefs: Bool = false) -> InMemoryGitLab {
         let gitlab = InMemoryGitLab()
         gitlab.write("current-head", currentHead)
         let pipeline = #"{"id":10,"project_id":7,"sha":"\#(currentHead)","ref":"feature","status":"failed"}"#
@@ -916,10 +939,15 @@ import Testing
             case "/user": return InMemoryGitLab.output(#"{"id":1,"username":"me"}"#)
             case let path where path == "/projects/7/merge_requests/11" || path.hasPrefix("/merge_requests?scope=all"):
                 let description = gitlab.has("changed-description") ? #","description":"Verify the new export requirement.""# : ""
+                let head = gitlab.text("current-head")
+                let target = gitlab.has("retargeted") ? "release" : "main"
+                let base = String(repeating: "e", count: 40)
+                let diffFields = includeDiffRefs
+                    ? #","target_project_id":7,"diff_refs":{"base_sha":"\#(base)","head_sha":"\#(head)"}"# : ""
                 let mr = """
                     {"project_id":7,"iid":11,"author":{"id":2,"username":"author","name":"Author"},
                     "title":"Review fixture","web_url":"\(url.absoluteString)","state":"opened","draft":false,
-                    "sha":"\(gitlab.text("current-head"))","source_branch":"feature","target_branch":"main","labels":[]\(pipelineFields)\(description)}
+                    "sha":"\(head)","source_branch":"feature","target_branch":"\(target)","labels":[]\(pipelineFields)\(description)\(diffFields)}
                     """
                 return InMemoryGitLab.output(call.endpoint == "/projects/7/merge_requests/11" ? mr : "[\(mr)]")
             case "/projects/7/pipelines/10" where failedPipeline: return InMemoryGitLab.output(pipeline)

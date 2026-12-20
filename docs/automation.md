@@ -203,6 +203,8 @@ Workers get a private `PUB_CACHE` for Flutter and a `MERGETETHER_BUILD_DIR` path
 
 Docker cleanup is best effort. Before pulling or building an image, the agent checks the local daemon, existing tags and all local image IDs. It records the acquisition and cleanup decision in `verification-resources.jsonl` in the private run folder. After testing, the agent may remove an image by its full immutable ID only on the same daemon, after confirming exclusive ownership and checking other tags, containers and concurrent use. Shared or pre-existing images stay in place. The agent reports uncertain cases and never forces removal or runs a global prune. MergeTether never uses a tag or the log alone to delete images later.
 
+A repeat review can use a verified review from a different coding agent when the target project, branch, diff base and MR text still match. This gives the next agent a starting point for code and discussion checks. Approval still requires its own current evidence.
+
 ### Full review
 
 Choose **Full review** in the MR card menu on Mac to review the entire current change. A previous approval still limits new findings after an automatic reset. Full review uses the selected Codex or Claude CLI and your existing GitLab sign-in. MergeTether supplies the same `mergetether` tool to either provider. The tool exposes `--help`, `context`, `diff`, `discussions`, `file show`, `work-item show` and `change show`. With a known accepted revision, `diff --approved` provides the approved MR diff for comparison. Repository files are read at the source commit under review. Work items and other changes can be read in the current project and other active repositories configured in Scope on the same GitLab host.

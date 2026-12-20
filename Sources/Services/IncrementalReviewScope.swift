@@ -313,6 +313,13 @@ struct IncrementalReviewScope: Equatable, Sendable {
             """
     }
 
+    static func discussionReviewInstructions(allowsDrafts: Bool) -> String {
+        let output = allowsDrafts ? "Prepare warranted private replies without duplicates." : "Report any remaining concerns privately."
+        return """
+            A verified review covers the current commit. Read the current discussions, including all new or edited notes, and verify earlier findings and author replies. You may inspect code as needed for those checks. Do not raise new findings about unchanged code. \(output)
+            """
+    }
+
     enum DiffComparison: Equatable, Sendable { case unavailable, unchanged, uncertain, changed }
 
     var reviewedHead: String?

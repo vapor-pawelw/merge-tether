@@ -88,8 +88,7 @@ extension TodoMonitorService {
             guard glab.accountRevision == accountRevision, consent == manualReviewConsent(for: current) else { throw CancellationError() }
             let work = AssistantAutomationRunner.MergeRequestWork(host: target.host, projectID: target.projectID, iid: target.iid)
             let task = AssistantAutomationRunner.currentReviewTask(work: work, head: head,
-                semanticContextFingerprint: request.semanticContextFingerprint, user: user, settings: settings,
-                fullReview: fromScratch)
+                context: request.evidenceContext(), user: user, settings: settings, fullReview: fromScratch)
             let reasons: [ReviewLaunchReason] = if fromScratch {
                 [.fullReview]
             } else if MRAttentionRecord.sameContext(item.mergeRequest, request), !reviewReasons.isEmpty {

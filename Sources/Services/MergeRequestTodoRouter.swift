@@ -323,7 +323,7 @@ final class MergeRequestTodoRouter {
                 """
         } else {
             scope = AssistantAutomationRunner.currentReviewTask(work: work, head: intent.headSHA,
-                semanticContextFingerprint: intent.request.semanticContextFingerprint, user: user,
+                context: intent.request.evidenceContext(), user: user,
                 settings: settings, fullReview: false)
         }
         let custom = configured.instructions.isEmpty ? nil : configured.instructions

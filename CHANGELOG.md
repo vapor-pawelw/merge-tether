@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Keep repeat reviews scoped to the last verified review when you switch coding agents and the target and requirements still match.
+
 - Large boards on iPhone and iPad skip redraws of unchanged cards and avatars. Opening Details and checking actions no longer require a copy of every card.
 - On iPhone and iPad, starting the app, returning after a brief interruption or refreshing manually no longer triggers duplicate board requests. Idle screens update at connection and loading deadlines, including when a board refresh overlaps a detail request.
 - Board actions and approval counts on iPhone and iPad are easier to tap, with separate touch areas for people and repositories. With large text, notices scroll, titles and names wrap, and the column picker and Restore button stay within reach. iPad columns use the available width evenly.

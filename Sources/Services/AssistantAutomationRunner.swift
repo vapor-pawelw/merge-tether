@@ -619,7 +619,7 @@ enum AssistantAutomationRunner {
             }
         }
         let headSHA: String?
-        var semanticContextFingerprint: String?
+        var reviewContext: EvidenceContext?
         var reviewer: GitLabAuthenticatedUser?
         var pipelineDiagnosis: ForeignPipelineDiagnosis?
         var estimatedRepositoryBytes: Int64?
@@ -682,7 +682,7 @@ enum AssistantAutomationRunner {
                 }
             }
             headSHA = snapshot.request.sha
-            semanticContextFingerprint = snapshot.request.semanticContextFingerprint
+            reviewContext = snapshot.request.evidenceContext()
             reviewer = snapshot.user
             guard let headSHA, GlabService.isFullGitSHA(headSHA) else { throw AssistantJobExecutor.ExecutionError.contextUnavailable }
             if let expectedHeadSHA, expectedHeadSHA != headSHA { throw AssistantJobExecutor.ExecutionError.headChanged }
@@ -719,7 +719,7 @@ enum AssistantAutomationRunner {
         if let reviewRetry, case let .some(.review(fromScratch, configuredInstructions)) = intent {
             guard let headSHA, !headSHA.isEmpty else { throw AssistantJobExecutor.ExecutionError.headChanged }
             // The head can remain unchanged while the discussions have moved on.
-            let task = currentReviewTask(work: work, head: headSHA, semanticContextFingerprint: semanticContextFingerprint,
+            let task = currentReviewTask(work: work, head: headSHA, context: reviewContext,
                 user: reviewer, settings: settings,
                 fullReview: fromScratch, configuredInstructions: configuredInstructions)
             taskPrompt = task + retryContext(for: reviewRetry)
@@ -1074,22 +1074,19 @@ enum AssistantAutomationRunner {
         return job.recoverySuggestion
     }
 
-    static func currentReviewTask(work: MergeRequestWork, head: String, semanticContextFingerprint: String?,
+    static func currentReviewTask(work: MergeRequestWork, head: String, context: EvidenceContext?,
                                   user: GitLabAuthenticatedUser?,
                                   settings: SettingsManager, fullReview: Bool, configuredInstructions: String? = nil) -> String {
-        let verdict = fullReview ? nil : user.flatMap {
-            ReviewVerdictStore.authenticatedVerdict(host: work.host, projectID: work.projectID, iid: work.iid,
-                user: $0, settings: settings)
+        let baseline = fullReview ? nil : user.flatMap {
+            ReviewVerdictStore.reviewPromptBaseline(host: work.host, projectID: work.projectID, iid: work.iid,
+                user: $0, settings: settings, current: context)
         }
-        let reviewedHead = verdict?.headSHA
+        let reviewedHead = baseline?.headSHA
         let task: String
-        if reviewedHead == head, let semanticContextFingerprint,
-           verdict?.requiresFreshReview(forSemanticContext: semanticContextFingerprint) == true {
+        if reviewedHead == head, baseline?.needsMetadataReview == true {
             task = IncrementalReviewScope.metadataReviewInstructions
         } else if reviewedHead == head {
-            task = """
-                A verified review covers the current commit. Read the current discussions, including all new or edited notes, and verify earlier findings and author replies. You may inspect code as needed for those checks. Do not raise new findings about unchanged code. \(settings.automation.publicationMode == .disabled ? "Report any remaining concerns privately." : "Prepare warranted private replies without duplicates.")
-                """
+            task = IncrementalReviewScope.discussionReviewInstructions(allowsDrafts: settings.automation.publicationMode != .disabled)
         } else {
             let scope = IncrementalReviewScope(reviewedHead: reviewedHead, currentHead: head, fullReview: fullReview).instructions(for: settings.codeHost(for: work.host))
             task = """

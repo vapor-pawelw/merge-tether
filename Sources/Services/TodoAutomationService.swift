@@ -192,7 +192,7 @@ final class TodoAutomationService {
         let accountRevision = glab.accountRevision
         let reviewScope = if assistant != nil, event == .reviewRequested,
                              let reviewer = try? await glab.fetchAuthenticatedUser(host: host, expectedUsername: username) {
-            Self.reviewScope(work: work, reviewer: reviewer, settings: settings)
+            await Self.reviewRequestScope(work: work, reviewer: reviewer, settings: settings, glab: glab)
         } else { "" }
         let context = TodoAutomationContext(todo: todo, event: event, author: author, iid: iid)
         let acknowledgement = assistant != nil && (manual || rule.markDoneOnSuccess) ? todo.feedbackIdentity : nil
@@ -645,12 +645,28 @@ final class TodoAutomationService {
         return nil
     }
 
+    private static func reviewRequestScope(work: AssistantAutomationRunner.MergeRequestWork, reviewer: GitLabAuthenticatedUser,
+                                           settings: SettingsManager, glab: GlabService) async -> String {
+        let scope = reviewScope(work: work, reviewer: reviewer, settings: settings)
+        guard scope.isEmpty, ReviewVerdictStore.verdict(host: work.host, projectID: work.projectID, iid: work.iid,
+            user: reviewer) != nil, let request = try? await glab.fetchMergeRequest(projectID: work.projectID,
+                iid: work.iid, host: work.host) else { return scope }
+        return reviewScope(work: work, reviewer: reviewer, settings: settings, current: request.evidenceContext())
+    }
+
     /// A repeated review request reviews only what changed since this user's recorded review.
     static func reviewScope(work: AssistantAutomationRunner.MergeRequestWork, reviewer: GitLabAuthenticatedUser, settings: SettingsManager,
-                            directory: URL = ReviewVerdictStore.directory) -> String {
-        guard let verdict = ReviewVerdictStore.authenticatedVerdict(host: work.host, projectID: work.projectID, iid: work.iid,
-            user: reviewer, settings: settings, in: directory) else { return "" }
-        let text = IncrementalReviewScope(reviewedHead: verdict.headSHA).instructions(for: settings.codeHost(for: work.host))
+                            current: EvidenceContext? = nil, directory: URL = ReviewVerdictStore.directory) -> String {
+        guard let baseline = ReviewVerdictStore.reviewPromptBaseline(host: work.host, projectID: work.projectID, iid: work.iid,
+            user: reviewer, settings: settings, current: current, in: directory) else { return "" }
+        let text: String
+        if baseline.headSHA == current?.head {
+            text = baseline.needsMetadataReview ? IncrementalReviewScope.metadataReviewInstructions
+                : IncrementalReviewScope.discussionReviewInstructions(allowsDrafts: settings.automation.publicationMode != .disabled)
+        } else {
+            text = IncrementalReviewScope(reviewedHead: baseline.headSHA, currentHead: current?.head)
+                .instructions(for: settings.codeHost(for: work.host))
+        }
         return text.isEmpty ? "" : "\n\n" + text
     }
 
