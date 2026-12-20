@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- _No notable changes yet._
+
+## 2.2.0 - 2026-12-20
+
+
 - The macOS build is signed ad hoc. If macOS blocks the first launch, use **Open Anyway** in **System Settings → Privacy & Security**. [Apple’s first-launch instructions](https://support.apple.com/en-us/102445)
 
 - Connect GitHub.com or GitHub Enterprise with `gh` alongside GitLab. Filter one Mac or phone board by service, handle unread notifications, review pull requests and use the same automation profile for both accounts.
@@ -195,6 +200,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Change **Auto-publishing** and **Written with AI?** as soon as comments are visible on a connected iPhone or iPad. Use the refresh button in merge request Details to reconnect if the connection drops.
 
 - Tap a discussion card to expand or collapse it on iPhone and iPad. Controls on the card handle their own taps, including when they are disabled. Keep comment controls available after a successful change and show blocked actions beside the discussion or at the top of Details.
+
 
 
 ## 2.0.1 - 2026-11-28
