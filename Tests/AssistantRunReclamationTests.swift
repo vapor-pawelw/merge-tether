@@ -495,6 +495,7 @@ struct AssistantRunReclamationTests {
         case "untracked":
             try edits.write(to: clone.appending(path: "work.patch"))
         case "local-build-script":
+            try Data("target/\nbuild/\n".utf8).write(to: clone.appending(path: ".gitignore"))
             try edits.write(to: fixture.directory("repo/build").appending(path: "local.sh"))
         case "ignored":
             try edits.write(to: fixture.directory("repo/target").appending(path: "work.patch"))
@@ -663,7 +664,7 @@ struct AssistantRunReclamationTests {
         #expect(try !recoveryFiles(in: fixture).isEmpty)
     }
 
-    @Test func aPartialCheckoutWithOnlyGeneratedFilesLeavesNoRecoveryCopy() async throws {
+    @Test func aPartialCheckoutWithOnlyRunPrivateBuildOutputLeavesNoRecoveryCopy() async throws {
         // given
         let fixture = try Fixture()
         defer { fixture.remove() }
@@ -671,7 +672,7 @@ struct AssistantRunReclamationTests {
         let head = try await initialize(clone)
         try await git(["config", "remote.origin.promisor", "true"], in: clone)
         try await git(["config", "remote.origin.partialclonefilter", "blob:none"], in: clone)
-        let output = try fixture.directory("repo/target").appending(path: "release.jar")
+        let output = try fixture.directory("tmp/\(AssistantJobInvocation.buildDirectoryName)").appending(path: "release.jar")
         try Data(repeating: 7, count: 32_000).write(to: output)
 
         // when
@@ -679,6 +680,7 @@ struct AssistantRunReclamationTests {
 
         // then
         #expect(!exists(clone))
+        #expect(!exists(output))
         #expect(!exists(fixture.run.appending(path: "Recovered Changes")))
     }
 

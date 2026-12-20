@@ -141,12 +141,10 @@ extension AssistantRunRepository {
                       recovery.save(unstaged.stdout, as: "\(prefix)-unstaged.patch") else { return false }
                 changed = changed || !staged.stdout.isEmpty || !unstaged.stdout.isEmpty
             }
-            guard let others = await Self.git(["ls-files", "-z", "--others", "--exclude-standard"], in: checkout),
-                  others.exitCode == 0,
-                  let ignored = await Self.git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], in: checkout),
-                  ignored.exitCode == 0 else { return false }
-            let local = Self.records(ignored.stdout).filter { !Self.isBuildProduct($0) }
-            let files = Self.records(others.stdout) + local + savedIndex.individual.sorted()
+            // Ignore rules can cover local work. Include ignored files in the recovery copy.
+            guard let others = await Self.git(["ls-files", "-z", "--others"], in: checkout),
+                  others.exitCode == 0 else { return false }
+            let files = Self.records(others.stdout) + savedIndex.individual.sorted()
             for (file, path) in files.enumerated() {
                 guard !Task.isCancelled, let present = Self.fileIsPresent(path, in: checkout) else { return false }
                 if !present && savedIndex.individual.contains(path) { continue }
@@ -183,13 +181,5 @@ extension AssistantRunRepository {
             folder = child
         }
         return nil
-    }
-
-    private static func isBuildProduct(_ path: String) -> Bool {
-        let parts = path.split(separator: "/")
-        guard let file = parts.last else { return false }
-        if [".patch", ".diff", ".rej"].contains(where: file.lowercased().hasSuffix) { return false }
-        let directories: Set<Substring> = ["target", "build", ".build", "DerivedData", ".dart_tool", ".gradle", "node_modules"]
-        return file == ".DS_Store" || parts.dropLast().contains(where: directories.contains)
     }
 }
