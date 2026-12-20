@@ -40,4 +40,4 @@ jobs:
         run: TUIST_MERGETETHER_RELAY_CONFIG_FILE="" mise exec -- tuist generate --no-open
 
       - name: Run full verification
-        run: python3 scripts/run-tests.py --full --keep-bundles 0
+        run: python3 scripts/run-tests.py --full --build-timeout 900 --keep-bundles 0
