@@ -121,21 +121,25 @@ struct PersonLabel: View {
 
     @ViewBuilder private func labeled(_ name: String) -> some View {
         #if os(macOS)
-        let help = Text(verbatim: person.handle ?? "")
+        let handle = person.handle
         Group {
             if let profileURL {
                 Link(destination: profileURL) { content(name).foregroundStyle(Color.accentColor) }
                     .buttonStyle(.borderless)
-                    .help(help)
                     .accessibilityHint(Text(.Board.boardPersonOpenProfile))
             } else {
                 content(name)
                     .accessibilityElement(children: .ignore)
-                    .help(help)
             }
         }
         .contentShape(Rectangle())
         .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
+        .boardHoverPopover(enabled: handle != nil) {
+            if let handle {
+                let repeatsHandle = name == handle || name == person.normalizedUsername
+                handlePopover(repeatsHandle ? nil : name, handle: handle)
+            }
+        }
         #else
         if let handle = person.handle {
             Button { showsHandle = true } label: {
@@ -159,12 +163,12 @@ struct PersonLabel: View {
         #endif
     }
 
-    #if os(iOS)
-    private func handlePopover(_ name: String, handle: String) -> some View {
+    private func handlePopover(_ name: String?, handle: String) -> some View {
         HStack(spacing: 10) {
             PersonAvatar(url: person.avatarURL, size: 36, initials: person.initials).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: name).font(.headline)
+                if let name { Text(verbatim: name).font(.headline) }
+                #if os(iOS)
                 if let profileURL {
                     Link(destination: profileURL) {
                         Label { Text(verbatim: handle) } icon: { Image(systemName: "arrow.up.right.square") }
@@ -176,6 +180,9 @@ struct PersonLabel: View {
                 } else {
                     handleText(handle)
                 }
+                #else
+                handleText(handle)
+                #endif
             }
         }
         .foregroundStyle(Color.primary)
@@ -186,7 +193,6 @@ struct PersonLabel: View {
         Text(verbatim: handle).font(.callout.monospaced()).foregroundStyle(Color.secondary)
             .textSelection(.enabled)
     }
-    #endif
 }
 
 extension PersonIdentity {

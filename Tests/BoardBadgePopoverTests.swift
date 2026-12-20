@@ -6,14 +6,68 @@ import Testing
 
 @MainActor
 struct BoardBadgePopoverTests {
-    @Test func peopleAndRepositoriesUseNativeHelp() throws {
+    @Test func aQuickPassDoesNotOpenAPreviewAfterThePointerLeaves() async {
+        var presented = false
+        let binding = Binding(get: { presented }, set: { presented = $0 })
+        let hover = BoardHoverPopoverState(overLabel: true)
+        let pending = Task { await hover.updatePresentation(binding) }
+        await Task.yield()
+        pending.cancel()
+        await pending.value
+        #expect(!presented)
+    }
+
+    @Test func hoveringShowsThePreviewAndLetsThePointerCrossIntoIt() async {
+        var presented = false
+        let binding = Binding(get: { presented }, set: { presented = $0 })
+        var hover = BoardHoverPopoverState(overLabel: true)
+        await hover.updatePresentation(binding)
+        #expect(presented)
+
+        hover.overLabel = false
+        let closing = Task { [hover] in await hover.updatePresentation(binding) }
+        await Task.yield()
+        hover.overPopover = true
+        closing.cancel()
+        await closing.value
+        #expect(hover.isHovered)
+        #expect(presented)
+
+        hover.overPopover = false
+        await hover.updatePresentation(binding)
+        #expect(!presented)
+    }
+
+    @Test func repositoryWithoutANumberKeepsItsFullPathForVoiceOver() throws {
+        let reference = BoardMRReferenceLine(iid: nil, projectID: 1, service: .gitLab, repositoryPath: "team/mobile/app")
+        try withElement(reference) { node, _ in
+            #expect(node.accessibilityHelp?() == "team/mobile/app")
+        }
+    }
+
+    @Test func repositoryPreviewFitsShortPathsAndWrapsLongPaths() {
+        func size(_ path: String, help: Text? = nil) -> CGSize {
+            NSHostingView(rootView: MRRepositoryPreview(path: path, dependencyHelp: help)).fittingSize
+        }
+
+        let compact = size("team/app")
+        let nested = size(String(repeating: "engineering/group/subgroup/", count: 7) + "desktop/app")
+        #expect(compact.width < nested.width)
+        #expect(nested.width <= 384)
+        #expect(nested.height > compact.height)
+        #expect(size("team/app", help: Text("Dependency")).height > compact.height)
+    }
+
+    @Test func previewsKeepIdentityAndPathAccessibleWithoutDuplicateTooltips() throws {
         let person = PersonLabel(person: .init(name: "Alice Example", username: "alice"), showsAvatar: false)
         try withElement(person) { node, _ in
-            #expect(node.accessibilityHelp?() == "@alice")
+            #expect(node.accessibilityLabel?() == "Alice Example, @alice")
+            #expect(node.accessibilityHelp?() != "@alice")
         }
         let reference = BoardMRReferenceLine(iid: 42, projectID: 1, service: .gitLab, repositoryPath: "team/mobile/app")
         try withElement(reference) { node, _ in
-            #expect(node.accessibilityHelp?() == "team/mobile/app")
+            #expect(node.accessibilityLabel?()?.contains("team/mobile/app") == true)
+            #expect(node.accessibilityHelp?() != "team/mobile/app")
         }
     }
 

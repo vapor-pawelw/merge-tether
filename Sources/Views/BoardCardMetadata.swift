@@ -93,6 +93,38 @@ struct BoardCardAuthor: View {
     }
 }
 
+struct MRRepositoryPreview: View {
+    let path: String
+    let dependencyHelp: Text?
+
+    var body: some View {
+        RepositoryPreviewLayout {
+            VStack(alignment: .leading, spacing: 8) {
+                if !path.isEmpty {
+                    Text(verbatim: path).font(.callout.monospaced())
+                }
+                if let dependencyHelp { dependencyHelp.font(.callout) }
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(12)
+        .textSelection(.enabled)
+    }
+}
+
+/// A popover asks for an ideal size without a width. Measure wrapped text at its display width.
+private struct RepositoryPreviewLayout: Layout {
+    private let textProposal = ProposedViewSize(width: 360, height: nil)
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(textProposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: textProposal)
+    }
+}
+
 /// One wrapping line keeps the repository, MR number and predecessor links together.
 struct MRDependencyRow: View {
     @Environment(\.showsRepositoryService) private var showsRepositoryService
@@ -109,9 +141,12 @@ struct MRDependencyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            let help = dependencyHelp
             reference
                 .contentShape(Rectangle())
-                .help(referenceHelp)
+                .boardHoverPopover(enabled: !repositoryPath.isEmpty || help != nil) {
+                    MRRepositoryPreview(path: repositoryPath, dependencyHelp: help)
+                }
             if let notice = summary?.notice {
                 Text(verbatim: notice).font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -132,6 +167,7 @@ struct MRDependencyRow: View {
             let description = description
             if !description.characters.isEmpty || !repositoryName.isEmpty {
                 referenceLine(Text(description), hasReference: !description.characters.isEmpty)
+                    .accessibilityHint(referenceHelp)
             }
         }
     }
