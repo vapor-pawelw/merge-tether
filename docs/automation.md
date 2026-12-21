@@ -107,7 +107,9 @@ The previous step for a review shows the first recorded change or request that t
 
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
-On **Reviewing**, the timeline can show a manual review, a wait for the author's reply in your open threads, or a wait for other approvals after yours. On **Mine**, it can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
+On **Reviewing**, the timeline can show a manual review or a wait for other approvals after yours. **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.
+
+On **Mine**, the timeline can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
 
 When a decision or warning already counts every unpublished draft, the card omits the repeated total. If some drafts qualify for automatic handling, the card can show both the number that need your review and the total. It still names people waiting for a reply.
 

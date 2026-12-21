@@ -29,13 +29,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
       }
     },
-    "authorReply": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Waiting for the author’s reply"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odpowiedź autora"}}
-      }
-    },
     "autoPublishIfEligible": {
       "extractionState": "manual",
       "localizations": {
@@ -118,13 +111,6 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "CI failed"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Błąd CI"}}
-      }
-    },
-    "commentsPublished": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Comments published"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Opublikowano komentarze"}}
       }
     },
     "commentsToVerify.%lld": {
@@ -332,6 +318,29 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Waiting for other approvals"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Czekam na pozostałe zatwierdzenia"}}
+      }
+    },
+    "otherOpenThreads.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld other open thread"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld other open threads"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld inny otwarty wątek"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld inne otwarte wątki"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld innych otwartych wątków"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Inne otwarte wątki (%lld)"}}
+            }
+          }
+        }
       }
     },
     "paused": {
@@ -599,11 +608,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Czekam"}}
       }
     },
+    "waitingForReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for a reply"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odpowiedź"}}
+      }
+    },
     "youApproved": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "You approved"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Twoje zatwierdzenie"}}
+      }
+    },
+    "youCommented": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You commented"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twój komentarz"}}
       }
     },
     "yourTurn": {

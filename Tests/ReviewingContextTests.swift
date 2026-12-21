@@ -724,7 +724,8 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
         #expect(phone.visibleStatus == model.status)
         #expect(phone.visibleNextStep == model.nextStep)
-        #expect(phone.presentation?.steps == (openThread ? ["Comments published", "Waiting for the author’s reply"] : nil))
+        #expect(phone.presentation?.steps == (openThread ? ["You commented", "Waiting for a reply"] : nil))
+        #expect(phone.presentation?.timelineStyle?.detail == nil)
         #expect(phone.boardStatus == nil)
         #expect(phone.boardNextStep == nil)
         #expect(phone.presentation?.nextStepExplainsStatus == (openThread ? true : nil))
@@ -779,7 +780,34 @@ struct ReviewingContextTests {
         #expect(phone.presentation?.nextStepExplainsStatus == nil)
     }
 
-    @Test(arguments: ["unknownViewer", "unknownApprovers", "unknownRequirement", "laterReply", "incomplete", "otherThread", "mixedRoots"])
+    @Test(arguments: [1, 2, 5])
+    func waitingForAReplySeparatesUnrelatedOpenThreads(_ count: Int) throws {
+        var item = try item()
+        item.reviewingProgress = .current
+        var threads = [GitLabMergeRequestDiscussion(id: "mine", notes: [note(1, user: 3), note(2, user: 7), note(3, user: 3)]),
+                       .init(id: "closed", notes: [note(4, user: 4, resolved: true)])]
+        for index in 0..<count {
+            threads.append(.init(id: "other-\(index)", notes: [note(5 + index, user: 4)]))
+        }
+        item.reviewingActivity = .init(discussions: threads, reviewerID: 3, authorID: 7)
+        let snapshot = row(item, humanAttention: false)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+            allowsRemoval: true, assistantReady: true)
+        let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        let detail = count == 1 ? "1 other open thread" : "\(count) other open threads"
+        #expect(model.stepChain?.labels == ["You commented", "Waiting for a reply"])
+        #expect(model.stepChain?.style.detail == detail)
+        #expect(model.stepChain?.style.phase == .waiting)
+        #expect(phone.presentation?.steps == model.stepChain?.labels)
+        #expect(phone.presentation?.timelineStyle?.detail == detail)
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.visibleStatus == "Open review thread from @user3")
+        #expect(phone.primaryCTA?.destination == .discussions)
+        #expect(phone.needsAttention == false && !model.working)
+    }
+
+    @Test(arguments: ["unknownViewer", "unknownApprovers", "unknownRequirement", "laterReply", "otherReply", "incomplete", "mixedRoots"])
     func waitingTimelineNeedsUnambiguousParticipation(_ scenario: String) throws {
         var item = try item()
         item.reviewingProgress = .current
@@ -792,7 +820,7 @@ struct ReviewingContextTests {
             switch scenario {
             case "laterReply": threads = [.init(id: "mine", notes: [note(1, user: 3), note(2, user: 7)])]
             case "incomplete": threads.append(.init(id: "partial", notes: [note(nil, user: nil)]))
-            case "otherThread": threads.append(.init(id: "other", notes: [note(2, user: 4)]))
+            case "otherReply": threads = [.init(id: "mine", notes: [note(1, user: 3), note(2, user: 4)])]
             default: threads.append(.init(id: "shared", notes: [note(2, user: 4), note(3, user: 3)]))
             }
             item.reviewingActivity = .init(discussions: threads, reviewerID: 3, authorID: 7)

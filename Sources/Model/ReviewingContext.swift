@@ -97,10 +97,12 @@ struct ReviewingContext {
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
     var awaitingOtherApprovals: Bool { completedReviewApproval == .waitingAfterApproval }
-    var awaitingAuthorReply: Bool {
-        guard case .openThreads = status, nextStep == .monitoring, let activity else { return false }
-        return activity.isComplete && activity.hasOwnOpenThread && activity.openThreadPeople.count == 1
-            && activity.otherOpenThreadCount == 0 && activity.authorReplyCount == 0 && activity.otherReplyCount == 0
+    /// A separate discussion doesn't change who last spoke in the viewer's own threads.
+    var otherOpenThreadsWhileAwaitingReply: Int? {
+        guard case .openThreads = status, nextStep == .monitoring, let activity, activity.isComplete,
+              activity.hasOwnOpenThread, activity.openThreadPeople.count == 1,
+              activity.authorReplyCount == 0, activity.otherReplyCount == 0 else { return nil }
+        return activity.otherOpenThreadCount
     }
     var nextStepMessage: LocalizedStringResource {
         switch nextStep {
