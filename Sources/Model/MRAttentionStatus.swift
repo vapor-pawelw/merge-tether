@@ -1,4 +1,5 @@
 import Foundation
+import MergeTetherRemote
 
 extension MergeRequestAttentionMonitor {
     enum CatalogIssue: Hashable, Sendable {
@@ -30,7 +31,7 @@ extension MergeRequestAttentionMonitor {
             }
             let owner: Owner
             let noteID: Int?
-            let summary: String?
+            let excerpt: String?
         }
 
         let issues: [Issue]
@@ -39,6 +40,35 @@ extension MergeRequestAttentionMonitor {
         var reviewerName: String? {
             guard issues.count == 1, case .reviewer(_, let name) = issues[0].owner else { return nil }
             return name
+        }
+
+        /// Preserve inline Markdown and keep the paired board payload small even for long reviews.
+        static func excerpt(from body: String?) -> String? {
+            guard let body else { return nil }
+            let lines = SafeMarkdown.withoutPublicationMarker(String(body.prefix(2_048)))
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard !lines.isEmpty else { return nil }
+            let text = problem(in: lines) ?? lines.joined(separator: "\n")
+            return text.count > 512 ? String(text.prefix(511)) + "…" : text
+        }
+
+        /// In structured findings, skip metadata before the problem and stop at the next field.
+        /// Preserve the opening of a free-form comment that mentions a problem later on.
+        private static func problem(in lines: [String]) -> String? {
+            func isField(_ line: String) -> Bool {
+                line.hasPrefix("**") && (line.contains(":**") || line.contains("**:"))
+            }
+            for (index, line) in lines.enumerated() {
+                guard isField(line) else { break }
+                guard let label = ["**Problem:**", "**Problem**:"].first(where: { line.hasPrefix($0) }) else { continue }
+                let first = line.dropFirst(label.count).trimmingCharacters(in: .whitespaces)
+                let rest = lines.dropFirst(index + 1).prefix { !isField($0) }
+                let text = ([first] + rest).filter { !$0.isEmpty }.joined(separator: "\n")
+                return text.isEmpty ? nil : text
+            }
+            return nil
         }
     }
 

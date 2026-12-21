@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - In Reviewing, decisions such as **Review drafts** and **Approve…** appear next to a single headline. The timeline stays visible during automatic work. Open suggestions are marked as non-blocking only when the current review confirms it.
-- Reviewing cards identify whose findings block auto-approval. Open a single thread directly or see the counts by reviewer when several issues remain.
+- Reviewing cards identify whose findings block auto-approval. A single issue shows a short, formatted quote and a link to the original thread. Multiple issues show counts by reviewer.
 - In Reviewing, **You approved** appears beside the approval count. The card keeps a short summary of open threads, with yours first. It distinguishes discussions holding up auto-approval from discussions blocking merge.
 - Older iPhones and iPads can still open MR details when the paired Mac shows a timeline or status badges.
 - A card refreshing after a completed review shows **Checking review result** while its discussion data predates that review. Newer changes can still require another review.

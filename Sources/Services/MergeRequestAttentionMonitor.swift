@@ -2392,7 +2392,7 @@ final class MergeRequestAttentionMonitor {
         var seen = Set<Int>()
         let issues = blockers.compactMap { finding -> ApprovalFindingBlock.Issue? in
             guard let id = finding.noteID, id > 0, let root = roots[id] else {
-                return .init(owner: .unknown, noteID: nil, summary: nil)
+                return .init(owner: .unknown, noteID: nil, excerpt: nil)
             }
             guard seen.insert(id).inserted else { return nil }
             let owner: ApprovalFindingBlock.Issue.Owner
@@ -2403,7 +2403,7 @@ final class MergeRequestAttentionMonitor {
             } else {
                 owner = .unknown
             }
-            return .init(owner: owner, noteID: id, summary: finding.summary)
+            return .init(owner: owner, noteID: id, excerpt: ApprovalFindingBlock.excerpt(from: root.body))
         }
         return .init(issues: issues, activeDiscussionFingerprint: fingerprint)
     }

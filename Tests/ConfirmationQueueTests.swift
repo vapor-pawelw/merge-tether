@@ -3783,6 +3783,7 @@ import MergeTetherRemote
         #expect(focus.summary?.title == "Open discussions block auto-approval")
         #expect(focus.summary?.kind == .blocker && focus.summary?.noteID == 40)
         #expect(focus.summary?.detail == "1 open thread")
+        #expect(focus.summary?.detailIsQuote != true)
         #expect(focus.chain == nil && active.humanAction == nil)
         #expect(active.boardPrimary == .workflow)
         #expect(model(approval: false).boardFocus().summary == nil)
@@ -3868,7 +3869,7 @@ import MergeTetherRemote
         harness.settings.automation.autoApprovalThreshold = .noMajorIssues
         let threads = #"""
         [
-            {"id":"mine","notes":[{"id":10,"author":{"id":3,"username":"me"},"system":false,"body":"Missing retry protection","resolvable":true,"resolved":false}]},
+            {"id":"mine","notes":[{"id":10,"author":{"id":3,"username":"me"},"system":false,"body":"**Wpływ:** 🟠 średni  \n**Ryzyko wystąpienia:** 🧩 edge case\n\n**Problem:**  \nPonowne wywołanie `submit()` może **powielić zamówienie**.\n\n**Propozycja zmiany:**  \nMożna dodać blokadę.","resolvable":true,"resolved":false}]},
             {"id":"also-mine","notes":[{"id":20,"author":{"id":3,"username":"me"},"system":false,"body":"Missing rollback","resolvable":true,"resolved":false}]},
             {"id":"other","notes":[{"id":30,"author":{"id":8,"username":"reviewer","name":"Reviewer"},"system":false,"body":"Concurrent requests can duplicate the refund.","resolvable":true,"resolved":false}]},
             {"id":"cosmetic","notes":[{"id":40,"author":{"id":8,"username":"reviewer","name":"Reviewer"},"system":false,"body":"Optional cleanup","resolvable":true,"resolved":false}]},
@@ -3898,12 +3899,13 @@ import MergeTetherRemote
         #expect(harness.log("approve.log").isEmpty)
         let summary = try #require(card.presentation?.reviewSummary)
         #expect(summary.kind == .blocker)
+        #expect((summary.detailIsQuote == true) == ["own", "other"].contains(scenario))
         #expect(card.boardStatus == nil && card.boardNextStep == nil)
         #expect(card.visibleNextStep != nil)
         switch scenario {
         case "own":
             #expect(summary.title == "Your finding blocks auto-approval")
-            #expect(summary.detail == "Missing retry protection")
+            #expect(summary.detail == "Ponowne wywołanie `submit()` może **powielić zamówienie**.")
             #expect(summary.context?.contains("2 other open threads") == true)
             #expect(summary.noteID == 10)
         case "other":

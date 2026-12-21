@@ -373,17 +373,25 @@ import Testing
         #expect(!withoutOutline.matches(board))
     }
 
-    @Test func aPhoneWithoutReviewSummariesCanStillOpenTheSameCard() throws {
+    @Test func phonesWithoutReviewSummariesOrQuoteFormattingCanStillOpenTheSameCard() throws {
         var board = board()
         board.lanes[0].cards[0].presentation = .init(repository: "p", status: "Open thread")
         let legacy = try RemoteDetailRequest(card: board.cards[0], board: board)
         board.lanes[0].cards[0].presentation?.reviewSummary = .init(kind: .blocker,
             title: "Your finding blocks auto-approval", detail: "Missing retry protection", noteID: 42)
+        let withoutQuoteStyle = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.reviewSummary?.detailIsQuote = true
         let card = board.cards[0]
         #expect(try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card)) == card)
         #expect(legacy.matches(board))
+        #expect(withoutQuoteStyle.matches(board))
+        var changed = board
+        changed.lanes[0].cards[0].presentation?.reviewSummary = .init(kind: .blocker,
+            title: "Your finding blocks auto-approval", detail: "Different finding", detailIsQuote: true, noteID: 42)
+        #expect(!withoutQuoteStyle.matches(changed))
         board.lanes[0].cards[0].head = "changed"
         #expect(!legacy.matches(board))
+        #expect(!withoutQuoteStyle.matches(board))
     }
 
     @Test(arguments: ["step", "chip", "both"])

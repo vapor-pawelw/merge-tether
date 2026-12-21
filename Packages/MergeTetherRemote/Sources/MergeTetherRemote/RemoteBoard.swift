@@ -248,14 +248,18 @@ public struct RemoteReviewSummary: Codable, Equatable, Sendable {
     public let kind: Kind
     public let title: String
     public let detail: String?
+    /// A note can also be linked from a thread count. Only quoted comments use Markdown.
+    public var detailIsQuote: Bool?
     public let context: String?
     /// Only a single, identified thread can be opened directly on the card's own MR.
     public let noteID: Int?
 
-    public init(kind: Kind, title: String, detail: String? = nil, context: String? = nil, noteID: Int? = nil) {
+    public init(kind: Kind, title: String, detail: String? = nil, detailIsQuote: Bool = false,
+                context: String? = nil, noteID: Int? = nil) {
         self.kind = kind
         self.title = title
         self.detail = detail
+        self.detailIsQuote = detailIsQuote ? true : nil
         self.context = context
         self.noteID = noteID
     }

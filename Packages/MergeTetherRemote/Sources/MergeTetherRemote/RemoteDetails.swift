@@ -34,6 +34,10 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
             if let contentDigest { return card.detailContextDigest == contentDigest }
             if matchesCardDigest(card) { return true }
             var legacyCard = card
+            if legacyCard.presentation?.reviewSummary?.detailIsQuote != nil {
+                legacyCard.presentation?.reviewSummary?.detailIsQuote = nil
+                if matchesCardDigest(legacyCard) { return true }
+            }
             if legacyCard.presentation?.reviewSummary != nil {
                 legacyCard.presentation?.reviewSummary = nil
                 if matchesCardDigest(legacyCard) { return true }

@@ -29,7 +29,20 @@ struct MRReviewSummaryView<Action: View>: View {
                     control
                 }
             }
-            if let detail = summary.detail {
+            if let quote = summary.renderedQuote {
+                Text(quote)
+                    .font(.subheadline)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 3).padding(.vertical, 4)
+                    }
+                    .help(String(quote.characters))
+            } else if let detail = summary.detail {
                 Text(verbatim: detail)
                     .font(.callout).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -61,5 +74,15 @@ struct MRReviewSummaryView<Action: View>: View {
         } else {
             action()
         }
+    }
+}
+
+extension RemoteReviewSummary {
+    var renderedQuote: AttributedString? {
+        guard detailIsQuote == true, let detail else { return nil }
+        var quote = SafeInlineMarkdown.render(detail) ?? AttributedString(SafeMarkdown.withoutPublicationMarker(detail))
+        // The card has a single destination for the quote, even when the comment contains links.
+        quote.link = nil
+        return quote
     }
 }

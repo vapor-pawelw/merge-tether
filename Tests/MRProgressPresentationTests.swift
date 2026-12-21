@@ -283,6 +283,45 @@ struct MRProgressPresentationTests {
         #expect(height(306) == height(340))
     }
 
+    @Test func findingExcerptsKeepFreeFormCommentsAndBoundLongProblemDescriptions() throws {
+        typealias Block = MergeRequestAttentionMonitor.ApprovalFindingBlock
+        let freeForm = "Check **both** conditions.\n**Problem:** The retry may fail."
+        #expect(Block.excerpt(from: "\n\(freeForm)\n\n\(SafeMarkdown.publishAllOnlyMarker)") == freeForm)
+        #expect(Block.excerpt(from: " \n \(SafeMarkdown.publishAllOnlyMarker)") == nil)
+        #expect(Block.excerpt(from: "**Problem**: First line\nSecond line\n\n**Evidence:** Logs") == "First line\nSecond line")
+        let long = String(repeating: "Another attempt. ", count: 48)
+        let excerpt = try #require(Block.excerpt(from: "**Impact:** \(long)\n**Problem:**\nA retry failed. \(long)"))
+        #expect(excerpt.hasPrefix("A retry failed."))
+        #expect(excerpt.count == 512 && excerpt.hasSuffix("…"))
+    }
+
+    @Test func quotedFindingsShowInlineFormattingWithoutAddingTapTargets() throws {
+        let markdown = "**Retry** `submit()`. [See details](https://example.test) ![test](https://example.test/image)"
+        let finding = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: markdown, detailIsQuote: true, noteID: 42)
+        let text = try #require(finding.renderedQuote)
+        #expect(String(text.characters).hasPrefix("Retry submit(). See details"))
+        #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        #expect(text.runs.allSatisfy { $0.link == nil && $0.imageURL == nil })
+        let count = RemoteReviewSummary(kind: .blocker, title: "Discussions", detail: "1 open thread", noteID: 42)
+        #expect(count.renderedQuote == nil)
+    }
+
+    @Test func theQuickFindingPreviewGrowsToFourLinesAndStopsThere() {
+        func height(lines: Int) -> CGFloat {
+            let body = Array(repeating: "A short line", count: lines).joined(separator: "\n")
+            let summary = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: body, detailIsQuote: true, noteID: 42)
+            let view = MRReviewSummaryView(summary: summary, requestURL: nil) { EmptyView() }
+            return NSHostingView(rootView: view.frame(width: 350)).fittingSize.height
+        }
+        let short = height(lines: 1)
+        let three = height(lines: 3)
+        let four = height(lines: 4)
+        #expect(short > 0 && three > short && four > three)
+        // SwiftUI can round the last line differently when it draws the ellipsis.
+        #expect(abs(height(lines: 12) - four) <= 1)
+    }
+
     @Test func reviewSummaryMovesTheControlBelowLongTitlesOnNarrowCards() {
         let summary = RemoteReviewSummary(kind: .blocker,
             title: "Alexandra Kowalska-Wojciechowska’s finding blocks auto-approval",

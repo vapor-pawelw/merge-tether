@@ -181,7 +181,7 @@ private extension MergeRequestAttentionMonitor.ApprovalFindingBlock {
         }
         if review.discussionsBlockMerge { context.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
         return .init(kind: .blocker, title: String(localized: title),
-                     detail: single == nil ? attribution : single?.summary,
+                     detail: single == nil ? attribution : single?.excerpt, detailIsQuote: single?.excerpt != nil,
                      context: context.isEmpty ? nil : context.joined(separator: " · "), noteID: single?.noteID)
     }
 
