@@ -105,6 +105,8 @@ MR cards on Mac, iPhone and iPad keep the current automation step in the center,
 
 The previous step for a review shows the first recorded change or request that triggered it. For example, a review restarted after a new commit still shows **New commit**. Other changes appear below the timeline. Details retain the full launch reason, including retries.
 
+During a refresh, **Checking review result** replaces an earlier **Review required** assessment if the review of this revision finished after the discussion read began. The next assessment determines whether another review is needed. This display state never schedules work or authorizes approval.
+
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
 On **Reviewing**, the timeline can show a manual review or a wait for other approvals after yours. **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.

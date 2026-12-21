@@ -732,18 +732,77 @@ struct ReviewingContextTests {
         #expect(phone.primaryCTA?.destination == (openThread ? .discussions : nil))
     }
 
-    @Test func completedReviewShowsAnotherReviewersBlockingThreadOnBothBoards() throws {
+    @Test(arguments: ["quiet", "visible", "freshChange", "otherHead", "otherMR", "idle", "failedRead", "needsInput", "nextRun"])
+    func aFinishedReviewWaitsForFreshEvidenceBeforeAskingForAnotherReview(_ scenario: String) throws {
+        var job = reviewJob(.succeeded)
+        let finished = job.createdAt.addingTimeInterval(30)
+        var item = try item()
+        item.reviewingAssessment = .init(progress: .needsReview, reasons: [.headChanged, .discussionsChanged])
+        item.discussionReadStartedAt = finished.addingTimeInterval(scenario == "freshChange" ? 1 : -1)
+        job.execution?.finishedAt = finished
+        job.expectedHeadSHA = scenario == "otherHead" ? "previous" : "abc"
+        job.mergeRequestURL = scenario == "otherMR" ? item.url.appendingPathComponent("different") : item.url
+        if scenario == "needsInput" { item.drafts = attentionFixtureDrafts(1) }
+        let snapshot = row(item, job: job, humanAttention: scenario == "needsInput")
+        let pending = scenario == "nextRun"
+        let update = MergeWorkflowActivityEntry(id: "update", event: .init(kind: .reviewUpdate,
+            mergeRequest: try #require(item.mergeRequest), identity: "update", context: "",
+            reviewUpdateReasons: [.authorReplied]), createdAt: pending ? finished.addingTimeInterval(1) : job.createdAt,
+            host: job.key.work.host, user: .init(id: 3, username: "me"),
+            state: pending ? .queued : .waitingForAssistant, assistantJobID: pending ? nil : job.id)
+        let input = MRBoardProjector.RowInput(account: nil, automation: .init(),
+            workflowEntries: [WorkflowExecutionProjection.entry(update, job: job)], assistantReady: true,
+            catalogLoading: scenario != "idle", catalogReadFailed: scenario == "failedRead")
+        let context = MRBoardProjector.reviewingContext(for: snapshot, input: input)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: context, allowsRemoval: true, assistantReady: true,
+            isRefreshingAttention: MRBoardProjector.isRecheckingAttention(for: snapshot, input: input, reviewing: context),
+            refreshFailures: MRBoardProjector.attentionRefreshFailures(for: snapshot, input: input),
+            showsReadProgress: scenario == "visible")
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+
+        if scenario == "quiet" || scenario == "visible" {
+            #expect(model.status == "Checking review result")
+            #expect(model.working && model.actionsBlocked)
+            #expect(model.actionLabel == nil && model.nextStep == nil && model.reviewActionReason == nil)
+            #expect(model.activityStartedAt == nil && model.activityEffect == nil)
+            #expect(model.stepChain?.labels == ["Code review", "Checking review result"])
+            #expect(model.stepChain?.style.titleIncludesStatus == true)
+            #expect(phone.presentation?.steps == model.stepChain?.labels)
+            #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+            #expect(phone.primaryCTA == nil)
+        } else {
+            #expect(model.status != "Checking review result")
+            if scenario == "idle" || scenario == "freshChange" {
+                #expect(model.status == "Review required")
+                #expect(model.reviewActionReason == "Source commit (HEAD) changed · Discussion content changed")
+            }
+            if scenario == "idle" {
+                #expect(model.boardPrimary == .workflow)
+                #expect(model.actionLabel.map { String(localized: $0) } == "Run review")
+            }
+            if scenario == "failedRead" { #expect(model.refreshFailed && model.stepChain == nil) }
+            if pending {
+                #expect(model.stepChain?.labels == ["Author replied", "Waiting for an agent", "Code review"])
+                #expect(model.working && model.actionLabel == nil)
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func completedReviewShowsAnotherReviewersBlockingThreadOnBothBoards(_ approved: Bool) throws {
         var item = try item()
         item.mergeRequest = try request(discussionsResolved: false)
-        item.approvalProgress = .init(completed: 0, required: 2)
+        item.approvalProgress = .init(completed: approved ? 1 : 0, required: 2,
+            approvedBy: approved ? [.init(id: 3, username: "user3", name: "Reviewer", avatarURL: nil)] : [])
         item.reviewingProgress = .current
         item.reviewingActivity = .init(discussions: [.init(id: "thread", notes: [note(1, user: 4)])],
             reviewerID: 3, authorID: 7)
         let snapshot = row(item)
-        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot, viewerUsername: "user3"),
             allowsRemoval: true, assistantReady: true)
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "user3@host"), model: model)
 
+        #expect(model.stepChain == nil && phone.presentation?.timelineStyle == nil)
         #expect(model.cardNeutralStatus.map { String(localized: $0) } == "Open review thread from @user4")
         #expect(model.cardNextStep == "No action needed. Waiting for other review threads to be resolved.")
         #expect(phone.boardStatus == model.status)

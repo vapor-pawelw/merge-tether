@@ -71,6 +71,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji"}}
       }
     },
+    "checkingReviewResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Checking review result"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzam wynik przeglądu"}}
+      }
+    },
     "checkMerge": {
       "extractionState": "manual",
       "localizations": {

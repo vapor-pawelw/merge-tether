@@ -130,6 +130,9 @@ extension MRCardPresentation {
             if row.latestJob?.operationalExecution?.state.isActive == true { return workerSteps }
             return .init(.active, .AutomationProgress.progressConflictPreparing, next: .AutomationTimeline.conflicts,
                          badge: assistant.displayName)
+        case .working(.reviewResult, _, _):
+            return .init(.active, .AutomationTimeline.checkingReviewResult, previous: .AutomationTimeline.review,
+                         titleIncludesStatus: true)
         case .working(.automaticReview, _, _):
             if case .drafts = reviewingContext.status {
                 if row.item.aiOriginChecking || row.item.draftProofRecoveryChecking { return checkSteps }
@@ -160,11 +163,7 @@ extension MRCardPresentation {
     }
 
     private var completedTask: LocalizedStringResource? {
-        guard let job = row.latestJob, job.operationalExecution?.state == .succeeded,
-              let request = row.displayRequest, let head = request.sha, !head.isEmpty,
-              job.expectedHeadSHA == head, job.mergeRequestURL == request.webURL,
-              job.key.work.projectID == row.id.projectID, job.key.work.iid == row.id.iid,
-              request.webURL.isGitLabMergeRequest(host: job.key.work.host, iid: row.id.iid) else { return nil }
+        guard let job = Self.completedJob(for: row) else { return nil }
         if !row.item.isAuthored, row.presented.reviewingProgress != .needsReview,
            AssistantAutomationRunner.recordsReviewVerdict(for: job) {
             return .AutomationTimeline.review

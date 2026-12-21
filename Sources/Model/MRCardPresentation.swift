@@ -62,7 +62,7 @@ struct MRCardPresentation {
     }
 
     enum CardActivity {
-        enum Work { case confirmation, assistantJob, merging, pipeline, conflict, automaticReview }
+        enum Work { case confirmation, assistantJob, merging, pipeline, conflict, automaticReview, reviewResult }
 
         struct ReadCheck {
             let refresh: Bool
@@ -195,10 +195,19 @@ struct MRCardPresentation {
         self.automaticPipelineProgress = automaticPipelineProgress
         self.conflictReceipts = conflictReceipts
         self.workerStartedAt = workerStartedAt
-        self.cardActivity = Self.activity(for: row, reviewing: reviewingContext, allowsRemoval: allowsRemoval,
+        let activity = Self.activity(for: row, reviewing: reviewingContext, allowsRemoval: allowsRemoval,
             confirmation: confirmationState, merging: automaticMergeProgress, pipeline: automaticPipelineProgress,
             conflict: automaticConflictProgress, isRefreshing: isRefreshingAttention, showsReadProgress: showsReadProgress,
             cliHold: cliHoldKind)
+        // A quiet refresh normally keeps the last status. A review completed after that
+        // read makes its "Review required" message stale until the next observation.
+        if case .readCheck(let read, false) = activity, read.refresh, !read.busy, !read.reconciliation,
+           allowsRemoval, refreshFailures.isEmpty, reviewingContext.nextStep == .runReview,
+           reviewingContext.status == .reviewNeeded, Self.reviewFinishedAfterRead(row) {
+            cardActivity = .working(.reviewResult, busy: true)
+        } else {
+            cardActivity = activity
+        }
     }
 
     init(row: MergeRequestBoardSnapshot.Row, monitor: TodoMonitorService, allowsRemoval: Bool) {
@@ -285,6 +294,23 @@ struct MRCardPresentation {
     private var waitingOnCLI: Bool {
         if case .waitingOnCLI = cardActivity { return true }
         return false
+    }
+
+    static func completedJob(for row: MergeRequestBoardSnapshot.Row) -> AssistantAutomationRunner.Handoff? {
+        guard let job = row.latestJob, job.operationalExecution?.state == .succeeded,
+              let request = row.displayRequest, let head = request.sha, !head.isEmpty,
+              job.expectedHeadSHA == head, job.mergeRequestURL == request.webURL,
+              job.key.work.projectID == row.id.projectID, job.key.work.iid == row.id.iid,
+              request.webURL.isGitLabMergeRequest(host: job.key.work.host, iid: row.id.iid) else { return nil }
+        return job
+    }
+
+    private static func reviewFinishedAfterRead(_ row: MergeRequestBoardSnapshot.Row) -> Bool {
+        guard row.evidenceMatchesCatalogContext, !row.item.isAuthored, !row.needsAttention,
+              !row.waitsForReviewStart, !row.hasIndependentStoppedWork, row.presented.reviewingProgress == .needsReview,
+              let read = row.item.discussionReadStartedAt, let job = completedJob(for: row),
+              let finished = job.execution?.finishedAt, read < finished else { return false }
+        return AssistantAutomationRunner.recordsReviewVerdict(for: job)
     }
 
     private static func activity(for row: MergeRequestBoardSnapshot.Row, reviewing: ReviewingContext,
@@ -519,6 +545,7 @@ struct MRCardPresentation {
     }
     private var progressTitle: LocalizedStringResource { progress.title }
     private var progress: (title: LocalizedStringResource, effect: MRActionEffect?) {
+        if case .working(.reviewResult, _, _) = cardActivity { return (.AutomationTimeline.checkingReviewResult, nil) }
         if confirmationState == .publishing { return (.AutomationProgress.progressPublishing, nil) }
         if confirmationState == .approving { return (.AutomationProgress.progressApproving, nil) }
         if confirmationState == .removingApproval { return (.Board.boardApprovalsRemoving, nil) }
