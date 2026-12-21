@@ -242,6 +242,25 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     }
 }
 
+/// Compact board copy. The full status and next step remain available in Details.
+public struct RemoteReviewSummary: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case blocker, action }
+    public let kind: Kind
+    public let title: String
+    public let detail: String?
+    public let context: String?
+    /// Only a single, identified thread can be opened directly on the card's own MR.
+    public let noteID: Int?
+
+    public init(kind: Kind, title: String, detail: String? = nil, context: String? = nil, noteID: Int? = nil) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.context = context
+        self.noteID = noteID
+    }
+}
+
 public struct RemoteCardText: Codable, Equatable, Sendable {
     public var author: String?
     /// Optional so older paired installations keep decoding snapshots.
@@ -262,6 +281,7 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     public var reviewCompletionInDetailsOnly: Bool?
     /// The signed-in reviewer has an active approval for the current review context.
     public var reviewApprovedByViewer: Bool?
+    public var reviewSummary: RemoteReviewSummary?
     public var working: Bool
     public var chips: [RemoteCardChip]
     public var secondaryCTA: RemoteCardCTA?

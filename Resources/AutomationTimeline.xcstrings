@@ -36,6 +36,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Publikacja, jeśli można"}}
       }
     },
+    "awaitingAuthorReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for the author’s reply"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekasz na odpowiedź autora"}}
+      }
+    },
     "awaitingReply": {
       "extractionState": "manual",
       "localizations": {
@@ -236,6 +243,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzono uwagi"}}
       }
     },
+    "findingBlocksApproval.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@’s finding blocks auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Uwaga od %@ blokuje automatyczną akceptację"}}
+      }
+    },
+    "findingsBlockApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review findings block auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Uwagi z przeglądu blokują automatyczną akceptację"}}
+      }
+    },
     "fixVerified": {
       "extractionState": "manual",
       "localizations": {
@@ -255,6 +276,43 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Investigate CI"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Analiza błędu CI"}}
+      }
+    },
+    "issuesBlockApproval.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld issue blocks auto-approval"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld issues block auto-approval"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld uwaga blokuje automatyczną akceptację"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld uwagi blokują automatyczną akceptację"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld uwag blokuje automatyczną akceptację"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Uwagi blokujące automatyczną akceptację (%lld)"}}
+            }
+          }
+        }
+      }
+    },
+    "issuesFrom.%lld.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%1$lld from %2$@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%1$lld od %2$@"}}
+      }
+    },
+    "issuesFromYou.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%lld from you"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "%lld od Ciebie"}}
       }
     },
     "manualApproval": {
@@ -285,6 +343,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zlecono scalenie"}}
       }
     },
+    "moreIssues.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "+%lld"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "+%lld"}}
+      }
+    },
     "needsVerification": {
       "extractionState": "manual",
       "localizations": {
@@ -311,6 +376,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "No objections"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Brak zastrzeżeń"}}
+      }
+    },
+    "noReplyYet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No reply to your comment yet"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twój komentarz nadal czeka na odpowiedź"}}
       }
     },
     "now": {
@@ -594,6 +666,20 @@
         }
       }
     },
+    "viewDiscussions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "View discussions"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zobacz dyskusje"}}
+      }
+    },
+    "viewThread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "View thread"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zobacz wątek"}}
+      }
+    },
     "waitForAgent": {
       "extractionState": "manual",
       "localizations": {
@@ -627,6 +713,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "You commented"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Twój komentarz"}}
+      }
+    },
+    "yourFindingBlocksApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your finding blocks auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoja uwaga blokuje automatyczną akceptację"}}
       }
     },
     "yourTurn": {

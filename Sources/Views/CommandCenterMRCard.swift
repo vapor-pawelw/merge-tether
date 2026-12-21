@@ -18,6 +18,8 @@ struct CommandCenterMRCard: View {
         CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval, moveButtons: moveButtons,
             onAttention: onAttention, onDetails: onDetails, onActivate: activate, isNewReview: isNewReview,
             decisions: decisions, chain: decisions.primary?.holdsWork == true ? nil : presentation.stepChain,
+            reviewSummary: decisions.primary?.holdsWork == true || decisions.replaces(presentation.humanAction)
+                ? nil : presentation.reviewSummary,
             presentation: presentation, policy: MREffectivePolicySummary.presentation(for: presentation, monitor: monitor))
     }
 
@@ -63,6 +65,7 @@ private struct CommandCenterMRCardContent: View {
     }
     let decisions: BusinessDecisionPresentation
     let chain: MRCardPresentation.StepChain?
+    let reviewSummary: RemoteReviewSummary?
     let presentation: MRCardPresentation
     let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
@@ -211,7 +214,7 @@ private struct CommandCenterMRCardContent: View {
                 }
                 if let job = row.latestJob { AssistantJobPreflightNotice(jobID: job.id, monitor: monitor) }
                 MRAutomaticRetryNotices(messages: presentation.retryNotices)
-                if !covered.contains(.status) && (showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored)) {
+                if reviewSummary == nil && !covered.contains(.status) && (showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored)) {
                     Group {
                         if showsWorkingStatus {
                             if let status = presentation.status {
@@ -242,7 +245,12 @@ private struct CommandCenterMRCardContent: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
-                if let chain {
+                if let reviewSummary {
+                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL) {
+                        Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
+                            .buttonStyle(.bordered)
+                    }
+                } else if let chain {
                     MRCardTimeline(steps: chain.labels, current: chain.current, style: chain.style,
                                    startedAt: presentation.activityStartedAt)
                     if showsWorkingStatus, !covered.contains(.launchReason),
@@ -307,10 +315,10 @@ private struct CommandCenterMRCardContent: View {
         if let pendingPrimary {
             primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
         } else {
-            if !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
+            if reviewSummary == nil && !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
                 primaryAction
             }
-            if presentation.showsManualApprovalShortcut,
+            if reviewSummary == nil, presentation.showsManualApprovalShortcut,
                let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
                approval.change == .approve {
                 Button { markReviewSeen(); pendingApproval = approval } label: { Text(approval.change.title) }

@@ -24,8 +24,22 @@ extension MergeRequestAttentionMonitor {
     }
 
     struct ApprovalFindingBlock: Equatable, Sendable {
-        let reviewerName: String?
+        struct Issue: Equatable, Sendable {
+            enum Owner: Hashable, Sendable {
+                case viewer, reviewer(id: Int, name: String), unknown
+            }
+            let owner: Owner
+            let noteID: Int?
+            let summary: String?
+        }
+
+        let issues: [Issue]
         let activeDiscussionFingerprint: String
+
+        var reviewerName: String? {
+            guard issues.count == 1, case .reviewer(_, let name) = issues[0].owner else { return nil }
+            return name
+        }
     }
 
     enum ApprovalObservation: Equatable, Sendable {

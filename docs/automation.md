@@ -111,6 +111,8 @@ The current step tells you how many comments need verification, are being checke
 
 On **Reviewing**, **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.
 
+When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. **View thread** opens the original comment. For multiple issues, the card shows your count first and links to the discussions. Each thread counts once, even if it contains multiple findings. The approval count still opens your personal approval controls.
+
 After you approve the current revision, **You approved** appears beside the approval count. The card no longer shows a timeline for other reviewers' pending approvals. If the service reports that discussions block merge, the card identifies that requirement separately from your approval.
 
 On **Mine**, the timeline can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.

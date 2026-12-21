@@ -373,6 +373,19 @@ import Testing
         #expect(!withoutOutline.matches(board))
     }
 
+    @Test func aPhoneWithoutReviewSummariesCanStillOpenTheSameCard() throws {
+        var board = board()
+        board.lanes[0].cards[0].presentation = .init(repository: "p", status: "Open thread")
+        let legacy = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.reviewSummary = .init(kind: .blocker,
+            title: "Your finding blocks auto-approval", detail: "Missing retry protection", noteID: 42)
+        let card = board.cards[0]
+        #expect(try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card)) == card)
+        #expect(legacy.matches(board))
+        board.lanes[0].cards[0].head = "changed"
+        #expect(!legacy.matches(board))
+    }
+
     @Test(arguments: ["step", "chip", "both"])
     func phonesWithoutTimelineFieldsCanOpenTheSameCard(_ scenario: String) throws {
         var board = board()
@@ -394,6 +407,9 @@ import Testing
             text.chips[1].timelineFailure = .conflict
         }
         board.lanes[0].cards[0].presentation = text
+        let withoutSummary = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.reviewSummary = .init(kind: .blocker, title: "Finding")
+        #expect(withoutSummary.matches(board))
         #expect(beforeTimeline.matches(board))
         #expect(legacy.matches(board))
         var changed = board

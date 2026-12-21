@@ -425,6 +425,7 @@ struct RemoteCardView: View {
         guard let selection else { return nil }
         return { selection.wrappedValue = .init(card: card, cta: $0) }
     }
+    private var reviewSummary: RemoteReviewSummary? { expanded ? nil : card.presentation?.reviewSummary }
     private var primaryCTA: RemoteCardCTA? { card.primaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var secondaryCTA: RemoteCardCTA? { card.presentation?.secondaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var additionalCTAs: [RemoteCardCTA] { (card.presentation?.additionalCTAs ?? []).filter { !$0.duplicatesCardTap } }
@@ -462,7 +463,7 @@ struct RemoteCardView: View {
         card.actions.first { $0.kind == .personalApprove && $0.label != nil }
     }
     private var hasCardActions: Bool {
-        primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
+        (reviewSummary == nil && (primaryCTA != nil || inlineApproval != nil)) || secondaryCTA != nil || acknowledgement != nil
             || !additionalCTAs.isEmpty || card.manualReplyURL != nil || card.businessDecisions != nil
     }
     private var activationTitle: LocalizedStringResource {
@@ -526,8 +527,8 @@ struct RemoteCardView: View {
             Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
                 .accessibilityIdentifier("remote.open-feedback.\(card.id)")
         }
-        if let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
-        if let action = inlineApproval {
+        if reviewSummary == nil, let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
+        if reviewSummary == nil, let action = inlineApproval {
             RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
                                           dismissOnApproval: false, minimumLabelHeight: nil)
         }
@@ -749,8 +750,8 @@ struct RemoteCardView: View {
                 .fixedSize(horizontal: true, vertical: false)
         }
     }
-    private var visibleStatus: String? { expanded ? card.visibleStatus : card.boardStatus }
-    private var visibleNextStep: String? { expanded ? card.visibleNextStep : card.boardNextStep }
+    private var visibleStatus: String? { expanded ? card.visibleStatus : (reviewSummary == nil ? card.boardStatus : nil) }
+    private var visibleNextStep: String? { expanded ? card.visibleNextStep : (reviewSummary == nil ? card.boardNextStep : nil) }
     private var displayedStatus: String? {
         guard card.presentation?.requirements?.isEmpty != false,
               let status = visibleStatus, status != statusContext?.mergeStage?.title,
@@ -759,7 +760,7 @@ struct RemoteCardView: View {
         return status
     }
     private var hasSupportingInformation: Bool {
-        card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
+        reviewSummary != nil || card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
             || card.presentation?.pendingDrafts != nil || (expanded && card.dependencies != nil)
             || card.presentation?.steps?.isEmpty == false || visibleNextStep != nil
             || !(card.presentation?.chips.isEmpty ?? card.drafts.isEmpty)
@@ -776,7 +777,14 @@ struct RemoteCardView: View {
             if let stage = statusContext?.mergeStage, !covered.contains(.mergeStage) {
                 mergeStage(stage)
             }
-            if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString, !covered.contains(.attention) {
+            if let reviewSummary {
+                MRReviewSummaryView(summary: reviewSummary, requestURL: card.url) {
+                    if selection != nil, let cta = primaryCTA {
+                        boardCTA(cta, prominent: reviewSummary.kind == .action)
+                    }
+                }
+                .buttonStyle(.bordered)
+            } else if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString, !covered.contains(.attention) {
                 if card.needsAttention == true {
                     MergeRequestAttentionCallout(message: card.detail)
                         .font((expanded ? Font.callout : .subheadline).weight(.medium))

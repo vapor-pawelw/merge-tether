@@ -34,8 +34,12 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
             if let contentDigest { return card.detailContextDigest == contentDigest }
             if matchesCardDigest(card) { return true }
             var legacyCard = card
+            if legacyCard.presentation?.reviewSummary != nil {
+                legacyCard.presentation?.reviewSummary = nil
+                if matchesCardDigest(legacyCard) { return true }
+            }
             // Phones before the timeline still know the step labels and chip text.
-            if var text = card.presentation, text.stepStyle != nil ||
+            if var text = legacyCard.presentation, text.stepStyle != nil ||
                 text.chips.contains(where: { $0.timelineElement != nil || $0.timelineFailure != nil }) {
                 text.stepStyle = nil
                 for index in text.chips.indices {

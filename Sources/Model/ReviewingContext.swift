@@ -9,6 +9,7 @@ struct ReviewingActivity: Equatable, Sendable {
     var otherReplyCount = 0
     var isComplete = false
     var otherOpenThreadCount = 0
+    private(set) var otherOpenRootIDs: Set<Int> = []
     private(set) var hasOwnOpenThread = false
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
@@ -33,6 +34,7 @@ struct ReviewingActivity: Equatable, Sendable {
                 if discussion.reviewRoot?.author?.id == reviewerID { hasOwnOpenThread = true }
             } else if notes.contains(where: isOpen) {
                 otherOpenThreadCount += 1
+                if let id = discussion.reviewRoot?.id { otherOpenRootIDs.insert(id) }
                 otherOpenThreadAuthors.append(discussion.reviewRoot?.author)
             }
             let resolvable = notes.filter { $0.resolvable == true }
@@ -170,7 +172,7 @@ struct ReviewingContext {
     var presence: Presence = .tracked
     var status: Status = .activityUnknown
     private let presenceActor: PersonIdentity?
-    private let activity: ReviewingActivity?
+    let activity: ReviewingActivity?
     private var completedReviewApproval: CompletedReviewApproval = .unknown
 
     init(row: MergeRequestBoardSnapshot.Row, workflowState: MergeWorkflowActivityState? = nil,
