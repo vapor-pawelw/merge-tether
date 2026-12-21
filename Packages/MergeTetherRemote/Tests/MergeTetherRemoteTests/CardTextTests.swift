@@ -23,7 +23,7 @@ import Testing
         return card
     }
 
-    @Test(arguments: [RemoteReviewSummary.Kind.action, .blocker])
+    @Test(arguments: [RemoteReviewSummary.Kind.action, .blocker, .context])
     func compactReviewCopyKeepsTheFullExplanationInDetails(_ kind: RemoteReviewSummary.Kind) throws {
         var card = card(detail: "Review", status: "Open thread", next: "View discussions")
         card.presentation?.reviewSummary = .init(kind: kind, title: "Headline", context: "Explanation")

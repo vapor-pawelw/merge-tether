@@ -14,11 +14,26 @@ extension MRCardPresentation {
         return .init(chain: summary == nil ? steps : nil, summary: summary, pendingDrafts: pendingDrafts(for: steps?.style))
     }
 
+    /// A legacy no-objections review can still be waiting for unresolved discussions.
+    /// A thread count alone says nothing about approval eligibility.
+    var discussionsHoldAutoApproval: Bool {
+        timelinePolicy.approval && row.evidenceMatchesCatalogContext && row.presented.approvalWaitingForReadiness
+            && row.presented.reviewingProgress == .waitingForOtherDiscussions
+            && reviewingContext.status == .waitingForOtherDiscussions
+            && reviewingContext.activity?.isComplete == true && (reviewingContext.activity?.otherOpenThreadCount ?? 0) > 0
+    }
+
     /// Only the Reviewing lane replaces the detailed status with one board headline.
     private func reviewSummary(replacing steps: StepChain?) -> RemoteReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
               !refreshFailed, !working, !row.waitsForAssignmentClaim, confirmationState?.failureMessage == nil,
-              boardPrimary == .workflow, scheduledRetry == nil else { return nil }
+              scheduledRetry == nil else { return nil }
+        if showsReviewApprovalOutline, humanAction == nil, !row.hasIndependentStoppedWork,
+           reviewingContext.nextStep == .monitoring, let activity = reviewingContext.activity, activity.isComplete,
+           activity.openThreadCount + activity.otherOpenThreadCount > 0 {
+            return .init(kind: .context, title: activity.afterApproval(blocksMerge: reviewingContext.discussionsBlockMerge))
+        }
+        guard boardPrimary == .workflow else { return nil }
         if let human = humanAction {
             switch human.kind {
             case .publication:
@@ -47,9 +62,15 @@ extension MRCardPresentation {
         if reviewingContext.status == .reviewNeeded, reviewingContext.nextStep == .runReview, !row.isDraft {
             return reviewPrompt
         }
-        guard !row.hasIndependentStoppedWork, !showsReviewApprovalOutline, timelinePolicy.approval,
-              let block = reviewingContext.approvalFindingBlock else { return nil }
-        return block.summary(in: reviewingContext)
+        guard !row.hasIndependentStoppedWork, !showsReviewApprovalOutline, timelinePolicy.approval else { return nil }
+        if let block = reviewingContext.approvalFindingBlock { return block.summary(in: reviewingContext) }
+        if discussionsHoldAutoApproval, let activity = reviewingContext.activity {
+            return .init(kind: .blocker, title: String(localized: .AutomationTimeline.discussionsBlockApproval),
+                         detail: String(localized: activity.openThreadLabel),
+                         context: reviewingContext.discussionsBlockMerge ? String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge) : nil,
+                         noteID: activity.otherOpenThreadCount == 1 ? activity.otherOpenRootIDs.first : nil)
+        }
+        return nil
     }
 
     private var reviewPrompt: RemoteReviewSummary {
@@ -112,6 +133,21 @@ extension MRCardPresentation {
 }
 
 private extension ReviewingActivity {
+    func afterApproval(blocksMerge: Bool) -> String {
+        let count = openThreadCount + otherOpenThreadCount
+        var parts = [String]()
+        if ownOpenThreadCount > 0 {
+            parts.append(String(localized: .AutomationTimeline.yourThreadsOpen(ownOpenThreadCount)))
+            if count > ownOpenThreadCount {
+                parts.append(String(localized: .AutomationTimeline.otherOpenThreads(count - ownOpenThreadCount)))
+            }
+        } else {
+            parts.append(String(localized: openThreadLabel))
+        }
+        if blocksMerge { parts.append(String(localized: .AutomationTimeline.blocksMerge)) }
+        return parts.joined(separator: " · ")
+    }
+
     var openThreadLabel: LocalizedStringResource {
         let count = openThreadCount + otherOpenThreadCount
         if count == 1 {

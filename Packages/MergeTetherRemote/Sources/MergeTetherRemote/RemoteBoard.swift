@@ -244,7 +244,7 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
 
 /// Compact board copy. The full status and next step remain available in Details.
 public struct RemoteReviewSummary: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case blocker, action }
+    public enum Kind: String, Codable, Sendable { case blocker, action, context }
     public let kind: Kind
     public let title: String
     public let detail: String?

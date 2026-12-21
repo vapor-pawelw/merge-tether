@@ -283,6 +283,20 @@ struct MRProgressPresentationTests {
         #expect(height(306) == height(340))
     }
 
+    @Test func reviewSummaryMovesTheControlBelowLongTitlesOnNarrowCards() {
+        let summary = RemoteReviewSummary(kind: .blocker,
+            title: "Alexandra Kowalska-Wojciechowska’s finding blocks auto-approval",
+            detail: "The refund can be applied twice.", context: "1 other open thread", noteID: 42)
+        let content = MRReviewSummaryView(summary: summary,
+            requestURL: URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2")) { EmptyView() }
+        func height(_ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: content.frame(width: width)).fittingSize.height
+        }
+        let wide = height(650)
+        #expect(wide > 0)
+        #expect(height(266) > wide + 20)
+    }
+
     @Test func timelineAdaptsToNarrowCardsAndAccessibilitySizes() {
         let view = MRCardTimeline(steps: ["New commit", "Code review in progress", "Check result"], current: 1,
             style: .init(phase: .active, badge: "OpenCode", replaces: [.status]), startedAt: .now)

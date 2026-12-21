@@ -71,6 +71,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Poprzednio"}}
       }
     },
+    "blocksMerge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Blocks merge"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Blokuje scalenie"}}
+      }
+    },
     "bothAllowApproval": {
       "extractionState": "manual",
       "localizations": {
@@ -190,6 +197,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Check discussions"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Kontrola dyskusji"}}
+      }
+    },
+    "discussionsBlockApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open discussions block auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwarte dyskusje blokują automatyczną akceptację"}}
       }
     },
     "discussionsChanged": {
@@ -843,6 +857,29 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Your finding blocks auto-approval"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Twoja uwaga blokuje automatyczną akceptację"}}
+      }
+    },
+    "yourThreadsOpen.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld of your threads is open"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld of your threads are open"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld Twój wątek jest otwarty"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld Twoje wątki są otwarte"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld Twoich wątków jest otwartych"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Twoje otwarte wątki (%lld)"}}
+            }
+          }
+        }
       }
     },
     "yourTurn": {

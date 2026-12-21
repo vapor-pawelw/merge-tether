@@ -10,7 +10,8 @@ struct ReviewingActivity: Equatable, Sendable {
     var isComplete = false
     var otherOpenThreadCount = 0
     private(set) var otherOpenRootIDs: Set<Int> = []
-    private(set) var hasOwnOpenThread = false
+    private(set) var ownOpenThreadCount = 0
+    var hasOwnOpenThread: Bool { ownOpenThreadCount > 0 }
     private(set) var openRootIDs: Set<Int> = []
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
@@ -33,7 +34,7 @@ struct ReviewingActivity: Equatable, Sendable {
                 openThreadCount += 1
                 if let id = discussion.reviewRoot?.id { openRootIDs.insert(id) }
                 openThreadAuthors.append(discussion.reviewRoot?.author)
-                if discussion.reviewRoot?.author?.id == reviewerID { hasOwnOpenThread = true }
+                if discussion.reviewRoot?.author?.id == reviewerID { ownOpenThreadCount += 1 }
             } else if notes.contains(where: isOpen) {
                 otherOpenThreadCount += 1
                 if let id = discussion.reviewRoot?.id { otherOpenRootIDs.insert(id) }
@@ -293,18 +294,16 @@ struct ReviewingContext {
 
         if nextStep == .runReview, reviewReasons.isEmpty { reviewReasons = [.noVerifiedReview] }
 
-        if nextStep == .monitoring, row.evidenceMatchesCatalogContext, !item.requiresCommentReview,
-           item.reviewingProgress == .current || item.reviewingProgress == .waitingForOtherDiscussions,
-           let block = item.approvalObservation.findingBlock,
-           block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
-            approvalFindingBlock = block
-        }
-
         if row.evidenceMatchesCatalogContext, row.displayRequest?.isOpen == true, !row.waitsForReviewStart,
            item.reviewingProgress == .current,
            case .approved = row.displayItem.approvalProgress?.viewerApproval(
                username: viewerUsername, reviewers: [], isOwnMergeRequest: row.isOwnMergeRequest(viewer: viewerUsername)) {
             hasCurrentViewerApproval = true
+        } else if nextStep == .monitoring, row.evidenceMatchesCatalogContext, !item.requiresCommentReview,
+                  item.reviewingProgress == .current || item.reviewingProgress == .waitingForOtherDiscussions,
+                  let block = item.approvalObservation.findingBlock,
+                  block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
+            approvalFindingBlock = block
         }
 
         if row.evidenceMatchesCatalogContext, let request = row.displayRequest, request.isOpen {

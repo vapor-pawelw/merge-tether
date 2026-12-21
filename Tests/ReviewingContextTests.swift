@@ -730,8 +730,8 @@ struct ReviewingContextTests {
         #expect(phone.visibleNextStep == model.nextStep)
         #expect(phone.presentation?.steps == nil)
         #expect(phone.presentation?.timelineStyle?.detail == nil)
-        #expect(phone.boardStatus == (openThread ? model.status : nil))
-        #expect(phone.boardNextStep == (openThread ? model.cardNextStep : nil))
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.presentation?.reviewSummary?.title == (openThread ? "1 of your threads is open" : nil))
         #expect(phone.presentation?.nextStepExplainsStatus == (openThread ? true : nil))
         #expect(phone.primaryCTA?.destination == (openThread ? .discussions : nil))
     }
@@ -811,8 +811,8 @@ struct ReviewingContextTests {
         #expect(phone.presentation?.reviewApprovedByViewer == (approved ? true : nil))
         #expect(model.cardNeutralStatus.map { String(localized: $0) } == "Open review thread from @user4")
         #expect(model.cardNextStep == "Open discussions block merge.")
-        #expect(phone.boardStatus == model.status)
-        #expect(phone.boardNextStep == model.cardNextStep)
+        #expect(phone.boardStatus == (approved ? nil : model.status))
+        #expect(phone.boardNextStep == (approved ? nil : model.cardNextStep))
         #expect(phone.primaryCTA?.destination == .discussions)
         #expect(phone.needsAttention == false)
     }
@@ -844,6 +844,40 @@ struct ReviewingContextTests {
         #expect(phone.presentation?.nextStepExplainsStatus == nil)
         #expect(model.showsReviewApprovalOutline == viewerApproved)
         #expect(phone.presentation?.reviewApprovedByViewer == (viewerApproved ? true : nil))
+    }
+
+    @Test(arguments: ["open", "merge", "mixed", "unknown", "changed"])
+    func aCurrentApprovalLeavesOnlyQuietDiscussionContext(_ scenario: String) throws {
+        var item = try item()
+        item.mergeRequest = try request(discussionsResolved: scenario != "merge")
+        item.reviewingProgress = scenario == "changed" ? .needsReview : .current
+        let viewer = Todo.Author(id: 3, username: "user3", name: "Reviewer", avatarURL: nil)
+        item.approvalProgress = .init(completed: 1, required: 2, approvedBy: [viewer])
+        var threads = [GitLabMergeRequestDiscussion(id: "other", notes: [note(1, user: scenario == "unknown" ? nil : 4)])]
+        if scenario == "mixed" { threads.append(.init(id: "mine", notes: [note(2, user: 3)])) }
+        item.reviewingActivity = .init(discussions: threads, reviewerID: 3, authorID: 7)
+        let snapshot = row(item, humanAttention: false)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot, viewerUsername: "user3"),
+            allowsRemoval: true, assistantReady: true)
+        let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "user3@host"), model: model)
+        let focus = model.boardFocus()
+        if scenario == "changed" || scenario == "unknown" {
+            #expect(focus.summary?.kind != .context)
+            return
+        }
+        #expect(focus.chain == nil)
+        let summary = try #require(focus.summary)
+        #expect(summary.kind == .context)
+        let expected = switch scenario {
+        case "merge": "1 open thread from @user4 · Blocks merge"
+        case "mixed": "1 of your threads is open · 1 other open thread"
+        default: "1 open thread from @user4"
+        }
+        #expect(summary.title == expected)
+        #expect(card.presentation?.reviewSummary == summary)
+        #expect(card.boardStatus == nil && card.boardNextStep == nil)
+        #expect(model.boardPrimary == .none && card.needsAttention == false)
+        #expect(card.presentation?.reviewApprovedByViewer == true)
     }
 
     @Test(arguments: ["current", "reset", "stale", "mine", "new"])

@@ -8,6 +8,15 @@ struct MRReviewSummaryView<Action: View>: View {
     @ViewBuilder let action: () -> Action
 
     var body: some View {
+        if summary.kind == .context {
+            Text(verbatim: summary.title).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            highlightedSummary
+        }
+    }
+
+    private var highlightedSummary: some View {
         VStack(alignment: .leading, spacing: 5) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

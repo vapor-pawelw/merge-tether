@@ -447,7 +447,8 @@ struct MRCardPresentation {
         if humanAction != nil { return .workflow }
         if allowsRemoval {
             guard !busy, actionLabel != nil else { return .none }
-            if reviewingContext.nextStep == .monitoring && reviewingContext.approvalFindingBlock == nil {
+            if reviewingContext.nextStep == .monitoring && reviewingContext.approvalFindingBlock == nil
+                && !discussionsHoldAutoApproval {
                 return .none
             }
             return .workflow

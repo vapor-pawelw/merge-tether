@@ -3771,6 +3771,21 @@ import MergeTetherRemote
         #expect(harness.log("approve.log").isEmpty)
         // Waiting on others is not something the user has to confirm.
         #expect(harness.monitor.currentItems.isEmpty)
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: false))
+        func model(approval: Bool) -> MRCardPresentation {
+            .init(row: row, reviewingContext: ReviewingContext(row: row, viewerUsername: "me"),
+                  allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: approval))
+        }
+        let active = model(approval: true)
+        let focus = active.boardFocus()
+        #expect(focus.summary?.title == "Open discussions block auto-approval")
+        #expect(focus.summary?.kind == .blocker && focus.summary?.noteID == 40)
+        #expect(focus.summary?.detail == "1 open thread")
+        #expect(focus.chain == nil && active.humanAction == nil)
+        #expect(active.boardPrimary == .workflow)
+        #expect(model(approval: false).boardFocus().summary == nil)
 
         // Another reviewer's thread gets resolved without our action.
         try harness.write("discussions.json", othersThread.replacingOccurrences(of: "\"resolved\":false", with: "\"resolved\":true"))
