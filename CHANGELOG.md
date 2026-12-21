@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- In Reviewing, **You approved** appears beside the approval count. Cards keep open discussions visible when they block merge and omit routine reminders that no action is needed.
 - Older iPhones and iPads can still open MR details when the paired Mac shows a timeline or status badges.
 - A card refreshing after a completed review shows **Checking review result** while its discussion data predates that review. Newer changes can still require another review.
 - A review card waiting for a reply to your comment shows how many other threads are open.

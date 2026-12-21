@@ -386,12 +386,9 @@ extension MRCardPresentation {
     }
 
     private var waitingSteps: StepChain? {
-        guard !row.hasIndependentStoppedWork else { return nil }
+        guard !row.hasIndependentStoppedWork, !showsReviewApprovalOutline else { return nil }
         if !row.item.isAuthored, reviewingContext.approvalFindingBlock == nil,
            !row.item.requiresCommentReview, row.item.drafts.isEmpty {
-            if reviewingContext.awaitingOtherApprovals, MRWaitingStatus.awaitsApprovals(row.displayItem.approvalProgress) {
-                return .init(.waiting, .AutomationTimeline.otherApprovals, previous: .AutomationTimeline.youApproved)
-            }
             if let others = reviewingContext.otherOpenThreadsWhileAwaitingReply {
                 return .init(.waiting, .AutomationTimeline.waitingForReply, previous: .AutomationTimeline.youCommented,
                              detail: others > 0 ? String(localized: .AutomationTimeline.otherOpenThreads(others)) : nil)

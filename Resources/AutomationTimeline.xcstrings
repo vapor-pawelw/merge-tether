@@ -320,13 +320,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Teraz"}}
       }
     },
-    "otherApprovals": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Waiting for other approvals"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na pozostałe zatwierdzenia"}}
-      }
-    },
     "otherOpenThreads.%lld": {
       "extractionState": "manual",
       "localizations": {

@@ -94,6 +94,7 @@ struct ReviewingContext {
     private(set) var reviewReasons: [ReviewLaunchReason] = []
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     private(set) var hasCurrentViewerApproval = false
+    private(set) var discussionsBlockMerge = false
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
@@ -122,6 +123,8 @@ struct ReviewingContext {
                 .AutomationProgress.reviewSkippedDetail
             } else if status == .waitingForReady {
                 .ReviewingContext.reviewingWaitingReadyMessage
+            } else if discussionsBlockMerge && status == .waitingForOtherDiscussions {
+                .ReviewingContext.reviewingDiscussionsBlockMerge
             } else if status == .waitingForOtherDiscussions {
                 .ReviewingContext.reviewingWaitingOtherThreads
             } else if case .openThreads = status {
@@ -300,10 +303,10 @@ struct ReviewingContext {
             hasCurrentViewerApproval = true
         }
 
+        if row.evidenceMatchesCatalogContext, let request = row.displayRequest, request.isOpen {
+            discussionsBlockMerge = request.blockingDiscussionsResolved == false || request.detailedMergeStatus == .discussionsNotResolved
+        }
         if isMonitoringCompletedReview, row.evidenceMatchesCatalogContext {
-            let discussionsBlockMerge = row.displayRequest.map {
-                $0.blockingDiscussionsResolved == false || $0.detailedMergeStatus == .discussionsNotResolved
-            } == true
             if discussionsBlockMerge, let activity, activity.otherOpenThreadCount > 0 {
                 status = .waitingForOtherDiscussions
             } else if let progress = row.displayItem.approvalProgress {

@@ -633,7 +633,7 @@ struct ReviewingContextTests {
         let snapshot = row(item, humanAttention: false)
         let context = ReviewingContext(row: snapshot)
         #expect(context.nextStep == .monitoring)
-        #expect(String(localized: context.nextStepMessage) == "No action needed. Waiting for other review threads to be resolved.")
+        #expect(String(localized: context.nextStepMessage) == "Waiting for other review threads to be resolved.")
         #expect(String(localized: try #require(context.actionLabel)) == "View discussions")
         #expect(!snapshot.needsAttention && !item.canApprove && !item.autoApproveReady)
     }
@@ -679,7 +679,7 @@ struct ReviewingContextTests {
         #expect(context.status == .reviewCompleted)
         #expect(context.nextStep == .monitoring)
         #expect(!context.isAutomaticProcessing)
-        #expect(String(localized: context.nextStepMessage) == "No action needed. Watching for updates.")
+        #expect(String(localized: context.nextStepMessage) == "Watching for updates.")
         #expect(context.actionLabel == nil)
     }
 
@@ -715,8 +715,7 @@ struct ReviewingContextTests {
             allowsRemoval: true, assistantReady: true)
 
         #expect(model.status == (openThread ? "Open review thread from @user3" : "Review run completed"))
-        #expect(model.nextStep == (openThread ? "No action needed. Waiting for updates to your review threads."
-            : "No action needed. Watching for updates."))
+        #expect(model.nextStep == (openThread ? "Waiting for updates to your review threads." : "Watching for updates."))
         #expect(model.actionLabel.map { String(localized: $0) } == (openThread ? "View discussions" : nil))
         #expect(model.cardNeutralStatus.map { String(localized: $0) } == (openThread ? model.status : nil))
         #expect(model.cardNextStep == (openThread ? model.nextStep : nil))
@@ -726,10 +725,10 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
         #expect(phone.visibleStatus == model.status)
         #expect(phone.visibleNextStep == model.nextStep)
-        #expect(phone.presentation?.steps == (openThread ? ["You commented", "Waiting for a reply"] : nil))
+        #expect(phone.presentation?.steps == nil)
         #expect(phone.presentation?.timelineStyle?.detail == nil)
-        #expect(phone.boardStatus == nil)
-        #expect(phone.boardNextStep == nil)
+        #expect(phone.boardStatus == (openThread ? model.status : nil))
+        #expect(phone.boardNextStep == (openThread ? model.cardNextStep : nil))
         #expect(phone.presentation?.nextStepExplainsStatus == (openThread ? true : nil))
         #expect(phone.primaryCTA?.destination == (openThread ? .discussions : nil))
     }
@@ -808,7 +807,7 @@ struct ReviewingContextTests {
         #expect(model.showsReviewApprovalOutline == approved)
         #expect(phone.presentation?.reviewApprovedByViewer == (approved ? true : nil))
         #expect(model.cardNeutralStatus.map { String(localized: $0) } == "Open review thread from @user4")
-        #expect(model.cardNextStep == "No action needed. Waiting for other review threads to be resolved.")
+        #expect(model.cardNextStep == "Open discussions block merge.")
         #expect(phone.boardStatus == model.status)
         #expect(phone.boardNextStep == model.cardNextStep)
         #expect(phone.primaryCTA?.destination == .discussions)
@@ -831,12 +830,11 @@ struct ReviewingContextTests {
             allowsRemoval: true, assistantReady: true)
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "user3@host"), model: model)
 
-        #expect(model.cardNeutralStatus.map { String(localized: $0) } == "Review run completed")
-        #expect(model.cardNextStep == (viewerApproved ? "Waiting for required approvals."
-            : "You haven’t approved this revision."))
+        #expect(model.cardNeutralStatus.map { String(localized: $0) } == (viewerApproved ? nil : "Review run completed"))
+        #expect(model.cardNextStep == (viewerApproved ? nil : "You haven’t approved this revision."))
         #expect(!model.nextStepExplainsReviewStatus)
-        #expect(phone.presentation?.steps == (viewerApproved ? ["You approved", "Waiting for other approvals"] : nil))
-        #expect((phone.presentation?.timelineStyle?.titleIncludesStatus == true) == viewerApproved)
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.timelineStyle == nil)
         #expect(phone.boardStatus == (viewerApproved ? nil : model.status))
         #expect(phone.boardNextStep == (viewerApproved ? nil : model.cardNextStep))
         #expect(phone.visibleNextStep == model.nextStep)
@@ -929,7 +927,7 @@ struct ReviewingContextTests {
         #expect(context.status == .waitingForOtherDiscussions)
         #expect(context.nextStep == .monitoring)
         #expect(!context.isAutomaticProcessing)
-        #expect(String(localized: context.nextStepMessage) == "No action needed. Waiting for other review threads to be resolved.")
+        #expect(String(localized: context.nextStepMessage) == "Waiting for other review threads to be resolved.")
         #expect(String(localized: try #require(context.actionLabel)) == "View discussions")
     }
 

@@ -493,8 +493,10 @@ struct MRCardPresentation {
         allowsRemoval && reviewingContext.hasCurrentViewerApproval
     }
     var reviewCompletionInDetailsOnly: Bool {
-        allowsRemoval && reviewingContext.hasCompletedApprovals && !working && !refreshFailed
-            && generalNeutralStatus == nil && humanAction == nil
+        guard allowsRemoval, !working, !refreshFailed, generalNeutralStatus == nil,
+              humanAction == nil, reviewingContext.approvalFindingBlock == nil else { return false }
+        return reviewingContext.hasCompletedApprovals || (reviewingContext.awaitingOtherApprovals
+            && MRWaitingStatus.awaitsApprovals(row.displayItem.approvalProgress))
     }
     var cardNeutralStatus: LocalizedStringResource? {
         guard mergeStage == nil, confirmedSubmission == nil || confirmedSubmission == MergeSubmissionState.none,

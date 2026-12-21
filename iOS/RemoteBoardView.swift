@@ -628,6 +628,7 @@ struct RemoteCardView: View {
     private var metadataBadges: some View {
         StatusFlowLayout(spacing: 8, centerRows: true) {
             approvalBadge
+            if showsReviewApprovalOutline { ViewerApprovalLabel() }
             Group {
                 issueBadge
                 if !isDraft { draftBadge }

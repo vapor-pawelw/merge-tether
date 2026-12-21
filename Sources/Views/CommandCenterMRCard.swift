@@ -233,7 +233,7 @@ private struct CommandCenterMRCardContent: View {
                             .font(.callout)
                         } else if let message = presentation.statusPeopleMessage {
                             PeopleMessageLabel(message: message)
-                                .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                                .font(.callout).foregroundStyle(isMuted || presentation.showsReviewApprovalOutline ? Color.secondary : Color.primary)
                         } else if humanAction == nil, let status = neutralStatus {
                             Text(status).font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary).lineLimit(2)
                                 .help(Text(reviewingContext.presenceMessage)
@@ -395,6 +395,7 @@ private struct CommandCenterMRCardContent: View {
             if finishedState == nil {
                 BoardMRApprovalBadge(row: row, monitor: monitor)
                     .fixedSize(horizontal: true, vertical: false)
+                if presentation.showsReviewApprovalOutline && !isNewReview { ViewerApprovalLabel() }
             }
             if !issues.isEmpty {
                 MRIssueTag(issues: issues, mergeRequestURL: row.displayURL)

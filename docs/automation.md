@@ -109,7 +109,9 @@ During a refresh, **Checking review result** replaces an earlier **Review requir
 
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
-On **Reviewing**, the timeline can show a manual review or a wait for other approvals after yours. **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.
+On **Reviewing**, **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.
+
+After you approve the current revision, **You approved** appears beside the approval count. The card no longer shows a timeline for other reviewers' pending approvals. If the service reports that discussions block merge, the card identifies that requirement separately from your approval.
 
 On **Mine**, the timeline can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
 

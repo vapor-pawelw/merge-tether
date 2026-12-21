@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// Personal approval is independent of the total required from all reviewers.
+struct ViewerApprovalLabel: View {
+    var body: some View {
+        Label(.AutomationTimeline.youApproved, systemImage: "checkmark")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.green)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct ApprovalBadgeColor: ShapeStyle {
     let received: Int
     let required: Int?

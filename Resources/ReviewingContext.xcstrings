@@ -295,10 +295,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Handled automatically; no action needed."
+            "value": "Handled automatically."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Obsługiwane automatycznie. Brak działań do wykonania."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Obsługiwane automatycznie."}}
       }
     },
     "reviewing.verificationAutomatic": {
@@ -307,10 +307,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checking automatically; no action needed."
+            "value": "Checking automatically."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Trwa automatyczne sprawdzanie. Brak działań do wykonania."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwa automatyczne sprawdzanie."}}
       }
     },
     "reviewing.setupRequired": {
@@ -373,16 +373,23 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Otwórz dyskusję, aby zobaczyć kontekst przeglądu."}}
       }
     },
+    "reviewing.discussionsBlockMerge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Open discussions block merge."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwarte dyskusje blokują scalenie."}}
+      }
+    },
     "reviewing.waitingOtherThreads": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No action needed. Waiting for other review threads to be resolved."
+            "value": "Waiting for other review threads to be resolved."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brak działań do wykonania. Oczekiwanie na zamknięcie innych dyskusji z przeglądu."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Oczekiwanie na zamknięcie pozostałych dyskusji."}}
       }
     },
     "reviewing.waitingAuthor": {
@@ -391,10 +398,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No action needed. Waiting for updates to your review threads."
+            "value": "Waiting for updates to your review threads."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brak działań do wykonania. Oczekiwanie na zmiany w Twoich dyskusjach z przeglądu."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Oczekiwanie na zmiany w Twoich dyskusjach."}}
       }
     },
     "reviewing.watchingOpenDiscussions": {
@@ -424,10 +431,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No action needed. Watching for updates."
+            "value": "Watching for updates."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brak działań do wykonania. Trwa monitorowanie aktualizacji."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwa monitorowanie zmian."}}
       }
     },
     "reviewing.viewerApprovalPending": {
@@ -522,10 +529,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No action needed. Waiting for the author to mark this merge request ready."
+            "value": "Waiting for the author to mark this merge request ready."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Brak działań do wykonania. Oczekiwanie, aż autor oznaczy ten merge request jako gotowy."}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Oczekiwanie, aż autor oznaczy ten merge request jako gotowy."}}
       }
     }
   }
