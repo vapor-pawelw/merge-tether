@@ -218,6 +218,27 @@ import Testing
         #expect(try encoder.encode(fitted).count <= RemoteCipher.maximumPayloadBytes)
     }
 
+    @Test func stackListsYieldToTheBoardAtTheRelayLimit() throws {
+        let url = try #require(URL(string: "https://gitlab.example.test/g/p/-/merge_requests/2"))
+        var card = RemoteCard(id: "mr:1:2", title: "Child", project: "g/p", url: url,
+            dependencies: .init(stackPosition: "2/2"))
+        let session = UUID()
+        func snapshot(_ card: RemoteCard) -> RemoteMessage {
+            .init(type: .snapshot, board: .init(hostSession: session, account: "me@host", lanes: [.init(id: .own, cards: [card])]))
+        }
+        let encoder = JSONEncoder()
+        let overhead = try encoder.encode(snapshot(card)).count
+        card.detail = String(repeating: "x", count: RemoteCipher.maximumPayloadBytes - overhead)
+        let limitSized = snapshot(card)
+        card.dependencies?.stackMembers = [.init(reference: "!2", title: "Child", url: url, isCurrentRequest: true)]
+        let oversized = snapshot(card)
+        #expect(try encoder.encode(oversized).count > RemoteCipher.maximumPayloadBytes)
+        let fitted = oversized.fittingSnapshotMetadata()
+        #expect(try encoder.encode(fitted).count == encoder.encode(limitSized).count)
+        #expect(fitted.board?.cards.map(\.id) == [card.id])
+        #expect(fitted.board?.cards.first?.dependencies == limitSized.board?.cards.first?.dependencies)
+    }
+
     @Test func issueTagsSurviveTheWireWithoutChangingDetailIdentity() throws {
         let wire = Data(##"{"id":"mr:1:2","title":"Fix retries","project":"g/p","head":"head","detail":"","drafts":[],"actions":[],"issues":[{"reference":"#123","title":"Retry payments","url":"https://gitlab.example.test/g/p/-/issues/123"},{"reference":"PAY-73"}]}"##.utf8)
         let upgraded = try JSONDecoder().decode(RemoteCard.self, from: wire)

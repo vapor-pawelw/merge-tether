@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Stack badges on Mac, iPhone and iPad show your position when the merge order is known. Open the badge for links to stack members and explicit dependencies, with the current request highlighted.
 - In Reviewing, decisions such as **Review drafts** and **Approve…** appear next to a single headline. The timeline stays visible during automatic work. Open suggestions are marked as non-blocking only when the current review confirms it.
 - Reviewing cards identify whose findings block auto-approval. Click or tap a quoted comment to expand its thread and jump to it in Details. **View thread** opens the original in your browser. Multiple issues show counts by reviewer.
 - In Reviewing, **You approved** appears beside the approval count. The card keeps a short summary of open threads, with yours first. It distinguishes discussions holding up auto-approval from discussions blocking merge.

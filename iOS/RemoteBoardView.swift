@@ -664,7 +664,7 @@ struct RemoteCardView: View {
 
     @ViewBuilder private var dependencyBadge: some View {
         if let dependencies = card.dependencies {
-            MRDependencyBadge(dependencies: dependencies)
+            MRDependencyBadge(dependencies: dependencies, requestURL: card.url)
         }
     }
 

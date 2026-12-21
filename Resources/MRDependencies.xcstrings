@@ -135,10 +135,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stack order is incomplete"
+            "value": "The open requests in this repository do not show how this stack connects to the default branch."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kolejność stosu jest niekompletna"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwarte zgłoszenia w tym repozytorium nie pokazują, jak ten stos łączy się z gałęzią domyślną."}}
       }
     },
     "mr.dependencies.stackAmbiguous": {
@@ -147,10 +147,10 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stack order is ambiguous"
+            "value": "The branch targets and dependencies do not establish a single merge order."
           }
         },
-        "pl": {"stringUnit": {"state": "translated", "value": "Kolejność stosu jest niejednoznaczna"}}
+        "pl": {"stringUnit": {"state": "translated", "value": "Gałęzie docelowe i zależności nie wskazują jednej kolejności scalania."}}
       }
     },
     "mr.dependencies.positionHelp": {
@@ -163,6 +163,13 @@
           }
         },
         "pl": {"stringUnit": {"state": "translated", "value": "Pozycja w zweryfikowanej kolejności scalania"}}
+      }
+    },
+    "mr.dependencies.stack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Stack"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Stos"}}
       }
     },
     "mr.dependencies.stackPosition": {

@@ -182,7 +182,7 @@ import MergeTetherRemote
              draft.position?.newPath ?? "", String(describing: draft.position?.newLine),
              draft.position?.oldPath ?? "", String(describing: draft.position?.oldLine)]
         }
-        let actionToken = (try? RemoteDigest.token(card)).flatMap { content -> String? in
+        let actionToken = (try? RemoteDigest.token(card.withoutDependencyBadgeDetails)).flatMap { content -> String? in
             var parts: [String] = [account, content, item.reReviewFingerprint ?? "",
                 item.observedDiscussionFingerprint ?? "", item.mergeRequest?.semanticContextFingerprint ?? "",
                 String(item.requiresCommentReview), item.commentReviewSnapshot?.discussionFingerprint ?? ""]
@@ -1334,13 +1334,17 @@ import MergeTetherRemote
 extension RemoteMRDependencies {
     init?(summary: MergeRequestDependencySummary?, projectID: Int) {
         guard let summary, summary.hasPresentation else { return nil }
+        let members: [StackMember] = summary.stackMembers.map {
+            .init(reference: $0.url.requestReference($0.iid), title: $0.title, url: $0.url, isCurrentRequest: $0.isCurrentRequest)
+        }
         self.init(stackPosition: summary.stackPosition, predecessors: summary.predecessors.map { predecessor in
             var sources: [RemoteMRPredecessor.Source] = []
             if predecessor.sources.contains(.stack) { sources.append(.stack) }
             if predecessor.sources.contains(.gitLab) { sources.append(.gitLab) }
             return .init(reference: predecessor.reference(relativeTo: projectID), title: predecessor.title,
                 url: predecessor.url, isCurrent: predecessor.isCurrent, sources: sources)
-        }, notice: summary.notice)
+        }, notice: summary.notice, stackMembers: members.isEmpty ? nil : members,
+            hasHiddenDependency: summary.issues.contains(.hiddenDependency) ? true : nil)
     }
 }
 

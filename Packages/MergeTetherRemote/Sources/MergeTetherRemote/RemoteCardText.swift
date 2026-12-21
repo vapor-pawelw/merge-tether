@@ -114,7 +114,7 @@ public extension RemoteCard {
     }
 
     var detailContextDigest: String? {
-        var content = withoutDependencySources
+        var content = withoutDependencyBadgeDetails.withoutDependencySources
         content.detail = ""
         content.presentation = nil
         content.needsAttention = nil
@@ -131,6 +131,14 @@ public extension RemoteCard {
         content.actions.removeAll { $0.kind == .editCard || $0.id == RemoteAction.reviewSeenID }
         content.issues = nil
         return try? RemoteDigest.token(content)
+    }
+
+    /// Supplemental popover data does not change action tokens or an older phone's detail context.
+    var withoutDependencyBadgeDetails: Self {
+        var card = self
+        card.dependencies?.stackMembers = nil
+        card.dependencies?.hasHiddenDependency = nil
+        return card
     }
 
     var visibleStatus: String? {

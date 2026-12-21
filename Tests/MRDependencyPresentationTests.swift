@@ -12,6 +12,8 @@ struct MRDependencyPresentationTests {
             stack: .init(requests: [leaf, base, middle], defaultBranch: "main"),
             dependencies: .init(requests: [base], hasHiddenDependency: false))
         #expect(summary.stackPosition == "2/3")
+        #expect(summary.stackMembers.map(\.iid) == [1, 2, 3])
+        #expect(summary.stackMembers.filter(\.isCurrentRequest).map(\.iid) == [2])
         #expect(summary.predecessors.count == 1)
         #expect(summary.predecessors.first?.iid == 1)
         #expect(summary.predecessors.first?.sources == [.gitLab, .stack])
@@ -27,6 +29,7 @@ struct MRDependencyPresentationTests {
             stack: .init(requests: [current], defaultBranch: "main"),
             dependencies: .init(requests: [merged, draft, closed, draft], hasHiddenDependency: false))
         #expect(summary.stackPosition == nil)
+        #expect(summary.stackMembers.isEmpty)
         #expect(summary.predecessors.map(\.projectID) == [77])
         #expect(summary.predecessors.first?.reference(relativeTo: current.projectID) == "repo77 !4")
         #expect(summary.predecessors.first?.url == draft.webURL)
@@ -50,6 +53,8 @@ struct MRDependencyPresentationTests {
             stack: .init(requests: [middle, leaf], defaultBranch: "main"),
             dependencies: .init(requests: [], hasHiddenDependency: false))
         #expect(partial.stackPosition == nil)
+        #expect(partial.stackMembers.map(\.url) == [middle.webURL, leaf.webURL])
+        #expect(partial.stackMembers.filter(\.isCurrentRequest).map(\.iid) == [3])
         #expect(partial.predecessors.map(\.iid) == [2])
         #expect(partial.issues.contains(.stackIncomplete))
     }
@@ -65,6 +70,8 @@ struct MRDependencyPresentationTests {
                 stack: .init(requests: [grandchild, sibling, base, child], defaultBranch: "main"),
                 dependencies: .init(requests: [], hasHiddenDependency: false))
             #expect(forked.stackPosition == nil)
+            #expect(forked.stackMembers.map(\.iid) == [1, 2, 5, 4])
+            #expect(forked.stackMembers.filter(\.isCurrentRequest).map(\.iid) == [current.iid])
             #expect(forked.predecessors.map(\.iid) == expectedParents[current.iid])
             #expect(forked.issues.isEmpty)
         }
@@ -90,6 +97,7 @@ struct MRDependencyPresentationTests {
             stack: .init(requests: [parent, duplicate, child], defaultBranch: "main"),
             dependencies: .init(requests: [], hasHiddenDependency: false))
         #expect(ambiguous.stackPosition == nil)
+        #expect(ambiguous.stackMembers.isEmpty)
         #expect(ambiguous.predecessors.isEmpty)
         #expect(ambiguous.issues.contains(.stackAmbiguous))
         let cycle = try request(1, source: "base", target: "child")
@@ -97,7 +105,20 @@ struct MRDependencyPresentationTests {
             stack: .init(requests: [cycle, child], defaultBranch: "main"),
             dependencies: .init(requests: [], hasHiddenDependency: false))
         #expect(cyclic.stackPosition == nil)
+        #expect(cyclic.stackMembers.isEmpty)
         #expect(cyclic.issues.contains(.stackAmbiguous))
+    }
+
+    @Test func aStaleStackDoesNotAdvertiseCurrentMembership() throws {
+        let base = try request(1, source: "base")
+        let child = try request(2, source: "child", target: "base")
+        let summary = MergeRequestDependencySummary(request: child,
+            stack: .init(requests: [base, child], defaultBranch: "main"),
+            dependencies: .init(requests: [], hasHiddenDependency: false), unavailableSources: [.stack])
+        #expect(summary.stackPosition == nil)
+        #expect(summary.stackMembers.isEmpty)
+        #expect(summary.predecessors.first?.isCurrent == false)
+        #expect(summary.issues.contains(.stackUnavailable))
     }
 
     @Test func missingSourceProjectAndForeignHostNeverBecomeVerifiedParents() throws {
