@@ -32,7 +32,7 @@ struct BoardMRCompletionCard: View {
                 BoardMRReferenceLine(iid: completion.target.iid, projectID: completion.target.projectID, service: monitor.provider,
                     repositoryPath: completion.url.gitLabProjectPath)
                 BoardCardButton(gitLabURL: completion.url, onActivate: openDetails) {
-                    BoardCardTitle(title: completion.title, repositoryPath: completion.url.gitLabProjectPath)
+                    BoardCardTitle(title: completion.title)
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {

@@ -6,53 +6,40 @@ import Testing
 
 @MainActor
 struct BoardBadgePopoverTests {
-    @Test func aQuickPassDoesNotOpenAPreviewAfterThePointerLeaves() async {
-        var presented = false
-        let binding = Binding(get: { presented }, set: { presented = $0 })
-        let hover = BoardHoverPopoverState(overLabel: true)
-        let pending = Task { await hover.updatePresentation(binding) }
-        await Task.yield()
-        pending.cancel()
-        await pending.value
-        #expect(!presented)
-    }
-
-    @Test func hoveringShowsThePreviewAndLetsThePointerCrossIntoIt() async {
-        var presented = false
-        let binding = Binding(get: { presented }, set: { presented = $0 })
-        var hover = BoardHoverPopoverState(overLabel: true)
-        await hover.updatePresentation(binding)
-        #expect(presented)
-
-        hover.overLabel = false
-        let closing = Task { [hover] in await hover.updatePresentation(binding) }
-        await Task.yield()
-        hover.overPopover = true
-        closing.cancel()
-        await closing.value
-        #expect(hover.wantsPresentation)
-        #expect(presented)
-
-        hover.overPopover = false
-        await hover.updatePresentation(binding)
-        #expect(!presented)
-    }
-
-    @Test func clickingAHoveredNameKeepsThePreviewOpenUntilDismissed() {
-        var hover = BoardHoverPopoverState(overLabel: true, isPresented: true)
-        hover.togglePin()
-        hover.overLabel = false
-        #expect(hover.isPresented)
-        #expect(hover.wantsPresentation)
-        hover.togglePin()
-        #expect(!hover.isPresented)
-        #expect(!hover.wantsPresentation)
-    }
-
-    @Test func repositoryWithoutANumberKeepsItsFullPathForVoiceOver() throws {
+    @Test func pressingTheRepositoryTogglesItsPreviewWithoutOpeningTheCard() throws {
         let reference = BoardMRReferenceLine(iid: nil, projectID: 1, service: .gitLab, repositoryPath: "team/mobile/app")
+        try checkPresentation(reference)
         try withElement(reference) { node, _ in
-            #expect(node.accessibilityHelp?() == "team/mobile/app")
+            #expect(node.accessibilityLabel?() == "team/mobile/app")
+            #expect(node.accessibilityHelp?() == String(localized: .Remote.remoteShowRepositoryPath))
+        }
+    }
+
+    @Test(arguments: MergeTetherRemote.CodeHost.allCases)
+    func onlyTheRepositoryNameOpensThePreview(_ service: MergeTetherRemote.CodeHost) throws {
+        let reference = BoardMRReferenceLine(iid: 42, projectID: 1, service: service, repositoryPath: "team/mobile/app")
+        try withElement(reference, xFraction: 0.2) { node, _ in
+            #expect(node.accessibilityRole?() == .button)
+            #expect(node.accessibilityLabel?() == "team/mobile/app")
+        }
+        try withElement(reference, xFraction: 0.85) { node, _ in
+            #expect(node.accessibilityRole?() != .button)
+        }
+        try withElement(BoardMRReferenceLine(iid: 42, projectID: 1, service: service)) { node, _ in
+            #expect(node.accessibilityRole?() != .button)
+        }
+    }
+
+    @Test func aDependencyWithoutARepositoryKeepsItsOwnDetailsButton() throws {
+        let request = try MRDependencyPresentationTests().request(42)
+        let predecessor = try MRDependencyPresentationTests().request(41, title: "Sort results")
+        let dependencies = MergeRequestDependencySummary(request: request,
+            stack: .init(requests: [request], defaultBranch: "main"),
+            dependencies: .init(requests: [predecessor], hasHiddenDependency: false))
+        let row = MRDependencyRow(summary: dependencies, projectID: request.projectID, service: .gitLab)
+        try withElement(row, xFraction: 0.94) { node, _ in
+            #expect(node.accessibilityRole?() == .button)
+            #expect(node.accessibilityHelp?()?.contains(predecessor.title) == true)
         }
     }
 
@@ -69,16 +56,12 @@ struct BoardBadgePopoverTests {
         #expect(size("team/app", help: Text("Dependency")).height > compact.height)
     }
 
-    @Test func previewsKeepIdentityAndPathAccessibleWithoutDuplicateTooltips() throws {
-        let person = PersonLabel(person: .init(name: "Alice Example", username: "alice"), showsAvatar: false)
+    @Test func aNameWithoutAnAvatarStillOpensThePersonPreview() throws {
+        let person = PersonLabel(person: .init(name: nil, username: "alice"), showsAvatar: false, showsHandleWhenUnnamed: true)
+        try checkPresentation(person)
         try withElement(person) { node, _ in
-            #expect(node.accessibilityLabel?() == "Alice Example, @alice")
-            #expect(node.accessibilityHelp?() != "@alice")
-        }
-        let reference = BoardMRReferenceLine(iid: 42, projectID: 1, service: .gitLab, repositoryPath: "team/mobile/app")
-        try withElement(reference) { node, _ in
-            #expect(node.accessibilityLabel?()?.contains("team/mobile/app") == true)
-            #expect(node.accessibilityHelp?() != "team/mobile/app")
+            #expect(node.accessibilityLabel?()?.contains("alice") == true)
+            #expect(node.accessibilityHelp?() == String(localized: .Board.boardPersonUsernameHint))
         }
     }
 
@@ -96,6 +79,7 @@ struct BoardBadgePopoverTests {
             })
             .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { presented = $0 }
         try withElement(author) { node, host in
+            #expect(!presented)
             #expect(node.accessibilityRole?() == .button)
             #expect(node.accessibilityLabel?()?.contains("@alice") == true)
             #expect(node.accessibilityHelp?() == String(localized: .Board.boardPersonUsernameHint))
@@ -184,7 +168,7 @@ struct BoardBadgePopoverTests {
         }
     }
 
-    private func withElement(_ view: some View, check: (AnyObject, NSView) throws -> Void) throws {
+    private func withElement(_ view: some View, xFraction: CGFloat = 0.5, check: (AnyObject, NSView) throws -> Void) throws {
         let host = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
         let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -192,8 +176,8 @@ struct BoardBadgePopoverTests {
         window.contentView = host
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
-        let center = CGPoint(x: host.bounds.midX, y: host.bounds.midY)
-        let point = window.convertPoint(toScreen: host.convert(center, to: nil))
+        let target = CGPoint(x: host.bounds.width * xFraction, y: host.bounds.midY)
+        let point = window.convertPoint(toScreen: host.convert(target, to: nil))
         let node = try #require(host.accessibilityHitTest(point) as AnyObject?)
         try check(node, host)
     }

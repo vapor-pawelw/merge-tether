@@ -6,7 +6,6 @@ extension EnvironmentValues {
 
 struct BoardCardTitle: View {
     let title: String
-    let repositoryPath: String
     var font: Font = .callout.weight(.semibold)
     var titleColor: Color = .primary
 
@@ -18,7 +17,7 @@ struct BoardCardTitle: View {
             .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .help(Text(verbatim: "\(title)\n\(repositoryPath)"))
+            .help(Text(verbatim: title))
     }
 }
 
@@ -125,10 +124,33 @@ private struct RepositoryPreviewLayout: Layout {
     }
 }
 
-/// One wrapping line keeps the repository, MR number and predecessor links together.
-struct MRDependencyRow: View {
+struct BoardRepositoryButton: View {
     @Environment(\.showsRepositoryService) private var showsRepositoryService
-    @State private var hover = BoardHoverPopoverState()
+    let path: String
+    let service: CodeHost
+    var dependencyHelp: Text? = nil
+
+    var body: some View {
+        let name = path.split(separator: "/").last.map(String.init) ?? path
+        BoardBadgePopover {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if showsRepositoryService { CodeHostGlyph(service: service) }
+                Text(verbatim: name)
+                    .font(.caption).foregroundStyle(Color.accentColor)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .contentShape(Rectangle())
+        } popover: {
+            MRRepositoryPreview(path: path, dependencyHelp: dependencyHelp)
+        }
+        .accessibilityLabel(CodeHostGlyph.repositoryAccessibilityLabel(path, service: showsRepositoryService ? service : nil))
+        .accessibilityHint(Text(.Remote.remoteShowRepositoryPath))
+    }
+}
+
+/// Keep the path button independent of card activation and the predecessor links.
+struct MRDependencyRow: View {
     let summary: MergeRequestDependencySummary?
     let projectID: Int
     let service: CodeHost
@@ -136,19 +158,29 @@ struct MRDependencyRow: View {
     var repositoryPath = ""
     var contentOpacity = 1.0
 
-    private var repositoryName: String {
-        repositoryPath.split(separator: "/").last.map(String.init) ?? repositoryPath
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             let help = dependencyHelp
-            reference
-                .contentShape(Rectangle())
-                .onHover { hover.overLabel = $0 && (!repositoryPath.isEmpty || help != nil) }
-                .boardHoverPopover(state: $hover) {
-                    MRRepositoryPreview(path: repositoryPath, dependencyHelp: help)
+            if !repositoryPath.isEmpty || iid != nil || help != nil {
+                HStack(alignment: .lastTextBaseline, spacing: 4) {
+                    if !repositoryPath.isEmpty {
+                        BoardRepositoryButton(path: repositoryPath, service: service, dependencyHelp: help)
+                    }
+                    reference
+                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if repositoryPath.isEmpty, let help {
+                        BoardBadgePopover {
+                            Image(systemName: "info.circle").foregroundStyle(.secondary)
+                        } popover: {
+                            MRRepositoryPreview(path: "", dependencyHelp: help)
+                        }
+                        .accessibilityLabel(Text(.MergeActions.mergeActionsDependencies))
+                        .accessibilityHint(help)
+                    }
                 }
+                .opacity(contentOpacity)
+            }
             if let notice = summary?.notice {
                 Text(verbatim: notice).font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -159,38 +191,13 @@ struct MRDependencyRow: View {
 
     @ViewBuilder private var reference: some View {
         if let iid, summary?.predecessors.isEmpty != false {
-            let numberLabel = service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid))
-            let pathLabel = CodeHostGlyph.repositoryAccessibilityLabel(repositoryPath,
-                service: showsRepositoryService ? service : nil)
-            referenceLine(Text(verbatim: "\(service.numberPrefix)\(iid)"))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(repositoryPath.isEmpty ? numberLabel : Text("\(pathLabel), \(numberLabel)"))
+            Text(verbatim: "\(service.numberPrefix)\(iid)")
+                .fixedSize()
+                .accessibilityLabel(service == .gitHub ? Text(verbatim: "#\(iid)") : Text(.Board.boardMergeRequestNumber(iid)))
         } else {
             let description = description
-            if !description.characters.isEmpty || !repositoryName.isEmpty {
-                referenceLine(Text(description), hasReference: !description.characters.isEmpty)
-                    .accessibilityHint(referenceHelp)
-            }
+            if !description.characters.isEmpty { Text(description) }
         }
-    }
-
-    private func referenceLine(_ reference: Text, hasReference: Bool = true) -> some View {
-        let repository = Text(verbatim: repositoryName).foregroundStyle(Color.accentColor)
-        let separator = Text(verbatim: repositoryName.isEmpty || !hasReference ? "" : " ")
-        let reference = reference.monospacedDigit().foregroundStyle(.secondary)
-        return HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if showsRepositoryService && !repositoryName.isEmpty { CodeHostGlyph(service: service) }
-            Text("\(repository)\(separator)\(reference)")
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-                .opacity(contentOpacity)
-        }
-    }
-
-    private var referenceHelp: Text {
-        let path = Text(verbatim: repositoryPath)
-        guard let dependencyHelp else { return path }
-        return repositoryPath.isEmpty ? dependencyHelp : Text("\(path)\n\(dependencyHelp)")
     }
 
     private var dependencyHelp: Text? {

@@ -1,25 +1,11 @@
 import SwiftUI
 
 struct ActionDescriptionText: View {
-    @Environment(\.showsRepositoryService) private var showsRepositoryService
     let todo: Todo
     let currentUsername: String?
-    var repositoryPath: String? = nil
-    var service: CodeHost = .gitLab
 
     var body: some View {
-        let description = viewerText.map { Text(verbatim: $0) } ?? composedText
-        if let repositoryPath, let repositoryName = repositoryPath.split(separator: "/").last {
-            let name = String(repositoryName)
-            let repository = Text(verbatim: name).font(.caption).foregroundStyle(Color.accentColor)
-            let space = Text(verbatim: "  ")
-            let glyph = showsRepositoryService ? Text(CodeHostGlyph.image(for: service)) + Text(verbatim: " ") : Text(verbatim: "")
-            let accessibilityName = CodeHostGlyph.repositoryAccessibilityLabel(name, service: showsRepositoryService ? service : nil)
-            (description + space + glyph + repository)
-                .accessibilityLabel(description + space + accessibilityName)
-        } else {
-            description
-        }
+        viewerText.map { Text(verbatim: $0) } ?? composedText
     }
 
     private var isSelf: Bool {

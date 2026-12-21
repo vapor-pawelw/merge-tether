@@ -68,8 +68,7 @@ struct BoardMRProposalCard: View {
                     repositoryPath: proposal.url.gitLabProjectPath,
                     draftTint: isDraft && finishedState == nil ? .secondary : nil)
                 BoardCardButton(gitLabURL: proposal.url, onActivate: { showingDetails = true }) {
-                    BoardCardTitle(title: proposal.title, repositoryPath: proposal.url.gitLabProjectPath,
-                        titleColor: isMuted ? .secondary : .primary)
+                    BoardCardTitle(title: proposal.title, titleColor: isMuted ? .secondary : .primary)
                 }
             }
             if let dependencies = RemoteMRDependencies(summary: proposal.item?.dependencies, projectID: proposal.target.projectID) {

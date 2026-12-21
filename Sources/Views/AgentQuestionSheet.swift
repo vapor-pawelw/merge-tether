@@ -182,27 +182,16 @@ private struct AgentQuestionPeopleText: View {
     let content: NSAttributedString
     let people: [URL: RemotePerson]
     @State private var anchor: AgentPersonAnchor?
-    @State private var hover = BoardHoverPopoverState()
 
     var body: some View {
-        AgentQuestionMessageText(content: content, people: people, onPerson: update)
-            .boardHoverPopover(state: $hover, anchor: .rect(.rect(anchor?.rect ?? .zero))) {
-                if let anchor, let person = people[anchor.url] {
-                    PersonProfilePopover(person: .init(person), sourceURL: anchor.url)
-                }
-            }
-    }
-
-    private func update(_ target: AgentPersonAnchor?, clicked: Bool) {
-        guard clicked || !hover.isPinned else { return }
-        if let target, target != anchor {
-            if hover.isPinned { hover = .init() }
-            anchor = target
+        let presented = Binding(get: { anchor != nil }, set: { if !$0 { anchor = nil } })
+        AgentQuestionMessageText(content: content, people: people) { target in
+            anchor = anchor == target ? nil : target
         }
-        if clicked {
-            hover.togglePin()
-        } else if hover.overLabel != (target != nil) {
-            hover.overLabel = target != nil
+        .boardPopover(isPresented: presented, anchor: .rect(.rect(anchor?.rect ?? .zero))) {
+            if let anchor, let person = people[anchor.url] {
+                PersonProfilePopover(person: .init(person), sourceURL: anchor.url)
+            }
         }
     }
 }
@@ -210,7 +199,7 @@ private struct AgentQuestionPeopleText: View {
 private struct AgentQuestionMessageText: NSViewRepresentable {
     let content: NSAttributedString
     var people: [URL: RemotePerson] = [:]
-    var onPerson: ((AgentPersonAnchor?, Bool) -> Void)?
+    var onPerson: ((AgentPersonAnchor) -> Void)?
     @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -230,10 +219,6 @@ private struct AgentQuestionMessageText: NSViewRepresentable {
         if !people.isEmpty {
             // TextKit's default link color would override the individual runs' colors.
             view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-            context.coordinator.view = view
-            view.addTrackingArea(NSTrackingArea(rect: .zero,
-                options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
-                owner: context.coordinator, userInfo: nil))
         }
         return view
     }
@@ -254,43 +239,27 @@ private struct AgentQuestionMessageText: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: AgentQuestionMessageText
-        weak var view: NSTextView?
 
         init(_ parent: AgentQuestionMessageText) { self.parent = parent }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
             guard let url = link as? URL else { return true }
-            if parent.people[url] != nil {
-                if let anchor = person(at: charIndex) { parent.onPerson?(anchor, true) }
-            } else {
+            if parent.people[url] == nil {
                 parent.openURL(url)
+            } else if let rect = linkRect(in: textView, at: charIndex) {
+                parent.onPerson?(AgentPersonAnchor(url: url, rect: rect))
             }
             return true
         }
 
-        @objc(mouseEntered:) func mouseEntered(_ event: NSEvent) { mouseMoved(event) }
-
-        @objc(mouseExited:) func mouseExited(_ event: NSEvent) { parent.onPerson?(nil, false) }
-
-        @objc(mouseMoved:) func mouseMoved(_ event: NSEvent) {
-            guard let view, let layout = view.layoutManager, let container = view.textContainer else { return }
-            let point = view.convert(event.locationInWindow, from: nil)
-            let origin = view.textContainerOrigin
-            let index = layout.characterIndex(for: CGPoint(x: point.x - origin.x, y: point.y - origin.y),
-                                              in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-            let anchor = person(at: index)
-            parent.onPerson?(anchor?.rect.contains(point) == true ? anchor : nil, false)
-        }
-
-        private func person(at index: Int) -> AgentPersonAnchor? {
+        private func linkRect(in view: NSTextView, at index: Int) -> CGRect? {
             var range = NSRange()
-            guard let view, let storage = view.textStorage, index >= 0, index < storage.length,
-                  let url = storage.attribute(.link, at: index, effectiveRange: &range) as? URL,
-                  parent.people[url] != nil, let layout = view.layoutManager, let container = view.textContainer else { return nil }
+            guard let storage = view.textStorage, index >= 0, index < storage.length,
+                  storage.attribute(.link, at: index, effectiveRange: &range) != nil,
+                  let layout = view.layoutManager, let container = view.textContainer else { return nil }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let origin = view.textContainerOrigin
-            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
-            return AgentPersonAnchor(url: url, rect: rect)
+            return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
         }
     }
 

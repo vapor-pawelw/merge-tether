@@ -7,8 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
-- On Mac, names use the normal text color. Hover over a name to preview the avatar and username, or click the name to keep the preview open. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
-- On Mac, hover over a repository to see its full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.
+- On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
+- On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
 
 ## 2.2.0 - 2026-12-20

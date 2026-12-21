@@ -83,9 +83,7 @@ struct PersonLabel: View {
 
     @Environment(\.gitLabPersonSourceURL) private var sourceURL
     @Environment(\.gitLabViewerUsername) private var viewerUsername
-    #if os(macOS)
-    @State private var hover = BoardHoverPopoverState()
-    #else
+    #if os(iOS)
     @State private var showsHandle = false
     #endif
 
@@ -123,16 +121,13 @@ struct PersonLabel: View {
     @ViewBuilder private func labeled(_ name: String) -> some View {
         if person.handle != nil {
             #if os(macOS)
-            Button { hover.togglePin() } label: {
+            BoardBadgePopover {
                 content(name).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
-            .accessibilityHint(Text(.Board.boardPersonUsernameHint))
-            .onHover { hover.overLabel = $0 }
-            .boardHoverPopover(state: $hover) {
+            } popover: {
                 PersonProfilePopover(person: person, sourceURL: sourceURL)
             }
+            .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
+            .accessibilityHint(Text(.Board.boardPersonUsernameHint))
             #else
             Button { showsHandle = true } label: {
                 content(name).foregroundStyle(Color.accentColor)
