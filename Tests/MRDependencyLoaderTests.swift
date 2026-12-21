@@ -188,15 +188,20 @@ struct MRDependencyLoaderTests {
         let fixture = MRDependencyPresentationTests()
         let parent = try fixture.request(1, source: "base")
         let child = try fixture.request(2, source: "child", target: "base")
+        let leaf = try fixture.request(3, source: "leaf", target: "child")
         let summary = MergeRequestDependencySummary(request: child,
-            stack: .init(requests: [parent, child], defaultBranch: "main"),
+            stack: .init(requests: [leaf, parent, child], defaultBranch: "main"),
             dependencies: .init(requests: [parent], hasHiddenDependency: false))
         let item = MergeRequestAttentionMonitor.Item(id: .init(projectID: child.projectID, iid: child.iid),
             title: child.title, url: child.webURL, mergeRequest: child, dependencies: summary)
         let card = RemoteBoardAdapter.card(item, account: "author@gitlab.example.test")
         let wire = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(card)) as? [String: Any])
         let dependency = try #require(wire["dependencies"] as? [String: Any])
-        #expect(dependency["stackPosition"] as? String == "2/2")
+        #expect(dependency["stackPosition"] as? String == "2/3")
+        let stack = try #require(dependency["stackMembers"] as? [[String: Any]])
+        #expect(stack.compactMap { $0["reference"] as? String } == ["!1", "!2", "!3"])
+        #expect(stack.compactMap { $0["url"] as? String } == [parent, child, leaf].map(\.webURL.absoluteString))
+        #expect(stack.compactMap { $0["isCurrentRequest"] as? Bool } == [false, true, false])
         let links = try #require(dependency["predecessors"] as? [[String: Any]])
         #expect(links.count == 1)
         #expect(links.first?["reference"] as? String == "!1")
@@ -206,6 +211,8 @@ struct MRDependencyLoaderTests {
         let old = try JSONDecoder().decode(RemoteCard.self, from: oldData)
         let oldWire = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
         #expect(oldWire["dependencies"] == nil)
+        let oldDependencies = Data(#"{"stackPosition":"2/2","predecessors":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(RemoteMRDependencies.self, from: oldDependencies).stackPosition == "2/2")
     }
 
     @Test func catalogDependencyMetadataSurvivesAnAttentionOverlay() throws {

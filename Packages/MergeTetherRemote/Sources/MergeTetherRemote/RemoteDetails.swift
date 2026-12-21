@@ -46,7 +46,9 @@ public struct RemoteDetailRequest: Codable, Equatable, Sendable {
     /// Older phones drop fields they do not know before hashing the card they open:
     /// action links and discussion destinations, the pending-drafts line and reply recipients,
     /// and before those the author identity. Phones may also omit the automatic approval note, dependency sources or assignees.
-    private func matchesCardDigest(_ card: RemoteCard) -> Bool {
+    private func matchesCardDigest(_ current: RemoteCard) -> Bool {
+        if (try? RemoteDigest.token(current)) == cardDigest { return true }
+        let card = current.withoutDependencyBadgeDetails
         if (try? RemoteDigest.token(card)) == cardDigest { return true }
         var withoutPeopleMessages = card
         withoutPeopleMessages.presentation?.statusPeopleMessage = nil

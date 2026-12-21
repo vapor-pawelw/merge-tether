@@ -128,14 +128,40 @@ struct BoardBadgePopoverTests {
         let url = try #require(URL(string: "https://gitlab.example.test/team/app/-/merge_requests/41"))
         let dependency = RemoteMRPredecessor(reference: "!41", title: "Sort results", url: url)
         try withElement(MRDependencyBadge(dependencies: .init(predecessors: [dependency]))) { node, _ in
+            #expect(node.accessibilityLabel?() == String(localized: .Board.boardCompactBlocked))
             #expect(node.accessibilityHelp?() == String(localized: .MergeActions.mergeActionsDependencies))
         }
+    }
+
+    @Test func firstRequestInAStackStillHasAClickablePositionBadge() throws {
+        let badge = MRDependencyBadge(dependencies: .init(stackPosition: "1/3"))
+        try withElement(badge) { node, _ in
+            #expect(node.accessibilityLabel?() == String(localized: .MRDependencies.mrDependenciesStackPosition("1/3")))
+        }
+        try checkPresentation(badge)
+    }
+
+    @Test func aStackWithKnownMembersAndNoPositionStillHasAClickableBadge() throws {
+        let url = try #require(URL(string: "https://github.example.test/team/app/pull/42"))
+        let current = RemoteMRDependencies.StackMember(reference: "#42", title: "Sort results",
+            url: url, isCurrentRequest: true)
+        let badge = MRDependencyBadge(dependencies: .init(stackMembers: [current]), requestURL: url)
+        try withElement(badge) { node, _ in
+            #expect(node.accessibilityLabel?() == String(localized: .MRDependencies.mrDependenciesStack))
+        }
+        try checkPresentation(badge)
+    }
+
+    @Test func aStackWarningOnItsOwnDoesNotCreateADependenciesBadge() {
+        let badge = MRDependencyBadge(dependencies: .init(notice: "Stack unavailable"))
+        #expect(NSHostingView(rootView: badge).fittingSize == .zero)
     }
 
     @Test func pressingABadgeTogglesItsPopoverWithoutOpeningTheCard() throws {
         try checkPresentation(BoardAssigneesBadge(assignees: [.init(name: "Alice", username: "alice")]))
         try checkPresentation(MRIssueTag(issues: [.init(reference: "#7", title: "Sort results")], mergeRequestURL: nil))
-        try checkPresentation(MRDependencyBadge(dependencies: .init(notice: "Stack unavailable")))
+        try checkPresentation(MRDependencyBadge(dependencies: .init(notice: "Dependency is inaccessible",
+            hasHiddenDependency: true)))
         try checkPresentation(BoardApprovalProgressBadge(progress: .init(completed: 1, required: 2)))
         try checkPresentation(BoardBadgePopover { MRAgentContextBadgeLabel() } popover: { Text("Context") })
     }

@@ -275,11 +275,30 @@ public struct RemoteMRPredecessor: Codable, Equatable, Sendable {
 }
 
 public struct RemoteMRDependencies: Codable, Equatable, Sendable {
+    public struct StackMember: Codable, Equatable, Sendable {
+        public let reference: String
+        public let title: String
+        public let url: URL
+        public let isCurrentRequest: Bool
+
+        public init(reference: String, title: String, url: URL, isCurrentRequest: Bool) {
+            self.reference = reference
+            self.title = title
+            self.url = url
+            self.isCurrentRequest = isCurrentRequest
+        }
+    }
+
     public var stackPosition: String?
     public var predecessors: [RemoteMRPredecessor]
     public var notice: String?
-    public init(stackPosition: String? = nil, predecessors: [RemoteMRPredecessor] = [], notice: String? = nil) {
+    public var stackMembers: [StackMember]?
+    public var hasHiddenDependency: Bool?
+
+    public init(stackPosition: String? = nil, predecessors: [RemoteMRPredecessor] = [], notice: String? = nil,
+                stackMembers: [StackMember]? = nil, hasHiddenDependency: Bool? = nil) {
         self.stackPosition = stackPosition; self.predecessors = predecessors; self.notice = notice
+        self.stackMembers = stackMembers; self.hasHiddenDependency = hasHiddenDependency
     }
 }
 
@@ -693,15 +712,30 @@ extension RemoteMessage {
     /// Leave room for the board itself when optional metadata would exceed the transport limit.
     public func fittingSnapshotMetadata() -> Self {
         guard type == .snapshot, let board else { return self }
+        func hasDependencyBadgeDetails(_ card: RemoteCard) -> Bool {
+            card.dependencies?.stackMembers != nil || card.dependencies?.hasHiddenDependency != nil
+        }
+        let includesDependencyBadgeDetails = board.lanes.contains { $0.cards.contains(where: hasDependencyBadgeDetails) }
+            || board.hiddenCards.contains(where: hasDependencyBadgeDetails)
         let hasAssignees = board.lanes.contains { $0.cards.contains { $0.presentation?.assignees != nil } }
             || board.hiddenCards.contains { $0.presentation?.assignees != nil }
         let hasIssueTags = board.lanes.contains { $0.cards.contains { $0.issues != nil } }
         let hasReviewTraits = board.lanes.contains { $0.cards.contains { $0.boardTraits != nil } }
         let hasAgentContextMarkers = board.lanes.contains { $0.cards.contains { $0.hasAgentContext != nil } }
-        guard hasAssignees || hasIssueTags || hasReviewTraits || hasAgentContextMarkers || board.hiddenReviews != nil || board.hiddenOwn != nil,
+        guard includesDependencyBadgeDetails || hasAssignees || hasIssueTags || hasReviewTraits || hasAgentContextMarkers
+                || board.hiddenReviews != nil || board.hiddenOwn != nil,
               let size = try? JSONEncoder().encode(self).count, size > RemoteCipher.maximumPayloadBytes else { return self }
         var result = self
         var shortened = board
+        if includesDependencyBadgeDetails {
+            for lane in shortened.lanes.indices {
+                shortened.lanes[lane].cards = shortened.lanes[lane].cards.map(\.withoutDependencyBadgeDetails)
+            }
+            shortened.hiddenReviews = shortened.hiddenReviews?.map(\.withoutDependencyBadgeDetails)
+            shortened.hiddenOwn = shortened.hiddenOwn?.map(\.withoutDependencyBadgeDetails)
+            result.board = shortened
+            if let size = try? JSONEncoder().encode(result).count, size <= RemoteCipher.maximumPayloadBytes { return result }
+        }
         if hasAssignees {
             for lane in shortened.lanes.indices {
                 for card in shortened.lanes[lane].cards.indices { shortened.lanes[lane].cards[card].presentation?.assignees = nil }

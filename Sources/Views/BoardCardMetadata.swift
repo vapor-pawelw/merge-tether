@@ -238,7 +238,7 @@ struct MRDependencyRow: View {
 }
 
 extension MergeRequestDependencySummary {
-    var hasPresentation: Bool { stackPosition != nil || !predecessors.isEmpty || !issues.isEmpty }
+    var hasPresentation: Bool { !stackMembers.isEmpty || !predecessors.isEmpty || !issues.isEmpty }
 
     var notice: String? {
         var messages: [LocalizedStringResource] = []

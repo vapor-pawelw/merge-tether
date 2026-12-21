@@ -574,6 +574,32 @@ import Testing
         #expect(try !RemoteDetailRequest(card: card, board: board).matches(board))
     }
 
+    @Test(arguments: [false, true])
+    func phonesCanOpenDetailsWithOrWithoutTheStackList(_ presentationIndependent: Bool) throws {
+        let legacy = RemoteCard(id: "mr:1:2", title: "Child", project: "g/p", url: nil,
+            dependencies: .init(stackPosition: "2/2"))
+        var wire = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])
+        var dependencies = try #require(wire["dependencies"] as? [String: Any])
+        dependencies["stackMembers"] = [
+            ["reference": "!1", "title": "Base", "url": "https://gitlab.example.test/g/p/-/merge_requests/1",
+             "isCurrentRequest": false],
+            ["reference": "!2", "title": "Child", "url": "https://gitlab.example.test/g/p/-/merge_requests/2",
+             "isCurrentRequest": true],
+        ]
+        dependencies["hasHiddenDependency"] = true
+        wire["dependencies"] = dependencies
+        let current = try JSONDecoder().decode(RemoteCard.self, from: JSONSerialization.data(withJSONObject: wire))
+        let roundTrip = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
+        #expect((roundTrip["dependencies"] as? [String: Any])?["stackMembers"] != nil)
+
+        let board = RemoteBoard(hostSession: UUID(), account: "me@host", lanes: [.init(id: .own, cards: [current])])
+        #expect(try RemoteDetailRequest(card: current, board: board, presentationIndependent: presentationIndependent).matches(board))
+        #expect(try RemoteDetailRequest(card: legacy, board: board, presentationIndependent: presentationIndependent).matches(board))
+        var changed = legacy
+        changed.dependencies?.stackPosition = "1/2"
+        #expect(try !RemoteDetailRequest(card: changed, board: board, presentationIndependent: presentationIndependent).matches(board))
+    }
+
     @Test func olderPhonesWithoutAuthorIdentityFieldsCanStillOpenDetails() throws {
         var card = RemoteCard(id: "mr:1:2", title: "MR", project: "g/p", url: nil)
         card.presentation = .init(author: "Alice Example", repository: "p",

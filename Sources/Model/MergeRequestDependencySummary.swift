@@ -38,7 +38,15 @@ struct MergeRequestDependencySummary: Equatable, Sendable {
             projectID == project ? url.requestReference(iid) : "\(url.gitLabProjectPath.split(separator: "/").last ?? "") \(url.requestReference(iid))"
         }
     }
+    struct StackMember: Equatable, Sendable {
+        let iid: Int
+        let title: String
+        let url: URL
+        let isCurrentRequest: Bool
+    }
+
     let stackPosition: String?
+    let stackMembers: [StackMember]
     let predecessors: [Predecessor]
     let issues: Set<Issue>
 
@@ -117,11 +125,15 @@ struct MergeRequestDependencySummary: Equatable, Sendable {
         }
 
         var position: String?
+        var members: [StackMember] = []
         if let stack {
             let graph = DependencyStack(request: request, snapshot: stack)
             issues.formUnion(graph.issues)
             if let parent = graph.parent { add(parent, source: .stack) }
             position = graph.position
+            members = graph.members.map {
+                .init(iid: $0.iid, title: $0.title, url: $0.webURL, isCurrentRequest: $0.iid == request.iid)
+            }
             // A direct GitLab blocker later in this chain contradicts its merge order.
             if references.values.contains(where: { $0.sources.contains(.gitLab)
                 && $0.projectID == request.projectID && graph.successors.contains($0.iid) }) {
@@ -132,8 +144,10 @@ struct MergeRequestDependencySummary: Equatable, Sendable {
         if unavailableSources.contains(.stack) {
             issues.insert(.stackUnavailable)
             position = nil
+            members = []
         }
         stackPosition = position
+        stackMembers = members
         predecessors = references.values.sorted { ($0.projectID, $0.iid) < ($1.projectID, $1.iid) }
         self.issues = issues
     }
@@ -177,10 +191,11 @@ struct MergeRequestDependencySummary: Equatable, Sendable {
 }
 
 
-/// Presentation requires a complete linear chain; legacy automation numbering stays independent.
+/// A stack can have known members even when it has no single verified merge order.
 private struct DependencyStack {
     var parent: GitLabMergeRequest?
     var position: String?
+    var members: [GitLabMergeRequest] = []
     var issues: Set<MergeRequestDependencySummary.Issue> = []
     var successors: Set<Int> = []
 
@@ -224,6 +239,20 @@ private struct DependencyStack {
             issues.insert(.stackAmbiguous)
             return
         }
+        var ordered: [Int] = []
+        var visited: Set<Int> = []
+        var remainingMembers = [root]
+        while let node = remainingMembers.popLast() {
+            guard visited.insert(node).inserted else { continue }
+            ordered.append(node)
+            remainingMembers.append(contentsOf: children[node, default: []].sorted(by: >))
+        }
+        guard ordered.count == component.count, let index = ordered.firstIndex(of: request.iid) else {
+            issues.insert(.stackAmbiguous)
+            return
+        }
+        members = ordered.compactMap { byID[$0] }
+
         guard byID[root]?.targetBranch == snapshot.defaultBranch,
               component.allSatisfy({ byID[$0]?.sourceProjectID == request.projectID
                   && byID[$0]?.targetProjectID == request.projectID }) else {
@@ -232,16 +261,6 @@ private struct DependencyStack {
         }
         // A valid branch split has clear predecessors but no single n/N position.
         guard component.allSatisfy({ children[$0, default: []].count <= 1 }) else { return }
-        var ordered: [Int] = []
-        var next: Int? = root
-        while let node = next, !ordered.contains(node) {
-            ordered.append(node)
-            next = children[node]?.first
-        }
-        guard next == nil, ordered.count == component.count, let index = ordered.firstIndex(of: request.iid) else {
-            issues.insert(.stackAmbiguous)
-            return
-        }
         position = "\(index + 1)/\(ordered.count)"
     }
 }

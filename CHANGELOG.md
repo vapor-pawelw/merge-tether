@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Stack badges on Mac, iPhone and iPad show your position when the merge order is known. Open the badge for links to stack members and explicit dependencies, with the current request highlighted.
 - In Reviewing on Mac, iPhone and iPad, cards with your current approval have a subtle green outline.
 - GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
 - On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.

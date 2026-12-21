@@ -72,7 +72,7 @@ struct BoardMRProposalCard: View {
                 }
             }
             if let dependencies = RemoteMRDependencies(summary: proposal.item?.dependencies, projectID: proposal.target.projectID) {
-                MRDependencyBadge(dependencies: dependencies)
+                MRDependencyBadge(dependencies: dependencies, requestURL: proposal.url)
             }
             if let finishedItem {
                 FinishedMergeRequestStatus(item: finishedItem, monitor: monitor)

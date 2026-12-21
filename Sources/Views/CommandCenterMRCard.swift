@@ -364,7 +364,7 @@ private struct CommandCenterMRCardContent: View {
             }
             if let finishedState { FinishedMergeRequestBadge(state: finishedState) }
             if let dependencies = RemoteMRDependencies(summary: row.displayItem.dependencies, projectID: item.id.projectID) {
-                MRDependencyBadge(dependencies: dependencies)
+                MRDependencyBadge(dependencies: dependencies, requestURL: row.displayURL)
             }
             MRAgentContextBadge(item: item, monitor: monitor, editor: $agentContext)
             if isNewReview {
