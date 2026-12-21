@@ -84,7 +84,7 @@ struct BoardCardAuthor: View {
     var body: some View {
         HStack(spacing: 6) {
             PersonLabel(person: author.person, contentOpacity: contentOpacity)
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption)
                 .accessibilityLabel(accessibilityLabel)
             if !assignees.isEmpty {
                 BoardAssigneesBadge(assignees: assignees.map(\.person), contentOpacity: contentOpacity)
@@ -128,6 +128,7 @@ private struct RepositoryPreviewLayout: Layout {
 /// One wrapping line keeps the repository, MR number and predecessor links together.
 struct MRDependencyRow: View {
     @Environment(\.showsRepositoryService) private var showsRepositoryService
+    @State private var hover = BoardHoverPopoverState()
     let summary: MergeRequestDependencySummary?
     let projectID: Int
     let service: CodeHost
@@ -144,7 +145,8 @@ struct MRDependencyRow: View {
             let help = dependencyHelp
             reference
                 .contentShape(Rectangle())
-                .boardHoverPopover(enabled: !repositoryPath.isEmpty || help != nil) {
+                .onHover { hover.overLabel = $0 && (!repositoryPath.isEmpty || help != nil) }
+                .boardHoverPopover(state: $hover) {
                     MRRepositoryPreview(path: repositoryPath, dependencyHelp: help)
                 }
             if let notice = summary?.notice {

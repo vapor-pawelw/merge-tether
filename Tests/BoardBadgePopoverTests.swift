@@ -30,12 +30,23 @@ struct BoardBadgePopoverTests {
         hover.overPopover = true
         closing.cancel()
         await closing.value
-        #expect(hover.isHovered)
+        #expect(hover.wantsPresentation)
         #expect(presented)
 
         hover.overPopover = false
         await hover.updatePresentation(binding)
         #expect(!presented)
+    }
+
+    @Test func clickingAHoveredNameKeepsThePreviewOpenUntilDismissed() {
+        var hover = BoardHoverPopoverState(overLabel: true, isPresented: true)
+        hover.togglePin()
+        hover.overLabel = false
+        #expect(hover.isPresented)
+        #expect(hover.wantsPresentation)
+        hover.togglePin()
+        #expect(!hover.isPresented)
+        #expect(!hover.wantsPresentation)
     }
 
     @Test func repositoryWithoutANumberKeepsItsFullPathForVoiceOver() throws {
@@ -71,20 +82,61 @@ struct BoardBadgePopoverTests {
         }
     }
 
-    @Test func theCardAuthorKeepsTheProfileLinkAndItsAccessibilityHint() throws {
+    @Test func pressingTheAuthorShowsThePreviewWithoutOpeningTheProfileOrCard() throws {
         var openedURL: URL?
+        var presented = false
         let author = BoardCardAuthor(author: .init(id: 1, username: "alice", name: "Alice Example", avatarURL: nil))
+            .boardCardInteraction(title: "Sort results", repositoryPath: "team/app", gitLabURL: nil) {
+                Issue.record("Pressing the author opened the card")
+            }
             .environment(\.gitLabPersonSourceURL, URL(string: "https://gitlab.example.test/team/app/-/merge_requests/42"))
             .environment(\.openURL, OpenURLAction { url in
                 openedURL = url
                 return .handled
             })
-        try withElement(author) { node, _ in
-            #expect(node.accessibilityRole?() == .link)
+            .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { presented = $0 }
+        try withElement(author) { node, host in
+            #expect(node.accessibilityRole?() == .button)
             #expect(node.accessibilityLabel?()?.contains("@alice") == true)
+            #expect(node.accessibilityHelp?() == String(localized: .Board.boardPersonUsernameHint))
+            try #require(node.accessibilityPerformPress?() == true)
+            host.layoutSubtreeIfNeeded()
+            #expect(presented)
+            #expect(openedURL == nil)
+            try #require(node.accessibilityPerformPress?() == true)
+            host.layoutSubtreeIfNeeded()
+            #expect(!presented)
+            #expect(openedURL == nil)
+        }
+    }
+
+    @Test(arguments: [
+        ("https://gitlab.example.test:8443/team/app/-/merge_requests/42?tab=notes#note_7", "https://gitlab.example.test:8443/alice"),
+        ("https://github.com/team/app/pull/42", "https://github.com/alice")
+    ])
+    func pressingThePreviewOpensTheProfileOnTheRequestsHost(source: String, expected: String) throws {
+        var opened: [URL] = []
+        let preview = PersonProfilePopover(person: .init(name: nil, username: "@alice"), sourceURL: URL(string: source))
+            .environment(\.openURL, OpenURLAction { url in
+                opened.append(url)
+                return .handled
+            })
+        try withElement(preview) { node, _ in
+            #expect(node.accessibilityRole?() == .link)
             #expect(node.accessibilityHelp?() == String(localized: .Board.boardPersonOpenProfile))
             try #require(node.accessibilityPerformPress?() == true)
-            #expect(openedURL?.absoluteString == "https://gitlab.example.test/alice")
+            #expect(opened.map(\.absoluteString) == [expected])
+        }
+    }
+
+    @Test func missingAccountDetailsDoNotCreateDeadLinks() throws {
+        let person = PersonIdentity(name: "Alice", username: "alice")
+        try withElement(PersonProfilePopover(person: person, sourceURL: nil)) { node, _ in
+            #expect(node.accessibilityRole?() != .link)
+        }
+        try withElement(PersonLabel(person: .init(name: "Alice", username: nil))) { node, _ in
+            #expect(node.accessibilityRole?() != .link)
+            #expect(node.accessibilityRole?() != .button)
         }
     }
 

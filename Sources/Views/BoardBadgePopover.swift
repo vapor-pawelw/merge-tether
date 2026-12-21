@@ -22,33 +22,43 @@ struct BoardBadgePopover<Label: View, PopoverContent: View>: View {
 struct BoardHoverPopoverState {
     var overLabel = false
     var overPopover = false
-    var isHovered: Bool { overLabel || overPopover }
+    var isPresented = false
+    private(set) var isPinned = false
+    var wantsPresentation: Bool { isPinned || overLabel || overPopover }
+
+    mutating func togglePin() {
+        if isPinned {
+            self = .init()
+        } else {
+            isPinned = true
+            isPresented = true
+        }
+    }
 
     @MainActor
     func updatePresentation(_ isPresented: Binding<Bool>) async {
-        guard isHovered != isPresented.wrappedValue else { return }
+        guard wantsPresentation != isPresented.wrappedValue else { return }
         // Ignore quick passes and allow time to cross the gap to selectable text.
-        do { try await Task.sleep(for: .milliseconds(isHovered ? 200 : 120)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(wantsPresentation ? 200 : 120)) } catch { return }
         guard !Task.isCancelled else { return }
-        isPresented.wrappedValue = isHovered
+        isPresented.wrappedValue = wantsPresentation
     }
 }
 
 private struct BoardHoverPopover<Details: View>: ViewModifier {
+    @Binding var hover: BoardHoverPopoverState
+    let anchor: PopoverAttachmentAnchor
     @ViewBuilder let details: () -> Details
-    @State private var hover = BoardHoverPopoverState()
-    @State private var isPresented = false
 
     func body(content: Content) -> some View {
         content
-            .onHover { hover.overLabel = $0 }
-            .boardPopover(isPresented: $isPresented) {
+            .boardPopover(isPresented: $hover.isPresented, anchor: anchor) {
                 details()
                     .contentShape(Rectangle())
                     .onHover { hover.overPopover = $0 }
             }
-            .task(id: hover.isHovered) { await hover.updatePresentation($isPresented) }
-            .onChange(of: isPresented) { _, visible in
+            .task(id: hover.wantsPresentation) { await hover.updatePresentation($hover.isPresented) }
+            .onChange(of: hover.isPresented) { _, visible in
                 if !visible { hover = .init() }
             }
             .onDisappear { hover = .init() }
@@ -56,13 +66,10 @@ private struct BoardHoverPopover<Details: View>: ViewModifier {
 }
 
 extension View {
-    @ViewBuilder
-    func boardHoverPopover<Details: View>(enabled: Bool, @ViewBuilder content: @escaping () -> Details) -> some View {
-        if enabled {
-            modifier(BoardHoverPopover(details: content))
-        } else {
-            self
-        }
+    func boardHoverPopover<Details: View>(state: Binding<BoardHoverPopoverState>,
+                                          anchor: PopoverAttachmentAnchor = .rect(.bounds),
+                                          @ViewBuilder content: @escaping () -> Details) -> some View {
+        modifier(BoardHoverPopover(hover: state, anchor: anchor, details: content))
     }
 
     func boardBadgePopover<Details: View>(isPresented: Binding<Bool>,
@@ -72,8 +79,9 @@ extension View {
     }
 
     fileprivate func boardPopover<Details: View>(isPresented: Binding<Bool>,
+                                                anchor: PopoverAttachmentAnchor = .rect(.bounds),
                                                 @ViewBuilder content: @escaping () -> Details) -> some View {
-        popover(isPresented: isPresented, arrowEdge: .bottom) {
+        popover(isPresented: isPresented, attachmentAnchor: anchor, arrowEdge: .bottom) {
             content().onExitCommand { isPresented.wrappedValue = false }
         }
         .preference(key: BoardDetailPopoverPresentedKey.self, value: isPresented.wrappedValue)

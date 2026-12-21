@@ -687,6 +687,13 @@
         "pl": { "stringUnit": { "state": "translated", "value": "Przypisane osoby" } }
       }
     },
+    "board.person.copyUsername": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Copy username" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Kopiuj nazwę użytkownika" } }
+      }
+    },
     "board.person.openProfile": {
       "extractionState": "manual",
       "localizations": {
