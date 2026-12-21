@@ -113,7 +113,9 @@ On **Reviewing**, a decision takes precedence over the timeline. **Review drafts
 
 **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status. The service can still require discussion resolution before merge, even when the review permits approval.
 
-When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. For one issue, the card quotes up to four lines from the original comment, starting with the problem description when the comment uses a **Problem** field. **View thread** opens the full comment. For multiple issues, the card shows your count first and links to the discussions. Each thread counts once, even if it contains multiple findings. The approval count still opens your personal approval controls.
+When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. For one issue, the card quotes up to four lines from the original comment, starting with the problem description when the comment uses a **Problem** field. Click or tap the quote to open Details, expand the thread and scroll to the comment. If the comment is unavailable, Details opens at the discussions section. **View thread** opens the original in your browser.
+
+For multiple issues, the card shows your count first and links to the discussions. Each thread counts once, even if it contains multiple findings. The approval count still opens your personal approval controls.
 
 When a review without classified findings still requires discussion resolution for auto-approval, the card shows **Open discussions block auto-approval**. No reviewer is asked to confirm that wait.
 

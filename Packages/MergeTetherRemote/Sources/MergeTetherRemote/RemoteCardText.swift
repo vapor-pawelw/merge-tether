@@ -23,16 +23,35 @@ public extension RemoteCardText {
     }
 }
 
+public extension RemoteReviewSummary {
+    var quotedNoteID: Int? {
+        guard kind == .blocker, detailIsQuote == true, detail?.isEmpty == false, let noteID, noteID > 0 else { return nil }
+        return noteID
+    }
+}
+
 public struct RemoteCardSelection: Identifiable, Equatable, Sendable {
     public let card: RemoteCard
     public let cta: RemoteCardCTA?
+    public let quotedNoteID: Int?
     public var id: String { card.id }
-    public var destination: RemoteCardCTA.Destination { cta?.destination ?? .overview }
+    public var destination: RemoteCardCTA.Destination { quotedNoteID == nil ? cta?.destination ?? .overview : .discussions }
     public var needsDetails: Bool { [.feedback, .assistantRuns, .discussions].contains(destination) }
-    public var reviewSeenAction: RemoteAction? { cta?.duplicatesCardTap == false ? card.reviewSeenAction : nil }
+    public var reviewSeenAction: RemoteAction? {
+        quotedNoteID != nil || cta?.duplicatesCardTap == false ? card.reviewSeenAction : nil
+    }
 
-    public init(card: RemoteCard, cta: RemoteCardCTA? = nil) {
+    public init(card: RemoteCard, cta: RemoteCardCTA? = nil, quotedNoteID: Int? = nil) {
         self.card = card; self.cta = cta
+        self.quotedNoteID = cta == nil && card.presentation?.reviewSummary?.quotedNoteID == quotedNoteID ? quotedNoteID : nil
+    }
+
+    /// A finding quotes the opening note. Preserve its identity even when a refresh reorders the threads.
+    public func quotedThreadID(in threads: [RemoteDetailThread]?) -> String? {
+        guard let quotedNoteID, let threads else { return nil }
+        let matches = threads.filter { $0.notes.first?.id == String(quotedNoteID) }
+        guard matches.count == 1, let id = matches.first?.id, threads.count(where: { $0.id == id }) == 1 else { return nil }
+        return id
     }
 
     public func action(in current: RemoteCard) -> RemoteAction? {

@@ -778,7 +778,8 @@ struct RemoteCardView: View {
                 mergeStage(stage)
             }
             if let reviewSummary {
-                MRReviewSummaryView(summary: reviewSummary, requestURL: card.url) {
+                MRReviewSummaryView(summary: reviewSummary, requestURL: card.url,
+                    onOpenQuote: { selection?.wrappedValue = .init(card: card, quotedNoteID: $0) }) {
                     if selection != nil, let cta = primaryCTA {
                         boardCTA(cta, prominent: reviewSummary.kind == .action)
                     }

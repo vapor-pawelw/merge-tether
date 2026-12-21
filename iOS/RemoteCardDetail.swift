@@ -3,6 +3,7 @@ import MergeTetherRemote
 
 enum RemoteDetailAnchor: Hashable {
     case destination(RemoteCardCTA.Destination)
+    case thread(String)
     case approvals
 }
 
@@ -52,11 +53,25 @@ struct RemoteCardDetail: View {
               context: model.supportsDetailContext ? current.detailContextDigest : (try? RemoteDigest.token(current)),
               supportsDetails: model.supportsDetails)
     }
+
+    private func initialAnchor(in details: RemoteMRDetails?, quotedThreadID: String?) -> RemoteDetailAnchor? {
+        guard let selection = initialSelection, !selection.needsDetails || details != nil else { return nil }
+        if let quotedThreadID { return .thread(quotedThreadID) }
+        // A cached preview may arrive without discussions while the live read is still pending.
+        if selection.quotedNoteID != nil, !openedReview || model.detailState.pending != nil || model.isSynchronizingDetails {
+            return nil
+        }
+        let inHeader = details?.followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
+        return .destination(inHeader ? .overview : selection.destination)
+    }
+
     var body: some View {
         let card = current
         let sections = RemoteCardSections(card: card, actionCard: actionCard, details: model.displayedDetails(for: card))
         let shown = sections.details
         let followUpRecovery = shown?.followUpRecovery
+        let quotedThreadID = initialSelection?.quotedThreadID(in: shown?.threads)
+        let anchor = initialAnchor(in: shown, quotedThreadID: quotedThreadID)
         NavigationStack {
             // Use one-shot jumps for both entry points. Tracking a position can drift as lazy rows are measured.
             ScrollViewReader { proxy in
@@ -92,14 +107,14 @@ struct RemoteCardDetail: View {
                         }
                         // Like the Mac detail, the decision and its controls lead; reference sections follow.
                         actionSection(sections).id(RemoteDetailAnchor.destination(.actions))
-                        if let shown { detailContent(shown) }
+                        if let shown { detailContent(shown, quotedThreadID: quotedThreadID) }
                     }
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
                     .padding(16)
                 }
                 .background(Color(uiColor: .systemGroupedBackground))
-                .task(id: shown != nil) {
+                .task(id: anchor) {
                     guard let selection = initialSelection else { return }
                     if !appliedInitialAction {
                         appliedInitialAction = true
@@ -110,18 +125,18 @@ struct RemoteCardDetail: View {
                             } else { initialActionChanged = true }
                         }
                     }
-                    guard !scrolledToInitialDestination, !selection.needsDetails || shown != nil else { return }
+                    guard !scrolledToInitialDestination, let anchor else { return }
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    let inHeader = followUpRecovery == nil && selection.cta?.actionID == feedbackVerification?.id && feedbackVerification != nil
-                    proxy.scrollTo(RemoteDetailAnchor.destination(inHeader ? .overview : selection.destination), anchor: .top)
+                    proxy.scrollTo(anchor, anchor: .top)
                     scrolledToInitialDestination = true
                 }
                 .task(id: detailIdentity) {
                     guard current.id.hasPrefix("mr:") else { return }
                     let seen = openedReview ? nil : initialSelection?.reviewSeenAction
+                    let needsComment = !openedReview && initialSelection?.quotedNoteID != nil && quotedThreadID == nil
                     openedReview = true
-                    await model.requestDetails(card: current, acknowledgingReview: seen)
+                    await model.requestDetails(card: current, fromGitLab: needsComment ? true : nil, acknowledgingReview: seen)
                 }
                 .toolbar { detailToolbar(sections, proxy: proxy) }
             }
@@ -210,7 +225,7 @@ struct RemoteCardDetail: View {
         }
     }
 
-    private func detailContent(_ details: RemoteMRDetails) -> some View {
+    private func detailContent(_ details: RemoteMRDetails, quotedThreadID: String?) -> some View {
         let card = current
         let onRefreshActivity: (() -> Void)?
         if boardCard != nil, model.supportsDetails {
@@ -224,6 +239,7 @@ struct RemoteCardDetail: View {
             let onCommentOrigin = model.commentOriginAction(for: card, now: now) == nil ? nil : sendCommentChange
             let reading = activityReadInProgress(at: now)
             RemoteMRDetailContent(details: details, card: card, account: model.state.board?.account ?? "",
+                initiallyExpandedThreadID: quotedThreadID,
                 personalApproval: card.personalApprovalControl(model: model),
                 reviewerEditing: card.reviewerEditing(model: model),
                 onRefreshActivity: onRefreshActivity, activityReadInProgress: reading,

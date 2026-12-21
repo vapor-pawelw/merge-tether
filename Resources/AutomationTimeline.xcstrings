@@ -687,6 +687,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zadanie przerwane"}}
       }
     },
+    "showCommentInDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Show comment in Details"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pokaż komentarz w szczegółach"}}
+      }
+    },
     "singleOpenThreadFrom.%@": {
       "extractionState": "manual",
       "localizations": {

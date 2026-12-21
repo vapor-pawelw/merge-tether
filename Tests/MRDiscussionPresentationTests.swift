@@ -8,6 +8,82 @@ import Testing
 
 @MainActor
 struct MRDiscussionPresentationTests {
+    @Test(arguments: [12, 99])
+    func openingAQuoteWaitsForTheThreadAndFallsBackToDiscussionsIfMissing(_ noteID: Int) async throws {
+        let suite = "DiscussionJump.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: target.host, username: target.username)
+        glab.authStatus = .authenticated
+        settings.gitLabEnabled = true
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = target.host
+        let monitor = TodoMonitorService(settings: settings, glab: glab, managed: true)
+        defer { monitor.stopTimer() }
+        try #require(glab.confirmAuthenticatedAccount(.init(host: target.host, username: target.username, userID: 3),
+            revision: glab.accountRevision))
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        // The last sentence is beyond both the collapsed preview and the background formatting threshold.
+        let lastSentence = "Keep the original request ID after a timeout."
+        let longComment = String(repeating: "The retry can **duplicate** a payment.\n\n", count: 100) + lastSentence
+        let discussions = (1...18).map { id -> [String: Any] in
+            let note: [String: Any] = ["id": id, "system": false, "resolvable": true, "resolved": false,
+                "body": id == 12 ? longComment : "Another discussion", "author": ["id": 3, "username": "me"]]
+            return ["id": "thread-\(id)", "notes": [note]]
+        }
+        gitlab.handler = { call in
+            if call.endpoint == "/user" || call.endpoint == "/users/3" {
+                return try InMemoryGitLab.json(["id": 3, "username": "me", "name": "Reviewer", "bot": false])
+            }
+            if call.endpoint.hasPrefix("/projects/1/merge_requests/2/discussions") {
+                gitlab.write("loading")
+                try await gitlab.waitFor("loaded")
+                return try InMemoryGitLab.json(discussions)
+            }
+            return try gitlab.unexpected(call)
+        }
+        let view = CommandCenterMRDetail(item: item, monitor: monitor, initialSection: .reviewComment(noteID: noteID))
+        let host = NSHostingView(rootView: view.frame(width: 720, height: 550).environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let scroll = try #require(scrollView(in: host))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !gitlab.has("loading"), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(gitlab.has("loading"))
+        #expect(scroll.contentView.bounds.minY == 0)
+        gitlab.write("loaded")
+        func showsDestination() -> Bool {
+            guard scroll.contentView.bounds.minY > 0 else { return false }
+            for y in stride(from: 4, through: 190, by: 8) {
+                let point = window.convertPoint(toScreen: host.convert(.init(x: 96, y: CGFloat(y)), to: nil))
+                let element = host.accessibilityHitTest(point) as AnyObject?
+                if noteID == 12 {
+                    guard let text = element as? any NSAccessibilityProtocol,
+                          text.accessibilityRole() == .staticText else { continue }
+                    if (text.accessibilityValue() as? String)?.contains(lastSentence) == true { return true }
+                } else if element?.accessibilityLabel?()?.contains(String(localized: .MRDiscussions.mrDiscussionsTitle)) == true {
+                    return true
+                }
+            }
+            return false
+        }
+        while !showsDestination(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(showsDestination())
+        #expect(gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func discussionLoadingProgressAppearsOnlyInsideTheExpandedSection() {
         let draft = GitLabDraftNote(id: 10, authorID: 9, note: "Private comment", discussionID: nil, position: nil)
         let snapshot = MRDiscussionSnapshot(discussions: [], drafts: [draft], origins: [:])

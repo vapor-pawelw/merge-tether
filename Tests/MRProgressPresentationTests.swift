@@ -307,6 +307,43 @@ struct MRProgressPresentationTests {
         #expect(count.renderedQuote == nil)
     }
 
+    @Test func theFindingQuoteOpensItsCommentSeparatelyFromTheBrowserLink() throws {
+        let url = try #require(URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2"))
+        let summary = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: "Check **both** requests.",
+                                          detailIsQuote: true, noteID: 42)
+        var opened: [URL] = []
+        var comments: [Int] = []
+        let view = MRReviewSummaryView(summary: summary, requestURL: url, onOpenQuote: { comments.append($0) }) { EmptyView() }
+            .frame(width: 440)
+            .boardCardInteraction(title: "Card", repositoryPath: "p/repo", gitLabURL: url) {
+                Issue.record("The card opened the overview instead of the quoted comment")
+            }
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func element(_ x: CGFloat, _ y: CGFloat) throws -> AnyObject {
+            let point = window.convertPoint(toScreen: host.convert(.init(x: x, y: y), to: nil))
+            return try #require(host.accessibilityHitTest(point) as AnyObject?)
+        }
+        let quote = try element(45, host.bounds.height - 12)
+        try #require(quote.accessibilityRole?() == .button)
+        #expect(quote.accessibilityLabel?() == "Check both requests.")
+        try #require(quote.accessibilityPerformPress?() == true)
+        #expect(comments == [42])
+        #expect(opened.isEmpty)
+        let link = try element(host.bounds.width - 45, 12)
+        #expect(link.accessibilityRole?() == .link)
+        try #require(link.accessibilityPerformPress?() == true)
+        #expect(comments == [42])
+        #expect(opened.count == 1 && opened.first == url.reviewNoteURL(42))
+    }
+
     @Test func theQuickFindingPreviewGrowsToFourLinesAndStopsThere() {
         func height(lines: Int) -> CGFloat {
             let body = Array(repeating: "A short line", count: lines).joined(separator: "\n")

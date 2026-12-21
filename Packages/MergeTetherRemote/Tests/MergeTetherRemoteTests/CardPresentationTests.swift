@@ -362,6 +362,27 @@ import Testing
         #expect(selection.action(in: card) == nil)
     }
 
+    @Test func tappingAQuoteFindsItsOriginalThreadAfterDetailsArrive() {
+        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "g/p", url: nil)
+        card.presentation = .init(repository: "g/p")
+        card.presentation?.reviewSummary = .init(kind: .blocker, title: "Finding", detail: "Please check",
+                                                 detailIsQuote: true, noteID: 42)
+        let selection = RemoteCardSelection(card: card, quotedNoteID: 42)
+        #expect(selection.destination == .discussions && selection.needsDetails)
+        #expect(selection.cta == nil && selection.action(in: card) == nil)
+        #expect(selection.quotedThreadID(in: nil) == nil)
+        let other = RemoteDetailThread(id: "other", state: .open, notes: [.init(id: "1", body: "Please check")])
+        let thread = RemoteDetailThread(id: "target", state: .resolved,
+            notes: [.init(id: "42", body: "Edited"), .init(id: "43", body: "Done")])
+        #expect(selection.quotedThreadID(in: [other]) == nil)
+        #expect(selection.quotedThreadID(in: [other, thread]) == "target")
+        #expect(selection.quotedThreadID(in: [thread, thread]) == nil)
+        #expect(RemoteCardSelection(card: card).destination == .overview)
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 43).quotedNoteID == nil)
+        card.presentation?.reviewSummary = .init(kind: .blocker, title: "Hold", detail: "1 open thread", noteID: 42)
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 42).quotedNoteID == nil)
+    }
+
     @Test(arguments: ["unchanged", "head", "token", "missing", "unrelated"])
     func actionSelectionUsesOnlyTheExactCommandFromTheTappedCard(_ change: String) {
         // given

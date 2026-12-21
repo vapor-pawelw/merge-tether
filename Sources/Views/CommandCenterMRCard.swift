@@ -194,7 +194,8 @@ private struct CommandCenterMRCardContent: View {
                 }
                 BusinessDecisionPanel(presentation: decisions, monitor: monitor)
                 if let reviewSummary {
-                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL) {
+                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL,
+                        onOpenQuote: { openAttention(.reviewComment(noteID: $0)) }) {
                         if reviewSummary.kind == .blocker {
                             Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
                                 .buttonStyle(.bordered)

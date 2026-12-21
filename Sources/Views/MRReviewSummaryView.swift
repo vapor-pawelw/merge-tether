@@ -5,6 +5,7 @@ import SwiftUI
 struct MRReviewSummaryView<Action: View>: View {
     let summary: RemoteReviewSummary
     let requestURL: URL?
+    var onOpenQuote: ((Int) -> Void)? = nil
     @ViewBuilder let action: () -> Action
 
     var body: some View {
@@ -12,7 +13,7 @@ struct MRReviewSummaryView<Action: View>: View {
             Text(verbatim: summary.title).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            highlightedSummary
+            highlightedSummary.accessibilityElement(children: .contain)
         }
     }
 
@@ -30,18 +31,7 @@ struct MRReviewSummaryView<Action: View>: View {
                 }
             }
             if let quote = summary.renderedQuote {
-                Text(quote)
-                    .font(.subheadline)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 3).padding(.vertical, 4)
-                    }
-                    .help(String(quote.characters))
+                quotedComment(quote)
             } else if let detail = summary.detail {
                 Text(verbatim: detail)
                     .font(.callout).lineLimit(2)
@@ -55,6 +45,35 @@ struct MRReviewSummaryView<Action: View>: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func quotedComment(_ quote: AttributedString) -> some View {
+        let preview = Text(quote)
+            .font(.subheadline)
+            .lineLimit(4)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.65)).frame(width: 3).padding(.vertical, 4)
+            }
+            .contentShape(Rectangle())
+        if let id = summary.quotedNoteID, let onOpenQuote {
+            #if os(macOS)
+            BoardCardButton(gitLabURL: requestURL?.reviewNoteURL(id), onActivate: { onOpenQuote(id) }) { preview }
+                .boardHeaderControlHover()
+                .help(Text(.AutomationTimeline.showCommentInDetails) + Text(verbatim: "\n\n\(String(quote.characters))"))
+            #else
+            Button { onOpenQuote(id) } label: { preview }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text(.AutomationTimeline.showCommentInDetails))
+            #endif
+        } else {
+            preview.help(String(quote.characters))
+        }
     }
 
     private var headline: some View {
