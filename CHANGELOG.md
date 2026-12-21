@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Older iPhones and iPads can still open MR details when the paired Mac shows a timeline or status badges.
 - A card refreshing after a completed review shows **Checking review result** while its discussion data predates that review. Newer changes can still require another review.
 - A review card waiting for a reply to your comment shows how many other threads are open.
 - MR cards on Mac, iPhone and iPad give the current automation step more space in the center. Quieter labels show the previous event and next check when known. Reviews show the change that triggered them, even after a restart. The timeline highlights comments awaiting verification, review and merge decisions, and scheduled retries. Cards show each draft count once and keep specific warnings and reply recipients visible.

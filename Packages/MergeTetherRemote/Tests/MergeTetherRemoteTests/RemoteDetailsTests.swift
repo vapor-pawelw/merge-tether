@@ -373,6 +373,38 @@ import Testing
         #expect(!withoutOutline.matches(board))
     }
 
+    @Test(arguments: ["step", "chip", "both"])
+    func phonesWithoutTimelineFieldsCanOpenTheSameCard(_ scenario: String) throws {
+        var board = board()
+        var text = RemoteCardText(repository: "p", status: "Open review thread",
+            chips: [.init(title: "Pipeline running", symbol: "clock"), .init(title: "Conflict", symbol: "arrow.triangle.branch")],
+            steps: ["You commented", "Waiting for a reply"], currentStep: 1)
+        board.lanes[0].cards[0].presentation = text
+        let legacy = try RemoteDetailRequest(card: board.cards[0], board: board)
+        text.nextStepExplainsStatus = true
+        text.reviewApprovedByViewer = true
+        board.lanes[0].cards[0].presentation = text
+        let beforeTimeline = try RemoteDetailRequest(card: board.cards[0], board: board)
+        if scenario != "chip" {
+            text.stepStyle = .init(phase: .waiting, badge: "Waiting", replaces: [.status],
+                                   titleIncludesStatus: true, detail: "2 other open threads")
+        }
+        if scenario != "step" {
+            text.chips[0].timelineElement = .pipeline
+            text.chips[1].timelineFailure = .conflict
+        }
+        board.lanes[0].cards[0].presentation = text
+        #expect(beforeTimeline.matches(board))
+        #expect(legacy.matches(board))
+        var changed = board
+        changed.lanes[0].cards[0].presentation?.chips[0].title = "Pipeline failed"
+        #expect(!beforeTimeline.matches(changed))
+        #expect(!legacy.matches(changed))
+        board.lanes[0].cards[0].head = "new-commit"
+        #expect(!beforeTimeline.matches(board))
+        #expect(!legacy.matches(board))
+    }
+
     @MainActor @Test func presentationUpdatesDoNotInterruptAnOpenDetailsRead() throws {
         var board = board()
         let state = RemoteDetailState()
