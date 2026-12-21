@@ -356,6 +356,23 @@ import Testing
         #expect(!request.matches(board))
     }
 
+    @Test(arguments: [false, true])
+    func reviewApprovalOutlineKeepsOlderDetailsRequestsValid(_ explainsStatus: Bool) throws {
+        var board = board()
+        board.lanes[0].cards[0].presentation = .init(repository: "p")
+        let legacy = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.nextStepExplainsStatus = explainsStatus ? true : nil
+        let withoutOutline = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.reviewApprovedByViewer = true
+        let card = board.cards[0]
+        #expect(try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card)) == card)
+        #expect(legacy.matches(board))
+        #expect(withoutOutline.matches(board))
+        board.lanes[0].cards[0].head = "changed"
+        #expect(!legacy.matches(board))
+        #expect(!withoutOutline.matches(board))
+    }
+
     @MainActor @Test func presentationUpdatesDoNotInterruptAnOpenDetailsRead() throws {
         var board = board()
         let state = RemoteDetailState()

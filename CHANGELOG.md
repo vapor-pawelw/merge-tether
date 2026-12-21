@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- In Reviewing on Mac, iPhone and iPad, cards with your current approval have a subtle green outline.
 - GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
 - On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
 - On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.

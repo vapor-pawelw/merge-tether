@@ -159,7 +159,9 @@ private struct CommandCenterMRCardContent: View {
                         .strokeBorder(newReviewTint.opacity(0.65), lineWidth: 1)
                         .shadow(color: newReviewTint.opacity(0.30), radius: 3)
                 } else {
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8).strokeBorder(
+                        presentation.showsReviewApprovalOutline ? ApprovalBadgeColor.reviewOutline(in: colorScheme) : .primary.opacity(0.14),
+                        lineWidth: 1)
                         .opacity(contentOpacity)
                 }
             }

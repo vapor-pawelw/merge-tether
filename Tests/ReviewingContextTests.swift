@@ -82,9 +82,11 @@ struct ReviewingContextTests {
         default: "MR target or diff base changed"
         }
         let snapshot = row(updated)
-        let card = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+        let card = MRCardPresentation(row: snapshot,
+            reviewingContext: ReviewingContext(row: snapshot, viewerUsername: fixture.target.username),
             allowsRemoval: true, assistantReady: true)
         #expect(card.nextStep == expectedReason)
+        #expect(!card.showsReviewApprovalOutline)
 
         fixture.approvalTime = "2026-01-02T10:00:00Z"
         await fixture.refresh(changedWhileClosed)
@@ -769,6 +771,34 @@ struct ReviewingContextTests {
         #expect(phone.boardStatus == model.status)
         #expect(phone.boardNextStep == model.cardNextStep)
         #expect(phone.presentation?.nextStepExplainsStatus == nil)
+        #expect(model.showsReviewApprovalOutline == viewerApproved)
+        #expect(phone.presentation?.reviewApprovedByViewer == (viewerApproved ? true : nil))
+    }
+
+    @Test(arguments: ["current", "reset", "stale", "mine", "new"])
+    func reviewApprovalOutlineFollowsTheSignedInReviewersCurrentApproval(_ scenario: String) throws {
+        var item = try item()
+        item.reviewingProgress = .current
+        let viewer = Todo.Author(id: 3, username: "user3", name: "Reviewer", avatarURL: nil)
+        let reset = scenario == "reset"
+        var progress = try #require(MergeRequestApprovalProgress(
+            completed: reset ? 0 : 1, required: 2, approvedBy: reset ? [] : [viewer]))
+        if reset {
+            progress.reviewHistory.activities[viewer.id] = .init(
+                author: viewer, previouslyApproved: true, commented: false, changedAt: nil)
+        }
+        item.approvalProgress = progress
+        var snapshot = row(item)
+        snapshot.evidenceMatchesCatalogContext = scenario != "stale"
+        snapshot.waitsForReviewStart = scenario == "new"
+        let model = MRCardPresentation(row: snapshot,
+            reviewingContext: ReviewingContext(row: snapshot, viewerUsername: viewer.username),
+            allowsRemoval: scenario != "mine", assistantReady: true)
+        let projected = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "user3@host"), model: model)
+        let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
+
+        #expect(model.showsReviewApprovalOutline == (scenario == "current"))
+        #expect(phone.presentation?.reviewApprovedByViewer == (scenario == "current" ? true : nil))
     }
 
     @Test func freshWaitingForOtherThreadsSupersedesAnOlderFailedWorkflow() throws {
