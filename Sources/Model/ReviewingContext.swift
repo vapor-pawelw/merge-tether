@@ -93,6 +93,7 @@ struct ReviewingContext {
     private(set) var nextStep: NextStep = .viewDiscussions
     private(set) var reviewReasons: [ReviewLaunchReason] = []
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
+    private(set) var hasCurrentViewerApproval = false
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
@@ -290,6 +291,13 @@ struct ReviewingContext {
            let block = item.approvalObservation.findingBlock,
            block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
             approvalFindingBlock = block
+        }
+
+        if row.evidenceMatchesCatalogContext, row.displayRequest?.isOpen == true, !row.waitsForReviewStart,
+           item.reviewingProgress == .current,
+           case .approved = row.displayItem.approvalProgress?.viewerApproval(
+               username: viewerUsername, reviewers: [], isOwnMergeRequest: row.isOwnMergeRequest(viewer: viewerUsername)) {
+            hasCurrentViewerApproval = true
         }
 
         if isMonitoringCompletedReview, row.evidenceMatchesCatalogContext {

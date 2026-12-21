@@ -489,6 +489,9 @@ struct MRCardPresentation {
         if let generalNeutralStatus { return generalNeutralStatus }
         return reviewingContext.status == .activityUnknown ? reviewingContext.presenceMessage : reviewingContext.statusMessage
     }
+    var showsReviewApprovalOutline: Bool {
+        allowsRemoval && reviewingContext.hasCurrentViewerApproval
+    }
     var reviewCompletionInDetailsOnly: Bool {
         allowsRemoval && reviewingContext.hasCompletedApprovals && !working && !refreshFailed
             && generalNeutralStatus == nil && humanAction == nil

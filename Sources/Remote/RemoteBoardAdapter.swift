@@ -1211,6 +1211,7 @@ import MergeTetherRemote
         card.presentation?.statusPeopleMessage = model.statusPeopleMessage
         card.presentation?.nextStepExplainsStatus = model.nextStepExplainsReviewStatus ? true : nil
         card.presentation?.reviewCompletionInDetailsOnly = model.reviewCompletionInDetailsOnly ? true : nil
+        card.presentation?.reviewApprovedByViewer = model.showsReviewApprovalOutline ? true : nil
         card.presentation?.pendingDraftsPeopleMessage = pendingDrafts?.peopleMessage
         card.presentation?.requirementPeopleMessage = waiting?.reviewerPeopleMessage
         var state = RemoteCardStatusContext()

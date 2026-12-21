@@ -442,6 +442,9 @@ struct RemoteCardView: View {
     private var isMergeRequestCard: Bool { card.mergeRequestIID != nil || card.id.hasPrefix("mr:") }
     private var isDraft: Bool { card.presentation?.showsDraftStyle == true }
     private var showsDraftStyle: Bool { !expanded && isDraft }
+    private var showsReviewApprovalOutline: Bool {
+        !expanded && card.boardTraits?.isNew != true && card.presentation?.reviewApprovedByViewer == true
+    }
     static let dimmedOpacity = 0.5
     private var surfaceOpacity: Double { showsDraftStyle ? Self.dimmedOpacity : 1 }
     private var draftBadgeTint: Color {
@@ -504,7 +507,9 @@ struct RemoteCardView: View {
             RemoteAgentContextContent(target: target, model: actionsModel, card: card)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16).strokeBorder(
+                showsReviewApprovalOutline ? ApprovalBadgeColor.reviewOutline(in: colorScheme) : .primary.opacity(0.14),
+                lineWidth: 1)
                 .opacity(surfaceOpacity)
                 .allowsHitTesting(false)
         }

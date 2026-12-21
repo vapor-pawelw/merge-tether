@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A card refreshing after a completed review shows **Checking review result** while its discussion data predates that review. Newer changes can still require another review.
 - A review card waiting for a reply to your comment shows how many other threads are open.
 - MR cards on Mac, iPhone and iPad give the current automation step more space in the center. Quieter labels show the previous event and next check when known. Reviews show the change that triggered them, even after a restart. The timeline highlights comments awaiting verification, review and merge decisions, and scheduled retries. Cards show each draft count once and keep specific warnings and reply recipients visible.
+- In Reviewing on Mac, iPhone and iPad, cards with your current approval have a subtle green outline.
 - GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
 - On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
 - On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.

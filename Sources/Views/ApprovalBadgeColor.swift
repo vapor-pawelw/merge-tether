@@ -5,6 +5,13 @@ struct ApprovalBadgeColor: ShapeStyle {
     let required: Int?
     let requirementsSatisfied: Bool?
 
+    static func reviewOutline(in colorScheme: ColorScheme) -> Color {
+        let tint = colorScheme == .dark
+            ? Color(red: 0.53, green: 0.73, blue: 0.53)
+            : Color(red: 0.22, green: 0.45, blue: 0.26)
+        return tint.opacity(0.33)
+    }
+
     // Both apps show a filled seal when no approvals are required, even before anyone approves.
     var isSatisfied: Bool {
         guard let required, required == 0 || received > 0 else { return false }

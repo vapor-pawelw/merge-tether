@@ -260,6 +260,8 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     public var nextStepExplainsStatus: Bool?
     /// Keep the completed review summary available in Details on the companion.
     public var reviewCompletionInDetailsOnly: Bool?
+    /// The signed-in reviewer has an active approval for the current review context.
+    public var reviewApprovedByViewer: Bool?
     public var working: Bool
     public var chips: [RemoteCardChip]
     public var secondaryCTA: RemoteCardCTA?
