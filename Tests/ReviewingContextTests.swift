@@ -724,7 +724,7 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
         #expect(phone.visibleStatus == model.status)
         #expect(phone.visibleNextStep == model.nextStep)
-        #expect(phone.presentation?.steps == (openThread ? ["Comments published", "Author’s reply"] : nil))
+        #expect(phone.presentation?.steps == (openThread ? ["Comments published", "Waiting for the author’s reply"] : nil))
         #expect(phone.boardStatus == nil)
         #expect(phone.boardNextStep == nil)
         #expect(phone.presentation?.nextStepExplainsStatus == (openThread ? true : nil))
@@ -771,7 +771,8 @@ struct ReviewingContextTests {
         #expect(model.cardNextStep == (viewerApproved ? "Waiting for required approvals."
             : "You haven’t approved this revision."))
         #expect(!model.nextStepExplainsReviewStatus)
-        #expect(phone.presentation?.steps == (viewerApproved ? ["You approved", "Other approvals"] : nil))
+        #expect(phone.presentation?.steps == (viewerApproved ? ["You approved", "Waiting for other approvals"] : nil))
+        #expect((phone.presentation?.timelineStyle?.titleIncludesStatus == true) == viewerApproved)
         #expect(phone.boardStatus == (viewerApproved ? nil : model.status))
         #expect(phone.boardNextStep == (viewerApproved ? nil : model.cardNextStep))
         #expect(phone.visibleNextStep == model.nextStep)

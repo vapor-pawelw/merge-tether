@@ -3,6 +3,16 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func oldTimelineTitlesStillNeedTheirStatusBadge() throws {
+        let legacy = #"{"phase":"waiting","badge":"Waiting","replaces":["status"]}"#
+        let existing = try JSONDecoder().decode(RemoteCardStepStyle.self, from: Data(legacy.utf8))
+        #expect(existing.titleIncludesStatus == nil)
+        let updated = RemoteCardStepStyle(phase: .waiting, badge: "Waiting", replaces: [.status], titleIncludesStatus: true)
+        let decoded = try JSONDecoder().decode(RemoteCardStepStyle.self, from: JSONEncoder().encode(updated))
+        #expect(decoded.titleIncludesStatus == true)
+        #expect(decoded.badge == existing.badge)
+    }
+
     @Test func aFailedPreviousStepCanReplaceItsOwnChipWithoutLosingDetails() throws {
         let json = """
         {"repository":"app","working":false,"chips":[

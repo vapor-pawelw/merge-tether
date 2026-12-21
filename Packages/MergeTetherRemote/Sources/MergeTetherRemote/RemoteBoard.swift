@@ -218,15 +218,18 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     public let previousFailure: PreviousFailure?
     public let needsVerification: Bool?
     public let showsNextStep: Bool?
+    /// Only omit the badge text when the host sent a self-contained current step.
+    public let titleIncludesStatus: Bool?
 
     public init(phase: Phase, badge: String, replaces: [Element], previousFailure: PreviousFailure? = nil,
-                needsVerification: Bool = false, showsNextStep: Bool = false) {
+                needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false) {
         self.phase = phase
         self.badge = badge
         self.replaces = replaces
         self.previousFailure = previousFailure
         self.needsVerification = needsVerification ? true : nil
         self.showsNextStep = showsNextStep ? true : nil
+        self.titleIncludesStatus = titleIncludesStatus ? true : nil
     }
 
     public func covers(_ element: Element?, failure: PreviousFailure? = nil) -> Bool {

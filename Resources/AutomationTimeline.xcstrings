@@ -32,8 +32,8 @@
     "authorReply": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Author’s reply"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for the author’s reply"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odpowiedź autora"}}
       }
     },
     "autoPublishIfEligible": {
@@ -120,34 +120,34 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Błąd CI"}}
       }
     },
-    "comments.%lld": {
+    "commentsPublished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Comments published"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Opublikowano komentarze"}}
+      }
+    },
+    "commentsToVerify.%lld": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "variations": {
             "plural": {
-              "one": {"stringUnit": {"state": "translated", "value": "%lld comment"}},
-              "other": {"stringUnit": {"state": "translated", "value": "%lld comments"}}
+              "one": {"stringUnit": {"state": "translated", "value": "%lld comment needs verification"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld comments need verification"}}
             }
           }
         },
         "pl": {
           "variations": {
             "plural": {
-              "one": {"stringUnit": {"state": "translated", "value": "%lld komentarz"}},
-              "few": {"stringUnit": {"state": "translated", "value": "%lld komentarze"}},
-              "many": {"stringUnit": {"state": "translated", "value": "%lld komentarzy"}},
-              "other": {"stringUnit": {"state": "translated", "value": "Komentarze (%lld)"}}
+              "one": {"stringUnit": {"state": "translated", "value": "%lld komentarz do weryfikacji"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld komentarze do weryfikacji"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld komentarzy do weryfikacji"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Komentarze do weryfikacji (%lld)"}}
             }
           }
         }
-      }
-    },
-    "commentsPublished": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Comments published"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Opublikowano komentarze"}}
       }
     },
     "confirmHandoff": {
@@ -330,8 +330,8 @@
     "otherApprovals": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Other approvals"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Pozostałe zatwierdzenia"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Waiting for other approvals"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Czekam na pozostałe zatwierdzenia"}}
       }
     },
     "paused": {
@@ -448,6 +448,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Review, jeśli potrzebne"}}
       }
     },
+    "reviewInProgress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Code review in progress"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Trwa przegląd kodu"}}
+      }
+    },
     "reviewIssue": {
       "extractionState": "manual",
       "localizations": {
@@ -490,6 +497,29 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zmiana gałęzi docelowej"}}
       }
     },
+    "verificationFailed.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Verification failed for %lld comment"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Verification failed for %lld comments"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji %lld komentarza"}},
+              "few": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji %lld komentarzy"}},
+              "many": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji %lld komentarzy"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji komentarzy (%lld)"}}
+            }
+          }
+        }
+      }
+    },
     "verifyChanges": {
       "extractionState": "manual",
       "localizations": {
@@ -516,6 +546,29 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Verifying"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja"}}
+      }
+    },
+    "verifyingComments.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Verifying %lld comment"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Verifying %lld comments"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "Trwa weryfikacja %lld komentarza"}},
+              "few": {"stringUnit": {"state": "translated", "value": "Trwa weryfikacja %lld komentarzy"}},
+              "many": {"stringUnit": {"state": "translated", "value": "Trwa weryfikacja %lld komentarzy"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Trwa weryfikacja komentarzy (%lld)"}}
+            }
+          }
+        }
       }
     },
     "waitForAgent": {

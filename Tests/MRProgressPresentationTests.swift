@@ -141,23 +141,24 @@ struct MRProgressPresentationTests {
         let active = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
         if stage != "drafts" {
             #expect(active.confirmationOffers.publishableDraftIDs.isEmpty)
+            #expect(active.stepChain?.style.titleIncludesStatus == true)
             let pending = active.pendingDrafts(for: active.stepChain?.style)
             #expect(pending == nil)
         }
         switch stage {
         case "drafts": #expect(active.stepChain?.labels == ["Review 2 drafts", "Check discussions"])
         case "unchecked":
-            #expect(active.stepChain?.labels == ["Code review", "2 comments", "Auto-publish if eligible"])
+            #expect(active.stepChain?.labels == ["Code review", "2 comments need verification", "Auto-publish if eligible"])
             #expect(active.stepChain?.style.badge == "Needs verification")
             #expect(active.humanAction?.action == .reviewDrafts)
-        case "manual": #expect(active.stepChain?.labels == ["Code review", "2 comments"])
-        case "unsafe": #expect(active.stepChain?.labels == ["Code review", "1 comment"])
+        case "manual": #expect(active.stepChain?.labels == ["Code review", "2 comments need verification"])
+        case "unsafe": #expect(active.stepChain?.labels == ["Code review", "1 comment needs verification"])
         case "checking":
-            #expect(active.stepChain?.labels == ["Code review", "2 comments", "Auto-publish if eligible"])
+            #expect(active.stepChain?.labels == ["Code review", "Verifying 2 comments", "Auto-publish if eligible"])
             #expect(active.stepChain?.style.phase == .active)
             #expect(active.stepChain?.style.badge == "Verifying")
         case "failed":
-            #expect(active.stepChain?.labels == ["Code review", "2 comments", "Retry verification"])
+            #expect(active.stepChain?.labels == ["Code review", "Verification failed for 2 comments", "Retry verification"])
             #expect(active.stepChain?.style.phase == .failed)
             #expect(active.stepChain?.style.badge == "Check failed")
             #expect(active.humanAction?.action == .retryDraftVerification)
@@ -195,19 +196,40 @@ struct MRProgressPresentationTests {
         #expect(model.confirmationOffers.publishableDraftIDs.isEmpty)
     }
 
-    @Test func aVerificationBadgeFitsInTheUsualThreeColumns() {
-        let view = MRCardTimeline(steps: ["Code review", "4 comments", "Auto-publish if eligible"], current: 1,
-            style: .init(phase: .action, badge: "Needs verification", replaces: [.attention], needsVerification: true),
-            startedAt: nil)
+    @Test(arguments: [0, 1])
+    func currentStepStaysCenteredWithOrWithoutAPreviousEvent(_ current: Int) {
+        let layout = MRCardTimeline.Columns(current: current, minimumWidth: 276)
+        let focus = layout.column(current, in: 300)
+        #expect(focus.x + focus.width / 2 == 150)
+        #expect(focus.width == 156)
+        let next = layout.column(current + 1, in: 300)
+        #expect(next.x == focus.x + focus.width)
+        #expect(next.x + next.width == 300)
+        if current == 1 {
+            let previous = layout.column(0, in: 300)
+            #expect(previous.x == 0)
+            #expect(previous.width == focus.x)
+        }
+    }
+
+    @Test(arguments: [
+        (["Code review", "4 comments need verification", "Auto-publish if eligible"],
+         RemoteCardStepStyle(phase: .action, badge: "Needs verification", replaces: [.attention],
+                             needsVerification: true, titleIncludesStatus: true)),
+        (["Twoje zatwierdzenie", "Czekam na pozostałe zatwierdzenia"],
+         RemoteCardStepStyle(phase: .waiting, badge: "Oczekiwanie", replaces: [.status], titleIncludesStatus: true))
+    ])
+    func longSideLabelsFitAtTheMinimumRowWidth(_ steps: [String], _ style: RemoteCardStepStyle) {
+        let view = MRCardTimeline(steps: steps, current: 1, style: style, startedAt: nil)
         func height(_ width: CGFloat) -> CGFloat {
             NSHostingView(rootView: view.frame(width: width)).fittingSize.height
         }
+        #expect(height(276) == height(340))
         #expect(height(306) == height(340))
-        #expect(height(220) > height(306))
     }
 
     @Test func timelineAdaptsToNarrowCardsAndAccessibilitySizes() {
-        let view = MRCardTimeline(steps: ["New commit", "Code review", "Check result"], current: 1,
+        let view = MRCardTimeline(steps: ["New commit", "Code review in progress", "Check result"], current: 1,
             style: .init(phase: .active, badge: "OpenCode", replaces: [.status]), startedAt: .now)
         func height(_ width: CGFloat, _ typeSize: DynamicTypeSize = .large) -> CGFloat {
             NSHostingView(rootView: view.frame(width: width).dynamicTypeSize(typeSize)).fittingSize.height
@@ -460,9 +482,10 @@ struct MRProgressPresentationTests {
             #expect(text.stepStyle?.phase == .queued)
             #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
         case .running:
-            #expect(text.steps == ["New commit", "Code review", "Check result"])
+            #expect(text.steps == ["New commit", "Code review in progress", "Check result"])
             #expect(text.currentStep == 1)
             #expect(text.stepStyle?.badge == "Codex")
+            #expect(text.stepStyle?.titleIncludesStatus != true)
             #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
         default:
             #expect(text.steps == ["Code review", "Review 2 drafts", "Check discussions"])

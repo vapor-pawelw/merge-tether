@@ -8,18 +8,17 @@ struct MRCardTimeline: View {
     let style: RemoteCardStepStyle
     let startedAt: Date?
 
-    @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 88
-    @ScaledMetric(relativeTo: .caption) private var verificationSideWidth: CGFloat = 78
+    @ScaledMetric(relativeTo: .caption) private var minimumRowWidth: CGFloat = 276
     @ScaledMetric(relativeTo: .caption) private var badgeHeight: CGFloat = 20
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             if typeSize < .xxLarge {
-                HStack(alignment: .top, spacing: 0) {
+                Columns(current: current, minimumWidth: minimumRowWidth) {
                     ForEach(steps.indices, id: \.self) { index in
-                        let width = style.needsVerification == true && index != current ? verificationSideWidth : columnWidth
                         VStack(spacing: 4) {
                             HStack(spacing: 5) {
                                 connector(to: index)
@@ -27,8 +26,9 @@ struct MRCardTimeline: View {
                                 connector(to: index + 1)
                             }
                             .frame(height: badgeHeight)
-                            caption(index).multilineTextAlignment(.center).padding(.horizontal, 3)
-                                .frame(minWidth: width, idealWidth: width, maxWidth: .infinity)
+                            // Side captions can use the card inset without moving their markers.
+                            caption(index).multilineTextAlignment(.center)
+                                .padding(.horizontal, index == current ? 5 : -4)
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(spokenStep(index))
@@ -37,7 +37,7 @@ struct MRCardTimeline: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(steps.indices, id: \.self) { index in
-                    let layout = index == current && typeSize.isAccessibilitySize
+                    let layout = index == current && (typeSize.isAccessibilitySize || startedAt != nil)
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(spacing: 8))
                     layout {
@@ -53,10 +53,51 @@ struct MRCardTimeline: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// Keep the current step in the same place across cards, even when one side has no event.
+    struct Columns: Layout {
+        let current: Int
+        let minimumWidth: CGFloat
+
+        func column(_ index: Int, in width: CGFloat) -> (x: CGFloat, width: CGFloat) {
+            let side = (width * 0.24).rounded()
+            if index < current { return (0, side) }
+            if index > current { return (width - side, side) }
+            return (side, width - 2 * side)
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let offered = proposal.width ?? minimumWidth
+            let width = offered.isFinite ? max(offered, minimumWidth) : minimumWidth
+            let height = subviews.indices.reduce(CGFloat.zero) { height, index in
+                let column = column(index, in: width)
+                return max(height, subviews[index].sizeThatFits(.init(width: column.width, height: nil)).height)
+            }
+            return CGSize(width: width, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for index in subviews.indices {
+                let column = column(index, in: bounds.width)
+                subviews[index].place(at: CGPoint(x: bounds.minX + column.x, y: bounds.minY),
+                                      anchor: .topLeading, proposal: .init(width: column.width, height: nil))
+            }
+        }
+    }
+
+    private var sideFont: Font {
+        #if os(macOS)
+        .subheadline
+        #else
+        .caption
+        #endif
+    }
+
     private func caption(_ index: Int) -> some View {
-        Text(verbatim: steps[index])
-            .font(.subheadline.weight(index == current ? .semibold : .medium))
-            .foregroundStyle(index == current ? .primary : .secondary)
+        let needsAction = style.phase == .action || style.phase == .failed || style.phase == .paused
+        let sideOpacity: Double = contrast == .increased ? 0.85 : (scheme == .light ? 0.67 : 0.56)
+        return Text(verbatim: steps[index])
+            .font(index == current ? .body.weight(needsAction ? .semibold : .medium) : sideFont)
+            .foregroundStyle(Color.primary.opacity(index == current ? 1 : sideOpacity))
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -74,8 +115,8 @@ struct MRCardTimeline: View {
         return Line()
             .stroke(style: .init(lineWidth: 1, dash: completed ? [] : [3, 3]))
             .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 1, maxHeight: 1)
-            .foregroundStyle(completed ? previousTint : Color.secondary)
-            .opacity(steps.indices.contains(index) && index != 0 ? 0.6 : 0)
+            .foregroundStyle(.secondary)
+            .opacity(steps.indices.contains(index) && index != 0 ? (contrast == .increased ? 0.65 : 0.35) : 0)
     }
 
     @ViewBuilder private func marker(_ index: Int) -> some View {
@@ -84,21 +125,27 @@ struct MRCardTimeline: View {
                 if style.phase == .active {
                     ProgressView().controlSize(.mini).tint(tint)
                 } else {
-                    Image(systemName: symbol)
+                    Image(systemName: symbol).font(iconOnly ? .body : .caption)
                 }
-                badgeText.monospacedDigit().foregroundStyle(scheme == .light ? Color.primary : tint)
+                if !iconOnly {
+                    badgeText.monospacedDigit().foregroundStyle(badgeInk)
+                }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(tint)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(tint.opacity(0.13), in: Capsule())
+            .padding(.horizontal, iconOnly ? 3 : 7).padding(.vertical, 2)
+            .background(tint.opacity(badgeOpacity), in: Capsule())
             .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         } else if index < current {
-            Image(systemName: style.previousFailure == nil ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.callout.weight(.semibold)).foregroundStyle(previousTint)
+            if style.previousFailure != nil {
+                Image(systemName: "xmark.circle.fill").font(.callout).foregroundStyle(.red)
+            } else {
+                Image(systemName: "checkmark.circle").font(.callout)
+                    .foregroundStyle(Ink(base: .secondary, accent: .green, amount: 0.35))
+            }
         } else {
-            Circle().strokeBorder(style: .init(lineWidth: 1.25, dash: [3, 2]))
-                .frame(width: 14, height: 14).foregroundStyle(.secondary)
+            Circle().strokeBorder(style: .init(lineWidth: 1, dash: [2, 2]))
+                .frame(width: 10, height: 10).foregroundStyle(.secondary)
         }
     }
 
@@ -118,13 +165,43 @@ struct MRCardTimeline: View {
         }
     }
 
-    private var previousTint: Color { style.previousFailure == nil ? .green : .red }
+    private var iconOnly: Bool { style.titleIncludesStatus == true && startedAt == nil }
+
+    /// Resolve system colors in the active appearance. Color.mix requires macOS 15 and iOS 18.
+    private struct Ink: ShapeStyle {
+        let base: Color
+        let accent: Color
+        let amount: Float
+
+        func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+            let a = base.resolve(in: environment)
+            let b = accent.resolve(in: environment)
+            func mix(_ x: Float, _ y: Float) -> Float { x + (y - x) * amount }
+            return .init(red: mix(a.red, b.red), green: mix(a.green, b.green),
+                         blue: mix(a.blue, b.blue), opacity: mix(a.opacity, b.opacity))
+        }
+    }
+
+    private var badgeInk: Ink {
+        let work = style.phase == .active || style.phase == .queued
+        let amount: Float = work ? 0.40 : 0.78
+        return Ink(base: work && scheme == .dark ? .secondary : .primary, accent: tint,
+                   amount: contrast == .increased ? 0 : (scheme == .light ? 0.45 : amount))
+    }
+
+    private var badgeOpacity: Double {
+        switch style.phase {
+        case .active, .queued: 0.05
+        case .waiting: 0
+        case .action, .paused, .failed: 0.11
+        }
+    }
 
     private var tint: Color {
         switch style.phase {
         case .action, .paused: .orange
         case .active, .queued: .blue
-        case .waiting: .purple
+        case .waiting: .secondary
         case .failed: .red
         }
     }
@@ -132,7 +209,7 @@ struct MRCardTimeline: View {
     private func spokenStep(_ index: Int) -> Text {
         let role: LocalizedStringResource = index == current ? .AutomationTimeline.now
             : index < current ? .AutomationTimeline.before : .AutomationTimeline.next
-        let prefix = index == current ? Text(role) + Text(verbatim: ", ") + badgeText : Text(role)
+        let prefix = index == current && !iconOnly ? Text(role) + Text(verbatim: ", ") + badgeText : Text(role)
         return prefix + Text(verbatim: ", " + steps[index])
     }
 }

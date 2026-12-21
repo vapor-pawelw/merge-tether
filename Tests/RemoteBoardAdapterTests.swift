@@ -41,7 +41,8 @@ import MergeTetherRemote
         }
         if scenario == "unchecked" {
             #expect(card.detail == "4 comments still need verification before automatic publication.")
-            #expect(text.steps == ["Drafts saved", "4 comments"])
+            #expect(text.steps == ["Drafts saved", "4 comments need verification"])
+            #expect(text.timelineStyle?.titleIncludesStatus == true)
             #expect(text.timelineStyle?.badge == "Needs verification")
             #expect(text.timelineStyle?.replaces == [.attention])
             #expect(text.nextStep == nil)

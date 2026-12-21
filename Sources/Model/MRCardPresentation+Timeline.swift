@@ -53,7 +53,7 @@ extension MRCardPresentation {
               badge: LocalizedStringResource? = nil, time: Date? = nil,
               replaces: [RemoteCardStepStyle.Element] = [.status],
               previousFailure: RemoteCardStepStyle.PreviousFailure? = nil,
-              needsVerification: Bool = false, showsNextStep: Bool = false) {
+              needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false) {
             guard previous != nil || next != nil else { return nil }
             steps = [previous, title, next].compactMap { $0 }
             current = previous == nil ? 0 : 1
@@ -67,7 +67,8 @@ extension MRCardPresentation {
             }
             let label = time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge ?? defaultBadge)
             style = .init(phase: phase, badge: label, replaces: replaces,
-                          previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep)
+                          previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep,
+                          titleIncludesStatus: titleIncludesStatus || phase == .waiting)
         }
     }
 
@@ -198,7 +199,7 @@ extension MRCardPresentation {
             return .init(.queued, execution.diskAdmissionIssue?.waitingTitle ?? .AutomationTimeline.waitForAgent,
                          previous: previous, next: title, replaces: replaces)
         }
-        return .init(.active, title, previous: previous,
+        return .init(.active, task == .review ? .AutomationTimeline.reviewInProgress : title, previous: previous,
                      next: task == .conflicts ? .AutomationTimeline.verifyChanges : .AutomationTimeline.checkResult,
                      badge: job.key.assistant.displayName, replaces: replaces)
     }
@@ -292,17 +293,19 @@ extension MRCardPresentation {
         let previous = completedTask ?? (row.item.draftCount >= count ? .AutomationTimeline.draftsSaved : nil)
         let next: LocalizedStringResource? = timelinePolicy.publication && row.item.draftCount >= count
             ? .AutomationTimeline.autoPublishIfEligible : nil
-        let title: LocalizedStringResource = .AutomationTimeline.comments(count)
         switch phase {
         case .action:
-            return .init(.action, title, previous: previous, next: next, badge: .AutomationTimeline.needsVerification,
-                         replaces: [.attention], needsVerification: true)
+            return .init(.action, .AutomationTimeline.commentsToVerify(count), previous: previous, next: next,
+                         badge: .AutomationTimeline.needsVerification, replaces: [.attention],
+                         needsVerification: true, titleIncludesStatus: true)
         case .active:
-            return .init(.active, title, previous: previous, next: next ?? .AutomationTimeline.checkResult,
-                         badge: .AutomationTimeline.verifying)
+            return .init(.active, .AutomationTimeline.verifyingComments(count), previous: previous,
+                         next: next ?? .AutomationTimeline.checkResult, badge: .AutomationTimeline.verifying,
+                         titleIncludesStatus: true)
         case .failed:
-            return .init(.failed, title, previous: previous, next: .AutomationTimeline.retryVerification,
-                         badge: .AutomationTimeline.checkFailed, replaces: [.attention])
+            return .init(.failed, .AutomationTimeline.verificationFailed(count), previous: previous,
+                         next: .AutomationTimeline.retryVerification, badge: .AutomationTimeline.checkFailed,
+                         replaces: [.attention], titleIncludesStatus: true)
         default: return nil
         }
     }
