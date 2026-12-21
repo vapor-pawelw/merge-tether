@@ -11,6 +11,7 @@ struct ReviewingActivity: Equatable, Sendable {
     var otherOpenThreadCount = 0
     private(set) var otherOpenRootIDs: Set<Int> = []
     private(set) var hasOwnOpenThread = false
+    private(set) var openRootIDs: Set<Int> = []
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
     private(set) var otherReplyPeople: [PersonIdentity] = []
@@ -30,6 +31,7 @@ struct ReviewingActivity: Equatable, Sendable {
             let isOpen: (GitLabMergeRequestDiscussion.Note) -> Bool = { $0.resolvable == true && $0.resolved == false }
             if own.contains(where: isOpen) {
                 openThreadCount += 1
+                if let id = discussion.reviewRoot?.id { openRootIDs.insert(id) }
                 openThreadAuthors.append(discussion.reviewRoot?.author)
                 if discussion.reviewRoot?.author?.id == reviewerID { hasOwnOpenThread = true }
             } else if notes.contains(where: isOpen) {

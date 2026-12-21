@@ -22,6 +22,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zatwierdzenie, jeśli brak blokad"}}
       }
     },
+    "approveReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Approve…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zaakceptuj…"}}
+      }
+    },
     "authorReplied": {
       "extractionState": "manual",
       "localizations": {
@@ -62,6 +69,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Previous"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Poprzednio"}}
+      }
+    },
+    "bothAllowApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Neither blocks auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Oba pozwalają na automatyczną akceptację"}}
       }
     },
     "checkAfterCI": {
@@ -183,6 +197,36 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Discussion changed"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Zmiana w dyskusji"}}
+      }
+    },
+    "draftDecision.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld draft needs your decision"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld drafts need your decision"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld szkic wymaga Twojej decyzji"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld szkice wymagają Twojej decyzji"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld szkiców wymaga Twojej decyzji"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Szkice do sprawdzenia (%lld)"}}
+            }
+          }
+        }
+      }
+    },
+    "draftsBeforeApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Publish or discard them before auto-approval."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przed automatyczną akceptacją opublikuj lub usuń szkice."}}
       }
     },
     "draftsSaved": {
@@ -385,11 +429,48 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Twój komentarz nadal czeka na odpowiedź"}}
       }
     },
+    "nonBlockingSuggestion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Non-blocking suggestion"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sugestia nie blokuje akceptacji"}}
+      }
+    },
+    "nonBlockingThreads": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No open threads block approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Żaden z otwartych wątków nie blokuje akceptacji"}}
+      }
+    },
     "now": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Now"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Teraz"}}
+      }
+    },
+    "openThreadsCount.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld open thread"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld open threads"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld otwarty wątek"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld otwarte wątki"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld otwartych wątków"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Otwarte wątki (%lld)"}}
+            }
+          }
+        }
       }
     },
     "otherOpenThreads.%lld": {
@@ -441,6 +522,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Push during review"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit w trakcie review"}}
+      }
+    },
+    "readyToApprove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ready for your approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Możesz zaakceptować zmiany"}}
       }
     },
     "readyToQueue": {
@@ -504,6 +592,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Review comments"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Oceń komentarze"}}
+      }
+    },
+    "reviewDraftDecision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review drafts"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź szkice"}}
       }
     },
     "reviewDrafts.%lld": {
@@ -576,6 +671,34 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Run stopped"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Zadanie przerwane"}}
+      }
+    },
+    "singleOpenThreadFrom.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "1 open thread from %@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "1 otwarty wątek od %@"}}
+      }
+    },
+    "singleOwnThread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "1 open thread from you"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "1 Twój otwarty wątek"}}
+      }
+    },
+    "threadAllowsApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Doesn’t block auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nie blokuje automatycznej akceptacji"}}
+      }
+    },
+    "threadsAllowApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "None block auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Żaden nie blokuje automatycznej akceptacji"}}
       }
     },
     "titleOrDescriptionChanged": {

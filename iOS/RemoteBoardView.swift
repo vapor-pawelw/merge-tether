@@ -750,8 +750,8 @@ struct RemoteCardView: View {
                 .fixedSize(horizontal: true, vertical: false)
         }
     }
-    private var visibleStatus: String? { expanded ? card.visibleStatus : (reviewSummary == nil ? card.boardStatus : nil) }
-    private var visibleNextStep: String? { expanded ? card.visibleNextStep : (reviewSummary == nil ? card.boardNextStep : nil) }
+    private var visibleStatus: String? { expanded ? card.visibleStatus : card.boardStatus }
+    private var visibleNextStep: String? { expanded ? card.visibleNextStep : card.boardNextStep }
     private var displayedStatus: String? {
         guard card.presentation?.requirements?.isEmpty != false,
               let status = visibleStatus, status != statusContext?.mergeStage?.title,

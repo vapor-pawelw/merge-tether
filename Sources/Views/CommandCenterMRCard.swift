@@ -17,9 +17,8 @@ struct CommandCenterMRCard: View {
         let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
         CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval, moveButtons: moveButtons,
             onAttention: onAttention, onDetails: onDetails, onActivate: activate, isNewReview: isNewReview,
-            decisions: decisions, chain: decisions.primary?.holdsWork == true ? nil : presentation.stepChain,
-            reviewSummary: decisions.primary?.holdsWork == true || decisions.replaces(presentation.humanAction)
-                ? nil : presentation.reviewSummary,
+            decisions: decisions, focus: presentation.boardFocus(held: decisions.primary?.holdsWork == true
+                || decisions.replaces(presentation.humanAction)),
             presentation: presentation, policy: MREffectivePolicySummary.presentation(for: presentation, monitor: monitor))
     }
 
@@ -64,8 +63,9 @@ private struct CommandCenterMRCardContent: View {
         monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url)
     }
     let decisions: BusinessDecisionPresentation
-    let chain: MRCardPresentation.StepChain?
-    let reviewSummary: RemoteReviewSummary?
+    let focus: MRCardPresentation.BoardFocus
+    private var chain: MRCardPresentation.StepChain? { focus.chain }
+    private var reviewSummary: RemoteReviewSummary? { focus.summary }
     let presentation: MRCardPresentation
     let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
@@ -193,6 +193,20 @@ private struct CommandCenterMRCardContent: View {
                     .font(.subheadline)
                 }
                 BusinessDecisionPanel(presentation: decisions, monitor: monitor)
+                if let reviewSummary {
+                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL) {
+                        if reviewSummary.kind == .blocker {
+                            Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
+                                .buttonStyle(.bordered)
+                        } else if let pendingPrimary {
+                            primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
+                        } else if let label = presentation.reviewDecisionLabel {
+                            primary(label) { openAttention(.drafts) }
+                        } else {
+                            primaryAction
+                        }
+                    }
+                }
                 attentionAndDrafts
                 if let retryError {
                     Label { Text(verbatim: retryError) } icon: {
@@ -245,12 +259,7 @@ private struct CommandCenterMRCardContent: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
-                if let reviewSummary {
-                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL) {
-                        Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
-                            .buttonStyle(.bordered)
-                    }
-                } else if let chain {
+                if let chain {
                     MRCardTimeline(steps: chain.labels, current: chain.current, style: chain.style,
                                    startedAt: presentation.activityStartedAt)
                     if showsWorkingStatus, !covered.contains(.launchReason),
@@ -262,7 +271,7 @@ private struct CommandCenterMRCardContent: View {
                         Text(verbatim: reason).font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                } else if decisions.primary?.holdsWork != true, let nextStep = presentation.cardNextStep {
+                } else if reviewSummary == nil, decisions.primary?.holdsWork != true, let nextStep = presentation.cardNextStep {
                     let explainsStatus = neutralStatus != nil && presentation.nextStepExplainsReviewStatus
                     Text(verbatim: nextStep)
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -278,13 +287,13 @@ private struct CommandCenterMRCardContent: View {
         if !item.drafts.isEmpty && !monitor.attention.draftWorkerIDs(for: item.id).isEmpty {
             DraftPreparationWarning()
         }
-        if humanAction != nil && !decisions.replaces(humanAction) && !covered.contains(.attention) {
+        if reviewSummary == nil && humanAction != nil && !decisions.replaces(humanAction) && !covered.contains(.attention) {
             MergeRequestAttentionCallout(message: presentation.message)
                 .font(.callout.weight(.medium))
                 .lineLimit(3)
                 .help(Text(verbatim: presentation.message))
         }
-        if let drafts = presentation.pendingDrafts(for: chain?.style) {
+        if let drafts = focus.pendingDrafts {
             Label {
                 Group {
                     if let message = drafts.peopleMessage { PeopleMessageLabel(message: message) }
@@ -312,13 +321,13 @@ private struct CommandCenterMRCardContent: View {
                 .buttonStyle(.plain)
         }
         Spacer(minLength: 6)
-        if let pendingPrimary {
-            primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
-        } else {
-            if reviewSummary == nil && !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
+        if reviewSummary == nil {
+            if let pendingPrimary {
+                primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
+            } else if !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
                 primaryAction
             }
-            if reviewSummary == nil, presentation.showsManualApprovalShortcut,
+            if pendingPrimary == nil, presentation.showsManualApprovalShortcut,
                let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
                approval.change == .approve {
                 Button { markReviewSeen(); pendingApproval = approval } label: { Text(approval.change.title) }

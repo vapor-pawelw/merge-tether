@@ -109,7 +109,9 @@ During a refresh, **Checking review result** replaces an earlier **Review requir
 
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
-On **Reviewing**, **You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status.
+On **Reviewing**, a decision takes precedence over the timeline. **Review drafts** opens the drafts for inspection. **Approve…** opens the existing approval controls. Neither shortcut sends anything by itself. A finding can be described as non-blocking only when the current review meets the configured threshold and still covers the discussions on the card.
+
+**You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status. The service can still require discussion resolution before merge, even when the review permits approval.
 
 When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. **View thread** opens the original comment. For multiple issues, the card shows your count first and links to the discussions. Each thread counts once, even if it contains multiple findings. The approval count still opens your personal approval controls.
 

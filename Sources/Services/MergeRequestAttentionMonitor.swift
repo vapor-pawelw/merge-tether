@@ -76,6 +76,8 @@ final class MergeRequestAttentionMonitor {
         var discussionReadStartedAt: Date?
         var approvalObservation: ApprovalObservation = .unchecked
         var metApprovalThreshold: AutoApprovalThreshold?
+        /// The discussion read used for the threshold, which can predate the card's read.
+        var metThresholdDiscussionFingerprint: String?
         var remainingApprovalFindings: [ReviewVerdictStore.RemainingFinding] = []
         var catalogIssues: Set<CatalogIssue> = []
         var discussionObservation: DiscussionObservation = .resolved
@@ -1534,6 +1536,7 @@ final class MergeRequestAttentionMonitor {
                         }
                         updated.approvalObservation = .unchecked
                         updated.metApprovalThreshold = nil
+                        updated.metThresholdDiscussionFingerprint = nil
                         updated.remainingApprovalFindings = []
                         if drafts?.isEmpty == true, !item.isAuthored,
                            let request = item.mergeRequest,
@@ -1580,6 +1583,8 @@ final class MergeRequestAttentionMonitor {
                                 findingBlock: findingBlock)
                             if classifiedReviewAllowsApproval, let verdict = authenticatedVerdict, let discussions = check.discussions {
                                 updated.metApprovalThreshold = approvalThreshold
+                                updated.metThresholdDiscussionFingerprint = ReviewVerdict.fingerprint(
+                                    GitLabMergeRequestDiscussion.activeForReview(discussions))
                                 updated.remainingApprovalFindings = await ReviewVerdictStore.remainingFindings(verdict,
                                     discussions: discussions, in: verdictDirectory)
                             }

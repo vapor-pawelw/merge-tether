@@ -28,9 +28,10 @@ import MergeTetherRemote
         let text = try #require(card.presentation)
         #expect(card.needsAttention == true)
         #expect(card.detail == model.message)
-        #expect(text.stepStyle == model.stepChain?.style)
+        #expect(text.steps == nil && text.stepStyle == nil)
+        #expect(text.reviewSummary?.kind == .action)
         if scenario == "mixed" {
-            #expect(text.steps?.first == "Review 3 drafts")
+            #expect(text.reviewSummary?.title == "3 drafts need your decision")
             #expect(text.pendingDrafts == "4 unpublished drafts")
         } else if scenario == "recipient" {
             #expect(text.pendingDraftsPeopleMessage?.people.first?.username == "alex")
@@ -41,16 +42,13 @@ import MergeTetherRemote
         }
         if scenario == "unchecked" {
             #expect(card.detail == "4 comments still need verification before automatic publication.")
-            #expect(text.steps == ["Drafts saved", "4 comments need verification"])
-            #expect(text.timelineStyle?.titleIncludesStatus == true)
-            #expect(text.timelineStyle?.badge == "Needs verification")
-            #expect(text.timelineStyle?.replaces == [.attention])
+            #expect(text.reviewSummary?.title == "4 comments need verification")
             #expect(text.nextStep == nil)
             #expect(!card.actions.contains { $0.kind == .publish })
         }
         if scenario == "duplicate" {
-            #expect(text.steps == ["Reply published", "1 duplicate draft"])
-            #expect(text.timelineStyle?.replaces == [.attention])
+            #expect(text.reviewSummary?.title == "1 duplicate draft")
+            #expect(text.reviewSummary?.context == "Reply published")
             #expect(!card.actions.contains { $0.kind == .publish })
         }
         if scenario == "paused" {

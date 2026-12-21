@@ -2,14 +2,125 @@ import Foundation
 import MergeTetherRemote
 
 extension MRCardPresentation {
+    struct BoardFocus {
+        let chain: StepChain?
+        let summary: RemoteReviewSummary?
+        let pendingDrafts: MRPendingDraftsSummary?
+    }
+
+    func boardFocus(held: Bool = false) -> BoardFocus {
+        let steps = held ? nil : stepChain
+        let summary = held ? nil : reviewSummary(replacing: steps)
+        return .init(chain: summary == nil ? steps : nil, summary: summary, pendingDrafts: pendingDrafts(for: steps?.style))
+    }
+
     /// Only the Reviewing lane replaces the detailed status with one board headline.
-    var reviewSummary: RemoteReviewSummary? {
+    private func reviewSummary(replacing steps: StepChain?) -> RemoteReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
               !refreshFailed, !working, !row.waitsForAssignmentClaim, confirmationState?.failureMessage == nil,
-              boardPrimary == .workflow, !row.hasIndependentStoppedWork else { return nil }
-        guard humanAction == nil, !showsReviewApprovalOutline, timelinePolicy.approval,
+              boardPrimary == .workflow, scheduledRetry == nil else { return nil }
+        if let human = humanAction {
+            switch human.kind {
+            case .publication:
+                guard let count = human.draftCountInMessage, human.summary == nil else { return nil }
+                return .init(kind: .action, title: String(localized: .AutomationTimeline.draftDecision(count)),
+                    context: timelinePolicy.approval ? String(localized: .AutomationTimeline.draftsBeforeApproval) : nil)
+            case .approval:
+                guard case .checked(true, false, false, nil) = row.presented.approvalObservation,
+                      !showsReviewApprovalOutline, row.presented.reviewingProgress != .needsReview,
+                      row.presented.metApprovalThreshold == nil || thresholdMatchesDiscussions else { return nil }
+                return .init(kind: .action, title: String(localized: .AutomationTimeline.readyToApprove),
+                             context: approvalContext)
+            case .uncheckedDrafts, .duplicateDrafts, .verificationFailure:
+                // Retain a specific failure or a rejected reply instead of replacing its explanation.
+                guard let steps, steps.style.replaces.contains(.attention) else { return nil }
+                return .init(kind: .action, title: steps.labels[steps.current],
+                             context: human.kind == .duplicateDrafts ? String(localized: .AutomationTimeline.replyPublished) : nil)
+            case .commentReview:
+                guard row.item.manualReplies == nil else { return nil }
+                return .init(kind: .action, title: human.explanation)
+            case .intent where human.retryIntent?.kind == .review && human.retryIntent?.state == .pending:
+                return reviewPrompt
+            default: return nil
+            }
+        }
+        if reviewingContext.status == .reviewNeeded, reviewingContext.nextStep == .runReview, !row.isDraft {
+            return reviewPrompt
+        }
+        guard !row.hasIndependentStoppedWork, !showsReviewApprovalOutline, timelinePolicy.approval,
               let block = reviewingContext.approvalFindingBlock else { return nil }
         return block.summary(in: reviewingContext)
+    }
+
+    private var reviewPrompt: RemoteReviewSummary {
+        .init(kind: .action, title: String(localized: .ReviewingContext.reviewingReviewNeeded), context: reviewActionReason)
+    }
+
+    /// These buttons open the existing decision screens. They never perform an approval or publish drafts.
+    var reviewDecisionLabel: LocalizedStringResource? {
+        switch humanAction?.kind {
+        case .approval: .AutomationTimeline.approveReview
+        case .publication, .uncheckedDrafts, .duplicateDrafts: .AutomationTimeline.reviewDraftDecision
+        default: nil
+        }
+    }
+
+    private var thresholdMatchesDiscussions: Bool {
+        let item = row.presented
+        guard item.reviewingProgress == .current, item.metApprovalThreshold != nil,
+              let fingerprint = item.metThresholdDiscussionFingerprint,
+              case .checked(true, _, _, nil) = item.approvalObservation else { return false }
+        return fingerprint == item.observedActiveDiscussionFingerprint
+    }
+
+    private var approvalContext: String? {
+        var parts = [String]()
+        if let activity = reviewingContext.activity, activity.isComplete {
+            let count = activity.openThreadCount + activity.otherOpenThreadCount
+            if count > 0 {
+                parts.append(String(localized: activity.openThreadLabel))
+                if thresholdMatchesDiscussions {
+                    let roots = activity.openRootIDs.union(activity.otherOpenRootIDs)
+                    let suggestion = count == 1 && row.presented.remainingApprovalFindings.contains {
+                        $0.noteID.map(roots.contains) == true && ($0.level == .minorCode || $0.level == .nonCode)
+                    }
+                    parts.append(String(localized: suggestion ? .AutomationTimeline.nonBlockingSuggestion
+                        : .AutomationTimeline.nonBlockingThreads))
+                }
+            }
+        }
+        if reviewingContext.discussionsBlockMerge { parts.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    func waitingForReplyDetail(others: Int) -> String? {
+        var parts = [String]()
+        if others > 0 {
+            parts.append(String(localized: .AutomationTimeline.otherOpenThreads(others)))
+            if timelinePolicy.approval && thresholdMatchesDiscussions {
+                let meaning: LocalizedStringResource = switch others {
+                case 1: .AutomationTimeline.threadAllowsApproval
+                case 2: .AutomationTimeline.bothAllowApproval
+                default: .AutomationTimeline.threadsAllowApproval
+                }
+                parts.append(String(localized: meaning))
+            }
+        }
+        if reviewingContext.discussionsBlockMerge { parts.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+private extension ReviewingActivity {
+    var openThreadLabel: LocalizedStringResource {
+        let count = openThreadCount + otherOpenThreadCount
+        if count == 1 {
+            if hasOwnOpenThread { return .AutomationTimeline.singleOwnThread }
+            if let name = (openThreadPeople.first ?? otherOpenThreadPeople.first)?.messageName {
+                return .AutomationTimeline.singleOpenThreadFrom(name)
+            }
+        }
+        return .AutomationTimeline.openThreadsCount(count)
     }
 }
 

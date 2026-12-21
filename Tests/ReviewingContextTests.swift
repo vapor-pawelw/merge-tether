@@ -144,7 +144,9 @@ struct ReviewingContextTests {
         #expect(item.mergeRequest?.sha == request.sha)
         #expect(card.reviewingContext.nextStep == .runReview)
         #expect(card.nextStep == "Discussion content changed")
-        #expect(phone.presentation?.steps == ["Discussion changed", "Code review", "Check result"])
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.reviewSummary?.title == "Review required")
+        #expect(phone.presentation?.reviewSummary?.context == "Discussion content changed")
         #expect(phone.boardNextStep == nil)
         #expect(phone.visibleNextStep == card.nextStep)
     }
@@ -623,8 +625,9 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
         #expect(phone.visibleStatus == "Review required")
         #expect(phone.boardStatus == nil)
-        #expect(phone.presentation?.steps == ["Code review", "Check result"])
-        #expect(phone.boardNextStep == model.cardNextStep)
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.reviewSummary?.context == model.cardNextStep)
+        #expect(phone.boardNextStep == nil)
         #expect(phone.presentation?.nextStepExplainsStatus == true)
     }
 
@@ -894,6 +897,41 @@ struct ReviewingContextTests {
         #expect(phone.visibleStatus == "Open review thread from @user3")
         #expect(phone.primaryCTA?.destination == .discussions)
         #expect(phone.needsAttention == false && !model.working)
+    }
+
+    @Test(arguments: ["current", "edited", "off", "incomplete"])
+    func waitingOnlyLabelsThreadsSafeWhenTheCurrentReviewCoversThem(_ scenario: String) throws {
+        var item = try item()
+        item.reviewingProgress = .current
+        item.reviewingActivity = .init(discussions: [.init(id: "mine", notes: [note(1, user: 3)]),
+            .init(id: "other", notes: [note(2, user: 4)]), .init(id: "another", notes: [note(3, user: 5)])],
+            reviewerID: 3, authorID: 7)
+        item.approvalObservation = .checked(manualVerdictPermitsApproval: true, automaticGatePassed: false,
+            awaitsDiscussionReadiness: false)
+        item.metApprovalThreshold = .noMajorIssues
+        item.metThresholdDiscussionFingerprint = scenario == "incomplete" ? nil : "recorded"
+        item.observedActiveDiscussionFingerprint = scenario == "edited" ? "changed" : "recorded"
+        let snapshot = row(item, humanAttention: false)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+            allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: scenario != "off"))
+        let focus = model.boardFocus()
+        #expect(focus.summary == nil)
+        #expect(focus.chain?.style.detail == (scenario == "current"
+            ? "2 other open threads · Neither blocks auto-approval" : "2 other open threads"))
+    }
+
+    @Test(arguments: [true, false])
+    func waitingForAnAnswerStillIdentifiesAConfirmedMergeBlocker(_ blocked: Bool) throws {
+        var item = try item()
+        item.mergeRequest = try request(discussionsResolved: !blocked)
+        item.reviewingProgress = .current
+        item.reviewingActivity = .init(discussions: [.init(id: "mine", notes: [note(1, user: 3)]),
+            .init(id: "other", notes: [note(2, user: 4)])], reviewerID: 3, authorID: 7)
+        let snapshot = row(item, humanAttention: false)
+        let model = MRCardPresentation(row: snapshot, reviewingContext: ReviewingContext(row: snapshot),
+            allowsRemoval: true, assistantReady: true)
+        #expect(model.stepChain?.style.detail == (blocked
+            ? "1 other open thread · Open discussions block merge." : "1 other open thread"))
     }
 
     @Test(arguments: ["unknownViewer", "unknownApprovers", "unknownRequirement", "laterReply", "otherReply", "incomplete", "mixedRoots"])

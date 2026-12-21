@@ -391,7 +391,7 @@ extension MRCardPresentation {
            !row.item.requiresCommentReview, row.item.drafts.isEmpty {
             if let others = reviewingContext.otherOpenThreadsWhileAwaitingReply {
                 return .init(.waiting, .AutomationTimeline.waitingForReply, previous: .AutomationTimeline.youCommented,
-                             detail: others > 0 ? String(localized: .AutomationTimeline.otherOpenThreads(others)) : nil)
+                             detail: waitingForReplyDetail(others: others))
             }
         }
         // An open thread can also be shown after an ordinary review without a no-objections verdict.

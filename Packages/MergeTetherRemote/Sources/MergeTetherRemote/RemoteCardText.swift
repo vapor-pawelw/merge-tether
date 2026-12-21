@@ -127,12 +127,12 @@ public extension RemoteCard {
     }
 
     var boardStatus: String? {
-        guard presentation?.reviewCompletionInDetailsOnly != true,
+        guard presentation?.reviewSummary == nil, presentation?.reviewCompletionInDetailsOnly != true,
               presentation?.timelineStyle?.replaces.contains(.status) != true else { return nil }
         return visibleStatus
     }
     var boardNextStep: String? {
-        guard presentation?.reviewCompletionInDetailsOnly != true else { return nil }
+        guard presentation?.reviewSummary == nil, presentation?.reviewCompletionInDetailsOnly != true else { return nil }
         if let style = presentation?.timelineStyle, style.showsNextStep != true { return nil }
         return visibleNextStep
     }

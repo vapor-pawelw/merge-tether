@@ -7,6 +7,59 @@ import Testing
 
 @MainActor
 struct MRProgressPresentationTests {
+    @Test(arguments: ["drafts", "manualPublishing", "approval", "unverified", "held", "authored"])
+    func theReviewDecisionAndItsControlShareOneBoardHeadline(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let authored = scenario == "authored"
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: authored)
+        if scenario == "approval" {
+            item.approvalObservation = .checked(manualVerdictPermitsApproval: true, automaticGatePassed: false,
+                awaitsDiscussionReadiness: false)
+        } else {
+            item.drafts = attentionFixtureDrafts(2)
+            item.requiresDiscussionRecheck = scenario == "unverified"
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: !authored, assistantReady: true,
+            timelinePolicy: .init(enabled: true, approval: scenario != "manualPublishing"))
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"),
+            model: model, decisionHoldsWork: scenario == "held")
+        #expect(phone.needsAttention == true)
+        if scenario == "held" || authored {
+            #expect(phone.presentation?.reviewSummary == nil)
+            #expect((phone.presentation?.steps != nil) == authored)
+            return
+        }
+        let summary = try #require(phone.presentation?.reviewSummary)
+        #expect(summary == model.boardFocus().summary)
+        #expect(summary.kind == .action)
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.pendingDrafts == nil)
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.detail == model.message)
+        switch scenario {
+        case "approval":
+            #expect(summary.title == "Ready for your approval")
+            #expect(phone.primaryCTA?.title == "Approve…")
+            #expect(phone.primaryCTA?.destination == .actions)
+            #expect(phone.primaryCTA?.actionID == nil)
+        case "unverified":
+            #expect(summary.title == "2 comments need verification")
+            #expect(phone.primaryCTA?.destination == .drafts)
+            #expect(!phone.actions.contains { $0.kind == .publish })
+        default:
+            #expect(summary.title == "2 drafts need your decision")
+            #expect(summary.context == (scenario == "drafts" ? "Publish or discard them before auto-approval." : nil))
+            #expect(phone.primaryCTA?.title == "Review drafts")
+            #expect(phone.primaryCTA?.destination == .drafts)
+            #expect(phone.primaryCTA?.actionID == nil)
+            #expect(phone.actions.contains { $0.kind == .publish })
+        }
+    }
+
     @Test(arguments: ["review", "conflict", "priorFailure", "oldCommit", "assigned"])
     func theTimelineDescribesOnlyTheActionAvailableForThisRevision(_ scenario: String) throws {
         let request = try MRDependencyPresentationTests().request(2, project: 1)
@@ -55,10 +108,11 @@ struct MRProgressPresentationTests {
         #expect(model.boardPrimary == .workflow)
         #expect(model.stepChain?.labels == (scenario == "unavailable"
             ? ["Code review", "Check result"] : ["New commit", "Code review", "Check result"]))
-        #expect(phone.presentation?.timelineStyle?.badge == "Your turn")
-        #expect(phone.boardStatus == nil)
-        #expect(phone.boardNextStep == (scenario == "unavailable" ? model.reviewActionReason : nil))
-        #expect(phone.presentation?.timelineStyle?.detail == (scenario == "multiple" ? "The author replied to review comments" : nil))
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.reviewSummary?.title == "Review required")
+        #expect(phone.presentation?.reviewSummary?.context == model.reviewActionReason)
+        #expect(phone.primaryCTA?.destination == .actions)
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
         #expect(phone.visibleNextStep == model.reviewActionReason)
     }
 
@@ -454,8 +508,13 @@ struct MRProgressPresentationTests {
             ? ["Review 1 draft", "Check review readiness"]
             : ["Review 1 draft", "Check discussions"]))
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
-        #expect(phone.presentation?.steps == chain?.steps.map { String(localized: $0) })
-        #expect(phone.presentation?.currentStep == 0)
+        if authored {
+            #expect(phone.presentation?.steps == chain?.labels)
+            #expect(phone.presentation?.currentStep == 0)
+        } else {
+            #expect(phone.presentation?.steps == nil)
+            #expect(phone.presentation?.reviewSummary?.title == "1 draft needs your decision")
+        }
         #expect(phone.presentation?.nextStep == model.nextStep)
     }
 
@@ -489,8 +548,8 @@ struct MRProgressPresentationTests {
             #expect(text.stepStyle?.titleIncludesStatus != true)
             #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
         default:
-            #expect(text.steps == ["Code review", "Review 2 drafts", "Check discussions"])
-            #expect(text.currentStep == 1)
+            #expect(text.steps == nil && text.currentStep == nil)
+            #expect(text.reviewSummary?.title == "2 drafts need your decision")
         }
         #expect(model.boardPrimary == (state.isActive ? .stop : .workflow))
     }

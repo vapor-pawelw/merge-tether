@@ -1179,12 +1179,16 @@ import MergeTetherRemote
         let finished = MergeRequestFinishedState(model.row.displayRequest)
         let draftBadge = finished.map { String(localized: $0.badge) }
             ?? (model.row.isDraft ? String(localized: .Menu.menuMrDraftBadge) : nil)
-        let chain = decisionHoldsWork ? nil : model.stepChain
+        let focus = model.boardFocus(held: decisionHoldsWork)
+        if focus.summary?.kind == .action, let title = model.reviewDecisionLabel, let human {
+            card.primaryCTA = .init(title: String(localized: title), destination: human.remoteDestination)
+        }
+        let chain = focus.chain
         let chips: [RemoteCardChip] = model.chips.map {
             .init(title: String(localized: $0.title), symbol: $0.symbol, timelineElement: $0.timelineElement,
                   timelineFailure: $0.timelineFailure)
         }
-        let pendingDrafts = model.pendingDrafts(for: chain?.style)
+        let pendingDrafts = focus.pendingDrafts
         let repository = card.project.split(separator: "/").last ?? Substring(card.project)
         let retryCTA: RemoteCardCTA? = model.showsRunAlongsideRetry
             ? .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewRun), destination: .assistantRuns) : nil
@@ -1212,7 +1216,7 @@ import MergeTetherRemote
         card.presentation?.nextStepExplainsStatus = model.nextStepExplainsReviewStatus ? true : nil
         card.presentation?.reviewCompletionInDetailsOnly = model.reviewCompletionInDetailsOnly ? true : nil
         card.presentation?.reviewApprovedByViewer = model.showsReviewApprovalOutline ? true : nil
-        card.presentation?.reviewSummary = decisionHoldsWork ? nil : model.reviewSummary
+        card.presentation?.reviewSummary = focus.summary
         card.presentation?.pendingDraftsPeopleMessage = pendingDrafts?.peopleMessage
         card.presentation?.requirementPeopleMessage = waiting?.reviewerPeopleMessage
         var state = RemoteCardStatusContext()
