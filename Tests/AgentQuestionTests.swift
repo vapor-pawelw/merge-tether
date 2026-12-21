@@ -11,19 +11,28 @@ struct AgentQuestionTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let owner = AgentQuestionConversation.Owner(assistant: .codex, host: "gitlab.example.test", username: "reviewer")
         let note = try #require(URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/42#note_17"))
-        let answer = "First **paragraph** with a [comment](\(note)).\n\nSecond paragraph with `code`."
+        let profile = try #require(URL(string: "https://gitlab.example.test/alice"))
+        let answer = "First **paragraph** with a [comment](\(note)) by [Alice](\(profile)).\n\nSecond paragraph with `code`."
         struct SavedConversation: Encodable {
             let owner: AgentQuestionConversation.Owner
             let messages: [AgentQuestionConversation.Message]
         }
         let saved = SavedConversation(owner: owner, messages: [
-            .init(role: .user, text: "Why is it blocked?"), .init(role: .agent, text: answer, noteLinks: [note])
+            .init(role: .user, text: "Why is it blocked?"),
+            .init(role: .agent, text: answer, people: [profile: .init(name: "Alice", username: "alice")], noteLinks: [note])
         ])
         try JSONEncoder().encode(saved).write(to: root.appending(path: "conversation.json"))
         let conversation = AgentQuestionConversation(root: root)
         conversation.activate(owner)
+        var presented = false
+        var opened: [URL] = []
         let sheet = AgentQuestionSheet(conversation: conversation, configuration: .init(assistant: .codex, settings: .init()),
                                        submit: { _ in }, openLink: { _ in .discarded })
+            .environment(\.openURL, OpenURLAction { url in
+                opened.append(url)
+                return .handled
+            })
+            .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { presented = $0 }
         let view = NSHostingView(rootView: sheet.frame(width: 600, height: 480))
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 600, height: 480),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -46,7 +55,12 @@ struct AgentQuestionTests {
         let linkRange = rendered.range(of: "comment")
         try #require(linkRange.location != NSNotFound)
         #expect(answerView.textStorage?.attribute(.link, at: linkRange.location, effectiveRange: nil) as? URL == note)
-        let selection = rendered.range(of: "paragraph with a comment.\n\nSecond")
+        let name = rendered.range(of: "Alice")
+        try #require(name.location != NSNotFound)
+        #expect(answerView.textStorage?.attribute(.toolTip, at: name.location, effectiveRange: nil) == nil)
+        #expect(answerView.textStorage?.attribute(.foregroundColor, at: name.location, effectiveRange: nil) as? NSColor == .labelColor)
+        #expect(answerView.linkTextAttributes?[.foregroundColor] == nil)
+        let selection = rendered.range(of: "paragraph with a comment by Alice.\n\nSecond")
         try #require(selection.location != NSNotFound)
         try #require(window.makeFirstResponder(answerView))
         answerView.setSelectedRange(selection)
@@ -54,7 +68,16 @@ struct AgentQuestionTests {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         #expect(answerView.writeSelection(to: pasteboard, types: answerView.writablePasteboardTypes))
-        #expect(pasteboard.string(forType: .string) == "paragraph with a comment.\n\nSecond")
+        #expect(pasteboard.string(forType: .string) == "paragraph with a comment by Alice.\n\nSecond")
+        try #require(answerView.delegate?.textView?(answerView, clickedOnLink: profile, at: name.location) == true)
+        view.layoutSubtreeIfNeeded()
+        #expect(presented)
+        #expect(opened.isEmpty)
+        try #require(answerView.delegate?.textView?(answerView, clickedOnLink: profile, at: name.location) == true)
+        view.layoutSubtreeIfNeeded()
+        #expect(!presented)
+        try #require(answerView.delegate?.textView?(answerView, clickedOnLink: note, at: linkRange.location) == true)
+        #expect(opened == [note])
     }
 
     @Test(arguments: AutomationAssistant.allCases)

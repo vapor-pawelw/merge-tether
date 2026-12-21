@@ -186,7 +186,8 @@ extension GitHubProvider {
     }
 
     func readPull<T: Decodable>(_ projectID: Int, _ iid: Int, _ host: String, fields: String,
-                                cursor: String? = nil, paged: Bool = false) async throws -> T {
+                                cursor: String? = nil, paged: Bool = false,
+                                diagnosticLabel: String = "PR details") async throws -> T {
         guard iid > 0 else { throw CodeHostError.decoding("Invalid GitHub pull request number") }
         let repo = try await repository(projectID, host)
         let operation = """
@@ -196,9 +197,9 @@ extension GitHubProvider {
             }
             """
         let data: PullResponse<T> = try await query(operation, host: host, fields: ["repository": repo.node_id],
-                                                    numbers: ["number": iid], cursor: cursor)
+                                                    numbers: ["number": iid], cursor: cursor, diagnosticLabel: diagnosticLabel)
         try validateViewer(data.viewer)
-        guard data.node.databaseId == projectID else { throw CodeHostError.decoding("GitHub repository changed") }
+        guard data.node.databaseId == projectID else { throw ReadValidation.repositoryChanged.error }
         return data.node.pullRequest
     }
 
@@ -355,7 +356,7 @@ extension GitHubProvider {
             let result: Response = try await query(operation, host: host, fields: fields,
                                                    numbers: ["pageSize": pageSize], cursor: cursor)
             try validateViewer(result.viewer)
-            guard result.node.databaseId == projectID else { throw CodeHostError.decoding("GitHub repository changed") }
+            guard result.node.databaseId == projectID else { throw ReadValidation.repositoryChanged.error }
             return result.node.pullRequests
         }
         guard revision == service.accountRevision, !Task.isCancelled else { throw CancellationError() }

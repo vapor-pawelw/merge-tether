@@ -120,6 +120,45 @@ struct GitHubDraftTests {
         #expect(api.operations.isEmpty)
     }
 
+    @Test func draftDiagnosticsIdentifyAnIncompleteConversationPage() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.summary = "Private review content"
+        api.transformPull = { pull in
+            pull["comments"] = ["totalCount": 1, "pageInfo": ["hasNextPage": false], "nodes": []] as InMemoryGitHub.JSON
+        }
+        let service = try await api.connect()
+        let result = await GitHubRefreshDiagnostics.catalogRead("Read private review drafts") {
+            try await api.drafts(service)
+        }
+
+        #expect(result.value == nil)
+        #expect(result.failure == "Read private review drafts — Incomplete GitHub results")
+        #expect(GitHubRefreshDiagnostics.reason(CodeHostError.decoding(api.summary)) == "Invalid or incomplete GitHub response")
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test func draftSyncDiagnosticsLocateMalformedGraphQLFields() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(67, "Private draft content")
+        var thread = api.threads[0]
+        var comment = api.comments(0)[0]
+        comment.removeValue(forKey: "updatedAt")
+        thread["comments"] = api.connection([comment])
+        let threads = api.connection([thread])
+        api.transformPull = { $0["reviewThreads"] = threads }
+        let service = try await api.connect()
+        await #expect(throws: CodeHostError.self) {
+            try await api.drafts(service)
+        }
+
+        let report = service.githubRefreshDiagnostics.lines(revision: service.accountRevision).joined(separator: "\n")
+        #expect(report.contains("PR conversation — Missing field at data.node.pullRequest.reviewThreads.nodes[].comments.nodes[].updatedAt"))
+        #expect(!report.contains("Private draft content"))
+        #expect(!report.contains(api.url.absoluteString))
+    }
+
     @Test func selectiveReviewPreservesIdenticalDraftsAndLogicalIDsAcrossTwoSubmissions() async throws {
         let api = InMemoryGitHub()
         defer { api.cleanup() }

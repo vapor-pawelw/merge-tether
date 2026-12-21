@@ -43,7 +43,7 @@ struct BoardHiddenAssignmentCard: View {
                     approvalBadge(for: request, progress: approvals ?? display.approvals)
                 }
             }
-            BoardCardTitle(title: request?.title ?? review.title, repositoryPath: repositoryPath, titleColor: .secondary)
+            BoardCardTitle(title: request?.title ?? review.title, titleColor: .secondary)
                 .opacity(contentOpacity)
             Group {
                 if isOwn {
@@ -139,7 +139,7 @@ struct BoardHiddenReviewCard: View {
                 BoardMRReferenceLine(iid: review.target.iid, projectID: review.target.projectID, service: monitor.provider,
                     repositoryPath: review.url.gitLabProjectPath)
                 Link(destination: review.url) {
-                    BoardCardTitle(title: review.title, repositoryPath: review.url.gitLabProjectPath)
+                    BoardCardTitle(title: review.title)
                 }
                 .buttonStyle(.plain)
                 .help(Text(.CommandCenter.commandCenterOpenGitLab))

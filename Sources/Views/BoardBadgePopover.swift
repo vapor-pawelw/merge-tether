@@ -23,11 +23,17 @@ extension View {
     func boardBadgePopover<Details: View>(isPresented: Binding<Bool>,
                                          @ViewBuilder content: @escaping () -> Details) -> some View {
         boardHeaderControlHover()
-            .popover(isPresented: isPresented, arrowEdge: .bottom) {
-                content().onExitCommand { isPresented.wrappedValue = false }
-            }
-            .preference(key: BoardDetailPopoverPresentedKey.self, value: isPresented.wrappedValue)
-            .onDisappear { isPresented.wrappedValue = false }
+            .boardPopover(isPresented: isPresented, content: content)
+    }
+
+    func boardPopover<Details: View>(isPresented: Binding<Bool>,
+                                    anchor: PopoverAttachmentAnchor = .rect(.bounds),
+                                    @ViewBuilder content: @escaping () -> Details) -> some View {
+        popover(isPresented: isPresented, attachmentAnchor: anchor, arrowEdge: .bottom) {
+            content().onExitCommand { isPresented.wrappedValue = false }
+        }
+        .preference(key: BoardDetailPopoverPresentedKey.self, value: isPresented.wrappedValue)
+        .onDisappear { isPresented.wrappedValue = false }
     }
 }
 #endif

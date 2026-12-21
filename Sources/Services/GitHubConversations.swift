@@ -172,10 +172,11 @@ extension GitHubProvider {
             reviews(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) } }
             reviewThreads(first:50) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.threadFields) } }
             """
-        let start: ConversationPage = try await readPull(projectID, iid, host, fields: fields)
+        let start: ConversationPage = try await readPull(projectID, iid, host, fields: fields, diagnosticLabel: "PR conversation")
         guard !start.id.isEmpty, CodeHostService.isFullGitSHA(start.headRefOid), CodeHostService.isFullGitSHA(start.baseRefOid)
-        else { throw CodeHostError.decoding("Invalid GitHub conversation revision") }
-        func collect<T>(_ key: KeyPath<ConversationPage, Connection<T>?>, _ name: String, _ node: String) async throws -> [T] {
+        else { throw ReadValidation.invalidConversationRevision.error }
+        func collect<T>(_ key: KeyPath<ConversationPage, Connection<T>?>, _ name: String, _ node: String,
+                        label: String) async throws -> [T] {
             try await pages { cursor in
                 var result = start
                 if let cursor {
@@ -184,17 +185,18 @@ extension GitHubProvider {
                           totalCount pageInfo { hasNextPage endCursor } nodes { \(node) }
                         }
                         """
-                    result = try await readPull(projectID, iid, host, fields: selection, cursor: cursor, paged: true)
+                    result = try await readPull(projectID, iid, host, fields: selection, cursor: cursor, paged: true,
+                                                diagnosticLabel: label)
                 }
                 guard result.id == start.id, result.state == start.state, result.headRefOid == start.headRefOid,
                       result.baseRefOid == start.baseRefOid, result.baseRefName == start.baseRefName,
-                      let page = result[keyPath: key] else { throw CodeHostError.decoding("GitHub conversation changed") }
+                      let page = result[keyPath: key] else { throw ReadValidation.conversationChanged.error }
                 return page
             }
         }
-        let comments = try await collect(\.comments, "comments", Self.commentFields)
-        let reviews = try await collect(\.reviews, "reviews", Self.reviewFields)
-        var threads = try await collect(\.reviewThreads, "reviewThreads", Self.threadFields)
+        let comments = try await collect(\.comments, "comments", Self.commentFields, label: "PR conversation comments page")
+        let reviews = try await collect(\.reviews, "reviews", Self.reviewFields, label: "PR conversation reviews page")
+        var threads = try await collect(\.reviewThreads, "reviewThreads", Self.threadFields, label: "PR review threads page")
         for index in threads.indices where threads[index].comments.pageInfo.hasNextPage {
             let thread = threads[index]
             let all = try await pages { cursor in
@@ -204,11 +206,11 @@ extension GitHubProvider {
             threads[index].comments = .init(nodes: all, pageInfo: .init(hasNextPage: false, endCursor: nil), totalCount: all.count)
         }
         guard Set(threads.map(\.id)).count == threads.count, Set(reviews.map(\.id)).count == reviews.count,
-              Set(comments.map(\.id)).count == comments.count else { throw CodeHostError.decoding("Duplicate GitHub conversation data") }
+              Set(comments.map(\.id)).count == comments.count else { throw ReadValidation.duplicateConversationData.error }
         for thread in threads {
             let all = try thread.comments.complete()
             guard all.allSatisfy({ $0.state == "PENDING" || $0.state == "SUBMITTED" }) else {
-                throw CodeHostError.decoding("Unknown GitHub comment state")
+                throw ReadValidation.unknownCommentState.error
             }
         }
         var dismissals: [String: Dismissal] = [:]
@@ -227,7 +229,7 @@ extension GitHubProvider {
                         review { id } previousReviewState actor { \(Self.actorFields) } createdAt
                       } }
                     }
-                    """, cursor: cursor, paged: true)
+                    """, cursor: cursor, paged: true, diagnosticLabel: "PR review dismissals")
                 guard timeline.id == start.id, timeline.headRefOid == start.headRefOid else { throw CancellationError() }
                 return timeline.timelineItems
             }
@@ -259,7 +261,8 @@ extension GitHubProvider {
               } }
             }
             """
-        let result: Response = try await query(operation, host: host, fields: ["id": id], cursor: cursor)
+        let result: Response = try await query(operation, host: host, fields: ["id": id], cursor: cursor,
+                                               diagnosticLabel: "PR thread comments page")
         try validateViewer(result.viewer)
         guard result.node.id == id, result.node.pullRequest.id == pullID, result.node.pullRequest.headRefOid == head else {
             throw CancellationError()

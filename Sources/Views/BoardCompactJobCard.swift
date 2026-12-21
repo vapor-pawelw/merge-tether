@@ -45,8 +45,7 @@ struct BoardCompactJobCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 BoardMRReferenceLine(iid: handoff.key.work.iid, projectID: handoff.key.work.projectID, service: monitor.provider,
                     repositoryPath: repositoryPath, draftTint: isDraft && finishedState == nil ? .secondary : nil)
-                BoardCardTitle(title: handoff.title, repositoryPath: repositoryPath,
-                    titleColor: isMuted ? .secondary : .primary)
+                BoardCardTitle(title: handoff.title, titleColor: isMuted ? .secondary : .primary)
             }
             if let finishedItem {
                 FinishedMergeRequestStatus(item: finishedItem, monitor: monitor)

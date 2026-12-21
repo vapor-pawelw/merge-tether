@@ -70,7 +70,7 @@ extension GitHubProvider {
                   totalCount pageInfo { hasNextPage endCursor }
                   nodes { repository { nameWithOwner } number title body url }
                 }
-                """, cursor: cursor, paged: true)
+                """, cursor: cursor, paged: true, diagnosticLabel: "PR linked issues")
             return page.closingIssuesReferences
         }
         return try items.map { item in

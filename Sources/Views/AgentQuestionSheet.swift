@@ -1,4 +1,5 @@
 import AppKit
+import MergeTetherRemote
 import SwiftUI
 
 struct AgentQuestionSheet: View {
@@ -8,7 +9,9 @@ struct AgentQuestionSheet: View {
     var canOpenLink: (URL) -> Bool = { _ in false }
     let openLink: (URL) -> OpenURLAction.Result
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var question = ""
+    @State private var showingPerson = false
     @FocusState private var inputFocused: Bool
 
     private var canSend: Bool {
@@ -39,12 +42,14 @@ struct AgentQuestionSheet: View {
                 Button { dismiss() } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
+                    .disabled(showingPerson)
                     .help(Text(.CommandCenter.commandCenterClose))
                     .accessibilityLabel(Text(.CommandCenter.commandCenterClose))
             }
             .padding(12)
             Divider()
             transcript
+                .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { showingPerson = $0 }
             Divider()
             if conversation.failure != nil || conversation.unansweredQuestion != nil {
                 HStack {
@@ -85,6 +90,7 @@ struct AgentQuestionSheet: View {
             .padding(12)
         }
         .frame(minWidth: 540, idealWidth: 690, minHeight: 460, idealHeight: 600)
+        .interactiveDismissDisabled(showingPerson)
         .onAppear { inputFocused = true }
     }
 
@@ -99,15 +105,17 @@ struct AgentQuestionSheet: View {
                             case .user: messageText(message.text)
                             case .refusal: messageText(String(localized: .AgentQuestion.agentQuestionReadOnly))
                             case .agent:
-                                messageText(message.text, markdown: true) { url in
-                                    if let handle = message.people?[url]?.username { return handle.hasPrefix("@") ? handle : "@" + handle }
-                                    if message.people?[url] != nil || message.noteLinks?.contains(url) == true || canOpenLink(url) {
+                                messageText(message.text, markdown: true, people: message.people ?? [:]) { url in
+                                    if message.noteLinks?.contains(url) == true || canOpenLink(url) {
                                         return url.absoluteString
                                     }
                                     return nil
                                 }
                                     .environment(\.openURL, OpenURLAction { url in
-                                        if message.people?[url] != nil || message.noteLinks?.contains(url) == true { return .systemAction }
+                                        if message.people?[url] != nil || message.noteLinks?.contains(url) == true {
+                                            openURL(url)
+                                            return .handled
+                                        }
                                         return openLink(url)
                                     })
                                 if let notice = message.sourceNotice {
@@ -134,9 +142,15 @@ struct AgentQuestionSheet: View {
         }
     }
 
-    private func messageText(_ text: String, markdown: Bool = false,
-                             linkTooltip: (URL) -> String? = { _ in nil }) -> some View {
-        AgentQuestionMessageText(content: AgentQuestionMessageText.render(text, markdown: markdown, linkTooltip: linkTooltip))
+    @ViewBuilder private func messageText(_ text: String, markdown: Bool = false,
+                                          people: [URL: RemotePerson] = [:],
+                                          linkTooltip: (URL) -> String? = { _ in nil }) -> some View {
+        let content = AgentQuestionMessageText.render(text, markdown: markdown, people: people, linkTooltip: linkTooltip)
+        if people.isEmpty {
+            AgentQuestionMessageText(content: content)
+        } else {
+            AgentQuestionPeopleText(content: content, people: people)
+        }
     }
 
     private func bubble<Content: View>(user: Bool, @ViewBuilder content: () -> Content) -> some View {
@@ -158,11 +172,37 @@ struct AgentQuestionSheet: View {
     }
 }
 
+private struct AgentPersonAnchor: Equatable {
+    let url: URL
+    let rect: CGRect
+}
+
+/// Keep one selectable text view across the whole answer, anchoring a preview to the linked name.
+private struct AgentQuestionPeopleText: View {
+    let content: NSAttributedString
+    let people: [URL: RemotePerson]
+    @State private var anchor: AgentPersonAnchor?
+
+    var body: some View {
+        let presented = Binding(get: { anchor != nil }, set: { if !$0 { anchor = nil } })
+        AgentQuestionMessageText(content: content, people: people) { target in
+            anchor = anchor == target ? nil : target
+        }
+        .boardPopover(isPresented: presented, anchor: .rect(.rect(anchor?.rect ?? .zero))) {
+            if let anchor, let person = people[anchor.url] {
+                PersonProfilePopover(person: .init(person), sourceURL: anchor.url)
+            }
+        }
+    }
+}
+
 private struct AgentQuestionMessageText: NSViewRepresentable {
     let content: NSAttributedString
+    var people: [URL: RemotePerson] = [:]
+    var onPerson: ((AgentPersonAnchor) -> Void)?
     @Environment(\.openURL) private var openURL
 
-    func makeCoordinator() -> Coordinator { Coordinator(openURL: openURL) }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextView {
         let view = NSTextView(frame: .zero)
@@ -176,11 +216,15 @@ private struct AgentQuestionMessageText: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.heightTracksTextView = false
         view.delegate = context.coordinator
+        if !people.isEmpty {
+            // TextKit's default link color would override the individual runs' colors.
+            view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        }
         return view
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
-        context.coordinator.openURL = openURL
+        context.coordinator.parent = self
         if let storage = view.textStorage, !storage.isEqual(to: content) { storage.setAttributedString(content) }
     }
 
@@ -194,17 +238,33 @@ private struct AgentQuestionMessageText: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
-        var openURL: OpenURLAction
+        var parent: AgentQuestionMessageText
 
-        init(openURL: OpenURLAction) { self.openURL = openURL }
+        init(_ parent: AgentQuestionMessageText) { self.parent = parent }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            if let url = link as? URL { openURL(url) }
+            guard let url = link as? URL else { return true }
+            if parent.people[url] == nil {
+                parent.openURL(url)
+            } else if let rect = linkRect(in: textView, at: charIndex) {
+                parent.onPerson?(AgentPersonAnchor(url: url, rect: rect))
+            }
             return true
+        }
+
+        private func linkRect(in view: NSTextView, at index: Int) -> CGRect? {
+            var range = NSRange()
+            guard let storage = view.textStorage, index >= 0, index < storage.length,
+                  storage.attribute(.link, at: index, effectiveRange: &range) != nil,
+                  let layout = view.layoutManager, let container = view.textContainer else { return nil }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let origin = view.textContainerOrigin
+            return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: origin.x, dy: origin.y)
         }
     }
 
-    static func render(_ text: String, markdown: Bool, linkTooltip: (URL) -> String?) -> NSAttributedString {
+    static func render(_ text: String, markdown: Bool, people: [URL: RemotePerson],
+                       linkTooltip: (URL) -> String?) -> NSAttributedString {
         let body = NSFont.preferredFont(forTextStyle: .callout, options: [:])
         let plain: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: NSColor.labelColor]
         guard markdown else { return NSAttributedString(string: text, attributes: plain) }
@@ -248,9 +308,16 @@ private struct AgentQuestionMessageText: NSViewRepresentable {
                 if intent.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
                 if intent.contains(.strikethrough) { style[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
                 style[.font] = font
-                if let url = run.link, let tooltip = linkTooltip(url) {
+                if let url = run.link, people[url] != nil {
+                    style[.link] = url
+                    style[.foregroundColor] = NSColor.labelColor
+                } else if let url = run.link, let tooltip = linkTooltip(url) {
                     style[.link] = url
                     style[.toolTip] = tooltip
+                    if !people.isEmpty {
+                        style[.foregroundColor] = NSColor.linkColor
+                        style[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                    }
                 }
                 content.append(NSAttributedString(string: String(inline[run.range].characters), attributes: style))
             }

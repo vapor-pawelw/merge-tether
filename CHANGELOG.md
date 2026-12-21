@@ -7,7 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - MR cards on Mac, iPhone and iPad show the current automation step alongside a known previous step or the next check. The timeline highlights comments awaiting verification, decisions about reviews and merges, and scheduled retries. Cards show each draft count once and keep specific warnings and reply recipients visible.
-- On Mac, badges for approvals, assignees, issues, dependencies and agent context open on click. Press Escape or click outside to close the popover. Hover over a name or repository to see the username or full path.
+- GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
+- On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
+- On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
 
 ## 2.2.0 - 2026-12-20

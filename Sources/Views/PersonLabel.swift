@@ -68,7 +68,7 @@ extension EnvironmentValues {
     }
 }
 
-/// Avatar and display name with GitLab identity details on hover or tap.
+/// The name reveals account details. Only the preview opens the external profile.
 struct PersonLabel: View {
     let person: PersonIdentity
     var avatarSize: CGFloat = 16
@@ -86,10 +86,6 @@ struct PersonLabel: View {
     #if os(iOS)
     @State private var showsHandle = false
     #endif
-
-    private var profileURL: URL? {
-        RemotePerson(name: person.name, username: person.username).profileURL(on: sourceURL)
-    }
 
     var body: some View {
         if let name = person.displayName {
@@ -114,30 +110,25 @@ struct PersonLabel: View {
         HStack(spacing: 5) {
             if showsAvatar { PersonAvatar(url: person.avatarURL, size: avatarSize, initials: person.initials).accessibilityHidden(true) }
             Text(verbatim: showsHandleWhenUnnamed ? person.messageName ?? name : name)
+                #if os(macOS)
+                .foregroundStyle(Color.primary)
+                #endif
                 .lineLimit(nameLineLimit).multilineTextAlignment(.leading)
         }
         .opacity(contentOpacity)
     }
 
     @ViewBuilder private func labeled(_ name: String) -> some View {
-        #if os(macOS)
-        let help = Text(verbatim: person.handle ?? "")
-        Group {
-            if let profileURL {
-                Link(destination: profileURL) { content(name).foregroundStyle(Color.accentColor) }
-                    .buttonStyle(.borderless)
-                    .help(help)
-                    .accessibilityHint(Text(.Board.boardPersonOpenProfile))
-            } else {
-                content(name)
-                    .accessibilityElement(children: .ignore)
-                    .help(help)
+        if person.handle != nil {
+            #if os(macOS)
+            BoardBadgePopover {
+                content(name).contentShape(Rectangle())
+            } popover: {
+                PersonProfilePopover(person: person, sourceURL: sourceURL)
             }
-        }
-        .contentShape(Rectangle())
-        .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
-        #else
-        if let handle = person.handle {
+            .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
+            .accessibilityHint(Text(.Board.boardPersonUsernameHint))
+            #else
             Button { showsHandle = true } label: {
                 content(name).foregroundStyle(Color.accentColor)
                     .frame(minWidth: minimumTapSize, minHeight: minimumTapSize, alignment: .leading)
@@ -148,23 +139,60 @@ struct PersonLabel: View {
             .accessibilityLabel(Text(verbatim: person.accessibilityName ?? name))
             .accessibilityHint(Text(.Board.boardPersonUsernameHint))
             .popover(isPresented: $showsHandle) {
-                handlePopover(name, handle: handle)
+                PersonProfilePopover(person: person, sourceURL: sourceURL)
                     .presentationCompactAdaptation(.popover)
             }
+            #endif
         } else {
             content(name)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: name))
         }
-        #endif
+    }
+}
+
+struct PersonProfilePopover: View {
+    let person: PersonIdentity
+    let sourceURL: URL?
+
+    private var profileURL: URL? {
+        RemotePerson(name: person.name, username: person.username).profileURL(on: sourceURL)
     }
 
-    #if os(iOS)
-    private func handlePopover(_ name: String, handle: String) -> some View {
+    var body: some View {
+        if let handle = person.handle, let name = person.displayName {
+            #if os(macOS)
+            let title = name == handle || name == person.normalizedUsername ? nil : name
+            if let profileURL {
+                Link(destination: profileURL) {
+                    details(title, handle: handle).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: person.accessibilityName ?? handle))
+                .accessibilityHint(Text(.Board.boardPersonOpenProfile))
+                .contextMenu {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(handle, forType: .string)
+                    } label: {
+                        Label { Text(.Board.boardPersonCopyUsername) } icon: { Image(systemName: "doc.on.doc") }
+                    }
+                }
+            } else {
+                details(title, handle: handle).textSelection(.enabled)
+            }
+            #else
+            details(name, handle: handle)
+            #endif
+        }
+    }
+
+    private func details(_ name: String?, handle: String) -> some View {
         HStack(spacing: 10) {
             PersonAvatar(url: person.avatarURL, size: 36, initials: person.initials).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: name).font(.headline)
+                if let name { Text(verbatim: name).font(.headline) }
+                #if os(iOS)
                 if let profileURL {
                     Link(destination: profileURL) {
                         Label { Text(verbatim: handle) } icon: { Image(systemName: "arrow.up.right.square") }
@@ -174,19 +202,25 @@ struct PersonLabel: View {
                     .font(.callout.monospaced())
                     .accessibilityHint(Text(.Board.boardPersonOpenProfile))
                 } else {
-                    handleText(handle)
+                    handleText(handle).textSelection(.enabled)
                 }
+                #else
+                handleText(handle, primary: name == nil)
+                #endif
             }
+            #if os(macOS)
+            if profileURL != nil {
+                Image(systemName: "arrow.up.right.square").foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            #endif
         }
         .foregroundStyle(Color.primary)
         .padding(14)
     }
 
-    private func handleText(_ handle: String) -> some View {
-        Text(verbatim: handle).font(.callout.monospaced()).foregroundStyle(Color.secondary)
-            .textSelection(.enabled)
+    private func handleText(_ handle: String, primary: Bool = false) -> some View {
+        Text(verbatim: handle).font(.callout.monospaced()).foregroundStyle(primary ? Color.primary : Color.secondary)
     }
-    #endif
 }
 
 extension PersonIdentity {
@@ -229,7 +263,9 @@ struct PeopleMessageLabel: View {
                     PersonLabel(person: .init(person), showsAvatar: false, showsHandleWhenUnnamed: true,
                         showsViewerSuffix: true, nameLineLimit: nameLineLimit)
                         .fontWeight(.semibold)
+                        #if os(iOS)
                         .foregroundStyle(Color.accentColor)
+                        #endif
                     if index == 0, message.remainingCount > 0 { Text(verbatim: ",") }
                 }
             }

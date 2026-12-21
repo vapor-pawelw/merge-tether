@@ -75,7 +75,9 @@ struct MRIssueTag: View {
                 HStack(spacing: 6) {
                     Link(destination: url) { label.foregroundStyle(Color.accentColor) }
                         .buttonStyle(.plain)
+                        #if os(iOS)
                         .help(Text(verbatim: reference.projectPath ?? reference.label))
+                        #endif
                         .accessibilityIdentifier("mr.issues.link")
                     Spacer(minLength: 0)
                     CopyMergeRequestLinkButton(url: url, placement: .inline)
@@ -84,12 +86,10 @@ struct MRIssueTag: View {
                 label.foregroundStyle(.secondary)
                     .accessibilityIdentifier("mr.issues.reference")
             }
-            #if os(iOS)
             if let path = reference.projectPath {
                 Text(verbatim: path).font(.caption.monospaced()).foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            #endif
             if let title = issue.title {
                 Text(verbatim: title).foregroundStyle(.primary)
             }

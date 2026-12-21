@@ -155,12 +155,12 @@ private struct CommandCenterMRCardContent: View {
             repositoryPath: row.displayURL.gitLabProjectPath, contentOpacity: contentOpacity,
             draftTint: isDraft && finishedState == nil ? draftBadgeTint : nil)
         BoardCardButton(gitLabURL: row.displayURL, onActivate: onActivate) {
-            BoardCardTitle(title: row.displayTitle, repositoryPath: row.displayURL.gitLabProjectPath,
+            BoardCardTitle(title: row.displayTitle,
                 titleColor: !isDraft && isMuted ? .secondary : .primary)
                 .opacity(contentOpacity)
                 .contentShape(Rectangle())
         }
-        .help(Text(verbatim: "\(row.displayTitle)\n\(row.displayURL.gitLabProjectPath)\n") + Text(actionTitle))
+        .help(Text(verbatim: "\(row.displayTitle)\n") + Text(actionTitle))
         .accessibilityHint(moveButtons == nil ? Text(actionTitle) :
             Text(actionTitle) + Text(verbatim: ". ") + Text(.BoardActivity.reorderCard))
         .accessibilityActions { moveButtons }
@@ -729,19 +729,24 @@ struct BoardTodoRow: View {
                     BoardMRReferenceLine(iid: iid, projectID: todo.project.id, service: monitor.provider,
                         repositoryPath: repositoryPath, draftTint: isDraft ? .secondary : nil)
                 }
-                BoardCardButton(gitLabURL: todo.targetURL, onActivate: { showingDetails = true }) {
-                    if let title {
-                        BoardCardTitle(title: title, repositoryPath: repositoryPath, titleColor: isMuted ? .secondary : .primary)
-                    } else {
-                        ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername,
-                            repositoryPath: iid == nil ? repositoryPath : nil, service: monitor.provider)
-                            .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
-                            .multilineTextAlignment(.leading).lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    BoardCardButton(gitLabURL: todo.targetURL, onActivate: { showingDetails = true }) {
+                        if let title {
+                            BoardCardTitle(title: title, titleColor: isMuted ? .secondary : .primary)
+                        } else {
+                            ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername)
+                                .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                                .multilineTextAlignment(.leading).lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .help(Text(verbatim: todo.displayTitle))
+                    if iid == nil, !repositoryPath.isEmpty {
+                        BoardRepositoryButton(path: repositoryPath, service: monitor.provider)
+                            .lineLimit(2).truncationMode(.middle)
                     }
                 }
-                .help(Text(verbatim: "\(todo.displayTitle)\n\(todo.project.pathWithNamespace)"))
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if title != nil {
                 ActionDescriptionText(todo: todo, currentUsername: monitor.glab.currentUsername)
