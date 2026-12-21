@@ -18,7 +18,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     var showsStatusCard = false
     var textFont: Font = .subheadline
     /// Blockers the card already lists as requirements.
-    var coveredBlockers: Set<MergeRequestBlocker> = []
+    var coveredBlockers: [ManualMergeBlocker] = []
     /// Cards hide actions that would only show disabled while MergeTether is working.
     var hidesBlockedActions = false
     var highlightedSubmission: MergeSubmissionState? = nil
@@ -46,7 +46,7 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
          actionsBlocked: Bool = false, projectedControls: MRManualMergePresentation? = nil, onReviewFeedback: (() -> Void)? = nil, showsExplanations: Bool = true,
          showsReplySources: Bool = true,
          showsRecoveryActions: Bool = true, showsMergeAction: Bool = true, showsFeedbackVerification: Bool = true, showsStatusCard: Bool = false,
-         textFont: Font = .subheadline, coveredBlockers: Set<MergeRequestBlocker> = [],
+         textFont: Font = .subheadline, coveredBlockers: [ManualMergeBlocker] = [],
          hidesBlockedActions: Bool = false, highlightedSubmission: MergeSubmissionState? = nil,
          statusTopPadding: CGFloat = 0, statusOpacity: Double = 1,
          statusLayout: StatusLayout = EmptyModifier(),
@@ -91,11 +91,11 @@ struct MergeActionsView<StatusLayout: ViewModifier, StatusTrailer: View, Additio
     }
     private var hasDiscussionBlock: Bool { controls.hasDiscussionBlock }
     private var shownBlocker: ManualMergeBlocker? {
-        if case .prerequisite(let reason) = blocker, coveredBlockers.contains(reason) { return nil }
+        if let blocker, coveredBlockers.contains(blocker) { return nil }
         return blocker
     }
     private var showsDiscussionLine: Bool {
-        hasDiscussionBlock && blocker != .prerequisite(.discussions) && !coveredBlockers.contains(.discussions)
+        hasDiscussionBlock && blocker != .prerequisite(.discussions) && !coveredBlockers.contains(.prerequisite(.discussions))
     }
     private var working: Bool { pendingAction != nil }
     private var hidesActions: Bool { hidesBlockedActions && actionsBlocked && !working }

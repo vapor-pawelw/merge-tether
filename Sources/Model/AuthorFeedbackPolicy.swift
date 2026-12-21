@@ -45,6 +45,8 @@ struct AuthorFeedbackPolicy {
         var automaticResolutionSuppressed = false
         var waitingForHumanResolution: [String] = []
         var isOwnReviewFinding = false
+        /// A missing reply can also follow a rejected suggestion. Only an addressed note proves a fix.
+        var verifiedFixAwaitingReply = false
         var canResolve: Bool { state == .ready && discussionID != nil && !automaticResolutionSuppressed }
         var threadResolutionHandles: [String] {
             guard !automaticResolutionSuppressed, [.waitingAcceptance, .ready, .disabled].contains(state) else { return [] }
@@ -247,6 +249,8 @@ struct AuthorFeedbackPolicy {
         }
         return findings.map { finding in
             var result = finding
+            result.verifiedFixAwaitingReply = finding.state == .needsReply && missingReplies == [finding.id]
+                && verdicts[finding.id]?.state == .addressed
             result.automaticResolutionSuppressed = finding.automaticResolutionSuppressed || discussions.contains { discussion in
                 (discussion.id == finding.discussionID || discussion.notes.contains { $0.id == finding.id })
                     && discussion.notes.contains { $0.author.map { excluded.contains($0.id) } == true }

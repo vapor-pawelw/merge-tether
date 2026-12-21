@@ -101,7 +101,11 @@ On the Mac, a blocked run can offer an agent-suggested recovery when it has a co
 
 The worker can offer a one-commit hook exception when a local Checkstyle hook is the sole blocker, the repository permits the exception, and each violation was inherited unchanged from either parent of the staged merge. It checks both current branch heads and verifies the exact staged tree. After confirmation, it repeats those checks before committing and uses the existing conflict-push permission.
 
-MR cards on Mac, iPhone and iPad highlight the current automation step. A checkmark marks a known earlier event for this MR, such as a new commit or a completed review of the current commit. A dotted line leads to the next check or a conditional action. **Your turn** means the workflow needs a decision. A card can show just two steps. Idle and finished requests, paused automation, failed refreshes and multiple independent merge requirements keep their individual status or warnings.
+MR cards on Mac, iPhone and iPad highlight the current automation step. A checkmark marks a known earlier event for this MR, such as a new commit or a completed review of the current commit. A red cross marks a failure or conflict. A dotted line leads to the next check or a conditional action. **Your turn** means the workflow needs a decision. A card can show just two steps. Idle and finished requests, paused automation, failed refreshes and multiple independent merge requirements keep their individual status or warnings.
+
+**Needs verification** shows how many comments are waiting for a check. **Verifying** appears while the check runs. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
+
+On **Reviewing**, the timeline can show a manual review, a wait for the author's reply in your open threads, or a wait for other approvals after yours. On **Mine**, it can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
 
 When a decision or warning already counts every unpublished draft, the card omits the repeated total. If some drafts qualify for automatic handling, the card can show both the number that need your review and the total. It still names people waiting for a reply.
 

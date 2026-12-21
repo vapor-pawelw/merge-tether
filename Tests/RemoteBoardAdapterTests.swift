@@ -41,10 +41,18 @@ import MergeTetherRemote
         }
         if scenario == "unchecked" {
             #expect(card.detail == "4 comments still need verification before automatic publication.")
-            #expect(text.steps == nil && text.nextStep == nil)
+            #expect(text.steps == ["Drafts saved", "4 comments"])
+            #expect(text.timelineStyle?.badge == "Needs verification")
+            #expect(text.timelineStyle?.replaces == [.attention])
+            #expect(text.nextStep == nil)
             #expect(!card.actions.contains { $0.kind == .publish })
         }
-        if scenario == "paused" || scenario == "duplicate" {
+        if scenario == "duplicate" {
+            #expect(text.steps == ["Reply published", "1 duplicate draft"])
+            #expect(text.timelineStyle?.replaces == [.attention])
+            #expect(!card.actions.contains { $0.kind == .publish })
+        }
+        if scenario == "paused" {
             #expect(text.steps == nil && text.nextStep == nil)
         }
     }

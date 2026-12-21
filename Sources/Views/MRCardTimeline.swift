@@ -9,6 +9,7 @@ struct MRCardTimeline: View {
     let startedAt: Date?
 
     @ScaledMetric(relativeTo: .caption) private var columnWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .caption) private var verificationSideWidth: CGFloat = 78
     @ScaledMetric(relativeTo: .caption) private var badgeHeight: CGFloat = 20
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
@@ -18,6 +19,7 @@ struct MRCardTimeline: View {
             if typeSize < .xxLarge {
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(steps.indices, id: \.self) { index in
+                        let width = style.needsVerification == true && index != current ? verificationSideWidth : columnWidth
                         VStack(spacing: 4) {
                             HStack(spacing: 5) {
                                 connector(to: index)
@@ -26,7 +28,7 @@ struct MRCardTimeline: View {
                             }
                             .frame(height: badgeHeight)
                             caption(index).multilineTextAlignment(.center).padding(.horizontal, 3)
-                                .frame(minWidth: columnWidth, idealWidth: columnWidth, maxWidth: .infinity)
+                                .frame(minWidth: width, idealWidth: width, maxWidth: .infinity)
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(spokenStep(index))
@@ -72,7 +74,7 @@ struct MRCardTimeline: View {
         return Line()
             .stroke(style: .init(lineWidth: 1, dash: completed ? [] : [3, 3]))
             .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 1, maxHeight: 1)
-            .foregroundStyle(completed ? Color.green : Color.secondary)
+            .foregroundStyle(completed ? previousTint : Color.secondary)
             .opacity(steps.indices.contains(index) && index != 0 ? 0.6 : 0)
     }
 
@@ -92,8 +94,8 @@ struct MRCardTimeline: View {
             .background(tint.opacity(0.13), in: Capsule())
             .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
         } else if index < current {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.callout.weight(.semibold)).foregroundStyle(.green)
+            Image(systemName: style.previousFailure == nil ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .font(.callout.weight(.semibold)).foregroundStyle(previousTint)
         } else {
             Circle().strokeBorder(style: .init(lineWidth: 1.25, dash: [3, 2]))
                 .frame(width: 14, height: 14).foregroundStyle(.secondary)
@@ -109,12 +111,14 @@ struct MRCardTimeline: View {
 
     private var symbol: String {
         switch style.phase {
-        case .action: "person.fill"
+        case .action: style.needsVerification == true ? "exclamationmark.circle.fill" : "person.fill"
         case .active, .queued, .waiting: "clock"
         case .paused: "pause.fill"
         case .failed: "exclamationmark.triangle.fill"
         }
     }
+
+    private var previousTint: Color { style.previousFailure == nil ? .green : .red }
 
     private var tint: Color {
         switch style.phase {

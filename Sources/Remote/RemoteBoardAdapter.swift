@@ -707,7 +707,7 @@ import MergeTetherRemote
 
     private static func mergePresentation(_ original: RemoteCard, item: MergeRequestAttentionMonitor.Item,
                                           controls: MRManualMergePresentation, waitingStatus: MRWaitingStatus?,
-                                          explainedBlockers: Set<MergeRequestBlocker> = []) -> RemoteCard {
+                                          explainedBlockers: [ManualMergeBlocker] = []) -> RemoteCard {
         guard item.isAuthored, let request = item.mergeRequest, request.isOpen else { return original }
         let checked = controls.status
         var state = original.presentation?.statusContext ?? .init()
@@ -747,7 +747,7 @@ import MergeTetherRemote
         if card.presentation?.working == true || state.refreshFailureHelp != nil {
             return card
         }
-        if case .prerequisite(let reason) = blocker, explainedBlockers.contains(reason) { return card }
+        if explainedBlockers.contains(blocker) { return card }
         let dependencyHold = waitingStatus?.hasCurrentDependencyHold == true
             && checked?.request.detailedMergeStatus == .mergeRequestBlocked
         let knownMergeFailure = checked?.blockers.contains { reason in
@@ -1181,9 +1181,10 @@ import MergeTetherRemote
             ?? (model.row.isDraft ? String(localized: .Menu.menuMrDraftBadge) : nil)
         let chain = decisionHoldsWork ? nil : model.stepChain
         let chips: [RemoteCardChip] = model.chips.map {
-            .init(title: String(localized: $0.title), symbol: $0.symbol, timelineElement: $0.timelineElement)
+            .init(title: String(localized: $0.title), symbol: $0.symbol, timelineElement: $0.timelineElement,
+                  timelineFailure: $0.timelineFailure)
         }
-        let pendingDrafts = model.cardPendingDrafts
+        let pendingDrafts = model.pendingDrafts(for: chain?.style)
         let repository = card.project.split(separator: "/").last ?? Substring(card.project)
         let retryCTA: RemoteCardCTA? = model.showsRunAlongsideRetry
             ? .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewRun), destination: .assistantRuns) : nil

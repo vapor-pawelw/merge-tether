@@ -29,6 +29,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
       }
     },
+    "authorReply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Author’s reply"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
+      }
+    },
+    "autoPublishIfEligible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Auto-publish if eligible"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Publikacja, jeśli można"}}
+      }
+    },
     "awaitingReply": {
       "extractionState": "manual",
       "localizations": {
@@ -57,11 +71,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Po sukcesie sprawdzę scalenie"}}
       }
     },
+    "checkFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check failed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Błąd weryfikacji"}}
+      }
+    },
     "checkMerge": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Check merge requirements"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie warunków scalenia"}}
+      }
+    },
+    "checkReadiness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check readiness"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie gotowości"}}
       }
     },
     "checkResult": {
@@ -76,6 +104,64 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Check review"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie review"}}
+      }
+    },
+    "checksPassed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Checks passed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Warunki spełnione"}}
+      }
+    },
+    "ciFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "CI failed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Błąd CI"}}
+      }
+    },
+    "comments.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld comment"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld comments"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld komentarz"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld komentarze"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld komentarzy"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Komentarze (%lld)"}}
+            }
+          }
+        }
+      }
+    },
+    "commentsPublished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Comments published"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Opublikowano komentarze"}}
+      }
+    },
+    "confirmHandoff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Confirm handoff"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Potwierdź przekazanie"}}
+      }
+    },
+    "confirmReadiness": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Confirm readiness"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Potwierdź gotowość"}}
       }
     },
     "conflicts": {
@@ -99,6 +185,36 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zmiana w dyskusji"}}
       }
     },
+    "draftsSaved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Drafts saved"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zapisano szkice"}}
+      }
+    },
+    "duplicateDrafts.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld duplicate draft"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld duplicate drafts"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld powtórzony szkic"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld powtórzone szkice"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld powtórzonych szkiców"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Powtórzone szkice (%lld)"}}
+            }
+          }
+        }
+      }
+    },
     "failedCI": {
       "extractionState": "manual",
       "localizations": {
@@ -120,11 +236,32 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Praca nad uwagami"}}
       }
     },
+    "feedbackChecked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Feedback checked"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzono uwagi"}}
+      }
+    },
+    "fixVerified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Fix verified"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Potwierdzono poprawkę"}}
+      }
+    },
     "inspectCI": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Investigate failure"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź przyczynę"}}
+      }
+    },
+    "investigateCI": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Investigate CI"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Analiza błędu CI"}}
       }
     },
     "manualApproval": {
@@ -134,11 +271,32 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Ręczne zatwierdzenie"}}
       }
     },
+    "mergeConflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Merge conflict"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Konflikt przy scalaniu"}}
+      }
+    },
+    "mergeDecision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Merge decision"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Decyzja o scaleniu"}}
+      }
+    },
     "mergeRequested": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Merge requested"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Zlecono scalenie"}}
+      }
+    },
+    "needsVerification": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Needs verification"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Do weryfikacji"}}
       }
     },
     "newCommit": {
@@ -169,6 +327,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Teraz"}}
       }
     },
+    "otherApprovals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Other approvals"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pozostałe zatwierdzenia"}}
+      }
+    },
     "paused": {
       "extractionState": "manual",
       "localizations": {
@@ -188,6 +353,55 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Queued"}},
         "pl": {"stringUnit": {"state": "translated", "value": "W kolejce"}}
+      }
+    },
+    "readyToQueue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Ready to queue"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Można dodać do kolejki"}}
+      }
+    },
+    "recheckMR": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Recheck MR"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponowna kontrola MR"}}
+      }
+    },
+    "replyPublished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reply published"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź opublikowana"}}
+      }
+    },
+    "replyTo.%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reply to %@"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedz · %@"}}
+      }
+    },
+    "requestReReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Request re-review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Prośba o ponowne review"}}
+      }
+    },
+    "retry.%lld.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Retry %1$lld of %2$lld"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponowienie %1$lld z %2$lld"}}
+      }
+    },
+    "retryVerification": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Retry verification"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponów weryfikację"}}
       }
     },
     "review": {
@@ -234,6 +448,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Review, jeśli potrzebne"}}
       }
     },
+    "reviewIssue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review issue"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź problem"}}
+      }
+    },
     "reviewReadiness": {
       "extractionState": "manual",
       "localizations": {
@@ -253,6 +474,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "CI running"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Trwa CI"}}
+      }
+    },
+    "runStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Run stopped"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zadanie przerwane"}}
       }
     },
     "updatedTarget": {
@@ -283,6 +511,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Analiza uwag"}}
       }
     },
+    "verifying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Verifying"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja"}}
+      }
+    },
     "waitForAgent": {
       "extractionState": "manual",
       "localizations": {
@@ -295,6 +530,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Waiting"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Czekam"}}
+      }
+    },
+    "youApproved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You approved"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twoje zatwierdzenie"}}
       }
     },
     "yourTurn": {

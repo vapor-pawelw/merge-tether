@@ -3871,7 +3871,8 @@ import MergeTetherRemote
         default: #expect(card.cardNextStep == "Discussion content changed")
         }
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(observed, account: "me@host"), model: card)
-        #expect(phone.boardNextStep == card.cardNextStep)
+        #expect(phone.visibleNextStep == card.cardNextStep)
+        #expect(phone.boardNextStep == (scenario == "edited" ? nil : card.cardNextStep))
         if scenario != "edited" { #expect(phone.primaryCTA?.destination == .discussions) }
         #expect(harness.monitor.personalApprovalAction(for: row) == .approve)
         #expect(harness.log("approve.log").isEmpty)

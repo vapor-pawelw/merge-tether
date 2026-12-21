@@ -7,15 +7,17 @@ extension MRCardPresentation {
         let enabled: Bool
         let approval: Bool
         let merge: Bool
+        let publication: Bool
 
-        init(enabled: Bool, approval: Bool = false, merge: Bool = false) {
+        init(enabled: Bool, approval: Bool = false, merge: Bool = false, publication: Bool = false) {
             self.enabled = enabled
             self.approval = approval
             self.merge = merge
+            self.publication = publication
         }
 
         @MainActor
-        init(row: MergeRequestBoardSnapshot.Row, target: MRAutomationScope.Target?, settings: SettingsManager) {
+        init(row: MergeRequestBoardSnapshot.Row, target: MRAutomationScope.Target?, settings: SettingsManager, viewerID: Int?) {
             guard let target, settings.automaticActionsAllowed, settings.permitsBoardAutomation(row.displayURL, target: target),
                   settings.hasConfiguredAutomation(for: target),
                   settings.configuredAutomation.scope.resolve(target, isDraft: row.isDraft).active else {
@@ -26,8 +28,16 @@ extension MRCardPresentation {
                 guard let request = row.displayRequest else { return false }
                 return settings.permitsAutomaticAction(action, for: request, target: target, ignoringGlobalSuspension: true)
             }
+            func mayPublishDrafts() -> Bool {
+                guard !row.item.drafts.isEmpty, let request = row.displayRequest, let viewerID,
+                      permits(.commentPublication), row.item.duplicateDraftIDs.isEmpty else { return false }
+                let policy = settings.publicationPolicy(for: target)
+                return row.item.drafts.allSatisfy {
+                    policy.couldAllow($0, request: request, userID: viewerID, host: target.host)
+                }
+            }
             self.init(enabled: true, approval: !row.item.isAuthored && permits(.approval),
-                      merge: row.item.isAuthored && permits(.merge))
+                      merge: row.item.isAuthored && permits(.merge), publication: mayPublishDrafts())
         }
     }
 
@@ -40,7 +50,10 @@ extension MRCardPresentation {
 
         init?(_ phase: RemoteCardStepStyle.Phase, _ title: LocalizedStringResource,
               previous: LocalizedStringResource? = nil, next: LocalizedStringResource? = nil,
-              badge: LocalizedStringResource? = nil, replaces: [RemoteCardStepStyle.Element] = [.status]) {
+              badge: LocalizedStringResource? = nil, time: Date? = nil,
+              replaces: [RemoteCardStepStyle.Element] = [.status],
+              previousFailure: RemoteCardStepStyle.PreviousFailure? = nil,
+              needsVerification: Bool = false, showsNextStep: Bool = false) {
             guard previous != nil || next != nil else { return nil }
             steps = [previous, title, next].compactMap { $0 }
             current = previous == nil ? 0 : 1
@@ -52,7 +65,9 @@ extension MRCardPresentation {
             case .paused: .AutomationTimeline.paused
             case .failed: .AutomationTimeline.failure
             }
-            style = .init(phase: phase, badge: String(localized: badge ?? defaultBadge), replaces: replaces)
+            let label = time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge ?? defaultBadge)
+            style = .init(phase: phase, badge: label, replaces: replaces,
+                          previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep)
         }
     }
 
@@ -62,12 +77,17 @@ extension MRCardPresentation {
     }
 
     /// Keep independent merge blockers visible even when the main action has a timeline.
-    func explainedBlockers(_ style: RemoteCardStepStyle?) -> Set<MergeRequestBlocker> {
-        var result: Set<MergeRequestBlocker> = []
-        if let human = humanAction, human.draftCountInMessage != nil || human.kind == .commentReview {
-            result.formUnion([.unpublishedDrafts, .commentReview])
+    func explainedBlockers(_ style: RemoteCardStepStyle?) -> [ManualMergeBlocker] {
+        var result: [ManualMergeBlocker] = []
+        if displayedDraftCount(for: style) != nil || humanAction?.kind == .commentReview {
+            result += [.prerequisite(.unpublishedDrafts), .prerequisite(.commentReview)]
         }
-        if style?.replaces.contains(.pipeline) == true { result.insert(.pipeline) }
+        if style?.replaces.contains(.pipeline) == true { result.append(.prerequisite(.pipeline)) }
+        if style?.previousFailure == .conflict { result.append(.prerequisite(.conflicts)) }
+        if style?.previousFailure == .pipeline { result.append(.pipelineHandoff) }
+        if style?.replaces.contains(.attention) == true, humanAction?.kind == .feedback {
+            result.append(.feedback(.reply))
+        }
         return result
     }
 
@@ -92,7 +112,9 @@ extension MRCardPresentation {
                          badge: assistant.displayName)
         case .working(.automaticReview, _, _):
             if case .drafts = reviewingContext.status {
-                return .init(.active, .AutomationTimeline.verifyDrafts, previous: completedTask, next: afterComments)
+                if row.item.aiOriginChecking || row.item.draftProofRecoveryChecking { return checkSteps }
+                return .init(.queued, .AutomationTimeline.verifyDrafts, previous: completedTask,
+                             next: timelinePolicy.publication ? .AutomationTimeline.autoPublishIfEligible : afterComments)
             }
             return .init(.queued, .AutomationTimeline.waitForAgent, previous: reviewTrigger,
                          next: .AutomationTimeline.review, replaces: reviewReplacements)
@@ -104,6 +126,10 @@ extension MRCardPresentation {
             if let stage = mergeStage {
                 return .init(.waiting, stage.title, previous: .AutomationTimeline.mergeRequested,
                              replaces: [.status, .mergeStage])
+            }
+            if boardPrimary == .merge { return mergeDecisionSteps }
+            if reviewingContext.status == .reviewNeeded, reviewingContext.nextStep == .runReview {
+                return manualReviewSteps(reasons: timelineReviewReasons)
             }
             return waitingSteps
         }
@@ -127,8 +153,10 @@ extension MRCardPresentation {
         return nil
     }
 
-    private var reviewTrigger: LocalizedStringResource? {
-        switch timelineReviewReasons.first {
+    private var reviewTrigger: LocalizedStringResource? { trigger(for: timelineReviewReasons.first) }
+
+    private func trigger(for reason: ReviewLaunchReason?) -> LocalizedStringResource? {
+        switch reason {
         case .headChanged: .AutomationTimeline.newCommit
         case .authorReplied: .AutomationTimeline.authorReplied
         case .discussionsChanged: .AutomationTimeline.discussionsChanged
@@ -178,6 +206,9 @@ extension MRCardPresentation {
     private var checkSteps: StepChain? {
         let item = row.presented
         guard !row.hasIndependentStoppedWork, !isRefreshingAttention || busy else { return nil }
+        if item.draftProofRecoveryChecking, item.draftCount > 0, !item.aiOriginChecking {
+            return verificationSteps(count: item.draftCount, phase: .active)
+        }
         if item.draftProofRecoveryChecking || item.aiOriginChecking {
             return .init(.active, item.aiOriginChecking ? .AutomationProgress.progressAIAssistance : .AutomationTimeline.verifyDrafts,
                          previous: completedTask, next: .AutomationTimeline.checkResult, badge: assistant.displayName)
@@ -201,6 +232,39 @@ extension MRCardPresentation {
     private func attentionSteps(_ human: MRHumanAction) -> StepChain? {
         let item = row.presented
         switch human.kind {
+        case .uncheckedDrafts:
+            guard let count = human.draftCountInMessage else { return nil }
+            return verificationSteps(count: count, phase: .action)
+        case .verificationFailure:
+            guard human.action == .retryDraftVerification, human.summary == nil, !item.draftProofRecoveryReadFailure,
+                  item.draftCount > 0 else { return nil }
+            return verificationSteps(count: item.draftCount, phase: .failed)
+        case .duplicateDrafts:
+            guard let count = human.draftCountInMessage, count == item.duplicateDraftIDs.count else { return nil }
+            return .init(.action, .AutomationTimeline.duplicateDrafts(count), previous: .AutomationTimeline.replyPublished,
+                         replaces: [.attention])
+        case .blockedRun, .interruptedRun:
+            guard let plan = scheduledRetry, let job = human.retryJob, job.id == plan.parentJobID,
+                  let head = row.displayRequest?.sha, !head.isEmpty, job.expectedHeadSHA == head,
+                  job.mergeRequestURL == row.displayURL, !row.obsoletePipelineJobIDs.contains(job.id) else { return nil }
+            return .init(.queued, .AutomationTimeline.retry(plan.attempt, AssistantAutomaticRetryPolicy.maximumRetries),
+                         previous: .AutomationTimeline.runStopped, next: .AutomationTimeline.recheckMR, time: plan.dueAt,
+                         replaces: human.summary == nil ? [.attention] : [], previousFailure: .run)
+        case .feedback:
+            return verifiedReplySteps(human)
+        case .reviewDecision:
+            guard item.isAuthored, human.action == .reviewDecision, item.canConfirmReReview,
+                  item.reReviewReadiness == .manual, !item.reReviewUnconfirmed,
+                  human.summary == nil, human.detail == nil, boardPrimary == .workflow else { return nil }
+            return .init(.action, .AutomationTimeline.confirmReadiness, previous: .AutomationTimeline.feedbackChecked,
+                         next: .AutomationTimeline.requestReReview, replaces: [.attention])
+        case .pipelineHandoff:
+            guard item.isAuthored, hasCurrentCIFailure, !item.hasConflict,
+                  row.displayRequest?.hasMergeConflict != true else { return nil }
+            return .init(.action, .AutomationTimeline.confirmHandoff, previous: .AutomationTimeline.ciFailed,
+                         next: .AutomationTimeline.investigateCI, replaces: [.attention, .pipeline], previousFailure: .pipeline)
+        case .merge:
+            return mergeDecisionSteps
         case .publication:
             guard let count = human.draftCountInMessage else { return nil }
             let title: LocalizedStringResource = human.summary == nil ? .AutomationTimeline.reviewDrafts(count) : .AutomationTimeline.reviewComments
@@ -218,15 +282,102 @@ extension MRCardPresentation {
                 ? .AutomationTimeline.noFindings : .AutomationTimeline.review
             return .init(.action, .AutomationTimeline.manualApproval, previous: previous,
                          replaces: [.attention])
-        case .intent where human.action == .reviewIssue && item.failedPipeline && !item.hasConflict && !row.clearedPipelineFailure:
-            return .init(.failed, .AutomationTimeline.failedCI, next: .AutomationTimeline.inspectCI,
-                         replaces: [.attention, .pipeline])
+        case .intent:
+            return intentSteps(human)
+        case .setupAssistant: return nil
+        }
+    }
+
+    private func verificationSteps(count: Int, phase: RemoteCardStepStyle.Phase) -> StepChain? {
+        let previous = completedTask ?? (row.item.draftCount >= count ? .AutomationTimeline.draftsSaved : nil)
+        let next: LocalizedStringResource? = timelinePolicy.publication && row.item.draftCount >= count
+            ? .AutomationTimeline.autoPublishIfEligible : nil
+        let title: LocalizedStringResource = .AutomationTimeline.comments(count)
+        switch phase {
+        case .action:
+            return .init(.action, title, previous: previous, next: next, badge: .AutomationTimeline.needsVerification,
+                         replaces: [.attention], needsVerification: true)
+        case .active:
+            return .init(.active, title, previous: previous, next: next ?? .AutomationTimeline.checkResult,
+                         badge: .AutomationTimeline.verifying)
+        case .failed:
+            return .init(.failed, title, previous: previous, next: .AutomationTimeline.retryVerification,
+                         badge: .AutomationTimeline.checkFailed, replaces: [.attention])
         default: return nil
         }
     }
 
+    private func manualReviewSteps(reasons: [ReviewLaunchReason]) -> StepChain? {
+        guard allowsRemoval, !row.item.isAuthored, assistantReady, boardPrimary == .workflow,
+              !row.hasIndependentStoppedWork, !reasons.contains(.retryReview) else { return nil }
+        let previous = reasons.count == 1 ? trigger(for: reasons.first) : nil
+        var replaces: [RemoteCardStepStyle.Element] = [.status]
+        if humanAction != nil { replaces.append(.attention) }
+        if previous != nil { replaces.append(.launchReason) }
+        return .init(.action, .AutomationTimeline.review, previous: previous, next: .AutomationTimeline.checkResult,
+                     replaces: replaces, showsNextStep: previous == nil && reviewActionReason != nil)
+    }
+
+    private var mergeDecisionSteps: StepChain? {
+        guard !row.isEligibleForAutomaticMerge, boardPrimary == .merge,
+              let action = mergeControls.action, automaticMergePolicyHold == nil,
+              !row.hasIndependentStoppedWork, !row.item.reReviewUnconfirmed else { return nil }
+        return .init(.action, .AutomationTimeline.mergeDecision, previous: action == .mergeNow
+                     ? .AutomationTimeline.checksPassed : .AutomationTimeline.readyToQueue,
+                     replaces: humanAction == nil ? [.status] : [.attention])
+    }
+
+    private func verifiedReplySteps(_ human: MRHumanAction) -> StepChain? {
+        guard human.action == .handleFeedback, let request = row.displayRequest,
+              let status = row.item.verifiedFeedback.assessment, status.phase == .complete,
+              let finding = status.primaryFinding, finding.verifiedFixAwaitingReply, finding.manualDecision == nil,
+              finding.sourceNoteID == human.sourceNoteID, status.replyNoteIDs == [finding.id], status.codeReviewRequests.isEmpty,
+              !finding.reviewerUsername.isEmpty, !row.item.requiresDiscussionRecheck else { return nil }
+        let people = request.personDirectory(approvals: row.displayItem.approvalProgress, notes: row.item.feedback)
+        let name = people.displayName(username: finding.reviewerUsername)
+        return .init(.action, .AutomationTimeline.replyTo(name), previous: .AutomationTimeline.fixVerified,
+                     next: .AutomationTimeline.checkReadiness, replaces: [.attention])
+    }
+
+    private var hasCurrentCIFailure: Bool {
+        guard !row.clearedPipelineFailure else { return false }
+        guard let pipeline = row.currentPipelineRequest?.headPipeline else { return row.presented.failedPipeline }
+        return pipeline.status == .failed && (pipeline.sha == nil || pipeline.sha == row.displayRequest?.sha)
+    }
+
+    private func intentSteps(_ human: MRHumanAction) -> StepChain? {
+        let item = row.presented
+        if let intent = human.retryIntent {
+            guard intent.state == .pending, !intent.isDeferredReview, intent.error == nil,
+                  intent.request.webURL == row.displayURL, intent.headSHA == row.displayRequest?.sha else { return nil }
+            if intent.kind == .review { return manualReviewSteps(reasons: intent.reviewLaunchReasons) }
+            guard intent.kind == .conflict else { return nil }
+        } else if human.action != .reviewIssue { return nil }
+        if item.hasConflict || row.displayRequest?.hasMergeConflict == true {
+            guard !item.failedPipeline, !hasCurrentCIFailure, !item.needsPipelineHandoff,
+                  row.displayRequest?.mergeTrainConflict == nil, row.displayRequest?.mergeTrainEvidenceUnavailable != true,
+                  mergeControls.status?.blockers.contains(.conflictTaskFailed) != true else { return nil }
+            let resolves = human.retryIntent?.kind == .conflict
+            return .init(.action, resolves ? .AutomationTimeline.conflicts : .AutomationTimeline.reviewIssue,
+                         previous: .AutomationTimeline.mergeConflict, next: resolves ? .AutomationTimeline.verifyChanges : nil,
+                         replaces: [.attention], previousFailure: .conflict)
+        }
+        guard human.action == .reviewIssue, hasCurrentCIFailure else { return nil }
+        return .init(.failed, .AutomationTimeline.failedCI, next: .AutomationTimeline.inspectCI,
+                     replaces: [.attention, .pipeline])
+    }
+
     private var waitingSteps: StepChain? {
         guard !row.hasIndependentStoppedWork else { return nil }
+        if !row.item.isAuthored, reviewingContext.approvalFindingBlock == nil,
+           !row.item.requiresCommentReview, row.item.drafts.isEmpty {
+            if reviewingContext.awaitingOtherApprovals, MRWaitingStatus.awaitsApprovals(row.displayItem.approvalProgress) {
+                return .init(.waiting, .AutomationTimeline.otherApprovals, previous: .AutomationTimeline.youApproved)
+            }
+            if reviewingContext.awaitingAuthorReply {
+                return .init(.waiting, .AutomationTimeline.authorReply, previous: .AutomationTimeline.commentsPublished)
+            }
+        }
         // An open thread can also be shown after an ordinary review without a no-objections verdict.
         if !row.item.isAuthored, row.presented.reviewingProgress == .waitingForOtherDiscussions,
            reviewingContext.status == .waitingForOtherDiscussions,

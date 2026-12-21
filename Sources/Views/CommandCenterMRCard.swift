@@ -68,8 +68,8 @@ private struct CommandCenterMRCardContent: View {
     private var busy: Bool { presentation.busy }
     private var humanAction: MRHumanAction? { presentation.humanAction }
     private var covered: [RemoteCardStepStyle.Element] { chain?.style.replaces ?? [] }
-    private var coveredBlockers: Set<MergeRequestBlocker> {
-        presentation.explainedBlockers(chain?.style).union(shownRequirements?.coveredBlockers ?? [])
+    private var coveredBlockers: [ManualMergeBlocker] {
+        presentation.explainedBlockers(chain?.style) + (shownRequirements?.coveredBlockers.map(ManualMergeBlocker.prerequisite) ?? [])
     }
 
     private var contentOpacity: Double { isDraft ? 0.5 : 1 }
@@ -85,7 +85,8 @@ private struct CommandCenterMRCardContent: View {
                     actionsBlocked: presentation.actionsBlocked || isStarting || finishingCommentReview,
                     projectedControls: presentation.mergeControls,
                     onReviewFeedback: { openAttention(.feedback) },
-                    showsExplanations: false, showsRecoveryActions: false,
+                    showsExplanations: false, showsReplySources: !coveredBlockers.contains(.feedback(.reply)),
+                    showsRecoveryActions: false,
                     showsMergeAction: presentation.boardPrimary == .merge, textFont: .callout,
                     coveredBlockers: coveredBlockers,
                     hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission,
@@ -247,6 +248,9 @@ private struct CommandCenterMRCardContent: View {
                                                                     intents: monitor.settings.mrActionIntents) {
                         Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    } else if chain.style.showsNextStep == true, let reason = presentation.cardNextStep {
+                        Text(verbatim: reason).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else if decisions.primary?.holdsWork != true, let nextStep = presentation.cardNextStep {
                     let explainsStatus = neutralStatus != nil && presentation.nextStepExplainsReviewStatus
@@ -270,7 +274,7 @@ private struct CommandCenterMRCardContent: View {
                 .lineLimit(3)
                 .help(Text(verbatim: presentation.message))
         }
-        if let drafts = presentation.cardPendingDrafts {
+        if let drafts = presentation.pendingDrafts(for: chain?.style) {
             Label {
                 Group {
                     if let message = drafts.peopleMessage { PeopleMessageLabel(message: message) }

@@ -20,6 +20,7 @@ struct MRCardPresentation {
         let title: LocalizedStringResource
         let symbol: String
         var timelineElement: RemoteCardStepStyle.Element?
+        var timelineFailure: RemoteCardStepStyle.PreviousFailure?
     }
     enum MergeStage: Equatable {
         case merging, inTrain, queued
@@ -141,8 +142,9 @@ struct MRCardPresentation {
     let cardActivity: CardActivity
     let timelinePolicy: TimelinePolicy
     let timelineReviewReasons: [ReviewLaunchReason]
+    private(set) var scheduledRetry: AssistantAutomaticRetryPolicy.Plan?
     private let workerStartedAt: Date?
-    private let automaticMergePolicyHold: LocalizedStringResource?
+    let automaticMergePolicyHold: LocalizedStringResource?
     private var item: MergeRequestAttentionMonitor.ItemPresentation { row.presented }
     private var finishedState: MergeRequestFinishedState? { .init(row.displayRequest) }
 
@@ -252,7 +254,12 @@ struct MRCardPresentation {
             showsAutomaticMergePolicyHold: showsAutomaticMergePolicyHold,
             hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
             workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries,
-            timelinePolicy: .init(row: row, target: target, settings: monitor.settings), workflows: input.workflowEntries)
+            timelinePolicy: .init(row: row, target: target, settings: monitor.settings,
+                                  viewerID: monitor.glab.authenticatedUserID), workflows: input.workflowEntries)
+        if let job = row.latestJob, job.key.automationTarget == target, row.stoppedJobNeedsAttention,
+           job.accountUserID == nil || job.accountUserID == monitor.glab.authenticatedUserID {
+            scheduledRetry = monitor.automaticRetryCoordinator?.scheduledPlan(for: job)
+        }
     }
 
     var mergeStage: MergeStage? {
@@ -370,9 +377,17 @@ struct MRCardPresentation {
         humanAction?.draftPublicationShortcut(for: item.drafts)
     }
 
-    var cardPendingDrafts: MRPendingDraftsSummary? {
+    func pendingDrafts(for style: RemoteCardStepStyle?) -> MRPendingDraftsSummary? {
         guard finishedState == nil, !working else { return nil }
-        return .init(item: row.item, countAlreadyShown: humanAction?.draftCountInMessage)
+        return .init(item: row.item, countAlreadyShown: displayedDraftCount(for: style))
+    }
+
+    func displayedDraftCount(for style: RemoteCardStepStyle?) -> Int? {
+        let human = humanAction
+        if human?.kind == .verificationFailure, style?.replaces.contains(.attention) == true {
+            return item.draftCount
+        }
+        return human?.draftCountInMessage
     }
 
     var confirmationOffers: ConfirmationOffers {
@@ -544,7 +559,7 @@ struct MRCardPresentation {
     }
     func chips(for timeline: RemoteCardStepStyle?) -> [Chip] {
         guard let timeline else { return chips }
-        return chips.filter { !timeline.covers($0.timelineElement) }
+        return chips.filter { !timeline.covers($0.timelineElement, failure: $0.timelineFailure) }
     }
 
     var chips: [Chip] {
@@ -553,7 +568,7 @@ struct MRCardPresentation {
         if row.displayRequest?.mergeTrainConflict != nil {
             result.append(.init(title: .MergeActions.mergeActionsTrainRebaseConflict, symbol: "arrow.triangle.branch"))
         } else if row.displayRequest?.hasMergeConflict == true || (row.evidenceMatchesCatalogContext && item.hasConflict) {
-            result.append(.init(title: .Board.boardCompactConflict, symbol: "arrow.triangle.branch"))
+            result.append(.init(title: .Board.boardCompactConflict, symbol: "arrow.triangle.branch", timelineFailure: .conflict))
         }
         let pipeline = row.currentPipelineRequest?.headPipeline
         if let pipeline,

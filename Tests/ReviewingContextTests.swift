@@ -142,7 +142,9 @@ struct ReviewingContextTests {
         #expect(item.mergeRequest?.sha == request.sha)
         #expect(card.reviewingContext.nextStep == .runReview)
         #expect(card.nextStep == "Discussion content changed")
-        #expect(phone.boardNextStep == card.nextStep)
+        #expect(phone.presentation?.steps == ["Discussion changed", "Code review", "Check result"])
+        #expect(phone.boardNextStep == nil)
+        #expect(phone.visibleNextStep == card.nextStep)
     }
 
     @Test(arguments: ["merged", "closed", "failed"])
@@ -617,7 +619,9 @@ struct ReviewingContextTests {
 
         let projected = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
-        #expect(phone.boardStatus == "Review required")
+        #expect(phone.visibleStatus == "Review required")
+        #expect(phone.boardStatus == nil)
+        #expect(phone.presentation?.steps == ["Code review", "Check result"])
         #expect(phone.boardNextStep == model.cardNextStep)
         #expect(phone.presentation?.nextStepExplainsStatus == true)
     }
@@ -720,8 +724,9 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(projected))
         #expect(phone.visibleStatus == model.status)
         #expect(phone.visibleNextStep == model.nextStep)
-        #expect(phone.boardStatus == (openThread ? model.status : nil))
-        #expect(phone.boardNextStep == model.cardNextStep)
+        #expect(phone.presentation?.steps == (openThread ? ["Comments published", "Author’s reply"] : nil))
+        #expect(phone.boardStatus == nil)
+        #expect(phone.boardNextStep == nil)
         #expect(phone.presentation?.nextStepExplainsStatus == (openThread ? true : nil))
         #expect(phone.primaryCTA?.destination == (openThread ? .discussions : nil))
     }
@@ -766,9 +771,36 @@ struct ReviewingContextTests {
         #expect(model.cardNextStep == (viewerApproved ? "Waiting for required approvals."
             : "You haven’t approved this revision."))
         #expect(!model.nextStepExplainsReviewStatus)
-        #expect(phone.boardStatus == model.status)
-        #expect(phone.boardNextStep == model.cardNextStep)
+        #expect(phone.presentation?.steps == (viewerApproved ? ["You approved", "Other approvals"] : nil))
+        #expect(phone.boardStatus == (viewerApproved ? nil : model.status))
+        #expect(phone.boardNextStep == (viewerApproved ? nil : model.cardNextStep))
+        #expect(phone.visibleNextStep == model.nextStep)
         #expect(phone.presentation?.nextStepExplainsStatus == nil)
+    }
+
+    @Test(arguments: ["unknownViewer", "unknownApprovers", "unknownRequirement", "laterReply", "incomplete", "otherThread", "mixedRoots"])
+    func waitingTimelineNeedsUnambiguousParticipation(_ scenario: String) throws {
+        var item = try item()
+        item.reviewingProgress = .current
+        item.approvalProgress = .init(completed: 1, required: scenario == "unknownRequirement" ? 0 : 2,
+            approvedBy: scenario != "unknownApprovers"
+            ? [.init(id: 3, username: "user3", name: "Reviewer", avatarURL: nil)] : [])
+        if scenario == "unknownRequirement" { item.approvalProgress?.requirementsSatisfied = false }
+        if !scenario.hasPrefix("unknown") {
+            var threads = [GitLabMergeRequestDiscussion(id: "mine", notes: [note(1, user: 3)])]
+            switch scenario {
+            case "laterReply": threads = [.init(id: "mine", notes: [note(1, user: 3), note(2, user: 7)])]
+            case "incomplete": threads.append(.init(id: "partial", notes: [note(nil, user: nil)]))
+            case "otherThread": threads.append(.init(id: "other", notes: [note(2, user: 4)]))
+            default: threads.append(.init(id: "shared", notes: [note(2, user: 4), note(3, user: 3)]))
+            }
+            item.reviewingActivity = .init(discussions: threads, reviewerID: 3, authorID: 7)
+        }
+        let snapshot = row(item, humanAttention: false)
+        let context = ReviewingContext(row: snapshot, viewerUsername: scenario == "unknownViewer" ? nil : "user3")
+        let model = MRCardPresentation(row: snapshot, reviewingContext: context, allowsRemoval: true, assistantReady: true)
+        #expect(model.stepChain == nil)
+        #expect(model.cardNextStep != nil)
     }
 
     @Test func freshWaitingForOtherThreadsSupersedesAnOlderFailedWorkflow() throws {

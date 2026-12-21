@@ -6,6 +6,7 @@ public extension RemoteCardText {
         guard let stepStyle, let steps, let currentStep, (2...3).contains(steps.count),
               (0...1).contains(currentStep), steps.count - currentStep <= 2,
               steps.allSatisfy({ !$0.isEmpty }), !stepStyle.badge.isEmpty,
+              stepStyle.previousFailure == nil || currentStep == 1,
               !stepStyle.replaces.contains(.requirements) || requirements?.count == 1,
               statusContext?.finished == nil, statusContext?.refreshFailureHelp == nil else { return nil }
         return stepStyle
@@ -13,7 +14,7 @@ public extension RemoteCardText {
 
     var boardChips: [RemoteCardChip] {
         guard let style = timelineStyle else { return chips }
-        return chips.filter { !style.covers($0.timelineElement) }
+        return chips.filter { !style.covers($0.timelineElement, failure: $0.timelineFailure) }
     }
 
     var showsDraftStyle: Bool {
@@ -131,7 +132,8 @@ public extension RemoteCard {
         return visibleStatus
     }
     var boardNextStep: String? {
-        guard presentation?.reviewCompletionInDetailsOnly != true, presentation?.timelineStyle == nil else { return nil }
+        guard presentation?.reviewCompletionInDetailsOnly != true else { return nil }
+        if let style = presentation?.timelineStyle, style.showsNextStep != true { return nil }
         return visibleNextStep
     }
 

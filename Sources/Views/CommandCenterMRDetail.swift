@@ -238,7 +238,7 @@ private struct CommandCenterMRDetailContent: View {
                                 showsFeedbackVerification: presentationItem.authorFeedbackStatus == nil && feedbackRecheck == nil,
                                 showsStatusCard: true,
                                 textFont: .callout,
-                                coveredBlockers: shownRequirements(presentation)?.coveredBlockers ?? [],
+                                coveredBlockers: shownRequirements(presentation)?.coveredBlockers.map(ManualMergeBlocker.prerequisite) ?? [],
                                 hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission, statusTrailer: {
                                     MREffectivePolicySummary(rowID: row.id, monitor: monitor, prepared: policy,
                                         excluding: [presentation.humanAction?.explanation ?? "",

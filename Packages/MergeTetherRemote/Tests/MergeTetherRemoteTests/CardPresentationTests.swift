@@ -3,6 +3,31 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func aFailedPreviousStepCanReplaceItsOwnChipWithoutLosingDetails() throws {
+        let json = """
+        {"repository":"app","working":false,"chips":[
+          {"title":"Conflict","symbol":"arrow.triangle.branch","timelineFailure":"conflict"},
+          {"title":"In train","symbol":"arrow.triangle.branch"}],
+         "steps":["Merge conflict","Review issue"],"currentStep":1,
+         "stepStyle":{"phase":"action","badge":"Your turn","replaces":["attention"],"previousFailure":"conflict"}}
+        """
+        var text = try JSONDecoder().decode(RemoteCardText.self, from: Data(json.utf8))
+        #expect(text.boardChips.map(\.title) == ["In train"])
+        #expect(text.chips.count == 2)
+        text.currentStep = nil
+        #expect(text.boardChips.count == 2)
+    }
+
+    @Test func aManualReviewCanKeepAdditionalReasonsAlongsideTheTimeline() throws {
+        var card = RemoteCard(id: "mr:1:2", title: "Test", project: "example/app", url: nil,
+            presentation: .init(repository: "app", nextStep: "Review requested by Alex", working: false,
+                                steps: ["Code review", "Check result"], currentStep: 0))
+        let json = #"{"phase":"action","badge":"Your turn","replaces":["status"],"showsNextStep":true}"#
+        card.presentation?.stepStyle = try JSONDecoder().decode(RemoteCardStepStyle.self, from: Data(json.utf8))
+        #expect(card.boardNextStep == "Review requested by Alex")
+        #expect(card.visibleNextStep == card.boardNextStep)
+    }
+
     @Test func timelineOnlyCompactsAnIntactBoardCardAndKeepsDetailsAndActions() throws {
         var card = RemoteCard(id: "mr:1:2", title: "Test", project: "example/app", url: nil,
             actions: [.init(id: "stop", kind: .stopJob, token: "task")],

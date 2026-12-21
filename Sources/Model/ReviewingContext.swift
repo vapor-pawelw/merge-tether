@@ -88,7 +88,7 @@ struct ReviewingContext {
         case monitoring, runReview, viewDiscussions, reviewComments, automaticReview, verifying, viewRun, setupAgent
     }
     private enum CompletedReviewApproval {
-        case unknown, waitingForViewer, waitingForRequired, complete
+        case unknown, waitingForViewer, waitingForRequired, waitingAfterApproval, complete
     }
     private(set) var nextStep: NextStep = .viewDiscussions
     private(set) var reviewReasons: [ReviewLaunchReason] = []
@@ -96,6 +96,12 @@ struct ReviewingContext {
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
+    var awaitingOtherApprovals: Bool { completedReviewApproval == .waitingAfterApproval }
+    var awaitingAuthorReply: Bool {
+        guard case .openThreads = status, nextStep == .monitoring, let activity else { return false }
+        return activity.isComplete && activity.hasOwnOpenThread && activity.openThreadPeople.count == 1
+            && activity.otherOpenThreadCount == 0 && activity.authorReplyCount == 0 && activity.otherReplyCount == 0
+    }
     var nextStepMessage: LocalizedStringResource {
         switch nextStep {
         case .automaticReview: .ReviewingContext.reviewingAutomatic
@@ -120,7 +126,9 @@ struct ReviewingContext {
                     ? .ReviewingContext.reviewingWaitingAuthor : .ReviewingContext.reviewingWatchingOpenDiscussions
             }
             else if completedReviewApproval == .waitingForViewer { .ReviewingContext.reviewingViewerApprovalPending }
-            else if completedReviewApproval == .waitingForRequired { .ReviewingContext.reviewingRequiredApprovalsPending }
+            else if completedReviewApproval == .waitingForRequired || awaitingOtherApprovals {
+                .ReviewingContext.reviewingRequiredApprovalsPending
+            }
             else { .ReviewingContext.reviewingMonitoring }
         }
     }
@@ -298,7 +306,7 @@ struct ReviewingContext {
                                           viewerUsername: String?) -> CompletedReviewApproval {
         if let viewerUsername, !viewerUsername.isEmpty {
             if case .approved = progress.viewerApproval(username: viewerUsername, reviewers: [], isOwnMergeRequest: false) {
-                return progress.isSatisfied ? .complete : .waitingForRequired
+                return progress.isSatisfied ? .complete : .waitingAfterApproval
             }
             if progress.userCanApprove != false, progress.completed == progress.approvedBy.count {
                 return .waitingForViewer

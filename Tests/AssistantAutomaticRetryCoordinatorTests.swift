@@ -4,6 +4,70 @@ import Testing
 
 @MainActor
 struct AssistantAutomaticRetryCoordinatorTests {
+    @Test func aCardOnlyShowsAnAdmittedRetryForItsStoppedRunAndRevision() async throws {
+        let f = try Fixture()
+        defer { f.clean() }
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let glab = gitlab.service(host: f.target.host, username: f.target.username)
+        glab.authStatus = .authenticated
+        f.settings.gitLabEnabled = true
+        f.settings.glabPath = glab.glabPath
+        f.settings.resolvedHost = f.target.host
+        f.settings.automation.applyPreset(.full, for: .codex)
+        let monitor = TodoMonitorService(settings: f.settings, glab: glab, managed: true)
+        defer { monitor.stopTimer() }
+        try #require(glab.confirmAuthenticatedAccount(.init(host: f.target.host, username: f.target.username, userID: 3),
+            revision: glab.accountRevision))
+        let account = try #require(glab.boardAccount)
+        f.settings.boardSourcesByAccount[account.id] = .all
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        var job = f.original
+        job.mergeRequestURL = request.webURL
+        job.expectedHeadSHA = request.sha
+        f.settings.assistantHandoffs = [job]
+        f.settings.automation.scope[job.key.automationTarget] = .active
+        let coordinator = f.coordinator()
+        defer { coordinator.cancel() }
+        monitor.automaticRetryCoordinator = coordinator
+        func model(_ run: AssistantAutomationRunner.Handoff) -> MRCardPresentation {
+            let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: run, intents: [],
+                attentionPresentation: .init(evidence: item, humanActionRequired: true))
+            return MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
+        }
+        coordinator.wake()
+        try await f.settle(coordinator)
+        let card = model(job)
+        #expect(card.stepChain?.labels == ["Run stopped", "Retry 1 of 3", "Recheck MR"])
+        #expect(card.stepChain?.style.badge == f.finished.addingTimeInterval(15).formatted(date: .omitted, time: .shortened))
+        #expect(card.stepChain?.style.phase == .queued)
+        #expect(!card.working && card.humanAction?.action == .retryRun)
+        var stale = job
+        stale.expectedHeadSHA = "previous"
+        #expect(model(stale).stepChain == nil)
+        let unrelated = f.child(of: job, identity: .init(rootID: job.id, reservationID: UUID(), attempt: 1))
+        var different = unrelated
+        different.execution = job.execution
+        different.expectedHeadSHA = request.sha
+        #expect(model(different).stepChain == nil)
+
+        f.allowed = false
+        coordinator.wake()
+        try await f.settle(coordinator)
+        #expect(!coordinator.pendingPlans.isEmpty)
+        #expect(model(job).stepChain == nil)
+        f.allowed = true
+        coordinator.wake()
+        try await f.settle(coordinator)
+        #expect(model(job).stepChain != nil)
+        coordinator.cancel()
+        #expect(model(job).stepChain == nil)
+        #expect(f.launches == 0 && f.settings.assistantAutomaticRetryAttempts.isEmpty)
+        #expect(gitlab.requests.isEmpty)
+    }
+
     @Test func aDueRetryPersistsItsReservationBeforeFreshWorkflowAdmission() async throws {
         let f = try Fixture()
         defer { f.clean() }

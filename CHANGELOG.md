@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- MR cards on Mac, iPhone and iPad show the current automation step alongside a known previous step or the next check. Cards show the draft count once and keep verification warnings and reply recipients visible.
+- MR cards on Mac, iPhone and iPad show the current automation step alongside a known previous step or the next check. The timeline highlights comments awaiting verification, decisions about reviews and merges, and scheduled retries. Cards show each draft count once and keep specific warnings and reply recipients visible.
 - On Mac, badges for approvals, assignees, issues, dependencies and agent context open on click. Press Escape or click outside to close the popover. Hover over a name or repository to see the username or full path.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
 

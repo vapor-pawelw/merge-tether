@@ -835,6 +835,8 @@ struct RemoteCardView: View {
                 MRCardTimeline(steps: steps, current: current, style: timeline, startedAt: statusContext?.activityStartedAt)
                 if !covered.contains(.launchReason), let reason = statusContext?.activityDetail {
                     Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                } else if let visibleNextStep {
+                    nextStepText(visibleNextStep)
                 }
             } else if card.presentation?.stepStyle == nil, let steps = card.presentation?.steps, !steps.isEmpty {
                 RemoteStepChain(steps: steps, current: card.presentation?.currentStep ?? 0)
