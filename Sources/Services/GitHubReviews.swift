@@ -58,7 +58,7 @@ extension GitHubProvider {
             \(identity)
             latestOpinionatedReviews(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) } }
             reviews(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) } }
-            """)
+            """, diagnosticLabel: "PR approval progress")
         func all(_ connection: Connection<Review>, name: String) async throws -> [Review] {
             struct More: Decodable { let headRefOid: String; let items: Connection<Review> }
             return try await pages { cursor in
@@ -67,7 +67,7 @@ extension GitHubProvider {
                     headRefOid items:\(name)(first:100, after:$cursor) {
                       totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) }
                     }
-                    """, cursor: cursor, paged: true)
+                    """, cursor: cursor, paged: true, diagnosticLabel: "PR approval history page")
                 guard more.headRefOid == facts.headRefOid else { throw CancellationError() }
                 return more.items
             }

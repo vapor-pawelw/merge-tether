@@ -96,7 +96,7 @@ final class GitHubRefreshDiagnostics {
     static func reason(_ error: any Error) -> String {
         switch error {
         case is CancellationError: "Read cancelled or deferred"
-        case is DecodingError: "Invalid stored or remote data"
+        case let error as DecodingError: decodingReason(error)
         case let error as CocoaError where error.code == .fileReadNoPermission || error.code == .fileReadCorruptFile:
             "Could not read local data"
         case ProcessRunner.RunError.launchFailed: "Could not start gh"
@@ -106,10 +106,49 @@ final class GitHubRefreshDiagnostics {
         case CodeHostError.notAuthenticated: "Sign-in or account verification failed"
         case CodeHostError.network: "Network connection failed"
         case let error as GitHubProvider.PendingDraftError: error.rawValue
-        case CodeHostError.decoding: "Invalid or incomplete GitHub response"
+        case CodeHostError.decoding(let diagnostic):
+            GitHubProvider.ReadValidation(rawValue: diagnostic)?.rawValue ?? "Invalid or incomplete GitHub response"
         case CodeHostError.nonZeroExit(let code, let stderr): exitReason(code, stderr: stderr)
         default: "Unexpected error"
         }
+    }
+
+    private static let responseFields: Set<String> = [
+        "data", "errors", "message", "viewer", "node", "databaseId", "login", "pullRequest", "repository",
+        "id", "state", "number", "title", "body", "url", "author", "createdAt", "updatedAt", "avatarUrl", "name",
+        "headRefOid", "baseRefOid", "headRefName", "baseRefName", "headRepository", "baseRef", "refUpdateRule",
+        "comments", "reviews", "reviewThreads", "latestOpinionatedReviews", "reviewRequests", "timelineItems",
+        "nodes", "items", "pageInfo", "hasNextPage", "endCursor", "totalCount", "fullDatabaseId",
+        "replyTo", "pullRequestReview", "commit", "commits", "originalCommit", "oid", "submittedAt",
+        "isOutdated", "isResolved", "resolvedBy", "viewerCanResolve", "path", "subjectType", "diffSide",
+        "line", "originalLine", "startDiffSide", "startLine", "originalStartLine", "previousReviewState", "review", "actor"
+    ]
+
+    private static func decodingReason(_ error: DecodingError) -> String {
+        let problem: String
+        let keys: [any CodingKey]
+        switch error {
+        case .keyNotFound(let key, let context):
+            problem = "Missing field"
+            keys = context.codingPath + [key]
+        case .valueNotFound(_, let context):
+            problem = "Missing value"
+            keys = context.codingPath
+        case .typeMismatch(_, let context):
+            problem = "Unexpected value type"
+            keys = context.codingPath
+        case .dataCorrupted(let context):
+            problem = context.codingPath.isEmpty ? "Malformed response" : "Invalid value"
+            keys = context.codingPath
+        @unknown default:
+            return "Invalid stored or remote data"
+        }
+        // Never copy decoder debug descriptions or unrecognized keys from dictionaries.
+        let path = keys.prefix(16).map { key in
+            if key.intValue != nil { return "[]" }
+            return responseFields.contains(key.stringValue) ? key.stringValue : "?"
+        }.joined(separator: ".").replacingOccurrences(of: ".[]", with: "[]")
+        return path.isEmpty ? problem : "\(problem) at \(path)"
     }
 
     private static func exitReason(_ code: Int32, stderr: String) -> String {

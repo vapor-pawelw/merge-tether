@@ -66,6 +66,21 @@ struct GitHubProvider: CodeHostProvider {
         let endCursor: String?
     }
 
+    enum ReadValidation: String {
+        case incompleteConnection = "Incomplete GitHub connection"
+        case changedDuringPagination = "GitHub results changed during pagination"
+        case invalidCursor = "Invalid GitHub pagination cursor"
+        case incompleteResults = "Incomplete GitHub results"
+        case missingGraphQLData = "GitHub returned incomplete GraphQL data"
+        case repositoryChanged = "GitHub repository changed"
+        case invalidConversationRevision = "Invalid GitHub conversation revision"
+        case conversationChanged = "GitHub conversation changed"
+        case duplicateConversationData = "Duplicate GitHub conversation data"
+        case unknownCommentState = "Unknown GitHub comment state"
+
+        var error: CodeHostError { .decoding(rawValue) }
+    }
+
     struct Connection<Node: Decodable & Sendable>: Decodable, Sendable {
         let nodes: [Node]
         let pageInfo: PageInfo
@@ -73,7 +88,7 @@ struct GitHubProvider: CodeHostProvider {
 
         func complete() throws -> [Node] {
             guard !pageInfo.hasNextPage, totalCount == nil || totalCount == nodes.count else {
-                throw CodeHostError.decoding("Incomplete GitHub connection")
+                throw ReadValidation.incompleteConnection.error
             }
             return nodes
         }
@@ -85,7 +100,9 @@ struct GitHubProvider: CodeHostProvider {
         init(from decoder: Decoder) throws {
             let field = try decoder.singleValueContainer()
             let number = (try? field.decode(Int.self)) ?? (try? field.decode(String.self)).flatMap(Int.init)
-            guard let number, number > 0 else { throw CodeHostError.decoding("Invalid GitHub ID") }
+            guard let number, number > 0 else {
+                throw DecodingError.dataCorruptedError(in: field, debugDescription: "Invalid GitHub ID")
+            }
             value = number
         }
     }
@@ -213,16 +230,16 @@ struct GitHubProvider: CodeHostProvider {
         repeat {
             try Task.checkCancellation()
             let page = try await read(cursor)
-            if let count, page.totalCount != count { throw CodeHostError.decoding("GitHub results changed during pagination") }
+            if let count, page.totalCount != count { throw ReadValidation.changedDuringPagination.error }
             count = page.totalCount
             items += page.nodes
             guard page.pageInfo.hasNextPage else { break }
             guard let next = page.pageInfo.endCursor, !next.isEmpty, visited.insert(next).inserted else {
-                throw CodeHostError.decoding("Invalid GitHub pagination cursor")
+                throw ReadValidation.invalidCursor.error
             }
             cursor = next
         } while true
-        guard count == nil || count == items.count else { throw CodeHostError.decoding("Incomplete GitHub results") }
+        guard count == nil || count == items.count else { throw ReadValidation.incompleteResults.error }
         return items
     }
 
@@ -237,16 +254,25 @@ struct GitHubProvider: CodeHostProvider {
         if let cursor { args += ["-f", "cursor=\(cursor)"] }
         func read() async throws -> T {
             let data = try await request("graphql", host: host, arguments: args, timeout: 45)
-            return try graphValue(data)
+            let response = try JSONDecoder().decode(GraphResponse<T>.self, from: data)
+            return try graphData(response)
         }
         let name = operation.dropFirst("query ".count).prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
-        return try await diagnose(diagnosticLabel ?? "GraphQL \(name)", read: read)
+        do {
+            return try await diagnose(diagnosticLabel ?? "GraphQL \(name)", read: read)
+        } catch is DecodingError {
+            throw CodeHostError.decoding("Invalid GitHub response for \(GraphResponse<T>.self)")
+        }
     }
 
     func graphValue<T: Decodable>(_ data: Data) throws -> T {
         let response = try decode(GraphResponse<T>.self, from: data)
+        return try graphData(response)
+    }
+
+    private func graphData<T: Decodable>(_ response: GraphResponse<T>) throws -> T {
         guard response.errors?.isEmpty != false, let value = response.data else {
-            throw CodeHostError.decoding("GitHub returned incomplete GraphQL data")
+            throw ReadValidation.missingGraphQLData.error
         }
         return value
     }
