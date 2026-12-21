@@ -1,6 +1,24 @@
 import Foundation
 import MergeTetherRemote
 
+private extension ReviewLaunchReason {
+    /// Only an observed change or request belongs in the previous step.
+    var timelineLabel: LocalizedStringResource? {
+        switch self {
+        case .headChanged, .headChangedSameDiff: .AutomationTimeline.newCommit
+        case .pushedDuringReview: .AutomationTimeline.pushDuringReview
+        case .authorReplied: .AutomationTimeline.authorReplied
+        case .discussionsChanged: .AutomationTimeline.discussionsChanged
+        case .metadataChanged: .AutomationTimeline.titleOrDescriptionChanged
+        case .targetChanged: .AutomationTimeline.updatedTarget
+        case .reviewRequested: .AutomationTimeline.reviewRequested
+        case .approvalRequested: .ReviewingContext.reviewingApprovalRequested
+        case .fullReview: .AutomationProgress.reviewReasonFullReview
+        default: nil
+        }
+    }
+}
+
 extension MRCardPresentation {
     /// The board can describe the next check, but cannot authorize a write or predict its outcome.
     struct TimelinePolicy {
@@ -53,7 +71,8 @@ extension MRCardPresentation {
               badge: LocalizedStringResource? = nil, time: Date? = nil,
               replaces: [RemoteCardStepStyle.Element] = [.status],
               previousFailure: RemoteCardStepStyle.PreviousFailure? = nil,
-              needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false) {
+              needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
+              detail: String? = nil) {
             guard previous != nil || next != nil else { return nil }
             steps = [previous, title, next].compactMap { $0 }
             current = previous == nil ? 0 : 1
@@ -68,7 +87,7 @@ extension MRCardPresentation {
             let label = time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge ?? defaultBadge)
             style = .init(phase: phase, badge: label, replaces: replaces,
                           previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep,
-                          titleIncludesStatus: titleIncludesStatus || phase == .waiting)
+                          titleIncludesStatus: titleIncludesStatus || phase == .waiting, detail: detail)
         }
     }
 
@@ -117,8 +136,8 @@ extension MRCardPresentation {
                 return .init(.queued, .AutomationTimeline.verifyDrafts, previous: completedTask,
                              next: timelinePolicy.publication ? .AutomationTimeline.autoPublishIfEligible : afterComments)
             }
-            return .init(.queued, .AutomationTimeline.waitForAgent, previous: reviewTrigger,
-                         next: .AutomationTimeline.review, replaces: reviewReplacements)
+            return reviewSteps(.queued, .AutomationTimeline.waitForAgent, next: .AutomationTimeline.review,
+                               reasons: timelineReviewReasons)
         case .readCheck(let check, _):
             if check.showsWork { return checkSteps }
             fallthrough
@@ -154,23 +173,21 @@ extension MRCardPresentation {
         return nil
     }
 
-    private var reviewTrigger: LocalizedStringResource? { trigger(for: timelineReviewReasons.first) }
-
-    private func trigger(for reason: ReviewLaunchReason?) -> LocalizedStringResource? {
-        switch reason {
-        case .headChanged: .AutomationTimeline.newCommit
-        case .authorReplied: .AutomationTimeline.authorReplied
-        case .discussionsChanged: .AutomationTimeline.discussionsChanged
-        case .targetChanged: .AutomationTimeline.updatedTarget
-        case .reviewRequested: .AutomationTimeline.reviewRequested
-        default: nil
+    private func reviewSteps(_ phase: RemoteCardStepStyle.Phase, _ title: LocalizedStringResource,
+                             next: LocalizedStringResource, badge: LocalizedStringResource? = nil,
+                             reasons: [ReviewLaunchReason]) -> StepChain? {
+        // A restart prepends a retry reason to the original review triggers.
+        let trigger = reasons.first { $0.timelineLabel != nil }
+        var replaces: [RemoteCardStepStyle.Element] = [.status]
+        if phase == .action, humanAction != nil { replaces.append(.attention) }
+        if trigger != nil || reasons.isEmpty || reasons == [.reasonUnavailable] { replaces.append(.launchReason) }
+        let detail = trigger.flatMap { selected in
+            ReviewLaunchReason.message(for: reasons.filter {
+                $0 != selected && $0 != .automaticRetry && $0 != .retryReview && $0 != .reasonUnavailable
+            })
         }
-    }
-
-    private var reviewReplacements: [RemoteCardStepStyle.Element] {
-        if timelineReviewReasons.isEmpty || timelineReviewReasons == [.reasonUnavailable]
-            || (timelineReviewReasons.count == 1 && reviewTrigger != nil) { return [.status, .launchReason] }
-        return [.status]
+        return .init(phase, title, previous: trigger?.timelineLabel, next: next, badge: badge, replaces: replaces,
+                     showsNextStep: phase == .action && trigger == nil && reviewActionReason != nil, detail: detail)
     }
 
     private var workerSteps: StepChain? {
@@ -188,20 +205,24 @@ extension MRCardPresentation {
         case .conflicts: title = .AutomationTimeline.conflicts
         case .other: return nil
         }
-        let previous = task == .review ? reviewTrigger : nil
-        let replaces: [RemoteCardStepStyle.Element] = task == .review ? reviewReplacements : [.status]
+        func step(_ phase: RemoteCardStepStyle.Phase, _ current: LocalizedStringResource,
+                  next: LocalizedStringResource, badge: LocalizedStringResource? = nil) -> StepChain? {
+            if task == .review {
+                return reviewSteps(phase, current, next: next, badge: badge, reasons: timelineReviewReasons)
+            }
+            return .init(phase, current, next: next, badge: badge)
+        }
         if case .waitingOnCLI(let hold, _, _) = cardActivity {
             let pause: LocalizedStringResource = hold == .loginRequired
                 ? .AutomationTimeline.afterLogin(String(localized: job.key.assistant.displayName)) : .AutomationTimeline.awaitLimit
-            return .init(.paused, pause, previous: previous, next: title, replaces: replaces)
+            return step(.paused, pause, next: title)
         }
         if execution.state == .queued {
-            return .init(.queued, execution.diskAdmissionIssue?.waitingTitle ?? .AutomationTimeline.waitForAgent,
-                         previous: previous, next: title, replaces: replaces)
+            return step(.queued, execution.diskAdmissionIssue?.waitingTitle ?? .AutomationTimeline.waitForAgent, next: title)
         }
-        return .init(.active, task == .review ? .AutomationTimeline.reviewInProgress : title, previous: previous,
-                     next: task == .conflicts ? .AutomationTimeline.verifyChanges : .AutomationTimeline.checkResult,
-                     badge: job.key.assistant.displayName, replaces: replaces)
+        return step(.active, task == .review ? .AutomationTimeline.reviewInProgress : title,
+                    next: task == .conflicts ? .AutomationTimeline.verifyChanges : .AutomationTimeline.checkResult,
+                    badge: job.key.assistant.displayName)
     }
 
     private var checkSteps: StepChain? {
@@ -313,12 +334,7 @@ extension MRCardPresentation {
     private func manualReviewSteps(reasons: [ReviewLaunchReason]) -> StepChain? {
         guard allowsRemoval, !row.item.isAuthored, assistantReady, boardPrimary == .workflow,
               !row.hasIndependentStoppedWork, !reasons.contains(.retryReview) else { return nil }
-        let previous = reasons.count == 1 ? trigger(for: reasons.first) : nil
-        var replaces: [RemoteCardStepStyle.Element] = [.status]
-        if humanAction != nil { replaces.append(.attention) }
-        if previous != nil { replaces.append(.launchReason) }
-        return .init(.action, .AutomationTimeline.review, previous: previous, next: .AutomationTimeline.checkResult,
-                     replaces: replaces, showsNextStep: previous == nil && reviewActionReason != nil)
+        return reviewSteps(.action, .AutomationTimeline.review, next: .AutomationTimeline.checkResult, reasons: reasons)
     }
 
     private var mergeDecisionSteps: StepChain? {

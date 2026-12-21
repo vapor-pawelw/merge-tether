@@ -220,9 +220,12 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     public let showsNextStep: Bool?
     /// Only omit the badge text when the host sent a self-contained current step.
     public let titleIncludesStatus: Bool?
+    /// Board-only context that isn't already in a step. Details retain the full explanation.
+    public let detail: String?
 
     public init(phase: Phase, badge: String, replaces: [Element], previousFailure: PreviousFailure? = nil,
-                needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false) {
+                needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
+                detail: String? = nil) {
         self.phase = phase
         self.badge = badge
         self.replaces = replaces
@@ -230,6 +233,7 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
         self.needsVerification = needsVerification ? true : nil
         self.showsNextStep = showsNextStep ? true : nil
         self.titleIncludesStatus = titleIncludesStatus ? true : nil
+        self.detail = detail
     }
 
     public func covers(_ element: Element?, failure: PreviousFailure? = nil) -> Bool {

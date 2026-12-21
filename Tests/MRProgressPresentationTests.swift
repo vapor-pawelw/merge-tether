@@ -53,11 +53,12 @@ struct MRProgressPresentationTests {
             return
         }
         #expect(model.boardPrimary == .workflow)
-        #expect(model.stepChain?.labels == (scenario != "manual"
+        #expect(model.stepChain?.labels == (scenario == "unavailable"
             ? ["Code review", "Check result"] : ["New commit", "Code review", "Check result"]))
         #expect(phone.presentation?.timelineStyle?.badge == "Your turn")
         #expect(phone.boardStatus == nil)
-        #expect(phone.boardNextStep == (scenario == "manual" ? nil : model.reviewActionReason))
+        #expect(phone.boardNextStep == (scenario == "unavailable" ? model.reviewActionReason : nil))
+        #expect(phone.presentation?.timelineStyle?.detail == (scenario == "multiple" ? "The author replied to review comments" : nil))
         #expect(phone.visibleNextStep == model.reviewActionReason)
     }
 
@@ -761,6 +762,49 @@ struct MRProgressPresentationTests {
             == (state.isActive ? "The reason for this review was not recorded" : nil))
     }
 
+    @Test(arguments: [
+        ([ReviewLaunchReason.automaticRetry, .headChanged, .metadataChanged], "New commit"),
+        ([.retryReview, .authorReplied], "Author replied"),
+        ([.automaticRetry, .discussionsChanged], "Discussion changed"),
+        ([.headChangedSameDiff], "New commit"),
+        ([.pushedDuringReview], "Push during review"),
+        ([.metadataChanged], "Title or description changed"),
+        ([.approvalRequested], "Approval requested"),
+        ([.fullReview], "Full review requested")
+    ])
+    func reviewExplainsTheChangeEvenAfterARestart(_ reasons: [ReviewLaunchReason], _ expected: String) throws {
+        let model = presentation("review", state: .running)
+        var job = try #require(model.row.latestJob)
+        job.reviewLaunchReasons = reasons
+        let row = MergeRequestBoardSnapshot.Row(item: model.row.item, latestJob: job, intents: [])
+        let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(row.item, account: "me@host"), model: card)
+        #expect(card.stepChain?.labels == [expected, "Code review in progress", "Check result"])
+        #expect(card.stepChain?.current == 1)
+        #expect(card.stepChain?.style.replaces.contains(.launchReason) == true)
+        let detail = reasons.contains(.metadataChanged) && expected == "New commit" ? "MR title or description changed" : nil
+        #expect(card.stepChain?.style.detail == detail)
+        #expect(phone.presentation?.timelineStyle?.detail == detail)
+        #expect(phone.presentation?.steps == card.stepChain?.labels)
+        #expect(card.reviewLaunchReason(workflows: [], intents: []) == ReviewLaunchReason.message(for: reasons))
+    }
+
+    @Test(arguments: [true, false])
+    func queuedRetryOnlyShowsARecordedChange(_ hasChange: Bool) throws {
+        let model = presentation("review", state: .queued)
+        var job = try #require(model.row.latestJob)
+        job.reviewLaunchReasons = hasChange ? [.automaticRetry, .headChanged] : [.automaticRetry]
+        let row = MergeRequestBoardSnapshot.Row(item: model.row.item, latestJob: job, intents: [])
+        let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let chain = try #require(card.stepChain)
+        #expect(chain.labels == (hasChange
+            ? ["New commit", "Waiting for an agent", "Code review"] : ["Waiting for an agent", "Code review"]))
+        #expect(chain.style.replaces.contains(.launchReason) == hasChange)
+        #expect(chain.style.detail == nil)
+    }
+
     @Test func manualReviewKeepsItsReasonWhenTheCardAndHistoryChange() throws {
         let model = presentation("review", state: .running)
         var job = try #require(model.row.latestJob)
@@ -772,7 +816,9 @@ struct MRProgressPresentationTests {
             allowsRemoval: true, assistantReady: true)
         #expect(card.reviewLaunchReason(workflows: [], intents: [])
             == "Source commit (HEAD) changed · Discussion content changed")
-        #expect(card.stepChain?.style.replaces.contains(.launchReason) == false)
+        #expect(card.stepChain?.labels == ["New commit", "Code review in progress", "Check result"])
+        #expect(card.stepChain?.style.replaces.contains(.launchReason) == true)
+        #expect(card.stepChain?.style.detail == "Discussion content changed")
     }
 
     private func presentation(_ stage: String, state: AssistantJobExecution.State? = nil,

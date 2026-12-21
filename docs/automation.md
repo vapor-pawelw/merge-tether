@@ -103,6 +103,8 @@ The worker can offer a one-commit hook exception when a local Checkstyle hook is
 
 MR cards on Mac, iPhone and iPad keep the current automation step in the center, even when only one adjacent step is known. Narrow cards and larger text sizes use a vertical layout. A muted green checkmark marks a known earlier event, such as a new commit or a completed review of the current commit. A red cross marks a failure or conflict. A dotted line leads to the next check or a conditional action. **Your turn** means the workflow needs a decision. Idle and finished requests, paused automation, failed refreshes and multiple independent merge requirements keep their individual status or warnings.
 
+The previous step for a review shows the first recorded change or request that triggered it. For example, a review restarted after a new commit still shows **New commit**. Other changes appear below the timeline. Details retain the full launch reason, including retries.
+
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
 On **Reviewing**, the timeline can show a manual review, a wait for the author's reply in your open threads, or a wait for other approvals after yours. On **Mine**, it can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.

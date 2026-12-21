@@ -355,6 +355,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "W kolejce"}}
       }
     },
+    "pushDuringReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Push during review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit w trakcie review"}}
+      }
+    },
     "readyToQueue": {
       "extractionState": "manual",
       "localizations": {
@@ -488,6 +495,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Run stopped"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Zadanie przerwane"}}
+      }
+    },
+    "titleOrDescriptionChanged": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Title or description changed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zmiana tytułu lub opisu"}}
       }
     },
     "updatedTarget": {

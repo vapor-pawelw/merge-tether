@@ -7,10 +7,19 @@ import Testing
         let legacy = #"{"phase":"waiting","badge":"Waiting","replaces":["status"]}"#
         let existing = try JSONDecoder().decode(RemoteCardStepStyle.self, from: Data(legacy.utf8))
         #expect(existing.titleIncludesStatus == nil)
+        #expect(existing.detail == nil)
         let updated = RemoteCardStepStyle(phase: .waiting, badge: "Waiting", replaces: [.status], titleIncludesStatus: true)
         let decoded = try JSONDecoder().decode(RemoteCardStepStyle.self, from: JSONEncoder().encode(updated))
         #expect(decoded.titleIncludesStatus == true)
         #expect(decoded.badge == existing.badge)
+    }
+
+    @Test func timelineKeepsSecondaryContextSeparateFromTheFullExplanation() throws {
+        let style = RemoteCardStepStyle(phase: .active, badge: "Codex", replaces: [.status, .launchReason],
+                                        detail: "Discussion content changed")
+        let decoded = try JSONDecoder().decode(RemoteCardStepStyle.self, from: JSONEncoder().encode(style))
+        #expect(decoded == style)
+        #expect(decoded.detail == "Discussion content changed")
     }
 
     @Test func aFailedPreviousStepCanReplaceItsOwnChipWithoutLosingDetails() throws {

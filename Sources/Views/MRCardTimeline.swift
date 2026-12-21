@@ -15,6 +15,17 @@ struct MRCardTimeline: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            timeline
+            if let detail = style.detail {
+                Text(verbatim: detail)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var timeline: some View {
         ViewThatFits(in: .horizontal) {
             if typeSize < .xxLarge {
                 Columns(current: current, minimumWidth: minimumRowWidth) {
