@@ -309,14 +309,19 @@ struct MRProgressPresentationTests {
         #expect(count.renderedQuote == nil)
     }
 
-    @Test func theFindingQuoteOpensItsCommentSeparatelyFromTheBrowserLink() throws {
-        let url = try #require(URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2"))
-        let summary = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: "Check **both** requests.",
-                                          detailIsQuote: true, noteID: 42)
+    @Test(arguments: [
+        ("https://gitlab.example.test/p/repo/-/merge_requests/2", "note_42", CGFloat(440)),
+        ("https://github.example.test/p/repo/pull/2", "discussion_r42", CGFloat(266))
+    ])
+    func theFindingQuoteOpensItsCommentSeparatelyFromTheBrowserLink(source: String, fragment: String, width: CGFloat) throws {
+        let url = try #require(URL(string: source))
+        let id = url.requestProvider == .gitHub ? try #require(GitHubCommentKind.inline.noteID(42)) : 42
+        let summary = RemoteReviewSummary(kind: .blocker, title: "Alexandra Kowalska’s finding blocks auto-approval",
+                                          detail: "Check **both** requests.", detailIsQuote: true, noteID: id)
         var opened: [URL] = []
         var comments: [Int] = []
         let view = MRReviewSummaryView(summary: summary, requestURL: url, onOpenQuote: { comments.append($0) }) { EmptyView() }
-            .frame(width: 440)
+            .frame(width: width)
             .boardCardInteraction(title: "Card", repositoryPath: "p/repo", gitLabURL: url) {
                 Issue.record("The card opened the overview instead of the quoted comment")
             }
@@ -337,13 +342,17 @@ struct MRProgressPresentationTests {
         try #require(quote.accessibilityRole?() == .button)
         #expect(quote.accessibilityLabel?() == "Check both requests.")
         try #require(quote.accessibilityPerformPress?() == true)
-        #expect(comments == [42])
+        #expect(comments == [id])
         #expect(opened.isEmpty)
-        let link = try element(host.bounds.width - 45, 12)
+        let icon = NSHostingView(rootView: BoardCardActionIcon(systemName: "arrow.up.right.square")).fittingSize
+        let link = try element(host.bounds.width - icon.width / 2, icon.height / 2)
         #expect(link.accessibilityRole?() == .link)
+        #expect(link.accessibilityFrame?().size == icon)
+        #expect(link.accessibilityLabel?() == String(localized: .AutomationTimeline.viewThread))
+        #expect(link.accessibilityHelp?() == String(localized: .AutomationTimeline.viewThread))
         try #require(link.accessibilityPerformPress?() == true)
-        #expect(comments == [42])
-        #expect(opened.count == 1 && opened.first == url.reviewNoteURL(42))
+        #expect(comments == [id])
+        #expect(opened.map(\.absoluteString) == [source + "#" + fragment])
     }
 
     @Test func theQuickFindingPreviewGrowsToFourLinesAndStopsThere() {
@@ -361,10 +370,9 @@ struct MRProgressPresentationTests {
         #expect(abs(height(lines: 12) - four) <= 1)
     }
 
-    @Test func reviewSummaryMovesTheControlBelowLongTitlesOnNarrowCards() {
-        let summary = RemoteReviewSummary(kind: .blocker,
-            title: "Alexandra Kowalska-Wojciechowska’s finding blocks auto-approval",
-            detail: "The refund can be applied twice.", context: "1 other open thread", noteID: 42)
+    @Test func reviewSummaryMovesTheTextButtonBelowLongTitlesOnNarrowCards() {
+        let summary = RemoteReviewSummary(kind: .action,
+            title: "Changes since your last approval still need verification", showsChangesLink: true)
         let content = MRReviewSummaryView(summary: summary,
             requestURL: URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2")) { EmptyView() }
         func height(_ width: CGFloat) -> CGFloat {

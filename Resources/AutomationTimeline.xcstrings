@@ -1237,8 +1237,8 @@
     "viewThread": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "View thread"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Zobacz wątek"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Open thread in browser"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Otwórz wątek w przeglądarce"}}
       }
     },
     "waitForAgent": {

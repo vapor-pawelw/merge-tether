@@ -25,17 +25,7 @@ struct MRReviewSummaryView<Action: View>: View {
 
     private var highlightedSummary: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    headline.fixedSize()
-                    Spacer(minLength: 0)
-                    control.fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    headline
-                    control
-                }
-            }
+            header
             if let quote = summary.renderedQuote {
                 quotedComment(quote)
             } else if let detail = summary.detail {
@@ -100,18 +90,55 @@ struct MRReviewSummaryView<Action: View>: View {
         .font(.body.weight(.semibold))
     }
 
-    @ViewBuilder private var control: some View {
+    @ViewBuilder private var header: some View {
         if summary.showsChangesLink == true, let requestURL {
-            Link(destination: requestURL.appending(path: requestURL.requestProvider == .gitHub ? "files" : "diffs")) {
+            let path = requestURL.requestProvider == .gitHub ? "files" : "diffs"
+            let changes = Link(destination: requestURL.appending(path: path)) {
                 Text(.AutomationTimeline.approvalDeltaView)
             }
-            .buttonStyle(.bordered)
+            adaptiveHeader(with: changes.buttonStyle(.bordered))
         } else if summary.kind == .blocker, let id = summary.noteID, let url = requestURL?.reviewNoteURL(id) {
-            Link(destination: url) { Text(.AutomationTimeline.viewThread) }
-                .buttonStyle(.bordered)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                headline.frame(maxWidth: .infinity, alignment: .leading)
+                threadLink(url)
+            }
         } else {
-            action()
+            adaptiveHeader(with: action())
         }
+    }
+
+    private func adaptiveHeader(with control: some View) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                headline.fixedSize()
+                Spacer(minLength: 0)
+                control.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                headline
+                control
+            }
+        }
+    }
+
+    private func threadLink(_ url: URL) -> some View {
+        Link(destination: url) {
+            #if os(macOS)
+            BoardCardActionIcon(systemName: "arrow.up.right.square")
+                .foregroundStyle(.secondary)
+            #else
+            Image(systemName: "arrow.up.right.square")
+                .foregroundStyle(.tint)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .boardHeaderControlHover()
+        #endif
+        .help(Text(.AutomationTimeline.viewThread))
+        .accessibilityLabel(Text(.AutomationTimeline.viewThread))
     }
 }
 
