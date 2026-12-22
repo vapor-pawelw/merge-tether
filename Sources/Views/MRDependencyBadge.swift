@@ -66,6 +66,8 @@ struct MRDependencyBadge: View {
             if let stackTitle {
                 VStack(alignment: .leading, spacing: 6) {
                     heading(stackTitle)
+                    Text(.MRDependencies.mrDependenciesStackExplanation)
+                        .font(.caption).foregroundStyle(.secondary)
                     ForEach(stackMembers, id: \.url) { member in
                         requestRow(reference: member.reference, title: member.title, url: member.url,
                             isCurrentRequest: member.isCurrentRequest)

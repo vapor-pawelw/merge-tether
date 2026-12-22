@@ -172,6 +172,23 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Stos"}}
       }
     },
+    "mr.dependencies.stackExplanation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requests form a stack when one targets another’s branch. Merge the request that the next changes build on first."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zgłoszenia tworzą stos, gdy jedno celuje w gałąź drugiego. Najpierw scal zgłoszenie, na którym opierają się kolejne zmiany."
+          }
+        }
+      }
+    },
     "mr.dependencies.stackPosition": {
       "extractionState": "manual",
       "localizations": {
