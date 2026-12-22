@@ -1361,7 +1361,7 @@ extension RemoteMRDependencies {
     }
 }
 
-private extension MRHumanAction {
+extension MRHumanAction {
     var remoteDestination: RemoteCardCTA.Destination {
         switch action {
         case .reviewDrafts: .drafts

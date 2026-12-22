@@ -2,16 +2,33 @@ import Foundation
 import MergeTetherRemote
 
 extension MRCardPresentation {
+    struct ReviewSummary: Codable, Equatable, Sendable {
+        let kind: RemoteReviewSummary.Kind
+        let title: MRCardMessage
+        var detail: MRCardMessage?
+        var detailIsQuote = false
+        var context: MRCardMessage?
+        var noteID: Int?
+        var showsChangesLink = false
+
+        var remote: RemoteReviewSummary {
+            .init(kind: kind, title: title.rendered, detail: detail?.rendered,
+                  detailIsQuote: detailIsQuote, context: context?.rendered, noteID: noteID,
+                  showsChangesLink: showsChangesLink)
+        }
+    }
+
     struct BoardFocus {
         let chain: StepChain?
-        let summary: RemoteReviewSummary?
+        let review: ReviewSummary?
         let pendingDrafts: MRPendingDraftsSummary?
+        var summary: RemoteReviewSummary? { review?.remote }
     }
 
     func boardFocus(held: Bool = false) -> BoardFocus {
         let steps = held ? nil : stepChain
         let summary = held ? nil : reviewSummary(replacing: steps)
-        return .init(chain: summary == nil ? steps : nil, summary: summary, pendingDrafts: pendingDrafts(for: steps?.style))
+        return .init(chain: summary == nil ? steps : nil, review: summary, pendingDrafts: pendingDrafts(for: steps?.style))
     }
 
     /// A legacy no-objections review can still be waiting for unresolved discussions.
@@ -26,18 +43,18 @@ extension MRCardPresentation {
     var suggestsApprovalRemoval: Bool { humanAction?.action == .reviewApprovalRemoval }
 
     /// Only the Reviewing lane replaces the detailed status with one board headline.
-    private func reviewSummary(replacing steps: StepChain?) -> RemoteReviewSummary? {
+    private func reviewSummary(replacing steps: StepChain?) -> ReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
               !refreshFailed, !working, !row.waitsForAssignmentClaim, confirmationState?.failureMessage == nil,
               scheduledRetry == nil else { return nil }
         if suggestsApprovalRemoval, let finding = row.presented.evidence.reviewingAssessment?.approvalBlocker {
-            return .init(kind: .blocker, title: String(localized: .ReviewingContext.reviewingApprovalDeltaBlocked),
-                         detail: finding.detail, context: String(localized: .ReviewingContext.reviewingApprovalDeltaRemove))
+            return .init(kind: .blocker, title: .localized(.ReviewingContext.reviewingApprovalDeltaBlocked),
+                         detail: .postApprovalFinding(finding), context: .localized(.ReviewingContext.reviewingApprovalDeltaRemove))
         }
         if reviewingContext.postApproval == .unverified, reviewingContext.status == .reviewNeeded,
            humanAction == nil, !row.hasIndependentStoppedWork {
-            return .init(kind: .action, title: String(localized: .ReviewingContext.reviewingApprovalDeltaUnverified),
-                         context: reviewActionReason, showsChangesLink: true)
+            return .init(kind: .action, title: .localized(.ReviewingContext.reviewingApprovalDeltaUnverified),
+                         context: reviewActionMessage, showsChangesLink: true)
         }
         if showsReviewApprovalOutline, humanAction == nil, !row.hasIndependentStoppedWork,
            reviewingContext.nextStep == .monitoring, let activity = reviewingContext.activity, activity.isComplete,
@@ -49,22 +66,22 @@ extension MRCardPresentation {
             switch human.kind {
             case .publication:
                 guard let count = human.draftCountInMessage, human.summary == nil else { return nil }
-                return .init(kind: .action, title: String(localized: .AutomationTimeline.draftDecision(count)),
-                    context: timelinePolicy.approval ? String(localized: .AutomationTimeline.draftsBeforeApproval) : nil)
+                return .init(kind: .action, title: .localized(.AutomationTimeline.draftDecision(count)),
+                    context: timelinePolicy.approval ? .localized(.AutomationTimeline.draftsBeforeApproval) : nil)
             case .approval:
                 guard case .checked(true, false, false, nil) = row.presented.approvalObservation,
                       !showsReviewApprovalOutline, row.presented.reviewingProgress != .needsReview,
                       row.presented.metApprovalThreshold == nil || thresholdMatchesDiscussions else { return nil }
-                return .init(kind: .action, title: String(localized: .AutomationTimeline.readyToApprove),
+                return .init(kind: .action, title: .localized(.AutomationTimeline.readyToApprove),
                              context: approvalContext)
             case .uncheckedDrafts, .duplicateDrafts, .verificationFailure:
                 // Retain a specific failure or a rejected reply instead of replacing its explanation.
                 guard let steps, steps.style.replaces.contains(.attention) else { return nil }
-                return .init(kind: .action, title: steps.labels[steps.current],
-                             context: human.kind == .duplicateDrafts ? String(localized: .AutomationTimeline.replyPublished) : nil)
+                return .init(kind: .action, title: .localized(steps.steps[steps.current]),
+                             context: human.kind == .duplicateDrafts ? .localized(.AutomationTimeline.replyPublished) : nil)
             case .commentReview:
                 guard row.item.manualReplies == nil else { return nil }
-                return .init(kind: .action, title: human.explanation)
+                return .init(kind: .action, title: human.explanationMessage)
             case .intent where human.retryIntent?.kind == .review && human.retryIntent?.state == .pending:
                 return reviewPrompt
             default: return nil
@@ -76,16 +93,16 @@ extension MRCardPresentation {
         guard !row.hasIndependentStoppedWork, !showsReviewApprovalOutline, timelinePolicy.approval else { return nil }
         if let block = reviewingContext.approvalFindingBlock { return block.summary(in: reviewingContext) }
         if discussionsHoldAutoApproval, let activity = reviewingContext.activity {
-            return .init(kind: .blocker, title: String(localized: .AutomationTimeline.discussionsBlockApproval),
-                         detail: String(localized: activity.openThreadLabel),
-                         context: reviewingContext.discussionsBlockMerge ? String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge) : nil,
+            return .init(kind: .blocker, title: .localized(.AutomationTimeline.discussionsBlockApproval),
+                         detail: .localized(activity.openThreadLabel),
+                         context: reviewingContext.discussionsBlockMerge ? .localized(.ReviewingContext.reviewingDiscussionsBlockMerge) : nil,
                          noteID: activity.otherOpenThreadCount == 1 ? activity.otherOpenRootIDs.first : nil)
         }
         return nil
     }
 
-    private var reviewPrompt: RemoteReviewSummary {
-        .init(kind: .action, title: String(localized: .ReviewingContext.reviewingReviewNeeded), context: reviewActionReason)
+    private var reviewPrompt: ReviewSummary {
+        .init(kind: .action, title: .localized(.ReviewingContext.reviewingReviewNeeded), context: reviewActionMessage)
     }
 
     /// These buttons open the existing decision screens. They never perform an approval or publish drafts.
@@ -106,58 +123,58 @@ extension MRCardPresentation {
         return fingerprint == item.observedActiveDiscussionFingerprint
     }
 
-    private var approvalContext: String? {
-        var parts = [String]()
+    private var approvalContext: MRCardMessage? {
+        var parts = [MRCardMessage]()
         if let activity = reviewingContext.activity, activity.isComplete {
             let count = activity.openThreadCount + activity.otherOpenThreadCount
             if count > 0 {
-                parts.append(String(localized: activity.openThreadLabel))
+                parts.append(.localized(activity.openThreadLabel))
                 if thresholdMatchesDiscussions {
                     let roots = activity.openRootIDs.union(activity.otherOpenRootIDs)
                     let suggestion = count == 1 && row.presented.remainingApprovalFindings.contains {
                         $0.noteID.map(roots.contains) == true && ($0.level == .minorCode || $0.level == .nonCode)
                     }
-                    parts.append(String(localized: suggestion ? .AutomationTimeline.nonBlockingSuggestion
+                    parts.append(.localized(suggestion ? .AutomationTimeline.nonBlockingSuggestion
                         : .AutomationTimeline.nonBlockingThreads))
                 }
             }
         }
-        if reviewingContext.discussionsBlockMerge { parts.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        if reviewingContext.discussionsBlockMerge { parts.append(.localized(.ReviewingContext.reviewingDiscussionsBlockMerge)) }
+        return .joined(parts)
     }
 
-    func waitingForReplyDetail(others: Int) -> String? {
-        var parts = [String]()
+    func waitingForReplyDetail(others: Int) -> MRCardMessage? {
+        var parts = [MRCardMessage]()
         if others > 0 {
-            parts.append(String(localized: .AutomationTimeline.otherOpenThreads(others)))
+            parts.append(.localized(.AutomationTimeline.otherOpenThreads(others)))
             if timelinePolicy.approval && thresholdMatchesDiscussions {
                 let meaning: LocalizedStringResource = switch others {
                 case 1: .AutomationTimeline.threadAllowsApproval
                 case 2: .AutomationTimeline.bothAllowApproval
                 default: .AutomationTimeline.threadsAllowApproval
                 }
-                parts.append(String(localized: meaning))
+                parts.append(.localized(meaning))
             }
         }
-        if reviewingContext.discussionsBlockMerge { parts.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        if reviewingContext.discussionsBlockMerge { parts.append(.localized(.ReviewingContext.reviewingDiscussionsBlockMerge)) }
+        return .joined(parts)
     }
 }
 
 private extension ReviewingActivity {
-    func afterApproval(blocksMerge: Bool) -> String {
+    func afterApproval(blocksMerge: Bool) -> MRCardMessage {
         let count = openThreadCount + otherOpenThreadCount
-        var parts = [String]()
+        var parts = [MRCardMessage]()
         if ownOpenThreadCount > 0 {
-            parts.append(String(localized: .AutomationTimeline.yourThreadsOpen(ownOpenThreadCount)))
+            parts.append(.localized(.AutomationTimeline.yourThreadsOpen(ownOpenThreadCount)))
             if count > ownOpenThreadCount {
-                parts.append(String(localized: .AutomationTimeline.otherOpenThreads(count - ownOpenThreadCount)))
+                parts.append(.localized(.AutomationTimeline.otherOpenThreads(count - ownOpenThreadCount)))
             }
         } else {
-            parts.append(String(localized: openThreadLabel))
+            parts.append(.localized(openThreadLabel))
         }
-        if blocksMerge { parts.append(String(localized: .AutomationTimeline.blocksMerge)) }
-        return parts.joined(separator: " · ")
+        if blocksMerge { parts.append(.localized(.AutomationTimeline.blocksMerge)) }
+        return .joined(parts, .bullet)
     }
 
     var openThreadLabel: LocalizedStringResource {
@@ -174,7 +191,7 @@ private extension ReviewingActivity {
 
 private extension MergeRequestAttentionMonitor.ApprovalFindingBlock {
     @MainActor
-    func summary(in review: ReviewingContext) -> RemoteReviewSummary {
+    func summary(in review: ReviewingContext) -> MRCardPresentation.ReviewSummary {
         let single = issues.count == 1 ? issues.first : nil
         let title: LocalizedStringResource = switch single?.owner {
         case .viewer: .AutomationTimeline.yourFindingBlocksApproval
@@ -182,35 +199,35 @@ private extension MergeRequestAttentionMonitor.ApprovalFindingBlock {
         case .unknown: .AutomationTimeline.findingsBlockApproval
         case nil: .AutomationTimeline.issuesBlockApproval(issues.count)
         }
-        var context = [String]()
+        var context = [MRCardMessage]()
         if let activity = review.activity, activity.isComplete {
             if activity.openThreadCount > 0, activity.authorReplyCount == 0, activity.otherReplyCount == 0 {
-                context.append(String(localized: single?.owner == .viewer
+                context.append(.localized(single?.owner == .viewer
                     ? .AutomationTimeline.awaitingAuthorReply : .AutomationTimeline.noReplyYet))
             }
             let others = activity.otherOpenRootIDs.subtracting(issues.compactMap(\.noteID)).count
-            if others > 0 { context.append(String(localized: .AutomationTimeline.otherOpenThreads(others))) }
+            if others > 0 { context.append(.localized(.AutomationTimeline.otherOpenThreads(others))) }
         }
-        if review.discussionsBlockMerge { context.append(String(localized: .ReviewingContext.reviewingDiscussionsBlockMerge)) }
-        return .init(kind: .blocker, title: String(localized: title),
-                     detail: single == nil ? attribution : single?.excerpt, detailIsQuote: single?.excerpt != nil,
-                     context: context.isEmpty ? nil : context.joined(separator: " · "), noteID: single?.noteID)
+        if review.discussionsBlockMerge { context.append(.localized(.ReviewingContext.reviewingDiscussionsBlockMerge)) }
+        return .init(kind: .blocker, title: .localized(title),
+                     detail: single == nil ? attribution : single?.excerpt.map(MRCardMessage.source), detailIsQuote: single?.excerpt != nil,
+                     context: .joined(context), noteID: single?.noteID)
     }
 
     /// Lead with the viewer's findings and bound the author list on busy reviews.
-    private var attribution: String? {
+    private var attribution: MRCardMessage? {
         let groups = Dictionary(grouping: issues, by: \.owner)
-        var parts = [String]()
-        if let own = groups[.viewer] { parts.append(String(localized: .AutomationTimeline.issuesFromYou(own.count))) }
+        var parts = [MRCardMessage]()
+        if let own = groups[.viewer] { parts.append(.localized(.AutomationTimeline.issuesFromYou(own.count))) }
         var seen = Set<Issue.Owner>()
         for issue in issues where parts.count < 2 {
             guard case .reviewer(_, let name) = issue.owner, seen.insert(issue.owner).inserted,
                   let count = groups[issue.owner]?.count else { continue }
-            parts.append(String(localized: .AutomationTimeline.issuesFrom(count, name)))
+            parts.append(.localized(.AutomationTimeline.issuesFrom(count, name)))
         }
         let remainder = issues.filter { $0.owner != .viewer && !seen.contains($0.owner) }.count
         guard !parts.isEmpty else { return nil }
-        if remainder > 0 { parts.append(String(localized: .AutomationTimeline.moreIssues(remainder))) }
-        return parts.joined(separator: " · ")
+        if remainder > 0 { parts.append(.localized(.AutomationTimeline.moreIssues(remainder))) }
+        return .joined(parts, .bullet)
     }
 }

@@ -136,12 +136,12 @@ final class MRFeedbackLaunchCoordinator {
             && (feedback.isEnabled || (rule.mode == .assistant && rule.includes(request)))
     }
 
-    func retryNotice(for item: Item) -> String? {
+    func retryMessage(for item: Item) -> MRCardMessage? {
         guard let account, automaticallyHandlesFeedback(item),
               let context = exhausted[.init(account: account, id: item.id)],
               context.matches(item, configuration: settings.automation,
                 decisionRevision: decisionRevision(account: account, id: item.id)) else { return nil }
-        return String(localized: .AssistantRetry.assistantRetryFollowUpExhausted)
+        return .localized(.AssistantRetry.assistantRetryFollowUpExhausted)
     }
     func action(for item: Item) -> TodoAutomationService.ActionState? {
         guard let account, inbox.host == account.host, let request = item.authoredRequest,

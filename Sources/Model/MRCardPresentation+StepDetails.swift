@@ -2,7 +2,63 @@ import Foundation
 import MergeTetherRemote
 
 extension MRCardPresentation {
-    private typealias Info = RemoteCardStepDetail
+    struct StepDetail: Codable, Equatable, Sendable {
+        struct Fact: Codable, Equatable, Sendable {
+            let label: LocalizedStringResource
+            let value: MRCardMessage
+
+            init(_ label: LocalizedStringResource, _ value: MRCardMessage) {
+                self.label = label
+                self.value = value
+            }
+
+            init(_ label: LocalizedStringResource, _ value: String) {
+                self.init(label, .source(value))
+            }
+
+            static func commit(_ label: LocalizedStringResource, _ sha: String) -> Self {
+                .init(label, String(sha.prefix(8)))
+            }
+        }
+
+        struct Comment: Codable, Equatable, Sendable {
+            let noteID: Int
+            let author: String?
+            let label: LocalizedStringResource
+            let excerpt: String
+        }
+
+        let title: MRCardMessage
+        var explanation: MRCardMessage?
+        var facts: [Fact] = []
+        var comments: [Comment] = []
+        var showsDiscussions = false
+
+        init(title: MRCardMessage, explanation: MRCardMessage? = nil, facts: [Fact] = [],
+             comments: [Comment] = [], showsDiscussions: Bool = false) {
+            self.title = title
+            self.explanation = explanation
+            self.facts = facts
+            self.comments = comments
+            self.showsDiscussions = showsDiscussions
+        }
+
+        init(_ title: LocalizedStringResource, text: LocalizedStringResource? = nil, facts: [Fact] = [],
+             showsDiscussions: Bool = false) {
+            self.init(title: .localized(title), explanation: text.map(MRCardMessage.localized),
+                      facts: facts, showsDiscussions: showsDiscussions)
+        }
+
+        var remote: RemoteCardStepDetail {
+            .init(title: title.rendered, explanation: explanation?.rendered, facts: facts.map {
+                .init(label: String(localized: $0.label), value: $0.value.rendered)
+            }, comments: comments.map {
+                .init(noteID: $0.noteID, author: $0.author, label: String(localized: $0.label), excerpt: $0.excerpt)
+            }, showsDiscussions: showsDiscussions)
+        }
+    }
+
+    private typealias Info = StepDetail
 
     func reviewStepDetails(phase: RemoteCardStepStyle.Phase, trigger: ReviewLaunchReason?,
                            reasons: [ReviewLaunchReason]) -> StepChain.Details {
@@ -15,7 +71,7 @@ extension MRCardPresentation {
             let wait = phase == .queued ? LocalizedStringResource.AutomationTimeline.queueExplanation
                 : .AutomationTimeline.pauseExplanation
             let current = Info(.AutomationTimeline.review, text: wait,
-                               facts: [.init(.AutomationTimeline.reviewer, String(localized: (job?.key.assistant ?? assistant).displayName))])
+                               facts: [.init(.AutomationTimeline.reviewer, .localized((job?.key.assistant ?? assistant).displayName))])
             return .init(previous: previous, current: current, next: scope)
         default:
             return .init(previous: previous, current: scope, next: resultDetail(readOnly: readOnly))
@@ -58,7 +114,7 @@ extension MRCardPresentation {
         if let approved = approval?.head {
             facts.append(.commit(.AutomationTimeline.approvedRevision, approved))
         } else if let date = approval?.date {
-            facts.append(.init(.AutomationTimeline.lastApproval, date.formatted(date: .abbreviated, time: .shortened)))
+            facts.append(.init(.AutomationTimeline.lastApproval, .date(date)))
         }
         if let source = activeReviewScope?.sourceBranch ?? row.displayRequest?.sourceBranch {
             facts.append(.init(.AutomationTimeline.sourceBranch, source))
@@ -106,19 +162,20 @@ extension MRCardPresentation {
         guard let changes = reviewTimeline?.comments else {
             return Info(title, text: explanation, facts: facts, showsDiscussions: discussions)
         }
-        let counts: String
+        let counts: MRCardMessage
         let total: Int
-        let period: String?
+        let period: MRCardMessage?
         switch changes.summary {
         case .sinceReview(let added, let edited):
-            counts = [
-                added > 0 ? String(localized: .AutomationTimeline.newComments(added)) : nil,
-                edited > 0 ? String(localized: .AutomationTimeline.editedComments(edited)) : nil
-            ].compactMap { $0 }.joined(separator: " · ")
+            let labels: [MRCardMessage?] = [
+                added > 0 ? .localized(.AutomationTimeline.newComments(added)) : nil,
+                edited > 0 ? .localized(.AutomationTimeline.editedComments(edited)) : nil
+            ]
+            counts = .joined(labels.compactMap { $0 }, .bullet)
             total = added + edited
-            period = String(localized: .AutomationTimeline.sinceReview)
+            period = .localized(.AutomationTimeline.sinceReview)
         case .authorReplies(let threads, let replies):
-            counts = String(localized: .ReviewingContext.reviewingAuthorReplied(threads))
+            counts = .localized(.ReviewingContext.reviewingAuthorReplied(threads))
             total = replies
             period = nil
         }
@@ -130,23 +187,23 @@ extension MRCardPresentation {
             case .added: .AutomationTimeline.newComment
             case .edited: .AutomationTimeline.editedComment
             }
-            return Info.Comment(noteID: preview.id, author: preview.author, label: String(localized: label), excerpt: preview.excerpt)
+            return Info.Comment(noteID: preview.id, author: preview.author, label: label, excerpt: preview.excerpt)
         }
         if !discussions { facts.append(.init(.AutomationTimeline.discussions, counts)) }
-        return .init(title: discussions ? counts : String(localized: title),
-                     explanation: discussions ? period : explanation.map { String(localized: $0) },
+        return .init(title: discussions ? counts : .localized(title),
+                     explanation: discussions ? period : explanation.map(MRCardMessage.localized),
                      facts: facts, comments: comments, showsDiscussions: comments.count < total)
     }
 
-    func resultDetail(readOnly: Bool) -> RemoteCardStepDetail {
+    func resultDetail(readOnly: Bool) -> StepDetail {
         if readOnly { return Info(.AutomationTimeline.checkResult, text: .AutomationTimeline.readOnlyResult) }
         var facts = [Info.Fact]()
         if timelinePolicy.allowsDrafts {
-            facts.append(.init(.AutomationTimeline.newDrafts, String(localized: .AutomationTimeline.checkDraftsFirst)))
+            facts.append(.init(.AutomationTimeline.newDrafts, .localized(.AutomationTimeline.checkDraftsFirst)))
         }
-        facts.append(.init(.AutomationTimeline.blockingFindings, String(localized: .AutomationTimeline.approvalOnHold)))
+        facts.append(.init(.AutomationTimeline.blockingFindings, .localized(.AutomationTimeline.approvalOnHold)))
         if timelinePolicy.approval {
-            facts.append(.init(.AutomationTimeline.autoApproval, String(localized: .AutomationTimeline.approvalChecks)))
+            facts.append(.init(.AutomationTimeline.autoApproval, .localized(.AutomationTimeline.approvalChecks)))
         }
         return Info(.AutomationTimeline.checkResult, text: .AutomationTimeline.resultChecks, facts: facts)
     }
@@ -154,10 +211,10 @@ extension MRCardPresentation {
     var waitingForReplyDetails: StepChain.Details? {
         guard let activity = reviewingContext.activity, activity.isComplete, activity.hasOwnOpenThread else { return nil }
         let comments = activity.unansweredComments.map {
-            Info.Comment(noteID: $0.id, author: $0.author, label: String(localized: .AutomationTimeline.latestComment),
+            Info.Comment(noteID: $0.id, author: $0.author, label: .AutomationTimeline.latestComment,
                          excerpt: $0.excerpt)
         }
-        let previous = Info(title: String(localized: .AutomationTimeline.youCommented), comments: comments,
+        let previous = Info(title: .localized(.AutomationTimeline.youCommented), comments: comments,
                             showsDiscussions: comments.count < activity.ownOpenThreadCount)
         let current = Info(.AutomationTimeline.yourThreadsOpen(activity.ownOpenThreadCount),
                            text: .AutomationTimeline.awaitingReplyExplanation, showsDiscussions: true)
@@ -178,7 +235,7 @@ extension MRCardPresentation {
                      current: current, next: next)
     }
 
-    var pipelineDetail: RemoteCardStepDetail? {
+    var pipelineDetail: StepDetail? {
         guard let request = row.currentPipelineRequest, let pipeline = request.headPipeline,
               let id = pipeline.id, let head = pipeline.sha, head == request.sha, head == row.displayRequest?.sha else { return nil }
         return Info(.AutomationTimeline.pipeline, facts: [
@@ -189,27 +246,8 @@ extension MRCardPresentation {
     }
 
     func retryDetails(_ plan: AssistantAutomaticRetryPolicy.Plan) -> StepChain.Details {
-        let time = plan.dueAt.formatted(date: .abbreviated, time: .shortened)
         let current = Info(.AutomationTimeline.retry(plan.attempt, AssistantAutomaticRetryPolicy.maximumRetries),
-                           facts: [.init(.AutomationTimeline.scheduledTime, time)])
+                           facts: [.init(.AutomationTimeline.scheduledTime, .date(plan.dueAt))])
         return .init(current: current, next: Info(.AutomationTimeline.recheckMR, text: .AutomationTimeline.retryConditions))
-    }
-}
-
-private extension RemoteCardStepDetail {
-    init(_ title: LocalizedStringResource, text: LocalizedStringResource? = nil, facts: [Fact] = [],
-         showsDiscussions: Bool = false) {
-        self.init(title: String(localized: title), explanation: text.map { String(localized: $0) }, facts: facts,
-                  showsDiscussions: showsDiscussions)
-    }
-}
-
-private extension RemoteCardStepDetail.Fact {
-    init(_ label: LocalizedStringResource, _ value: String) {
-        self.init(label: String(localized: label), value: value)
-    }
-
-    static func commit(_ label: LocalizedStringResource, _ sha: String) -> Self {
-        .init(label, String(sha.prefix(8)))
     }
 }

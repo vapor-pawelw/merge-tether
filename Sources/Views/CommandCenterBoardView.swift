@@ -84,20 +84,26 @@ struct CommandCenterBoardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.locale) private var locale
+    @State private var launchCards = ObservedPresentationCache<LaunchCards>()
+
+    private struct LaunchCards: Equatable {
+        let own: [BoardLaunchSnapshot.Card]
+        let reviewing: [BoardLaunchSnapshot.Card]
+        let hiddenOwn: [BoardLaunchSnapshot.Card]
+        let hiddenReviewing: [BoardLaunchSnapshot.Card]
+    }
 
     private struct Capture: Equatable {
         let accounts: [BoardLaunchSnapshot.Account]
-        let revisions: [UInt64]
+        let cardsRevision: UInt64
         let filter: CodeHost?
-        let locale: String
         let reviewingSelected: Bool
         let laneFilters: [Lane: MRBoardLaneFilter]
         let expandedHiddenLanes: Set<Lane>
     }
 
     private func accepts(_ snapshot: BoardLaunchSnapshot) -> Bool {
-        guard monitor.settings.onboardingCompleted, snapshot.filter == monitor.settings.codeHostFilter, snapshot.locale == locale.identifier,
+        guard monitor.settings.onboardingCompleted, snapshot.filter == monitor.settings.codeHostFilter,
               !snapshot.accounts.isEmpty else { return false }
         return snapshot.accounts.allSatisfy { acceptsAccount($0) }
     }
@@ -129,8 +135,7 @@ struct CommandCenterBoardView: View {
                          userID: account.userID, sources: monitor.settings.boardSources(for: account))
         }
         guard !records.isEmpty, records.count == owners.count else { return nil }
-        return .init(accounts: records, revisions: owners.map { $0.commandCenterDisplayFrameCache.revision },
-            filter: monitor.settings.codeHostFilter, locale: locale.identifier,
+        return .init(accounts: records, cardsRevision: launchCards.revision, filter: monitor.settings.codeHostFilter,
             reviewingSelected: compactLane == .reviewing, laneFilters: laneFilters,
             expandedHiddenLanes: expandedHiddenLanes)
     }
@@ -398,9 +403,11 @@ struct CommandCenterBoardView: View {
     private func saveLaunchSnapshot(_ capture: Capture) async {
         do {
             try await Task.sleep(for: .milliseconds(350))
+            let cards = launchCards.value { projectLaunchCards() }
             let snapshot = BoardLaunchSnapshot(accounts: capture.accounts, filter: capture.filter,
-                locale: capture.locale, reviewingSelected: capture.reviewingSelected,
-                own: launchLane(.own, capture: capture), reviewing: launchLane(.reviewing, capture: capture))
+                reviewingSelected: capture.reviewingSelected,
+                own: launchLane(.own, capture: capture, cards: cards),
+                reviewing: launchLane(.reviewing, capture: capture, cards: cards))
             guard accepts(snapshot) else { return }
             try await BoardLaunchSnapshotStore.shared.save(snapshot)
         } catch is CancellationError {
@@ -409,15 +416,28 @@ struct CommandCenterBoardView: View {
         }
     }
 
-    private func launchLane(_ lane: Lane, capture: Capture) -> BoardLaunchSnapshot.Lane {
-        let reviewing = lane == .reviewing
-        let rows = reviewing ? board.reviewed : board.own
-        let cards = rows.map { BoardLaunchSnapshot.Card(row: $0, monitor: owner($0), reviewing: reviewing) }
-        let hidden = hiddenReviews(in: lane).map { review in
-            BoardLaunchSnapshot.Card(hidden: review, monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor)
+    private func projectLaunchCards() -> LaunchCards {
+        // Capture the board and each card's observed presentation inputs together.
+        // Changes to an issue badge or a policy notice also invalidate the saved state.
+        let current = monitor.connectedBoard
+        func hidden(_ lane: Lane) -> [BoardLaunchSnapshot.Card] {
+            hiddenReviews(in: lane).map { review in
+                BoardLaunchSnapshot.Card(hidden: review,
+                    monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor)
+            }
         }
+        return .init(
+            own: current.own.map { .init(row: $0, monitor: owner($0), reviewing: false) },
+            reviewing: current.reviewed.map { .init(row: $0, monitor: owner($0), reviewing: true) },
+            hiddenOwn: hidden(.own), hiddenReviewing: hidden(.reviewing))
+    }
+
+    private func launchLane(_ lane: Lane, capture: Capture, cards: LaunchCards) -> BoardLaunchSnapshot.Lane {
+        let reviewing = lane == .reviewing
         return .init(filters: .init(capture.laneFilters[lane] ?? .init()),
-                     hiddenExpanded: capture.expandedHiddenLanes.contains(lane), cards: cards, hidden: hidden)
+            hiddenExpanded: capture.expandedHiddenLanes.contains(lane),
+            cards: reviewing ? cards.reviewing : cards.own,
+            hidden: reviewing ? cards.hiddenReviewing : cards.hiddenOwn)
     }
 
     private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?,

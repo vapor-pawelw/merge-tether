@@ -2,7 +2,7 @@ import SwiftUI
 import MergeTetherRemote
 
 /// A GitLab person as the UI shows them: display name first, the @username only on request.
-struct PersonIdentity: Equatable, Hashable, Sendable {
+struct PersonIdentity: Codable, Equatable, Hashable, Sendable {
     var name: String?
     var username: String?
     var avatarURL: URL?

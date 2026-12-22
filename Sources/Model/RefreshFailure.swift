@@ -1,8 +1,8 @@
 import Foundation
 
 /// One read that could not confirm an MR row. The card names it instead of a generic refresh failure.
-struct RefreshFailure: Equatable, Sendable {
-    enum Check: Equatable, Sendable {
+struct RefreshFailure: Codable, Equatable, Sendable {
+    enum Check: String, Codable, Equatable, Sendable {
         case reviewerFeedback, replyDrafts, workflow, commentOrigin, mergeRequests
 
         var title: LocalizedStringResource {
@@ -17,7 +17,7 @@ struct RefreshFailure: Equatable, Sendable {
     }
 
     /// A coarse, display-safe classification. Raw error text stays out of the inline label.
-    enum Cause: Equatable, Sendable {
+    enum Cause: String, Codable, Equatable, Sendable {
         case gitLabUnreachable, gitLabSignIn, assistantUnavailable, assistantFailed
 
         init?(_ error: any Error) {

@@ -62,7 +62,7 @@ final class MergeRequestAttentionMonitor {
         var draftProofRecoveryChecking = false
         var draftProofRecoveryReadFailure = false
         var draftProofRecoveryFailure: String?
-        var draftProofRecoveryRetryNotice: String?
+        var draftProofRecoveryRetryMessage: MRCardMessage?
         var draftProofRecoverySummary: String? = nil
         var rejectedDrafts: [DraftProofRecoveryCoordinator.RejectedDraft] = []
         /// Drafts remain accessible, but cannot be advertised as ready without current evidence.
@@ -91,7 +91,7 @@ final class MergeRequestAttentionMonitor {
         var reReviewUnconfirmed = false
         var reReviewRequested = false
         var reReviewReadiness: ReReviewReadiness?
-        var reReviewRetryNotice: String?
+        var reReviewRetryMessage: MRCardMessage?
         var reReviewFingerprint: String?
         var reReviewFeedbackChecked = false
         var draftFromTodo = false
@@ -304,7 +304,7 @@ final class MergeRequestAttentionMonitor {
     }
     private var approvalReadFailures: [Item.ID: (context: ApprovalReadContext, retryAfter: Date)] = [:]
 
-    func approvalRetryNotice(for item: Item) -> String? {
+    func approvalRetryMessage(for item: Item) -> MRCardMessage? {
         guard let failure = approvalReadFailures[item.id], let account, let request = item.mergeRequest,
               let user, isCurrent(account), autoApproveApplies(to: request, host: account.host, username: account.username),
               failure.context.revision == glab.accountRevision, failure.context.head == request.sha,
@@ -312,7 +312,8 @@ final class MergeRequestAttentionMonitor {
               failure.context.configuration == settings?.automation,
               failure.context.discussionFingerprint == ReviewVerdictStore.verdict(host: account.host,
                 projectID: item.id.projectID, iid: item.id.iid, user: user, in: verdictDirectory)?.discussionFingerprint else { return nil }
-        return approvalReadRetryNotice(after: failure.retryAfter)
+        return .retry(.localized(.AutomationHistory.automationHistoryActionApproval),
+                      attempts: ReadOnlyAssessmentRetry.maximumAttempts, at: failure.retryAfter)
     }
 
     private func approvalReadRetryNotice(after date: Date) -> String {
@@ -675,7 +676,7 @@ final class MergeRequestAttentionMonitor {
             item.draftProofRecoveryChecking = recoveryCurrent && draftProofRecoveryCoordinator?.isChecking(work: work) == true
             item.draftProofRecoveryReadFailure = recoveryCurrent && draftProofRecoveryCoordinator?.isReadOnlyFailure(work: work) == true
             item.draftProofRecoveryFailure = recoveryCurrent ? draftProofRecoveryCoordinator?.failure(work: work) : nil
-            item.draftProofRecoveryRetryNotice = recoveryCurrent ? draftProofRecoveryCoordinator?.retryNotice(work: work) : nil
+            item.draftProofRecoveryRetryMessage = recoveryCurrent ? draftProofRecoveryCoordinator?.retryMessage(work: work) : nil
             item.draftProofRecoverySummary = recoveryCurrent ? draftProofRecoveryCoordinator?.summary(work: work) : nil
             item.rejectedDrafts = recoveryCurrent
                 ? draftProofRecoveryCoordinator?.rejectedDrafts(work: work, drafts: item.drafts) ?? [] : []
@@ -4342,7 +4343,7 @@ final class MergeRequestAttentionMonitor {
             request: item.mergeRequest, fingerprint: item.observedDiscussionFingerprint,
             activeFingerprint: item.observedActiveDiscussionFingerprint, authorID: user?.id)
         item.reReviewReadiness = item.manualReplies == nil ? status?.state : nil
-        item.reReviewRetryNotice = status?.retryNotice
+        item.reReviewRetryMessage = status?.retryMessage
         item.reReviewFingerprint = status?.fingerprint
         item.reReviewFeedbackChecked = status != nil && !unanswered && item.drafts.isEmpty && !item.requiresCommentReview
         item.reReviewRequested = status?.requested ?? false

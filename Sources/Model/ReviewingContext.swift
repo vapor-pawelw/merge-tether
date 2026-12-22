@@ -377,7 +377,9 @@ struct ReviewingContext {
         }
     }
 
-    var presencePeopleMessage: RemotePeopleMessage? {
+    var presencePeopleMessage: RemotePeopleMessage? { presencePeople?.remote }
+
+    var presencePeople: MRCardPeople? {
         guard let presenceActor, presenceActor.normalizedUsername != nil else { return nil }
         switch presence {
         case .reviewRequested: return .init(.ReviewingContext.reviewingReviewRequestedByPrefix, people: [presenceActor])
@@ -386,7 +388,9 @@ struct ReviewingContext {
         }
     }
 
-    var statusPeopleMessage: RemotePeopleMessage? {
+    var statusPeopleMessage: RemotePeopleMessage? { statusPeople?.remote }
+
+    var statusPeople: MRCardPeople? {
         guard let activity else { return nil }
         switch status {
         case .openThreads(let count):
@@ -402,7 +406,7 @@ struct ReviewingContext {
         }
     }
 
-    private func openThreadsMessage(_ count: Int, people: [PersonIdentity]) -> RemotePeopleMessage? {
+    private func openThreadsMessage(_ count: Int, people: [PersonIdentity]) -> MRCardPeople? {
         .init(count == 1 ? .ReviewingContext.reviewingOpenThreadFrom : .ReviewingContext.reviewingOpenThreadsFrom, people: people)
     }
 

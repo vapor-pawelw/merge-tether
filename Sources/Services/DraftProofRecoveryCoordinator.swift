@@ -130,17 +130,17 @@ final class DraftProofRecoveryCoordinator {
         guard let state = states[work], state.phase == .blocked else { return false }
         return state.retryAfter != nil || state.repairRetryAfter != nil
     }
-    func retryNotice(work: AssistantAutomationRunner.MergeRequestWork) -> String? {
+    func retryMessage(work: AssistantAutomationRunner.MergeRequestWork) -> MRCardMessage? {
         guard let state = states[work], state.phase == .blocked else { return nil }
         if state.repairExhausted == true {
-            return String(localized: .DraftProofRecovery.draftReplyRepairExhausted)
+            return .localized(.DraftProofRecovery.draftReplyRepairExhausted)
         }
-        let failure = String(localized: RefreshFailure.Check.replyDrafts.title)
+        let failure = MRCardMessage.localized(RefreshFailure.Check.replyDrafts.title)
         if let retryAt = state.retryAfter ?? state.repairRetryAfter {
-            return RefreshFailure.retryNotice(failure, retryAt: retryAt)
+            return .retry(failure, attempts: nil, at: retryAt)
         }
         if let attempts = state.verifierFailures, attempts >= 2 {
-            return RefreshFailure.retryNotice(failure, attempts: attempts)
+            return .retry(failure, attempts: attempts, at: nil)
         }
         return nil
     }

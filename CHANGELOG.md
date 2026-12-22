@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- The Mac board restores card states and formats their labels on launch. Changes to card badges and policy information update the saved board even when the request list stays the same.
+
 - Open a review timeline step on Mac, iPhone or iPad to see what triggered the review, which commits and branches it compares, and what checks follow. Select a quoted comment to open its thread at that reply.
 
 - The Mac board restores native cards from saved data. You can filter the board, inspect badges and open request details during startup.

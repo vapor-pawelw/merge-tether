@@ -104,6 +104,29 @@ struct BoardPresentationCacheTests {
         }
     }
 
+    @Test func savedCardUpdatesAnApprovalBadgeWithAnUnchangedBoardRow() throws {
+        try fixture { monitor, settings, delivery in
+            let mr = try request(1)
+            let row = MergeRequestBoardSnapshot.Row(item: .init(id: mr.mergeRequestID, title: mr.title,
+                url: mr.webURL, mergeRequest: mr), latestJob: nil, intents: [])
+            let cache = ObservedPresentationCache<BoardLaunchSnapshot.Card>(scheduleNotification: delivery.schedule)
+            @MainActor func card() -> BoardLaunchSnapshot.Card {
+                cache.value { .init(row: row, monitor: monitor, reviewing: true) }
+            }
+            let first = card()
+            let changed = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking { _ = card() } onChange: {
+                changed.withLock { $0 = true }
+            }
+            settings.independentApprovalPreferences[target(1)] = .off
+            delivery.flush()
+            #expect(changed.withLock { $0 })
+            #expect(!first.automaticApprovalOff)
+            #expect(card().automaticApprovalOff)
+            #expect(card().requestID == first.requestID)
+        }
+    }
+
     @Test func aDropUpdatesTheWarmFrameAndSwitchingMethodsRestoresEachOrder() throws {
         try fixture { monitor, settings, _ in
             for iid in [1, 2, 3] { settings.mrLifecycleLedger.record(try request(iid, title: "MR \(iid)"), for: target(iid)) }

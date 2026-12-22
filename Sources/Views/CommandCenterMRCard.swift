@@ -70,7 +70,7 @@ private struct CommandCenterMRCardContent: View {
     let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
     private var humanAction: MRHumanAction? { presentation.humanAction }
-    private var covered: [RemoteCardStepStyle.Element] { chain?.style.replaces ?? [] }
+    private var covered: [RemoteCardStepStyle.Element] { chain?.replaces ?? [] }
     private var coveredBlockers: [ManualMergeBlocker] {
         presentation.explainedBlockers(chain?.style) + (shownRequirements?.coveredBlockers.map(ManualMergeBlocker.prerequisite) ?? [])
     }
@@ -174,6 +174,8 @@ private struct CommandCenterMRCardContent: View {
 
     private var cardStatus: some View {
         let showsWorkingStatus = presentation.working && !presentation.showsMergeProgress
+        let activityDetail = presentation.reviewLaunchMessage(workflows: monitor.settings.workflowActivity,
+                                                               intents: monitor.settings.mrActionIntents)
         return Group {
             if finishedState != nil {
                 FinishedMergeRequestStatus(item: row.displayItem, monitor: monitor)
@@ -229,36 +231,10 @@ private struct CommandCenterMRCardContent: View {
                 }
                 if let job = row.latestJob { AssistantJobPreflightNotice(jobID: job.id, monitor: monitor) }
                 MRAutomaticRetryNotices(messages: presentation.retryNotices)
-                if reviewSummary == nil && !covered.contains(.status) && (showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored)) {
-                    Group {
-                        if showsWorkingStatus {
-                            if let status = presentation.status {
-                                MRActivityStatus(status: status,
-                                    startedAt: presentation.activityStartedAt,
-                                    effect: presentation.activityEffect,
-                                    detail: presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
-                                        intents: monitor.settings.mrActionIntents))
-                            }
-                        } else if presentation.refreshFailed {
-                            Label { Text(verbatim: presentation.refreshFailureLabel ?? String(localized: .AutomationProgress.progressRefreshFailed)) }
-                                icon: { Image(systemName: "arrow.clockwise") }
-                                .help(presentation.refreshFailureHelp ?? "")
-                        } else if let waiting = shownRequirements {
-                            // One blocker per line, in the same style as the merge blockers below.
-                            VStack(alignment: .leading, spacing: 5) {
-                                BoardWaitingRequirements(waiting: waiting, isMuted: isMuted)
-                            }
-                            .font(.callout)
-                        } else if let message = presentation.statusPeopleMessage {
-                            PeopleMessageLabel(message: message)
-                                .font(.callout).foregroundStyle(isMuted || presentation.showsReviewApprovalOutline ? Color.secondary : Color.primary)
-                        } else if humanAction == nil, let status = neutralStatus {
-                            Text(status).font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary).lineLimit(2)
-                                .help(Text(reviewingContext.presenceMessage)
-                                      + Text(verbatim: "\n") + Text(reviewingContext.statusMessage))
-                        }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
+                if reviewSummary == nil, !covered.contains(.status),
+                   let status = presentation.boardStatus(activityDetail: activityDetail) {
+                    MRCardStatusLine(status: status, muted: isMuted, approved: presentation.showsReviewApprovalOutline,
+                        neutralHelp: Text(reviewingContext.presenceMessage) + Text(verbatim: "\n") + Text(reviewingContext.statusMessage))
                 }
                 if let chain {
                     MRCardTimeline(steps: chain.labels, current: chain.current, style: chain.style,
@@ -267,9 +243,8 @@ private struct CommandCenterMRCardContent: View {
                                        openAttention(noteID.map { .reviewComment(noteID: $0) } ?? .discussions)
                                    })
                     if showsWorkingStatus, !covered.contains(.launchReason),
-                       let reason = presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
-                                                                    intents: monitor.settings.mrActionIntents) {
-                        Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                       let reason = activityDetail {
+                        Text(verbatim: reason.rendered).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if chain.style.showsNextStep == true, let reason = presentation.cardNextStep {
                         Text(verbatim: reason).font(.subheadline).foregroundStyle(.secondary)
@@ -887,6 +862,45 @@ struct BoardRequirementLine: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+struct MRCardStatusLine: View {
+    let status: MRCardPresentation.BoardStatus
+    let muted: Bool
+    let approved: Bool
+    var neutralHelp: Text?
+
+    var body: some View {
+        Group {
+            switch status {
+            case let .working(message, started, effect, detail):
+                MRActivityStatus(status: message.rendered, startedAt: started, effect: effect, detail: detail?.rendered)
+            case .refreshFailure(let failures):
+                Label {
+                    Text(verbatim: RefreshFailure.label(failures) ?? String(localized: .AutomationProgress.progressRefreshFailed))
+                } icon: { Image(systemName: "arrow.clockwise") }
+                    .help(RefreshFailure.help(failures) ?? "")
+            case let .waiting(requirements, people):
+                VStack(alignment: .leading, spacing: 5) {
+                    if let people {
+                        WaitingPeopleLabel(message: people.remote).foregroundStyle(muted ? Color.secondary : Color.primary)
+                    }
+                    ForEach(Array(requirements.enumerated()), id: \.offset) { _, requirement in
+                        BoardRequirementLine(text: requirement, isMuted: muted)
+                    }
+                }
+                .font(.callout)
+            case .people(let message):
+                PeopleMessageLabel(message: message.remote)
+                    .font(.callout).foregroundStyle(muted || approved ? Color.secondary : Color.primary)
+            case .neutral(let message):
+                let label = Text(message).font(.callout).foregroundStyle(muted ? Color.secondary : Color.primary).lineLimit(2)
+                if let neutralHelp { label.help(neutralHelp) }
+                else { label }
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
     }
 }
 

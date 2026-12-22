@@ -100,7 +100,9 @@ import MergeTetherRemote
         }
     }
 
-    var reviewerPeopleMessage: RemotePeopleMessage? {
+    var reviewerPeopleMessage: RemotePeopleMessage? { reviewerPeople?.remote }
+
+    var reviewerPeople: MRCardPeople? {
         guard awaitsReviewer else { return nil }
         if !humanResolutionAuthors.isEmpty {
             return .init(.AuthorFeedback.authorFeedbackThreadResolutionWait, people: threadResolutionPeople)

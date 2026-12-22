@@ -66,17 +66,46 @@ extension MRCardPresentation {
     }
 
     /// One observed event, the current step, and at most one continuation.
-    struct StepChain {
+    struct StepChain: Codable, Equatable, Sendable {
         struct Details {
-            var previous: RemoteCardStepDetail?
-            var current: RemoteCardStepDetail?
-            var next: RemoteCardStepDetail?
+            var previous: StepDetail?
+            var current: StepDetail?
+            var next: StepDetail?
         }
 
         let steps: [LocalizedStringResource]
         let current: Int
-        let style: RemoteCardStepStyle
+        let phase: RemoteCardStepStyle.Phase
+        let badge: LocalizedStringResource
+        let time: Date?
+        let replaces: [RemoteCardStepStyle.Element]
+        let previousFailure: RemoteCardStepStyle.PreviousFailure?
+        let needsVerification: Bool
+        let showsNextStep: Bool
+        let titleIncludesStatus: Bool
+        let detail: MRCardMessage?
+        private var stepDetails: [StepDetail?]?
         var labels: [String] { steps.map { String(localized: $0) } }
+
+        var style: RemoteCardStepStyle {
+            var style = RemoteCardStepStyle(phase: phase,
+                badge: time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge),
+                replaces: replaces, previousFailure: previousFailure, needsVerification: needsVerification,
+                showsNextStep: showsNextStep, titleIncludesStatus: titleIncludesStatus, detail: detail?.rendered)
+            style.stepDetails = stepDetails?.map { $0?.remote }
+            return style
+        }
+
+        var withoutCommentExcerpts: Self {
+            var copy = self
+            copy.stepDetails = stepDetails?.map { value in
+                guard var value, !value.comments.isEmpty else { return value }
+                value.comments = []
+                value.showsDiscussions = true
+                return value
+            }
+            return copy
+        }
 
         init?(_ phase: RemoteCardStepStyle.Phase, _ title: LocalizedStringResource,
               previous: LocalizedStringResource? = nil, next: LocalizedStringResource? = nil,
@@ -84,11 +113,29 @@ extension MRCardPresentation {
               replaces: [RemoteCardStepStyle.Element] = [.status],
               previousFailure: RemoteCardStepStyle.PreviousFailure? = nil,
               needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
-              detail: String? = nil, details: Details? = nil) {
+              detail: MRCardMessage? = nil, details: Details? = nil) {
             guard previous != nil || next != nil else { return nil }
             steps = [previous, title, next].compactMap { $0 }
             current = previous == nil ? 0 : 1
-            let defaultBadge: LocalizedStringResource = switch phase {
+            self.phase = phase
+            self.badge = badge ?? Self.defaultBadge(for: phase)
+            self.time = time
+            self.replaces = replaces
+            self.previousFailure = previousFailure
+            self.needsVerification = needsVerification
+            self.showsNextStep = showsNextStep
+            self.titleIncludesStatus = titleIncludesStatus || phase == .waiting
+            self.detail = detail
+            if let details {
+                var visible = [details.current]
+                if previous != nil { visible.insert(details.previous, at: 0) }
+                if next != nil { visible.append(details.next) }
+                if visible.contains(where: { $0 != nil }) { stepDetails = visible }
+            }
+        }
+
+        private static func defaultBadge(for phase: RemoteCardStepStyle.Phase) -> LocalizedStringResource {
+            switch phase {
             case .action: .AutomationTimeline.yourTurn
             case .active: .AutomationTimeline.active
             case .waiting: .AutomationTimeline.waiting
@@ -96,17 +143,6 @@ extension MRCardPresentation {
             case .paused: .AutomationTimeline.paused
             case .failed: .AutomationTimeline.failure
             }
-            let label = time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge ?? defaultBadge)
-            var style = RemoteCardStepStyle(phase: phase, badge: label, replaces: replaces,
-                          previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep,
-                          titleIncludesStatus: titleIncludesStatus || phase == .waiting, detail: detail)
-            if let details {
-                var visible = [details.current]
-                if previous != nil { visible.insert(details.previous, at: 0) }
-                if next != nil { visible.append(details.next) }
-                if visible.contains(where: { $0 != nil }) { style.stepDetails = visible }
-            }
-            self.style = style
         }
     }
 
@@ -200,9 +236,10 @@ extension MRCardPresentation {
         if phase == .action, humanAction != nil { replaces.append(.attention) }
         if trigger != nil || reasons.isEmpty || reasons == [.reasonUnavailable] { replaces.append(.launchReason) }
         let detail = trigger.flatMap { selected in
-            ReviewLaunchReason.message(for: reasons.filter {
+            let remaining = reasons.filter {
                 $0 != selected && $0 != .automaticRetry && $0 != .retryReview && $0 != .reasonUnavailable
-            })
+            }
+            return remaining.isEmpty ? nil : MRCardMessage.reviewReasons(remaining)
         }
         return .init(phase, title, previous: trigger?.timelineLabel, next: next, badge: badge, replaces: replaces,
                      showsNextStep: phase == .action && trigger == nil && reviewActionReason != nil, detail: detail,

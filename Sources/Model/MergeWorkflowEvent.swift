@@ -328,8 +328,8 @@ struct ReReviewFeedback: Sendable {
     }
 }
 
-struct MergeRequestReviewHistory: Equatable, Sendable {
-    struct Activity: Equatable, Sendable {
+struct MergeRequestReviewHistory: Codable, Equatable, Sendable {
+    struct Activity: Codable, Equatable, Sendable {
         var author: Todo.Author?
         var previouslyApproved = false
         var commented = false

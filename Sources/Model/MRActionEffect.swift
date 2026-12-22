@@ -5,7 +5,7 @@ import Foundation
 /// AI work and deterministic actions must stay distinguishable without longer
 /// labels: the icon comes from this effect and the hover text says exactly what
 /// runs now and what may follow.
-enum MRActionEffect: Equatable, Sendable {
+enum MRActionEffect: String, Codable, Equatable, Sendable {
     /// Starts an agent run that can change code, push or prepare drafts.
     case agent
     /// Runs a read-only AI check with the selected CLI.

@@ -3,7 +3,7 @@ import MergeTetherRemote
 
 /// Unpublished drafts on an MR and the people whose threads they answer. Display only:
 /// it never grants publication or resolution permission.
-struct MRPendingDraftsSummary: Equatable {
+struct MRPendingDraftsSummary: Codable, Equatable, Sendable {
     let count: Int
     private let showsCount: Bool
     /// Other participants of threads that only have a draft reply so far, in thread order.

@@ -79,7 +79,7 @@ struct MREffectivePolicyView: View {
     }
 }
 
-private struct MREffectivePolicyPill: View {
+struct MREffectivePolicyPill: View {
     let message: LocalizedStringResource
     let symbol: String
     let isHold: Bool

@@ -27,7 +27,7 @@ final class ReReviewCoordinator {
         var fingerprint: String?
         var requested = false
         var unconfirmed = false
-        var retryNotice: String?
+        var retryMessage: MRCardMessage?
     }
 
     enum ConfirmationResult: Equatable { case ignored, changed, unansweredFeedback, failed, confirmed }
@@ -50,7 +50,7 @@ final class ReReviewCoordinator {
         var usesSharedAssessment = false
         var waitsForSharedAssessment = false
         var readRetryAfter: Date?
-        var retryNotice: String?
+        var retryMessage: MRCardMessage?
 
         var presentedState: ReReviewReadiness {
             if state.canConfirm, let readiness = assessment?.readiness, readiness.hasConcreteConcerns {
@@ -135,7 +135,7 @@ final class ReReviewCoordinator {
         }.values
         return .init(state: check?.presentedState, fingerprint: check?.fingerprint,
             requested: receipts.contains { $0.requested == true }, unconfirmed: receipts.contains { $0.unconfirmed },
-            retryNotice: check?.retryNotice)
+            retryMessage: check?.retryMessage)
     }
 
     func currentStatus(for context: Context, request: GitLabMergeRequest?, fingerprint: String?, activeFingerprint: String? = nil, authorID: Int?) -> Status {
@@ -146,11 +146,11 @@ final class ReReviewCoordinator {
         // A refresh can temporarily leave the card without discussion digests. Keep a
         // matching progress state, but require complete evidence for concrete concerns.
         let complete = fingerprint != nil && activeFingerprint != nil
-        if !complete { result.retryNotice = nil }
+        if !complete { result.retryMessage = nil }
         guard complete || result.state?.hasConcreteConcerns != true,
               let active = activeFingerprint ?? check.key.evidence.activeDiscussionContent?.rawValue,
               check.key == reReviewKey(request, fingerprint: fingerprint ?? check.fingerprint, activeFingerprint: active, context: context) else {
-            result.retryNotice = nil
+            result.retryMessage = nil
             result.state = nil
             result.fingerprint = nil
             return result
@@ -578,13 +578,13 @@ final class ReReviewCoordinator {
                         let failedAt = now()
                         let retryAt = failedAt.addingTimeInterval(ReadOnlyAssessmentRetry.cooldown)
                         let state: ReReviewReadiness = error as? ReReviewVerifier.VerificationError == .unavailable ? .unavailable : .failed
-                        let notice = RefreshFailure.retryNotice(String(localized: state.message), attempts: attempts, retryAt: retryAt)
+                        let notice = MRCardMessage.retry(.localized(state.message), attempts: attempts, at: retryAt)
                         reReviewChecks[context]?.state = state
                         reReviewChecks[context]?.readRetryAfter = retryAt
-                        reReviewChecks[context]?.retryNotice = notice
+                        reReviewChecks[context]?.retryMessage = notice
                         settings.recordAutomationEvent(target: .mergeRequest(host: host, username: context.username,
                             projectID: request.projectID, iid: request.iid), action: .verification, origin: .automatic,
-                            state: .failed, message: notice + "\n" + String(String(describing: error).prefix(600)), now: failedAt)
+                            state: .failed, message: notice.rendered + "\n" + String(String(describing: error).prefix(600)), now: failedAt)
                     }
                     let diff: Data
                     do {

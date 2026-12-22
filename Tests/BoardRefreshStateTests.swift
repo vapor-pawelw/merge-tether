@@ -124,19 +124,23 @@ struct BoardRefreshStateTests {
 
     @Test func restoredReviewStepsKeepCountsAndScopeWithoutSavingLiveCommentExcerpts() throws {
         let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
-        var text = RemoteCardText(repository: "repo", steps: ["Discussion changed", "Review", "Check result"], currentStep: 1)
-        text.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
-        text.stepStyle?.stepDetails = [
-            .init(title: "1 new comment", comments: [.init(noteID: 42, author: "Max", label: "Reply", excerpt: "Sample excerpt")]),
-            .init(title: "Review scope", facts: [.init(label: "Target branch", value: "main")]), nil
-        ]
-        let card = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url, title: "Test", text: text)
+        let timeline = try #require(MRCardPresentation.StepChain(.active, .AutomationTimeline.review,
+            previous: .AutomationTimeline.discussionsChanged, next: .AutomationTimeline.checkResult,
+            detail: .reviewReasons([.targetChanged]), details: .init(
+                previous: .init(title: .localized(.AutomationTimeline.newComments(1)),
+                    comments: [.init(noteID: 42, author: "Max", label: .AutomationTimeline.newComment, excerpt: "Sample excerpt")]),
+                current: .init(.AutomationTimeline.reviewScope, facts: [.init(.AutomationTimeline.targetBranch, "main")]))))
+        var card = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url, title: "Test")
+        card.timeline = timeline.withoutCommentExcerpts
         let data = try PropertyListEncoder().encode(card)
         let restored = try PropertyListDecoder().decode(BoardLaunchSnapshot.Card.self, from: data)
-        let change = try #require(restored.text.stepStyle?.info(at: 0, count: 3))
-        #expect(change.title == "1 new comment" && change.comments.isEmpty && change.showsDiscussions == true)
-        #expect(restored.text.stepStyle?.info(at: 1, count: 3)?.facts.first?.value == "main")
-        #expect(text.stepStyle?.info(at: 0, count: 3)?.comments.first?.noteID == 42)
+        let change = try #require(restored.timeline?.style.info(at: 0, count: 3))
+        #expect(change.title == String(localized: .AutomationTimeline.newComments(1)))
+        #expect(change.comments.isEmpty && change.showsDiscussions == true)
+        #expect(restored.timeline?.style.info(at: 1, count: 3)?.facts.first?.value == "main")
+        #expect(timeline.style.info(at: 0, count: 3)?.comments.first?.noteID == 42)
+        #expect(restored.timeline?.detail == .reviewReasons([.targetChanged]))
+        #expect(restored.timeline?.labels == timeline.labels)
     }
 
     @Test func aNewStoreRestoresBothLanesWithTheirSavedOrderAndFilters() async throws {
@@ -147,13 +151,16 @@ struct BoardRefreshStateTests {
         let filters = RemoteBoardLaneFilter(cards: [.pinned], sections: [.regular])
         let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
         var first = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url,
-            title: "Second by number", text: .init(author: "Reviewer", repository: "repo", status: "Review required"))
+            title: "Second by number")
+        first.status = .neutral(.ReviewingContext.reviewingReviewNeeded)
+        first.review = .init(kind: .blocker, title: .localized(.AutomationTimeline.issuesBlockApproval(2)),
+            context: .joined([.localized(.AutomationTimeline.otherOpenThreads(3)), .localized(.AutomationTimeline.blocksMerge)], .bullet))
         first.pinned = true
-        first.primaryAction = .init(title: "Review drafts", destination: .drafts)
+        first.primaryAction = .init(title: .AutomationTimeline.reviewDraftDecision, destination: .drafts)
         let second = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 1),
             url: try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/1")),
-            title: "First by number", text: .init(repository: "repo"))
-        let snapshot = BoardLaunchSnapshot(accounts: [account], filter: nil, locale: "pl", reviewingSelected: true,
+            title: "First by number")
+        let snapshot = BoardLaunchSnapshot(accounts: [account], filter: nil, reviewingSelected: true,
             own: .init(filters: .init(filters), hiddenExpanded: false, cards: [first, second], hidden: []),
             reviewing: .init(filters: .init(.init()), hiddenExpanded: true, cards: [], hidden: []))
         try await BoardLaunchSnapshotStore(directory: directory).save(snapshot)
@@ -164,13 +171,19 @@ struct BoardRefreshStateTests {
         #expect(reopened.own.cards.map(\.title) == ["Second by number", "First by number"])
         let filteredCards = reopened.own.cards.filter { $0.matches(filters) }
         #expect(filteredCards.map(\.url) == [url])
-        #expect(filteredCards.first?.text.status == "Review required")
+        #expect(filteredCards.first?.status == .neutral(.ReviewingContext.reviewingReviewNeeded))
+        #expect(filteredCards.first?.review?.remote == first.review?.remote)
         #expect(filteredCards.first?.primaryAction?.destination == .drafts)
-        let contents = try Data(contentsOf: directory.appending(path: "board-v2.plist"))
+        let contents = try Data(contentsOf: directory.appending(path: "board-v3.plist"))
         let plist = try #require(PropertyListSerialization.propertyList(from: contents, format: nil) as? [String: Any])
         let lane = try #require(plist["own"] as? [String: Any])
         #expect(lane["tiles"] == nil)
-        #expect((lane["cards"] as? [[String: Any]])?.count == 2)
+        let records = try #require(lane["cards"] as? [[String: Any]])
+        #expect(records.count == 2)
+        #expect(records[0]["text"] == nil)
+        #expect(records[0]["status"] is [String: Any])
+        let summary = try #require(records[0]["review"] as? [String: Any])
+        #expect(summary["title"] is [String: Any])
         #expect(reopened.accounts[0].matches(account.sourceAccount))
         #expect(!reopened.accounts[0].matches(.init(provider: .gitLab, host: "gitlab.example", userID: 9, username: "reviewer")))
     }
@@ -179,15 +192,16 @@ struct BoardRefreshStateTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try Data([0, 1, 2]).write(to: directory.appending(path: "board-v2.plist"))
+        try Data([0, 1, 2]).write(to: directory.appending(path: "board-v3.plist"))
         #expect(await BoardLaunchSnapshotStore(directory: directory).load() == nil)
     }
 
-    @Test func aLegacyRasterPreviewIsDiscarded() async throws {
+    @Test(arguments: ["board-v1.plist", "board-v2.plist"])
+    func anOlderBoardPreviewIsDiscarded(filename: String) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let legacy = directory.appending(path: "board-v1.plist")
+        let legacy = directory.appending(path: filename)
         let pngTile = ["tiles": [["png": Data([0x89, 0x50, 0x4e, 0x47])]]]
         try PropertyListSerialization.data(fromPropertyList: ["own": pngTile], format: .binary, options: 0).write(to: legacy)
         #expect(await BoardLaunchSnapshotStore(directory: directory).load() == nil)

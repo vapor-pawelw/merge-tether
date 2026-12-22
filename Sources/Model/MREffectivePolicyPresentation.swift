@@ -18,7 +18,7 @@ struct MREffectivePolicyPresentation {
         }
     }
 
-    enum Clause: Equatable {
+    enum Clause: Codable, Equatable, Sendable {
         case publicationAfterChecks(AutomationPublicationMode), publicationManual, publicationDisabled
         case mergeManual, mergeAfterChecks, approvalManual, approvalAfterChecks, deliveryManual
         case draftPaused, scopePaused, automationOff, automationDecisionRequired, privateWork, savedDataHold, requiresVerification

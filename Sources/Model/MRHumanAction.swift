@@ -254,13 +254,15 @@ struct MRHumanAction {
     private var requiresPublishedReply = false
     private var commentReviewTitle: LocalizedStringResource?
     private(set) var draftCountInMessage: Int?
-    var explanation: String {
-        if requiresPublishedReply { return String(localized: .MRHumanAction.mrHumanActionFeedbackReply) }
+    var explanation: String { explanationMessage.rendered }
+
+    var explanationMessage: MRCardMessage {
+        if requiresPublishedReply { return .localized(.MRHumanAction.mrHumanActionFeedbackReply) }
         let reason = kind == .feedback || retryIntent?.kind == .review ? AgentExplanation.summary(detail) : nil
-        let explanation = AgentExplanation.summary(summary) ?? reason ?? String(localized: message)
+        let explanation = (AgentExplanation.summary(summary) ?? reason).map(MRCardMessage.source) ?? .localized(message)
         guard preparedReply != nil else { return explanation }
-        let subject = String(localized: .PreparedReplies.preparedRepliesNeedsReview)
-        return explanation == subject ? subject : subject + " " + explanation
+        let subject = MRCardMessage.localized(.PreparedReplies.preparedRepliesNeedsReview)
+        return explanation.rendered == subject.rendered ? subject : .joined([subject, explanation], .space)
     }
     var actionLabel: LocalizedStringResource {
         if let commentReviewTitle { return commentReviewTitle }

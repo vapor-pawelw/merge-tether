@@ -89,8 +89,8 @@ final class TodoMonitorService {
         MRBoardProjector.attentionRefreshFailed(for: row, input: boardRowInput(for: row))
     }
 
-    func feedbackRetryNotice(for item: MergeRequestAttentionMonitor.Item) -> String? {
-        feedbackLaunches.retryNotice(for: item)
+    func feedbackRetryMessage(for item: MergeRequestAttentionMonitor.Item) -> MRCardMessage? {
+        feedbackLaunches.retryMessage(for: item)
     }
 
     func isRecheckingAttention(for row: MergeRequestBoardSnapshot.Row) -> Bool {

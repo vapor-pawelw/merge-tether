@@ -1,7 +1,7 @@
 import Foundation
 import MergeTetherRemote
 
-enum MergeRequestFinishedState: String, Error {
+enum MergeRequestFinishedState: String, Codable, Error {
     case merged, closed
 
     init?(_ request: GitLabMergeRequest?) {
@@ -16,13 +16,21 @@ enum MergeRequestFinishedState: String, Error {
 /// The visible text and attention treatment shared by the Mac card and phone snapshot.
 @MainActor
 struct MRCardPresentation {
-    struct Chip {
+    struct Chip: Codable, Equatable, Sendable {
         let title: LocalizedStringResource
         let symbol: String
         var timelineElement: RemoteCardStepStyle.Element?
         var timelineFailure: RemoteCardStepStyle.PreviousFailure?
     }
-    enum MergeStage: Equatable {
+
+    enum BoardStatus: Codable, Equatable, Sendable {
+        case working(message: MRCardMessage, started: Date?, effect: MRActionEffect?, detail: MRCardMessage?)
+        case refreshFailure([RefreshFailure])
+        case waiting(otherRequirements: [LocalizedStringResource], people: MRCardPeople?)
+        case people(MRCardPeople)
+        case neutral(LocalizedStringResource)
+    }
+    enum MergeStage: String, Codable, Equatable, Sendable {
         case merging, inTrain, queued
 
         var title: LocalizedStringResource {
@@ -122,7 +130,8 @@ struct MRCardPresentation {
     let isRefreshingAttention: Bool
     let showsReadProgress: Bool
     let refreshFailures: [RefreshFailure]
-    let retryNotices: [String]
+    let retryMessages: [MRCardMessage]
+    var retryNotices: [String] { retryMessages.map(\.rendered) }
     var refreshFailed: Bool { !refreshFailures.isEmpty }
     /// Names the failed check inline; several failures collapse to a count with details on hover.
     var refreshFailureLabel: String? { RefreshFailure.label(refreshFailures) }
@@ -159,7 +168,7 @@ struct MRCardPresentation {
          showsReadProgress: Bool = true, automaticMergeProgress: Bool = false,
          cliHoldKind: AssistantCLIHealthIssue.Kind? = nil, assistant: AutomationAssistant = .codex,
          mergeStatus: AuthoredMergeRequestStatus? = nil, showsAutomaticMergePolicyHold: Bool = true,
-         hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryNotices: [String] = [],
+         hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryMessages: [MRCardMessage] = [],
          timelinePolicy: TimelinePolicy? = nil, workflows: [MergeWorkflowActivityEntry] = [],
          activeReviewScope: ActiveReviewScope? = nil) {
         self.row = row; self.reviewingContext = reviewingContext; self.allowsRemoval = allowsRemoval
@@ -184,16 +193,15 @@ struct MRCardPresentation {
         self.refreshFailures = refreshFailures
         if MergeRequestFinishedState(row.displayRequest) == nil {
             let item = row.presented
-            var notices = retryNotices
+            var notices = retryMessages
             if let feedback = item.authorFeedbackStatus, feedback.phase == .failed, let retryAt = feedback.readRetryAt {
                 let failure = RefreshFailure(check: .reviewerFeedback, cause: feedback.failureCause)
-                notices.append(RefreshFailure.retryNotice(failure.summary,
-                    attempts: ReadOnlyAssessmentRetry.maximumAttempts, retryAt: retryAt))
+                notices.append(.retry(.refreshFailure(failure), attempts: ReadOnlyAssessmentRetry.maximumAttempts, at: retryAt))
             }
-            notices.append(contentsOf: [item.draftProofRecoveryRetryNotice, item.reReviewRetryNotice].compactMap { $0 })
-            self.retryNotices = notices
+            notices.append(contentsOf: [item.draftProofRecoveryRetryMessage, item.reReviewRetryMessage].compactMap { $0 })
+            self.retryMessages = notices
         } else {
-            self.retryNotices = []
+            self.retryMessages = []
         }
         self.showsReadProgress = showsReadProgress
         self.automaticMergeProgress = automaticMergeProgress
@@ -247,19 +255,19 @@ struct MRCardPresentation {
         let showsAutomaticMergePolicyHold = if let target, let request = row.displayRequest, mergeStatus?.automaticMergePolicyHold != nil {
             monitor.settings.permitsAutomaticAction(.merge, for: request, target: target)
         } else { false }
-        var retries: [String] = []
+        var retries: [MRCardMessage] = []
         if let target, monitor.automaticRetryCoordinator?.exhaustedTargets.contains(target) == true {
-            retries.append(AssistantAutomaticRetryCoordinator.exhaustionNotice)
+            retries.append(.localized(.AssistantRetry.assistantRetryExhausted(AssistantAutomaticRetryPolicy.maximumRetries)))
         }
         if input.workflowReadFailed {
-            retries.append(RefreshFailure.retryNotice(String(localized: RefreshFailure.Check.workflow.title)))
+            retries.append(.retry(.localized(RefreshFailure.Check.workflow.title), attempts: nil, at: nil))
         }
         if input.aiOriginReadFailed, input.publicationRequiresAI ?? input.automation.needsAIAssessment {
-            retries.append(RefreshFailure.retryNotice(String(localized: RefreshFailure.Check.commentOrigin.title),
-                attempts: ReadOnlyAssessmentRetry.maximumAttempts) + " " + String(localized: .AssistantRetry.assistantRetryAfterCooldown))
+            retries.append(.joined([.retry(.localized(RefreshFailure.Check.commentOrigin.title),
+                attempts: ReadOnlyAssessmentRetry.maximumAttempts, at: nil), .localized(.AssistantRetry.assistantRetryAfterCooldown)], .space))
         }
-        if let approval = monitor.attention.approvalRetryNotice(for: row.item) { retries.append(approval) }
-        if let feedback = monitor.feedbackRetryNotice(for: row.item) { retries.append(feedback) }
+        if let approval = monitor.attention.approvalRetryMessage(for: row.item) { retries.append(approval) }
+        if let feedback = monitor.feedbackRetryMessage(for: row.item) { retries.append(feedback) }
         let reviewing = MRBoardProjector.reviewingContext(for: row, input: input)
         let currentJob = row.latestJob.flatMap { job in
             job.key.automationTarget == target && (job.accountUserID == nil || job.accountUserID == monitor.glab.authenticatedUserID)
@@ -280,7 +288,7 @@ struct MRCardPresentation {
             assistant: input.automation.assistant, mergeStatus: mergeStatus,
             showsAutomaticMergePolicyHold: showsAutomaticMergePolicyHold,
             hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
-            workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries,
+            workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryMessages: retries,
             timelinePolicy: .init(row: row, target: target, settings: monitor.settings,
                                   viewerID: monitor.glab.authenticatedUserID), workflows: input.workflowEntries,
             activeReviewScope: currentJob.flatMap { monitor.settings.activeReviewScopes[$0.id] })
@@ -388,23 +396,31 @@ struct MRCardPresentation {
         return workerStartedAt
     }
     func reviewLaunchReason(workflows: [MergeWorkflowActivityEntry], intents: [MRTodoIntent]) -> String? {
+        reviewLaunchMessage(workflows: workflows, intents: intents)?.rendered
+    }
+
+    func reviewLaunchMessage(workflows: [MergeWorkflowActivityEntry], intents: [MRTodoIntent]) -> MRCardMessage? {
         guard working else { return nil }
         if let job = activeJob {
-            return job.reviewReason(workflows: workflows, intents: intents)
+            let reasons = job.reviewReasons(workflows: workflows, intents: intents)
+            return reasons.isEmpty ? nil : .reviewReasons(reasons)
         }
         guard case .working(.automaticReview, _, _) = cardActivity else { return nil }
         if case .drafts = reviewingContext.status { return nil }
         let reasons = reviewingContext.reviewReasons
-        return ReviewLaunchReason.message(for: reasons.isEmpty ? [.reasonUnavailable] : reasons)
+        return .reviewReasons(reasons.isEmpty ? [.reasonUnavailable] : reasons)
     }
-    var reviewActionReason: String? {
+    var reviewActionReason: String? { reviewActionMessage?.rendered }
+    var reviewActionMessage: MRCardMessage? {
         guard !working, finishedState == nil else { return nil }
         if let intent = humanAction?.retryIntent {
-            return ReviewLaunchReason.message(for: intent.reviewLaunchReasons)
+            let reasons = intent.reviewLaunchReasons
+            return reasons.isEmpty ? nil : .reviewReasons(reasons)
         }
         guard humanAction == nil, allowsRemoval,
               reviewingContext.postApproval == .unverified || (assistantReady && reviewingContext.nextStep == .runReview) else { return nil }
-        return ReviewLaunchReason.message(for: reviewingContext.reviewReasons)
+        let reasons = reviewingContext.reviewReasons
+        return reasons.isEmpty ? nil : .reviewReasons(reasons)
     }
     private var preservesConfirmedAttention: Bool {
         (isRefreshingAttention || refreshFailed) && row.needsAttention && preservedHumanAction != nil
@@ -531,9 +547,10 @@ struct MRCardPresentation {
               !waitingStatus.requirements.isEmpty else { return nil }
         return waitingStatus
     }
-    var cardNextStep: String? {
-        guard !reviewCompletionInDetailsOnly, let nextStep, nextStep != message else { return nil }
-        return nextStep
+    var cardNextStep: String? { cardNextMessage?.rendered }
+    var cardNextMessage: MRCardMessage? {
+        guard !reviewCompletionInDetailsOnly, let nextMessage, nextMessage.rendered != message else { return nil }
+        return nextMessage
     }
     var showsManualApprovalShortcut: Bool {
         boardPrimary == .workflow && allowsRemoval && !actionsBlocked && !refreshFailed && humanAction == nil
@@ -547,24 +564,42 @@ struct MRCardPresentation {
         default: false
         }
     }
-    var statusPeopleMessage: RemotePeopleMessage? {
+    var statusPeopleMessage: RemotePeopleMessage? { statusPeople?.remote }
+    var statusPeople: MRCardPeople? {
         guard !working, !refreshFailed, humanAction == nil, generalNeutralStatus == nil else { return nil }
-        return reviewingContext.status == .activityUnknown ? reviewingContext.presencePeopleMessage : reviewingContext.statusPeopleMessage
+        return reviewingContext.status == .activityUnknown ? reviewingContext.presencePeople : reviewingContext.statusPeople
+    }
+
+    func boardStatus(activityDetail: MRCardMessage?) -> BoardStatus? {
+        guard finishedState == nil else { return nil }
+        if working, !showsMergeProgress, let message = statusMessage {
+            return .working(message: message, started: activityStartedAt, effect: activityEffect, detail: activityDetail)
+        }
+        if refreshFailed { return .refreshFailure(refreshFailures) }
+        if let waiting = cardWaitingRequirements {
+            let people = waiting.reviewerPeople
+            let remaining = people == nil ? waiting.requirements : Array(waiting.requirements.dropFirst())
+            return .waiting(otherRequirements: remaining, people: people)
+        }
+        if let people = statusPeople { return .people(people) }
+        if humanAction == nil, let neutral = cardNeutralStatus { return .neutral(neutral) }
+        return nil
     }
     var message: String {
         guard let human = humanAction else { return "" }
         return human.explanation
     }
-    var status: String? {
-        if let finishedState { return String(localized: finishedState.status) }
-        if waitingOnCLI { return neutralStatus.map { String(localized: $0) } }
+    var status: String? { statusMessage?.rendered }
+    var statusMessage: MRCardMessage? {
+        if let finishedState { return .localized(finishedState.status) }
+        if waitingOnCLI { return neutralStatus.map(MRCardMessage.localized) }
         if let job = row.latestJob, job.execution?.state.isActive == true {
-            return job.progressStatus(intents: row.intents, conflictReceipts: conflictReceipts)
+            return .assistant(job.progressTitle(intents: row.intents, conflictReceipts: conflictReceipts), job.key.assistant)
         }
         if working {
-            return activityEffect == nil ? String(localized: progressTitle) : MRActivity.agentStatus(progressTitle, assistant: assistant)
+            return activityEffect == nil ? .localized(progressTitle) : .assistant(progressTitle, assistant)
         }
-        return humanAction == nil ? neutralStatus.map { String(localized: $0) } : nil
+        return humanAction == nil ? neutralStatus.map(MRCardMessage.localized) : nil
     }
     var activityEffect: MRActionEffect? {
         guard working else { return nil }
@@ -591,17 +626,18 @@ struct MRCardPresentation {
         if allowsRemoval, reviewingContext.nextStep == .automaticReview { return (.AutomationProgress.progressReviewPreparing, .agent) }
         return (isRefreshingAttention ? .AutomationProgress.progressRefreshing : .AutomationProgress.progressProcessing, nil)
     }
-    var nextStep: String? {
+    var nextStep: String? { nextMessage?.rendered }
+    var nextMessage: MRCardMessage? {
         guard finishedState == nil else { return nil }
-        if item.manualReplies != nil, item.drafts.isEmpty { return String(localized: item.commentReviewMessage) }
+        if item.manualReplies != nil, item.drafts.isEmpty { return .localized(item.commentReviewMessage) }
         if item.requiresCommentReview || item.draftCount > 0 {
             guard canShowTimeline, let kind = humanAction?.kind, kind == .publication || kind == .commentReview else { return nil }
-            return String(localized: item.isAuthored ? .CommentReview.commentReviewAfterOwn : .CommentReview.commentReviewAfterReviewed)
+            return .localized(item.isAuthored ? .CommentReview.commentReviewAfterOwn : .CommentReview.commentReviewAfterReviewed)
         }
-        if let reviewActionReason { return reviewActionReason }
+        if let reviewActionMessage { return reviewActionMessage }
         return finishedState == nil && allowsRemoval && humanAction == nil && !busy
             && !(quietReadCheck && reviewingContext.status == .activityUnknown)
-            ? String(localized: reviewingContext.nextStepMessage) : nil
+            ? .localized(reviewingContext.nextStepMessage) : nil
     }
     var actionLabel: LocalizedStringResource? {
         guard finishedState == nil else { return nil }
