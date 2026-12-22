@@ -298,18 +298,22 @@ struct IncrementalReviewScope: Equatable, Sendable {
         }
         if latest != nil { return .init(instructions: approvedRevisionInstructions(head: nil)) }
         if discussions == nil {
-            return .init(instructions: "\n\nRead the reviewer's \(glab.provider.name) approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. Only independently verified critical (P0) findings may be raised against previously accepted code.")
+            return .init(instructions: "\n\nRead the reviewer's \(glab.provider.name) approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. If an approval boundary applies, \(postApprovalRules)")
         }
         return .init()
     }
 
+    static let postApprovalRules = """
+        report only confirmed merge blockers caused by changes since the approval. Compare the cumulative change from the approved version to the current version, including conflict resolutions. Use previously approved code only to establish the effect of a specific new edit. Never report pre-existing issues, even critical ones. Ignore style, optional refactors, minor concerns and speculative risks. Require a concrete failure scenario and material impact. If evidence is insufficient to assess the delta, report that limitation privately and withhold a clean verdict.
+        """
+
     private static func approvedRevisionInstructions(head: String?) -> String {
         let baseline = if let head { "The reviewer's latest approval covered MR source revision \(head)." }
-        else { "The reviewer previously approved this MR. If the review history cannot establish which revision they approved, raise ordinary new findings only for changes you can prove came afterwards." }
+        else { "The reviewer previously approved this MR. Establish the approved revision from the review history first." }
         return """
 
 
-            \(baseline) This approval scope applies to all new findings, including during a full review or after a change to the MR's target, title, description, or discussions. Compare the approved MR diff version with the current version. An automatic approval reset does not reopen accepted code. Raise ordinary new findings only for problems introduced or made actionable by changes since the approval. You may raise a newly discovered critical (P0) issue in accepted code when independently verified on the current revision with concrete impact. Do not repeat findings or start an audit of accepted code merely to look for exceptions.
+            \(baseline) An automatic approval reset does not reopen accepted code. Even during a full review or after a change to the target, title, description or discussions, \(postApprovalRules)
             """
     }
 

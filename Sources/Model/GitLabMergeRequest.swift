@@ -195,11 +195,48 @@ struct CodeHostUser: Codable, Hashable, Sendable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 }
 
-/// Evidence for the reviewer's own GitLab approval, used to present review progress.
+/// A private assessment of a later revision. It never advances the approval or creates a verdict.
+struct PostApprovalReview: Codable, Equatable, Sendable {
+    struct Finding: Codable, Equatable, Sendable {
+        let path: String
+        let introducedChange: String
+        let impact: String
+
+        var detail: String { "\(impact)\n\(path) — \(introducedChange)" }
+    }
+
+    enum Outcome: Codable, Equatable, Sendable {
+        case unchanged, clear, blocker(Finding), unverified
+
+        var isClear: Bool { self == .unchanged || self == .clear }
+    }
+
+    let target: ReviewTargetBinding
+    let semanticContext: SemanticContextDigest
+    let outcome: Outcome
+    let checkedAt: Date
+
+    init?(request: GitLabMergeRequest, outcome: Outcome) {
+        guard let target = ReviewTargetBinding(request) else { return nil }
+        self.target = target
+        self.semanticContext = request.semanticContextDigest
+        self.outcome = outcome
+        self.checkedAt = Date()
+    }
+
+    func covers(_ request: GitLabMergeRequest) -> Bool {
+        target == ReviewTargetBinding(request) && semanticContext == request.semanticContextDigest
+    }
+}
+
+/// Evidence for the reviewer's own approval. Only a new personal approval changes its boundary.
 struct ReviewApprovalBaseline: Codable, Equatable, Sendable {
     let reviewedTarget: ReviewTargetBinding
     let semanticContext: SemanticContextDigest
     let approvedAt: Date
+    var postApprovalReview: PostApprovalReview?
+
+    var blocksAutomaticMerge: Bool { postApprovalReview?.outcome.isClear == false }
 
     init?(request: GitLabMergeRequest, approvedAt: Date) {
         guard let reviewedTarget = ReviewTargetBinding(request) else { return nil }

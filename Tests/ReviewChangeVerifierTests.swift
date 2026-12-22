@@ -61,6 +61,62 @@ struct ReviewChangeVerifierTests {
         #expect(result.locations == [.init(path: "Client.swift", line: 9)])
     }
 
+    @Test(arguments: CodeHost.allCases)
+    func privateReviewUsesTheCodingModelAndOnlyLooksForBlockersInTheDelta(_ provider: CodeHost) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appending(path: "fixture")
+        var automation = AutomationSettings()
+        automation.applyPreset(.full, for: .codex)
+        let configuration = StructuredVerifierCLI.Configuration(reviewing: automation)
+        let github = provider == .gitHub
+        let host = github ? "github.com" : "gitlab.example.test"
+        let url = try #require(URL(string: "https://\(host)/team/repo/" + (github ? "pull/11" : "-/merge_requests/11")))
+        let input = ReviewChangeVerifier.Input(host: host, userID: 1, username: "me", projectID: 7, iid: 11,
+            url: url, targetBranch: "main", change: change)
+        try Data("""
+            #!/usr/bin/python3
+            import json,sys
+            args=sys.argv[1:]
+            text=sys.stdin.read()
+            assert args[args.index('--model')+1]=='\(automation.codingModel(for: .codex))'
+            assert 'model_reasoning_effort="\(automation.codingThinking(for: .codex).rawValue)"' in args
+            schema=json.load(open(args[args.index('--output-schema')+1]))
+            assert set(schema['required'])=={'reviewedHead','currentHead','decision','path','introducedChange','impact'}
+            assert '\(provider.executable) api --method GET --hostname \(host)' in text
+            assert '\(github ? "each PR patch against its own merge base" : "head_commit_sha")' in text
+            assert 'only confirmed merge blockers' in text and 'Never report pre-existing issues' in text
+            assert 'read-only' in text and 'Never change files' in text and 'withdraw' in text
+            assert 'a'*40 in text and 'b'*40 in text
+            result={'reviewedHead':'a'*40,'currentHead':'b'*40,'decision':'clear','path':None,'introducedChange':None,'impact':None}
+            json.dump(result,open(args[args.index('-o')+1],'w'))
+            """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let result = try await PostApprovalReviewer.run(input, configuration: configuration, executable: script)
+        #expect(try result.outcome(for: change) == .clear)
+    }
+
+    @Test func noBlockerWithoutTheCorrectRevisionChangedPathCauseAndImpact() {
+        typealias Result = PostApprovalReviewer.Result
+        for result in [
+            Result(reviewedHead: "stale", currentHead: change.currentHead, decision: .clear,
+                   path: nil, introducedChange: nil, impact: nil),
+            Result(reviewedHead: change.reviewedHead, currentHead: "other", decision: .blocker,
+                   path: "Client.swift", introducedChange: "edit", impact: "failure"),
+            Result(reviewedHead: change.reviewedHead, currentHead: change.currentHead, decision: .blocker,
+                   path: "Unrelated.swift", introducedChange: "edit", impact: "failure"),
+            Result(reviewedHead: change.reviewedHead, currentHead: change.currentHead, decision: .blocker,
+                   path: "Client.swift", introducedChange: " ", impact: "failure"),
+            Result(reviewedHead: change.reviewedHead, currentHead: change.currentHead, decision: .blocker,
+                   path: "Client.swift", introducedChange: "edit", impact: nil),
+            Result(reviewedHead: change.reviewedHead, currentHead: change.currentHead, decision: .clear,
+                   path: "Client.swift", introducedChange: "edit", impact: "failure")
+        ] {
+            #expect(throws: StructuredVerifierCLI.Failure.self) { try result.outcome(for: change) }
+        }
+    }
+
     @Test func malformedOrUnrelatedLocationsCannotSuppressTheCheckOrSteerTheWorker() {
         typealias Result = ReviewChangeVerifier.Result
         let location = ReviewChangeVerifier.Location(path: "Client.swift", line: 9)

@@ -34,7 +34,7 @@ struct MRReviewSummaryView<Action: View>: View {
                 quotedComment(quote)
             } else if let detail = summary.detail {
                 Text(verbatim: detail)
-                    .font(.callout).lineLimit(2)
+                    .font(.callout).lineLimit(summary.kind == .blocker && summary.noteID == nil ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                     .help(detail)
             }
@@ -87,7 +87,12 @@ struct MRReviewSummaryView<Action: View>: View {
     }
 
     @ViewBuilder private var control: some View {
-        if summary.kind == .blocker, let id = summary.noteID, let url = requestURL?.reviewNoteURL(id) {
+        if summary.showsChangesLink == true, let requestURL {
+            Link(destination: requestURL.appending(path: requestURL.requestProvider == .gitHub ? "files" : "diffs")) {
+                Text(.AutomationTimeline.approvalDeltaView)
+            }
+            .buttonStyle(.bordered)
+        } else if summary.kind == .blocker, let id = summary.noteID, let url = requestURL?.reviewNoteURL(id) {
             Link(destination: url) { Text(.AutomationTimeline.viewThread) }
                 .buttonStyle(.bordered)
         } else {

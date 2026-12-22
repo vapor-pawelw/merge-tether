@@ -8,12 +8,18 @@ enum StructuredVerifierCLI {
     struct Configuration: Equatable, Sendable {
         let assistant: AutomationAssistant?
         let model: String
-        let thinking: VerificationThinking
+        let effort: String
 
         init(_ settings: AutomationSettings) {
             assistant = settings.selectedAssistant
             model = settings.verificationModel(for: assistant ?? .codex)
-            thinking = settings.verificationThinking
+            effort = settings.verificationThinking.rawValue
+        }
+
+        init(reviewing settings: AutomationSettings) {
+            assistant = settings.selectedAssistant
+            model = settings.codingModel(for: assistant ?? .codex)
+            effort = settings.codingThinking(for: assistant ?? .codex).rawValue
         }
     }
 
@@ -31,7 +37,7 @@ enum StructuredVerifierCLI {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let environment = AgentProcessEnvironment.verifier(provider: provider, host: host)
-        let thinking = configuration.thinking.rawValue
+        let thinking = configuration.effort
         let result: Response
         switch assistant {
         case .opencode:

@@ -23,11 +23,22 @@ extension MRCardPresentation {
             && reviewingContext.activity?.isComplete == true && (reviewingContext.activity?.otherOpenThreadCount ?? 0) > 0
     }
 
+    var suggestsApprovalRemoval: Bool { humanAction?.action == .reviewApprovalRemoval }
+
     /// Only the Reviewing lane replaces the detailed status with one board headline.
     private func reviewSummary(replacing steps: StepChain?) -> RemoteReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
               !refreshFailed, !working, !row.waitsForAssignmentClaim, confirmationState?.failureMessage == nil,
               scheduledRetry == nil else { return nil }
+        if suggestsApprovalRemoval, let finding = row.presented.evidence.reviewingAssessment?.approvalBlocker {
+            return .init(kind: .blocker, title: String(localized: .ReviewingContext.reviewingApprovalDeltaBlocked),
+                         detail: finding.detail, context: String(localized: .ReviewingContext.reviewingApprovalDeltaRemove))
+        }
+        if reviewingContext.postApproval == .unverified, reviewingContext.status == .reviewNeeded,
+           humanAction == nil, !row.hasIndependentStoppedWork {
+            return .init(kind: .action, title: String(localized: .ReviewingContext.reviewingApprovalDeltaUnverified),
+                         context: reviewActionReason, showsChangesLink: true)
+        }
         if showsReviewApprovalOutline, humanAction == nil, !row.hasIndependentStoppedWork,
            reviewingContext.nextStep == .monitoring, let activity = reviewingContext.activity, activity.isComplete,
            activity.openThreadCount + activity.otherOpenThreadCount > 0 {
@@ -79,7 +90,8 @@ extension MRCardPresentation {
 
     /// These buttons open the existing decision screens. They never perform an approval or publish drafts.
     var reviewDecisionLabel: LocalizedStringResource? {
-        switch humanAction?.kind {
+        if suggestsApprovalRemoval { return nil }
+        return switch humanAction?.kind {
         case .approval: .AutomationTimeline.approveReview
         case .publication, .uncheckedDrafts, .duplicateDrafts: .AutomationTimeline.reviewDraftDecision
         default: nil

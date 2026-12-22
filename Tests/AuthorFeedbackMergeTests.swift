@@ -154,6 +154,35 @@ struct AuthorFeedbackMergeTests {
         }
     }
 
+    @Test(arguments: [3, 5])
+    func automaticMergeRespectsOnlyTheSignedInReviewersBlocker(_ reviewerID: Int) async throws {
+        var state: SettingsManager?
+        try await withFixture(configure: { state = $0 }) { monitor, gitlab, _ in
+            let settings = try #require(state)
+            let target = MRAutomationScope.Target.mergeRequest(host: "gitlab.example.org", username: "me", projectID: 1, iid: 2)
+            let user = GitLabAuthenticatedUser(id: reviewerID, username: "me")
+            var object = try #require(JSONSerialization.jsonObject(with: gitlab.data("request.json")) as? [String: Any])
+            let head = try #require(object["sha"] as? String)
+            let before = String(repeating: "a", count: 40)
+            let base = String(repeating: "c", count: 40)
+            func request(_ revision: String) throws -> GitLabMergeRequest {
+                object["sha"] = revision
+                object["diff_refs"] = ["head_sha": revision, "start_sha": base, "base_sha": base]
+                return try JSONDecoder().decode(GitLabMergeRequest.self, from: JSONSerialization.data(withJSONObject: object))
+            }
+            var approval = try #require(ReviewApprovalBaseline(request: request(before), approvedAt: Date()))
+            let latest = try request(head)
+            approval.postApprovalReview = try #require(PostApprovalReview(request: latest,
+                outcome: .blocker(.init(path: "A", introducedChange: "Removed a guard.", impact: "An empty list crashes the app."))))
+            #expect(settings.setApprovalBaseline(approval, for: target, user: user))
+            try JSONSerialization.data(withJSONObject: object).store(in: gitlab, as: "request.json")
+            monitor.authorFeedbackAllowsMerge = { _, _, _ in true }
+            try await refresh(monitor)
+            #expect(gitlab.has("merged") == (reviewerID != 3))
+            #expect(!gitlab.has("queued"))
+        }
+    }
+
     @Test func actualAutomaticMergeIsReportedOnlyWhileTheWriteIsInFlight() async throws {
         try await withFixture { monitor, gitlab, _ in
             let request = try JSONDecoder().decode(GitLabMergeRequest.self,

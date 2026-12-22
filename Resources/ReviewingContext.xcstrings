@@ -2,6 +2,41 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "reviewing.approvalDeltaEquivalent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No material changes since your approval. Your approval still counts." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Od Twojej akceptacji nie było istotnych zmian. Akceptacja nadal się liczy." } }
+      }
+    },
+    "reviewing.approvalDeltaBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "New blocker since your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Zmiana po akceptacji wymaga poprawki" } }
+      }
+    },
+    "reviewing.approvalDeltaRemove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "MergeTether paused auto-merge. Your approval still counts. Consider withdrawing it until the issue is fixed." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether wstrzymał automatyczne scalanie. Twoja akceptacja nadal się liczy. Rozważ jej cofnięcie do czasu naprawy błędu." } }
+      }
+    },
+    "reviewing.approvalDeltaUnverified": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Check the changes since your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdź zmiany od Twojej akceptacji" } }
+      }
+    },
+    "reviewing.approvalDeltaClear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No new merge blockers since your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Od Twojej akceptacji nie pojawiły się nowe przeszkody w scaleniu" } }
+      }
+    },
     "reviewing.openThreadFrom": {
       "extractionState": "manual",
       "localizations": {

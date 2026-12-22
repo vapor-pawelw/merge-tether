@@ -57,6 +57,8 @@ final class MergeWorkflowMonitor {
         var reviewedHead: String? = nil
         // Legacy reviewedDiffDigest values were saved without confirming the head after the diff read.
         var reviewedDiff: ReviewDiffSnapshot? = nil
+        /// A personal approval may have no corresponding assistant verdict.
+        var approvedDiff: ReviewDiffSnapshot? = nil
         var reviewedNoteRevisions: [Int: String]? = nil
         /// Keep watching an equivalent or still-unverified head for later comments,
         /// description edits and retargets. This is never a review or approval.
@@ -146,6 +148,7 @@ final class MergeWorkflowMonitor {
         automationScope: MRAutomationScope = .init(),
         reviewHistory: [AssistantAutomationRunner.Handoff] = [],
         pendingReviewChecks: [MergeWorkflowEvent] = [],
+        approvalBaselines: [MRAutomationScope.Target: ReviewApprovalBaseline] = [:],
         isCurrent: @MainActor () -> Bool = { true },
         storeAdmissions: @MainActor ([MergeWorkflowEvent]) -> Bool
     ) async {
@@ -219,7 +222,7 @@ final class MergeWorkflowMonitor {
         if enabled.contains(.reviewUpdate) {
             events.append(contentsOf: await reviewUpdates(glab: glab, account: account, baselines: &next, tracked: trackedReviews, ownedKeys: ownedKeys,
                 automationScope: automationScope, username: user.username, reviewHistory: reviewHistory,
-                pendingReviewChecks: pendingReviewChecks))
+                pendingReviewChecks: pendingReviewChecks, approvalBaselines: approvalBaselines))
         } else {
             next.reviews.removeAll()
         }
@@ -428,16 +431,70 @@ final class MergeWorkflowMonitor {
         )
     }
 
+    private func postApprovalUpdate(
+        _ listed: GitLabMergeRequest, approval: ReviewApprovalBaseline, checkpoint: inout ReviewCheckpoint,
+        discussions: [GitLabMergeRequestDiscussion]?, glab: GlabService, account: Account
+    ) async -> MergeWorkflowEvent? {
+        let accepted = approval.reviewedTarget
+        guard GlabService.isFullGitSHA(accepted.headSHA),
+              let request = try? await glab.fetchMergeRequest(projectID: listed.projectID, iid: listed.iid, host: account.host),
+              listed.matchesReviewContext(of: request), !glab.owns(request, userID: account.userID),
+              let current = ReviewTargetBinding(request), GlabService.isFullGitSHA(current.headSHA) else { return nil }
+        let prior = [checkpoint.approvedDiff, checkpoint.reviewedDiff].compactMap { $0 }.first {
+            $0.headSHA == accepted.headSHA && $0.baseSHA == accepted.baseSHA && $0.targetBranch == accepted.targetBranch
+                && $0.targetProjectID == accepted.targetProjectID && $0.rawDigest != nil
+        }
+        if approval.covers(request) {
+            if prior == nil { checkpoint.approvedDiff = try? await glab.fetchReviewDiffSnapshot(for: request, host: account.host) }
+            return nil
+        }
+        guard current != accepted, approval.postApprovalReview?.covers(request) != true,
+              let discussions, let fingerprint = ReviewVerdict.fingerprint(discussions) else { return nil }
+        let sameDestination = current.targetBranch == accepted.targetBranch && current.targetProjectID == accepted.targetProjectID
+        let sameContext = sameDestination && current.baseSHA == accepted.baseSHA
+            && request.semanticContextDigest == approval.semanticContext
+        let snapshot = try? await glab.fetchReviewDiffSnapshot(for: request, host: account.host)
+        let comparison = prior.flatMap { old in snapshot.map { $0.comparison(with: old) } }
+        let screening: ReviewChangeCheck.Approval.Screening
+        if sameContext, comparison == .unchanged {
+            screening = .identical
+        } else if sameDestination, current.headSHA != accepted.headSHA, comparison != .changed,
+                  request.semanticContextDigest == approval.semanticContext {
+            screening = .replay
+        } else {
+            screening = .review
+        }
+        let paths = prior.flatMap { old in snapshot?.changedPaths(since: old) } ?? []
+        let check = ReviewChangeCheck(reviewedHead: accepted.headSHA, currentHead: current.headSHA,
+            reviewedBase: accepted.baseSHA, currentBase: current.baseSHA, paths: paths, discussionFingerprint: fingerprint,
+            approval: .init(approvedAt: approval.approvedAt, target: accepted, screening: screening))
+        // A force-push can revisit the same pair of heads. Deduplicate only
+        // until the next completed comparison, not for the entire approval.
+        let lastCheck = approval.postApprovalReview.map { String($0.checkedAt.timeIntervalSinceReferenceDate) } ?? ""
+        let transition = [String(approval.approvedAt.timeIntervalSinceReferenceDate), accepted.headSHA, current.headSHA,
+            String(current.targetProjectID), current.targetBranch, current.baseSHA, request.semanticContextFingerprint,
+            lastCheck, fingerprint].joined(separator: "|")
+        let reason: ReviewLaunchReason = screening == .identical ? .noRelevantChanges
+            : current.headSHA == accepted.headSHA ? .targetChanged : .headChanged
+        return Observation(glab: glab, account: account, request: request).event(.reviewUpdate,
+            token: "approval-" + UserAttentionSnapshot.digest(transition),
+            context: "Check changes since your approval privately. " + IncrementalReviewScope.postApprovalRules,
+            reviewUpdateReasons: [reason], reviewCheck: check)
+    }
+
     private func reviewUpdates(
         glab: GlabService, account: Account, baselines: inout Baselines,
         tracked: Set<AssistantAutomationRunner.MergeRequestWork>, ownedKeys: Set<String>,
         automationScope: MRAutomationScope, username: String, reviewHistory: [AssistantAutomationRunner.Handoff],
-        pendingReviewChecks: [MergeWorkflowEvent]
+        pendingReviewChecks: [MergeWorkflowEvent], approvalBaselines: [MRAutomationScope.Target: ReviewApprovalBaseline]
     ) async -> [MergeWorkflowEvent] {
         let assigned = try? await glab.fetchReviewAssignedMergeRequests(userID: account.userID, host: account.host)
         var candidates = assigned ?? []
         var known = Set(candidates.map(Self.key))
         var retained = Set(tracked.filter { GitLabAccountIdentity.normalize($0.host) == account.host })
+        for target in approvalBaselines.keys {
+            if let iid = target.iid { retained.insert(.init(host: account.host, projectID: target.projectID, iid: iid)) }
+        }
         var merged = baselines.mergedReviews ?? []
         var failedDetailReads: Set<String> = []
         for (key, checkpoint) in baselines.reviews where checkpoint.hasReviewed {
@@ -492,19 +549,29 @@ final class MergeWorkflowMonitor {
                 })
             }
             let hasReviewEvidence = reviewed || discussions?.contains(where: { $0.notes.contains { $0.system != true && $0.author?.id == account.userID } }) == true
-            guard reviewer != nil || hasReviewEvidence else { continue }
+            let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: username,
+                projectID: request.projectID, iid: request.iid)
+            let approval = approvalBaselines[target]
+            guard reviewer != nil || hasReviewEvidence || approval != nil else { continue }
             let firstObservation = baselines.reviews[key] == nil
             var previous = baselines.reviews[key] ?? ReviewCheckpoint(head: head, hasReviewed: hasReviewEvidence,
                 reportedHeads: [head], seenAuthorReplies: replies)
             previous.projectPath = request.webURL.codeHostProjectPath
-            guard let approved = try? await glab.hasCurrentApproval(projectID: request.projectID, iid: request.iid,
-                host: account.host, userID: account.userID) else { continue }
-            if approved {
+            guard let counts = try? await glab.fetchMergeRequestApprovalCounts(projectID: request.projectID,
+                iid: request.iid, host: account.host), let approvers = counts.approverIDs else { continue }
+            if approvers.contains(account.userID) {
                 previous.hasReviewed = true
+                if let approval, counts.progress(projectID: request.projectID, iid: request.iid)?.approvalDates[account.userID] == approval.approvedAt,
+                   let event = await postApprovalUpdate(request, approval: approval, checkpoint: &previous,
+                       discussions: discussions, glab: glab, account: account) {
+                    events.append(event)
+                }
                 // Retain the checkpoint so changes observed during approval can be reviewed once it resets.
                 baselines.reviews[key] = previous
                 continue
             }
+            guard reviewer != nil || hasReviewEvidence else { continue }
+            previous.approvedDiff = nil
             let candidate = ReviewVerdictStore.verdict(host: account.host, projectID: request.projectID,
                 iid: request.iid, user: .init(id: account.userID, username: username), in: verdictDirectory)
             let verdictRun = candidate.flatMap { verdict in
@@ -724,7 +791,7 @@ final class MergeWorkflowMonitor {
                     }
                 } else if previous.replay != nil, !targetChanged, !externallySuperseded,
                           let pending = pendingReviewChecks.first(where: {
-                              $0.mergeRequest.webURL == request.webURL && $0.reviewCheck?.currentHead == head
+                              $0.reviewCheck?.approval == nil && $0.mergeRequest.webURL == request.webURL && $0.reviewCheck?.currentHead == head
                                   && $0.reviewCheck?.reviewedHead == previous.reviewedHead
                           })?.reviewCheck {
                     // A reply can supersede an in-flight check. Its review must

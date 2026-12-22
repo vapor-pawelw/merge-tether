@@ -381,7 +381,8 @@ struct MRCardPresentation {
         if let intent = humanAction?.retryIntent {
             return ReviewLaunchReason.message(for: intent.reviewLaunchReasons)
         }
-        guard humanAction == nil, allowsRemoval, assistantReady, reviewingContext.nextStep == .runReview else { return nil }
+        guard humanAction == nil, allowsRemoval,
+              reviewingContext.postApproval == .unverified || (assistantReady && reviewingContext.nextStep == .runReview) else { return nil }
         return ReviewLaunchReason.message(for: reviewingContext.reviewReasons)
     }
     private var preservesConfirmedAttention: Bool {

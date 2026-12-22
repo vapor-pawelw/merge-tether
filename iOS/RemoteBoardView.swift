@@ -779,7 +779,11 @@ struct RemoteCardView: View {
             if let reviewSummary {
                 MRReviewSummaryView(summary: reviewSummary, requestURL: card.url,
                     onOpenQuote: { selection?.wrappedValue = .init(card: card, quotedNoteID: $0) }) {
-                    if selection != nil, let cta = primaryCTA {
+                    if selection != nil, let cta = primaryCTA, reviewSummary.kind == .blocker,
+                       let action = card.actions.first(where: { $0.id == cta.actionID && $0.kind == .removeApproval }) {
+                        RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
+                                                      dismissOnApproval: false, minimumLabelHeight: nil)
+                    } else if selection != nil, let cta = primaryCTA {
                         boardCTA(cta, prominent: reviewSummary.kind == .action)
                     }
                 }

@@ -1725,7 +1725,7 @@ final class MergeRequestAttentionMonitor {
                     }
                     if !item.isAuthored, let approvers = item.approvalProgress?.currentApproverIDs, let settings {
                         if !approvers.contains(user.id) {
-                            settings.setApprovalBaseline(nil, for: lifecycleTarget, user: user)
+                            settings.observeMissingApproval(for: lifecycleTarget, user: user)
                         } else if let approvalRead {
                             if settings.approvalBaseline(for: lifecycleTarget, user: user) == approvalRead.previous,
                                settings.mrLifecycleLedger.accepts(approvalRead.request, for: lifecycleTarget, observedAt: approvalRead.startedAt) {
@@ -1900,7 +1900,7 @@ final class MergeRequestAttentionMonitor {
             }
             guard isCurrent(account, revision: revision) else { return }
             if item.approvalProgress?.currentApproverIDs?.contains(user.id) == false {
-                settings?.setApprovalBaseline(nil, for: target(for: request), user: user)
+                settings?.observeMissingApproval(for: target(for: request), user: user)
             }
             retainedCatalog[id] = item
         }
@@ -2090,6 +2090,12 @@ final class MergeRequestAttentionMonitor {
               let versionAt = try? await glab.fetchCurrentDiffVersionDate(for: request, host: host) else { return nil }
         let changedAt = max(versionAt, metadataChangedAt)
         guard approvedAt >= changedAt else { return nil }
+        // GitHub reports commit time, so an older commit pushed after the
+        // approval must also match the commit attached to that exact review.
+        if glab.provider == .gitHub {
+            guard let approvedHead = try? await glab.fetchReviewHead(projectID: request.projectID, iid: request.iid,
+                approvedAt: approvedAt, host: host), approvedHead == request.sha else { return nil }
+        }
         if let previous, !previous.reviewedTarget.evidenceContext.binds(to: request.evidenceContext(), policy: .approvalTarget),
            changedAt <= previous.approvedAt { return nil }
         return ReviewApprovalBaseline(request: request, approvedAt: approvedAt)
@@ -2130,6 +2136,11 @@ final class MergeRequestAttentionMonitor {
             }
             var reasons: [ReviewLaunchReason] = []
             if let baseline = previousApprovalBaseline ?? approvalBaseline {
+                if MRAttentionRecord.sameContext(displayed, request),
+                   item.approvalProgress?.approvalDates[user.id] == baseline.approvedAt,
+                   let review = baseline.postApprovalReview, review.covers(request) {
+                    return .init(progress: review.outcome.isClear ? .current : .needsReview, postApproval: review.outcome)
+                }
                 let target = baseline.reviewedTarget
                 if target.headSHA != head { reasons.append(.headChanged) }
                 if let current = ReviewTargetBinding(request),
@@ -2139,7 +2150,7 @@ final class MergeRequestAttentionMonitor {
                 }
                 if baseline.semanticContext != request.semanticContextDigest { reasons.append(.metadataChanged) }
             }
-            return .init(progress: .needsReview, reasons: reasons.isEmpty ? [.noVerifiedReview] : reasons)
+            return .init(progress: .needsReview, reasons: reasons.isEmpty ? [.noVerifiedReview] : reasons, postApproval: .unverified)
         }
         guard let verdict = ReviewVerdictStore.verdict(host: host, projectID: request.projectID, iid: request.iid,
             user: user, in: verdictDirectory), verdict.version == 1 else {
@@ -2349,6 +2360,8 @@ final class MergeRequestAttentionMonitor {
     func autoApproveApplies(to request: GitLabMergeRequest, host: String, username: String) -> Bool {
         guard let settings else { return false }
         let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: request.projectID, iid: request.iid)
+        if let user, let review = settings.approvalBaseline(for: target, user: user)?.postApprovalReview,
+           review.target.headSHA == request.sha, case .blocker = review.outcome { return false }
         return settings.permitsAutomaticAction(.approval, for: request, target: target)
     }
 
@@ -3797,6 +3810,7 @@ final class MergeRequestAttentionMonitor {
             applyApprovalProgress(progress, to: displayed)
             updateItem(id, introducesAttention: false) {
                 $0.approvalObservation = .unchecked
+                if action == .remove { $0.reviewingAssessment = nil }
                 if $0.reviewingProgress == .waitingForOtherDiscussions, action == .approve { $0.reviewingProgress = .current }
             }
             settings.recordAutomationEvent(target: target, action: action == .approve ? .approve : .removeApproval,

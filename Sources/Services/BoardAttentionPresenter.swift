@@ -122,7 +122,9 @@ final class BoardAttentionPresenter {
             if row.item.requiresCommentReview, row.item.drafts.isEmpty {
                 add(.reviewConfirmation, "comment-review:" + (row.item.commentReviewSnapshot?.discussionFingerprint ?? "unchecked"))
             }
-            if (item.canApprove && !item.approvalWaitingForReadiness) || (item.autoApproveReady && !input.assistantPreparing) {
+            if row.evidenceMatchesCatalogContext, let blocker = row.item.reviewingAssessment?.approvalBlocker {
+                add(.approval, "post-approval:" + (item.mergeRequest?.sha ?? "") + UserAttentionSnapshot.digest(blocker.detail))
+            } else if (item.canApprove && !item.approvalWaitingForReadiness) || (item.autoApproveReady && !input.assistantPreparing) {
                 add(.approval, item.mergeRequest?.sha ?? "approval")
             }
             if item.needsPipelineHandoff { add(.pipelineHandoff, String(item.mergeRequest?.headPipeline?.id ?? 0)) }

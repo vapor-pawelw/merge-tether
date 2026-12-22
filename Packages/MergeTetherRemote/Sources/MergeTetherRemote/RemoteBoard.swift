@@ -253,15 +253,17 @@ public struct RemoteReviewSummary: Codable, Equatable, Sendable {
     public let context: String?
     /// Only a single, identified thread can be opened directly on the card's own MR.
     public let noteID: Int?
+    public let showsChangesLink: Bool?
 
     public init(kind: Kind, title: String, detail: String? = nil, detailIsQuote: Bool = false,
-                context: String? = nil, noteID: Int? = nil) {
+                context: String? = nil, noteID: Int? = nil, showsChangesLink: Bool = false) {
         self.kind = kind
         self.title = title
         self.detail = detail
         self.detailIsQuote = detailIsQuote ? true : nil
         self.context = context
         self.noteID = noteID
+        self.showsChangesLink = showsChangesLink ? true : nil
     }
 }
 

@@ -306,6 +306,79 @@ extension GitHubProviderTests {
 }
 
 extension GitHubProviderTests {
+    @Test(arguments: [true, false])
+    func aGitHubApprovalMustMatchTheReviewedCommitWhenBootstrapping(_ sameCommit: Bool) async throws {
+        let suite = "GitHubApprovalBootstrap.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let api = InMemoryGitHub()
+        defer { api.cleanup(); defaults.removePersistentDomain(forName: suite) }
+        api.pendingReview = nil
+        api.publishedReviews = [api.review(27, state: "APPROVED")]
+        // The pushed commit can be as old as the approved one.
+        if !sameCommit { api.head = String(repeating: "d", count: 40) }
+        let service = try await api.connect()
+        let settings = SettingsManager(defaults: defaults)
+        let monitor = MergeRequestAttentionMonitor(glab: service, settings: settings, verdictDirectory: api.directory,
+            provenanceDirectory: api.directory, canAutomate: { _ in false })
+        await withCheckedContinuation { continuation in
+            monitor.onRefreshed = {
+                monitor.onRefreshed = nil
+                continuation.resume()
+            }
+            monitor.refresh(host: api.host, username: api.login, todos: [])
+        }
+        let item = try #require(monitor.currentOpenItems.first)
+        #expect(item.reviewingProgress == (sameCommit ? .current : .needsReview))
+        #expect(api.operations.isEmpty && api.submitted.isEmpty)
+    }
+
+    @Test func aCountedGitHubApprovalChecksOnlyLaterChangesWithoutWritingAReview() async throws {
+        let suite = "GitHubApprovalDelta.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let api = InMemoryGitHub()
+        defer { api.cleanup(); defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let user = GitLabAuthenticatedUser(id: api.userID, username: api.login)
+        let target = MRAutomationScope.Target.mergeRequest(host: api.host, username: api.login, projectID: api.project, iid: api.iid)
+        let approved = api.head
+        api.pendingReview = nil
+        api.publishedReviews = [api.review(27, state: "APPROVED")]
+        api.additionalEndpoint = { [unowned api] path, _, _ in
+            guard path == "repos/org/example/pulls/13" else { throw InMemoryGitHub.Failure.unexpected }
+            let edit = api.head == approved ? "readOne()" : "deleteAll()"
+            return Data("diff --git a/Client.swift b/Client.swift\n--- a/Client.swift\n+++ b/Client.swift\n@@ -1 +1 @@\n-old()\n+\(edit)\n".utf8)
+        }
+        let service = try await api.connect()
+        let request = try await service.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        let progress = try await service.fetchMergeRequestApprovalProgress(projectID: api.project, iid: api.iid, host: api.host)
+        let date = try #require(progress?.approvalDates[user.id])
+        let acceptance = try #require(ReviewApprovalBaseline(request: request, approvedAt: date))
+        #expect(settings.setApprovalBaseline(acceptance, for: target, user: user))
+        #expect(settings.save())
+        var reviews = 0
+        let automation = MergeWorkflowAutomation(settings: settings, glab: service, verifyReviewChange: { _, _ in
+            Issue.record("A changed edit requires review")
+            throw StructuredVerifierCLI.Failure.invalidEvidence
+        }, reviewAfterApproval: { input, _ in
+            reviews += 1
+            #expect(input.url.requestProvider == .gitHub)
+            #expect(input.change.reviewedHead == approved)
+            return .init(reviewedHead: approved, currentHead: api.head, decision: .blocker,
+                path: "Client.swift", introducedChange: "Read replaced with delete.", impact: "Every read deletes all records.")
+        })
+        automation.canStartAssistant = { true }
+        automation.observe([], host: api.host, user: user)
+        try await automation.waitForAdmissions()
+        api.head = String(repeating: "d", count: 40)
+        automation.observe([], host: api.host, user: user)
+        try await automation.waitForAdmissions()
+        #expect(reviews == 1)
+        #expect(settings.approvalBaseline(for: target, user: user)?.blocksAutomaticMerge == true)
+        #expect(settings.assistantHandoffs.isEmpty)
+        #expect(api.operations.isEmpty && api.submitted.isEmpty)
+    }
+
     @Test(arguments: ["approved", "withdrawn", "reset", "changes"])
     func historyOnlyDropsTheApprovalBoundaryOnExplicitWithdrawal(_ scenario: String) async throws {
         let api = InMemoryGitHub()

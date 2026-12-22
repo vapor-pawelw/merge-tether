@@ -44,6 +44,259 @@ struct ReviewingContextTests {
         #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
+    @Test(arguments: [false, true])
+    func identicalPatchAfterApprovalKeepsTheApprovalAcrossRestartsWithoutRunningAnAgent(existingReview: Bool) async throws {
+        let fixture = try ApprovalFixture()
+        defer { fixture.close() }
+        fixture.head = String(repeating: "a", count: 40)
+        fixture.base = String(repeating: "c", count: 40)
+        let user = GitLabAuthenticatedUser(id: fixture.userID, username: fixture.target.username)
+        if existingReview {
+            // The previous release saved the reviewed diff before the approval.
+            try await fixture.recordCoveringReview(user: user)
+            #expect(fixture.gitlab.requests.contains { $0.endpoint.hasSuffix("/raw_diffs") })
+        }
+        let settings = SettingsManager(defaults: fixture.defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let attention = fixture.monitor(settings: settings)
+        let automation = MergeWorkflowAutomation(settings: settings, glab: fixture.glab, jobCoordinator: fixture.coordinator)
+        automation.canStartAssistant = { false }
+        await fixture.refresh(attention)
+        let approved = try #require(settings.approvalBaseline(for: fixture.target, user: user))
+        if !existingReview {
+            automation.observe([], host: fixture.target.host, user: user)
+            try await automation.waitForAdmissions()
+        }
+
+        fixture.head = String(repeating: "b", count: 40)
+        fixture.diffTime = "2026-01-02T11:00:00Z"
+        fixture.hasNewComment = true
+        automation.observe([], host: fixture.target.host, user: user)
+        try await automation.waitForAdmissions()
+
+        let restored = SettingsManager(defaults: fixture.defaults)
+        let restarted = fixture.monitor(settings: restored)
+        await fixture.refresh(restarted)
+        let item = try #require(restarted.currentOpenItems.first)
+        #expect(item.reviewingProgress == .current)
+        let snapshot = row(item)
+        let model = MRCardPresentation(row: snapshot,
+            reviewingContext: ReviewingContext(row: snapshot, viewerUsername: user.username),
+            allowsRemoval: true, assistantReady: true)
+        #expect(model.showsReviewApprovalOutline)
+        #expect(model.boardPrimary == .none)
+        #expect(restored.approvalBaseline(for: fixture.target, user: user)?.reviewedTarget == approved.reviewedTarget)
+        #expect(restored.workflowActivity.map(\.state) == [.skipped])
+        #expect(restored.workflowActivity.first?.event.reviewUpdateReasons == [.noRelevantChanges])
+        #expect(restored.workflowActivity.first?.summary?.contains("since your approval") == true)
+        #expect(restored.assistantHandoffs.isEmpty)
+        #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test func aNewBlockerPausesMergeAndOffersRemovalUntilTheAuthorFixesIt() async throws {
+        let fixture = try ApprovalFixture()
+        defer { fixture.close() }
+        let accepted = String(repeating: "a", count: 40)
+        fixture.head = accepted
+        fixture.base = String(repeating: "c", count: 40)
+        let settings = SettingsManager(defaults: fixture.defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let attention = fixture.monitor(settings: settings)
+        await fixture.refresh(attention)
+        var compared: [String] = []
+        let automation = MergeWorkflowAutomation(settings: settings, glab: fixture.glab, jobCoordinator: fixture.coordinator,
+            verifyReviewChange: { _, _ in
+                Issue.record("Material edits already require a focused review")
+                throw StructuredVerifierCLI.Failure.invalidEvidence
+            }, reviewAfterApproval: { input, _ in
+                compared.append(input.change.reviewedHead)
+                #expect(input.change.currentHead == fixture.head)
+                #expect(input.change.paths == ["Client.swift"])
+                let broken = fixture.patch.contains("deleteAll()")
+                return .init(reviewedHead: input.change.reviewedHead, currentHead: input.change.currentHead,
+                    decision: broken ? .blocker : .clear, path: broken ? "Client.swift" : nil,
+                    introducedChange: broken ? "The new call deletes all records." : nil,
+                    impact: broken ? "Reading one record erases the entire database." : nil)
+            })
+        automation.canStartAssistant = { true }
+        let user = GitLabAuthenticatedUser(id: fixture.userID, username: fixture.target.username)
+        func observe() async throws {
+            automation.observe([], host: fixture.target.host, user: user)
+            try await automation.waitForAdmissions()
+            await fixture.refresh(attention)
+        }
+        try await observe()
+        fixture.head = String(repeating: "b", count: 40)
+        fixture.diffTime = "2026-01-02T11:00:00Z"
+        fixture.patch = fixture.patch.replacingOccurrences(of: "call()", with: "deleteAll()")
+        try await observe()
+        try await observe()
+        #expect(compared == [accepted])
+        let snapshot = row(try #require(attention.currentOpenItems.first))
+        let model = MRCardPresentation(row: snapshot,
+            reviewingContext: ReviewingContext(row: snapshot, viewerUsername: user.username),
+            allowsRemoval: true, assistantReady: true)
+        #expect(!model.showsReviewApprovalOutline)
+        #expect(model.boardPrimary == .workflow)
+        #expect(model.suggestsApprovalRemoval)
+        let summary = try #require(model.boardFocus().summary)
+        #expect(summary.kind == .blocker)
+        #expect(summary.detail?.contains("erases the entire database") == true)
+        #expect(summary.detail?.contains("Client.swift") == true)
+        #expect(attention.personalApprovalAction(for: snapshot) == .remove)
+        var remote = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(snapshot.item, account: "me@host"), model: model)
+        remote.actions = [.init(id: "remove", kind: .removeApproval, token: "1"), .init(id: "approve", kind: .personalApprove, token: "2")]
+        RemoteBoardAdapter.projectBoardActions(&remote, model: model)
+        #expect(remote.presentation?.reviewSummary == summary)
+        #expect(remote.detail.contains("erases the entire database"))
+        #expect(remote.primaryCTA?.actionID == "remove")
+        #expect(remote.needsAttention == true)
+        var stale = snapshot
+        stale.evidenceMatchesCatalogContext = false
+        let outdated = MRCardPresentation(row: stale,
+            reviewingContext: ReviewingContext(row: stale, viewerUsername: user.username),
+            allowsRemoval: true, assistantReady: true)
+        #expect(!outdated.suggestsApprovalRemoval && outdated.boardFocus().summary == nil)
+        func alerts(_ row: MergeRequestBoardSnapshot.Row) -> Bool {
+            let projected = BoardAttentionPresenter.project(.init(
+                account: .init(host: fixture.target.host, username: user.username, revision: 1),
+                host: fixture.target.host, username: user.username, rows: [
+                    .init(row: row, item: row.presented, confirmationState: nil, busy: false,
+                          automaticDraftIDs: [], checking: false, automaticIntentIDs: [])
+                ], proposals: [], otherTodos: [], inboxLoading: false, assessingMentionNoteIDs: [],
+                assistantReady: true, assistantPreparing: true))
+            return UserAttentionSnapshot(candidates: projected.candidates).hasAttention
+        }
+        #expect(alerts(snapshot))
+        #expect(!alerts(stale))
+        let restored = SettingsManager(defaults: fixture.defaults)
+        #expect(restored.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == true)
+        #expect(!settings.assistantHandoffs.contains { $0.workflow == .review })
+
+        fixture.head = String(repeating: "d", count: 40)
+        fixture.patch = fixture.patch.replacingOccurrences(of: "deleteAll()", with: "readOne()")
+        try await observe()
+        #expect(compared == [accepted, accepted])
+        let fixed = try #require(settings.approvalBaseline(for: fixture.target, user: user))
+        #expect(fixed.reviewedTarget.headSHA == accepted)
+        #expect(!fixed.blocksAutomaticMerge)
+        #expect(attention.currentOpenItems.first?.reviewingProgress == .current)
+        // A force-push can revisit the same pair of heads more than once.
+        for _ in 0..<2 {
+            fixture.head = String(repeating: "b", count: 40)
+            fixture.patch = fixture.patch.replacingOccurrences(of: "readOne()", with: "deleteAll()")
+            try await observe()
+            #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == true)
+            fixture.head = String(repeating: "d", count: 40)
+            fixture.patch = fixture.patch.replacingOccurrences(of: "deleteAll()", with: "readOne()")
+            try await observe()
+            #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == false)
+        }
+        #expect(settings.assistantHandoffs.isEmpty)
+        #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test func losingTheVoteDoesNotResolveAConfirmedProblemOrPermitReapprovalOfTheSameHead() async throws {
+        let fixture = try ApprovalFixture()
+        defer { fixture.close() }
+        fixture.head = String(repeating: "a", count: 40)
+        fixture.base = String(repeating: "c", count: 40)
+        let settings = SettingsManager(defaults: fixture.defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        let attention = fixture.monitor(settings: settings)
+        await fixture.refresh(attention)
+        let user = GitLabAuthenticatedUser(id: fixture.userID, username: fixture.target.username)
+        var saved = try #require(settings.approvalBaseline(for: fixture.target, user: user))
+        fixture.head = String(repeating: "b", count: 40)
+        fixture.diffTime = "2026-01-02T11:00:00Z"
+        let request = try await fixture.glab.fetchMergeRequest(projectID: 1, iid: 2, host: fixture.target.host)
+        #expect(attention.autoApproveApplies(to: request, host: fixture.target.host, username: user.username))
+        saved.postApprovalReview = try #require(PostApprovalReview(request: request,
+            outcome: .blocker(.init(path: "Client.swift", introducedChange: "Removed a check.", impact: "An empty list crashes the app."))))
+        #expect(settings.setApprovalBaseline(saved, for: fixture.target, user: user))
+        #expect(settings.save())
+        fixture.approvalTime = nil
+        await fixture.refresh(attention)
+        #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == true)
+        #expect(!attention.autoApproveApplies(to: request, host: fixture.target.host, username: user.username))
+        let item = try #require(attention.currentOpenItems.first)
+        #expect(attention.personalApprovalAction(for: row(item)) != .remove)
+
+        fixture.head = String(repeating: "d", count: 40)
+        fixture.diffTime = "2026-01-03T11:00:00Z"
+        fixture.approvalTime = "2026-01-03T12:00:00Z"
+        await fixture.refresh(attention)
+        #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == false)
+        #expect(attention.currentOpenItems.first?.reviewingProgress == .current)
+        #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    @Test(arguments: ["rebase", "escalate", "changedBase", "uncertain", "push", "withdraw", "newApproval", "disabled", "preview"])
+    func postApprovalChecksPreserveEvidenceAndDoNotLaunchOrdinaryReview(_ scenario: String) async throws {
+        let fixture = try ApprovalFixture()
+        defer { fixture.close() }
+        fixture.head = String(repeating: "a", count: 40)
+        fixture.base = String(repeating: "c", count: 40)
+        let settings = SettingsManager(defaults: fixture.defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        if scenario == "preview" { settings.automation.workflowRules[.reviewUpdate].mode = .preview }
+        let attention = fixture.monitor(settings: settings)
+        await fixture.refresh(attention)
+        let user = GitLabAuthenticatedUser(id: fixture.userID, username: fixture.target.username)
+        var replayChecks = 0, privateReviews = 0
+        let automation = MergeWorkflowAutomation(settings: settings, glab: fixture.glab, jobCoordinator: fixture.coordinator,
+            verifyReviewChange: { input, _ in
+                replayChecks += 1
+                return .init(reviewedHead: input.change.reviewedHead, currentHead: input.change.currentHead,
+                    decision: scenario == "escalate" ? .review : .skip, locations: [])
+            }, reviewAfterApproval: { input, _ in
+                privateReviews += 1
+                if scenario == "push" { fixture.head = String(repeating: "d", count: 40) }
+                if scenario == "withdraw" { fixture.approvalTime = nil }
+                if scenario == "newApproval" { fixture.approvalTime = "2026-01-03T12:00:00Z" }
+                if scenario == "disabled" { settings.automation.workflowRules[.reviewUpdate].mode = .off }
+                return .init(reviewedHead: input.change.reviewedHead, currentHead: input.change.currentHead,
+                    decision: scenario == "uncertain" ? .uncertain : .clear, path: nil, introducedChange: nil, impact: nil)
+            })
+        automation.canStartAssistant = { true }
+        automation.observe([], host: fixture.target.host, user: user)
+        try await automation.waitForAdmissions()
+        fixture.head = String(repeating: "b", count: 40)
+        fixture.diffTime = "2026-01-02T11:00:00Z"
+        let replay = ["rebase", "escalate", "changedBase"].contains(scenario)
+        if scenario == "changedBase" {
+            fixture.base = String(repeating: "e", count: 40)
+        } else if replay {
+            fixture.patch = fixture.patch.replacingOccurrences(of: "@@ -1 +1 @@", with: "@@ -3 +3 @@")
+        } else {
+            fixture.patch = fixture.patch.replacingOccurrences(of: "call()", with: "changed()")
+        }
+        automation.observe([], host: fixture.target.host, user: user)
+        try await automation.waitForAdmissions()
+        let baseline = try #require(settings.approvalBaseline(for: fixture.target, user: user))
+        #expect(replayChecks == (replay ? 1 : 0))
+        #expect(privateReviews == (["preview", "rebase", "changedBase"].contains(scenario) ? 0 : 1))
+        if scenario == "uncertain" {
+            #expect(baseline.postApprovalReview?.outcome == .unverified)
+        } else if replay {
+            #expect(baseline.postApprovalReview?.outcome == (scenario == "escalate" ? .clear : .unchanged))
+        } else {
+            #expect(baseline.postApprovalReview == nil)
+        }
+        if scenario == "uncertain" || scenario == "preview" {
+            await fixture.refresh(attention)
+            let snapshot = row(try #require(attention.currentOpenItems.first))
+            let model = MRCardPresentation(row: snapshot,
+                reviewingContext: ReviewingContext(row: snapshot, viewerUsername: user.username),
+                allowsRemoval: true, assistantReady: true)
+            #expect(!model.showsReviewApprovalOutline && !model.suggestsApprovalRemoval)
+            #expect(model.boardFocus().summary?.showsChangesLink == true)
+            #expect(model.reviewingContext.nextStep != .runReview)
+        }
+        #expect(settings.assistantHandoffs.isEmpty)
+        #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test(arguments: ["head", "target", "base", "title", "markdownTitle"])
     func persistedApprovalBecomesStaleAfterDiffChanges(_ change: String) async throws {
         let fixture = try ApprovalFixture()
@@ -203,6 +456,7 @@ struct ReviewingContextTests {
         let defaults: UserDefaults
         let gitlab = InMemoryGitLab()
         let glab: GlabService
+        let coordinator: AssistantJobCoordinator
         private let suite = "ReviewingContextTests.\(UUID())"
         private let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         var head = "abc"
@@ -219,9 +473,11 @@ struct ReviewingContextTests {
         var requestReadFails = false
         var approvalReadFails = false
         var hasNewComment = false
+        var patch = "diff --git a/Client.swift b/Client.swift\n--- a/Client.swift\n+++ b/Client.swift\n@@ -1 +1 @@\n-old()\n+call()\n"
 
         init() throws {
             defaults = try #require(UserDefaults(suiteName: suite))
+            coordinator = AssistantJobCoordinator(healthStore: AssistantCLIHealthStore(defaults: defaults))
             glab = gitlab.service(host: target.host, username: target.username)
             gitlab.handler = { [unowned self] command in
                 let refs = #", "diff_refs":{"base_sha":"\#(base)","head_sha":"\#(head)","start_sha":"start"}"#
@@ -234,6 +490,10 @@ struct ReviewingContextTests {
                 case "/projects/1/merge_requests/2":
                     if requestReadFails { throw GlabError.unknown("MR read failed") }
                     return InMemoryGitLab.output(mr + refs + "}")
+                case "/projects/1/merge_requests/2/raw_diffs":
+                    return InMemoryGitLab.output(patch)
+                case let path where path.hasPrefix("/projects/1/merge_requests/2/reviewers?"):
+                    return InMemoryGitLab.output(#"[{"user":{"id":\#(userID),"username":"\#(username)"},"state":"approved"}]"#)
                 case "/projects/1/merge_requests/2/approvals":
                     if approvalReadFails { throw GlabError.unknown("approval read failed") }
                     let approval = approvalTime.map { #"{"user":{"id":\#(userID),"username":"\#(username)"},"approved_at":"\#($0)"}"# } ?? ""
@@ -254,9 +514,23 @@ struct ReviewingContextTests {
             }
         }
 
-        func monitor() -> MergeRequestAttentionMonitor {
-            .init(glab: glab, settings: SettingsManager(defaults: defaults), verdictDirectory: directory,
+        func monitor(settings: SettingsManager? = nil) -> MergeRequestAttentionMonitor {
+            .init(glab: glab, settings: settings ?? SettingsManager(defaults: defaults), verdictDirectory: directory,
                   provenanceDirectory: directory, canAutomate: { _ in false })
+        }
+
+        func recordCoveringReview(user: GitLabAuthenticatedUser) async throws {
+            let original = approvalTime
+            approvalTime = nil
+            defer { approvalTime = original }
+            let request = try await glab.fetchMergeRequest(projectID: 1, iid: 2, host: target.host)
+            try recordReview(of: request)
+            let monitor = MergeWorkflowMonitor(defaults: defaults, verdictDirectory: directory)
+            await monitor.poll(glab: glab, host: target.host, user: user, authored: [], enabled: [.reviewUpdate],
+                               reviewSLA: 3600) { events in
+                #expect(events.isEmpty)
+                return true
+            }
         }
 
         func recordReview(of request: GitLabMergeRequest) throws {

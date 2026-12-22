@@ -78,6 +78,12 @@ enum ReviewingProgress: Equatable, Sendable {
 struct ReviewingAssessment: Equatable, Sendable {
     let progress: ReviewingProgress
     var reasons: [ReviewLaunchReason] = []
+    var postApproval: PostApprovalReview.Outcome?
+
+    var approvalBlocker: PostApprovalReview.Finding? {
+        if case .blocker(let finding) = postApproval { return finding }
+        return nil
+    }
 }
 
 /// Read-only review progress and next steps; this never authorizes an MR action.
@@ -99,6 +105,7 @@ struct ReviewingContext {
     private(set) var reviewReasons: [ReviewLaunchReason] = []
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     private(set) var hasCurrentViewerApproval = false
+    private(set) var postApproval: PostApprovalReview.Outcome?
     private(set) var discussionsBlockMerge = false
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
@@ -237,13 +244,20 @@ struct ReviewingContext {
             || item.reviewingProgress == .checking
         let deferredReview = row.isDraft && !draftAutomationAllowed
             ? row.intents.first(where: \.isDeferredReview) : nil
-        let observedReasons = row.evidenceMatchesCatalogContext ? item.evidence.reviewingAssessment?.reasons ?? [] : []
+        let assessment = row.evidenceMatchesCatalogContext ? item.evidence.reviewingAssessment : nil
+        let observedReasons = assessment?.reasons ?? []
+        postApproval = assessment?.postApproval
         func readyAction(_ action: NextStep) -> NextStep {
             assistantReady || assistantChecking ? action : .setupAgent
         }
         if review?.execution?.state.isActive == true {
             nextStep = .automaticReview
-        } else if row.waitsForReviewStart {
+        } else if let postApproval, !postApproval.isClear, !queuedWorkflow, drafts == 0,
+                  !row.hasIndependentStoppedWork {
+            status = .reviewNeeded
+            nextStep = .monitoring
+            reviewReasons = observedReasons
+        } else if row.waitsForReviewStart, postApproval == nil {
             status = .reviewNeeded
             nextStep = readyAction(.runReview)
             reviewReasons = row.reviewIntentForManualStart?.reviewLaunchReasons

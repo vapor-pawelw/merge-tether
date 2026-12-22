@@ -128,6 +128,7 @@ final class MergeWorkflowAutomation {
     private let queue: MergeWorkflowQueue
     private let monitor: MergeWorkflowMonitor
     private let verifyReviewChange: ReviewChangeVerifier.Verify
+    private let reviewAfterApproval: PostApprovalReviewer.Review
     private var reviewChecks: [String: (target: MRAutomationScope.Target, task: Task<Void, Never>)] = [:]
     private let retryWait: ReadOnlyAssessmentRetry.Wait
     private let now: ReadOnlyAssessmentRetry.Clock
@@ -219,7 +220,8 @@ final class MergeWorkflowAutomation {
         detector: ExistingPipelineWorkDetector = ExistingPipelineWorkDetector(), jobCoordinator: AssistantJobCoordinator? = nil,
         retryWait: @escaping ReadOnlyAssessmentRetry.Wait = ReadOnlyAssessmentRetry.wait,
         now: @escaping ReadOnlyAssessmentRetry.Clock = { Date() },
-        verifyReviewChange: @escaping ReviewChangeVerifier.Verify = ReviewChangeVerifier.verify
+        verifyReviewChange: @escaping ReviewChangeVerifier.Verify = ReviewChangeVerifier.verify,
+        reviewAfterApproval: @escaping PostApprovalReviewer.Review = PostApprovalReviewer.review
     ) {
         self.settings = settings
         self.queue = MergeWorkflowQueue(settings: settings)
@@ -230,6 +232,7 @@ final class MergeWorkflowAutomation {
         self.retryWait = retryWait
         self.now = now
         self.verifyReviewChange = verifyReviewChange
+        self.reviewAfterApproval = reviewAfterApproval
         queue.restoreInterrupted()
         synchronizeAssistantJobs()
     }
@@ -307,12 +310,17 @@ final class MergeWorkflowAutomation {
         }
         isPolling = true
         Task {
+            var approvals: [MRAutomationScope.Target: ReviewApprovalBaseline] = [:]
+            for target in settings.approvalBaselineTargets(host: host, user: user) {
+                approvals[target] = settings.approvalBaseline(for: target, user: user)
+            }
             await monitor.poll(
                 glab: glab, host: host, user: user,
                 authored: authored,
                 enabled: rules.enabled, reviewSLA: Double(max(1, rules[.reviewWaiting].waitHours)) * 3600, trackedReviews: trackedReviews,
                 automationScope: observationScope, reviewHistory: settings.assistantHandoffs,
                 pendingReviewChecks: currentAdmissions.compactMap { $0.event.reviewCheck == nil ? nil : $0.event },
+                approvalBaselines: approvals,
                 isCurrent: {
                     self.isCurrent(host: host, user: user) && EvidenceContext.sameAccountRevision(revision, self.glab.accountRevision)
                         && self.settings.automation.hasAutomaticActionConsent && self.settings.automation.workflowRules == rules
@@ -477,12 +485,21 @@ final class MergeWorkflowAutomation {
 
     func admit(_ events: [MergeWorkflowEvent], host: String, user: GitLabAuthenticatedUser) -> Bool {
         var changed = false
+        var refresh = false
         for event in events {
-            guard let entry = admission(for: event, host: host, user: user) else { continue }
+            guard var entry = admission(for: event, host: host, user: user) else { continue }
+            if event.reviewCheck?.approval?.screening == .identical {
+                guard recordPostApprovalReview(.unchanged, for: entry) else { continue }
+                entry.event.reviewCheck = nil
+                entry.summary = String(localized: .ReviewingContext.reviewingApprovalDeltaEquivalent)
+                refresh = true
+            }
             queue.insert(entry)
             changed = true
         }
-        return !changed || queue.saveAdmissions(isWaitingForOwnership: isWaitingForOwnership)
+        let saved = !changed || queue.saveAdmissions(isWaitingForOwnership: isWaitingForOwnership)
+        if saved, refresh { onRemoteChange?() }
+        return saved
     }
 
     private func admission(for event: MergeWorkflowEvent, host: String, user: GitLabAuthenticatedUser) -> MergeWorkflowActivityEntry? {
@@ -706,14 +723,30 @@ final class MergeWorkflowAutomation {
         let configuration: AutomationSettings
     }
 
-    /// Recheck live evidence on both sides of the cheap decision. An uncertain
-    /// answer can narrow the prompt, never create a verdict or authorize a write.
+    private enum ReviewAssessment {
+        case ordinary(ReviewChangeVerifier.Result?)
+        case approved(PostApprovalReview.Outcome)
+    }
+
+    private func recordPostApprovalReview(_ outcome: PostApprovalReview.Outcome, for entry: MergeWorkflowActivityEntry) -> Bool {
+        let request = entry.event.mergeRequest
+        let target = MRAutomationScope.Target.mergeRequest(host: entry.host, username: entry.user.username,
+            projectID: request.projectID, iid: request.iid)
+        guard let approval = entry.event.reviewCheck?.approval,
+              var baseline = settings.approvalBaseline(for: target, user: entry.user), approval.matches(baseline),
+              let review = PostApprovalReview(request: request, outcome: outcome) else { return false }
+        baseline.postApprovalReview = review
+        return settings.setApprovalBaseline(baseline, for: target, user: entry.user)
+    }
+
+    /// Recheck live evidence on both sides of the assessment. A private result
+    /// never enters the ordinary review queue and cannot authorize a write.
     private func assessReviewChange(_ change: ReviewChangeCheck, for entry: MergeWorkflowActivityEntry) async throws {
         let configuration = settings.automation
         let revision = glab.accountRevision
         let original = entry.event.mergeRequest
         let coordinator = jobCoordinator ?? AssistantAutomationRunner.coordinator
-        let outcome: ReviewChangeVerifier.Result? = try await coordinator.withVerificationSlot(on: entry.work, settings: settings) { [self] in
+        let assessment: ReviewAssessment = try await coordinator.withVerificationSlot(on: entry.work, settings: settings) { [self] in
             @MainActor func isCurrent() -> Bool {
                 shouldProceed(entry) && glab.accountRevision == revision
                     && configuration.preservingScope(from: settings.automation) == settings.automation
@@ -727,14 +760,24 @@ final class MergeWorkflowAutomation {
                             expectedUsername: entry.user.username, expectedUserID: entry.user.id)
                         guard user == entry.user else { throw CancellationError() }
                         let request = try await glab.fetchMergeRequest(projectID: original.projectID, iid: original.iid, host: entry.host)
-                        let approved = try await glab.hasCurrentApproval(projectID: original.projectID, iid: original.iid,
-                            host: entry.host, userID: user.id)
-                        guard !approved else { throw CancellationError() }
+                        if let approval = change.approval {
+                            let target = MRAutomationScope.Target.mergeRequest(host: entry.host, username: user.username,
+                                projectID: original.projectID, iid: original.iid)
+                            let progress = try await glab.fetchMergeRequestApprovalProgress(projectID: original.projectID,
+                                iid: original.iid, host: entry.host)
+                            guard progress?.currentApproverIDs?.contains(user.id) == true,
+                                  progress?.approvalDates[user.id] == approval.approvedAt,
+                                  approval.matches(settings.approvalBaseline(for: target, user: user))
+                            else { throw CancellationError() }
+                        } else if try await glab.hasCurrentApproval(projectID: original.projectID, iid: original.iid,
+                            host: entry.host, userID: user.id) { throw CancellationError() }
                         let threads = try await glab.fetchMergeRequestDiscussions(projectID: original.projectID, iid: original.iid, host: entry.host)
                         guard let fingerprint = ReviewVerdict.fingerprint(threads) else {
                             throw AssistantJobExecutor.ExecutionError.contextUnavailable
                         }
-                        if try await reviewCoversUpdate(entry, request: request, discussions: threads) { throw CancellationError() }
+                        if change.approval == nil, try await reviewCoversUpdate(entry, request: request, discussions: threads) {
+                            throw CancellationError()
+                        }
                         return (request, fingerprint)
                     }
                 } catch is CancellationError { throw CancellationError() }
@@ -750,25 +793,68 @@ final class MergeWorkflowAutomation {
             }
 
             let request = try await liveRequest()
-            guard request.diffRefs == nil || request.diffRefs?.headSHA == change.currentHead else { return nil }
+            guard request.diffRefs == nil || request.diffRefs?.headSHA == change.currentHead else { return .ordinary(nil) }
             let input = ReviewChangeVerifier.Input(host: entry.host, userID: entry.user.id, username: entry.user.username,
                 projectID: request.projectID, iid: request.iid, url: request.webURL, targetBranch: request.targetBranch, change: change)
-            let result: ReviewChangeVerifier.Result?
-            do {
-                let answer = try await verifyReviewChange(input, .init(configuration))
-                try answer.validate(for: change)
-                result = answer
-            } catch is CancellationError { throw CancellationError() }
-            catch { result = nil }
+            var result: ReviewChangeVerifier.Result?
+            if change.approval?.screening != .review {
+                do {
+                    let answer = try await verifyReviewChange(input, .init(configuration))
+                    try answer.validate(for: change)
+                    result = answer
+                } catch is CancellationError { throw CancellationError() }
+                catch { result = nil }
+            }
+            if let approval = change.approval {
+                let outcome: PostApprovalReview.Outcome
+                if result?.decision == .skip {
+                    outcome = .unchanged
+                } else {
+                    if approval.screening == .replay { _ = try await liveRequest() }
+                    guard isCurrent() else { throw CancellationError() }
+                    do {
+                        let answer = try await reviewAfterApproval(input, .init(reviewing: configuration))
+                        outcome = try answer.outcome(for: change)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { throw PrelaunchReadFailure(cause: error, configuration: configuration) }
+                }
+                _ = try await liveRequest()
+                return .approved(outcome)
+            }
             let latest = try await liveRequest()
             guard latest.diffRefs == nil || latest.diffRefs?.headSHA == change.currentHead,
-                  request.evidenceTarget == latest.evidenceTarget else { return nil }
-            return result
+                  request.evidenceTarget == latest.evidenceTarget else { return .ordinary(nil) }
+            return .ordinary(result)
         }
         try Task.checkCancellation()
         guard shouldProceed(entry), glab.accountRevision == revision,
               configuration.preservingScope(from: settings.automation) == settings.automation else { throw CancellationError() }
 
+        switch assessment {
+        case .approved(let outcome):
+            guard recordPostApprovalReview(outcome, for: entry) else { throw CancellationError() }
+            queue.mutate(entry) { current in
+                current.event.reviewCheck = nil
+                current.readOnlyFailure = nil
+                current.finishAdmission(outcome == .unchanged ? .skipped : .completed)
+                switch outcome {
+                case .unchanged:
+                    current.event.reviewUpdateReasons = [.noRelevantChanges]
+                    current.summary = String(localized: .ReviewingContext.reviewingApprovalDeltaEquivalent)
+                case .clear: current.summary = String(localized: .ReviewingContext.reviewingApprovalDeltaClear)
+                case .blocker(let finding): current.summary = finding.detail
+                case .unverified: current.summary = String(localized: .ReviewingContext.reviewingApprovalDeltaUnverified)
+                }
+            }
+            onRemoteChange?()
+        case .ordinary(let outcome):
+            guard change.approval == nil else { throw AssistantJobExecutor.ExecutionError.headChanged }
+            finishReviewCheck(outcome, change: change, entry: entry)
+        }
+    }
+
+    private func finishReviewCheck(_ outcome: ReviewChangeVerifier.Result?, change: ReviewChangeCheck,
+                                   entry: MergeWorkflowActivityEntry) {
         queue.mutate(entry) { current in
             current.event.reviewCheck = nil
             current.readOnlyFailure = nil

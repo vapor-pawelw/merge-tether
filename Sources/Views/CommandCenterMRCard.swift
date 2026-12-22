@@ -196,7 +196,7 @@ private struct CommandCenterMRCardContent: View {
                 if let reviewSummary {
                     MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL,
                         onOpenQuote: { openAttention(.reviewComment(noteID: $0)) }) {
-                        if reviewSummary.kind == .blocker {
+                        if reviewSummary.kind == .blocker && !presentation.suggestsApprovalRemoval {
                             Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
                                 .buttonStyle(.bordered)
                         } else if let pendingPrimary {
@@ -580,6 +580,11 @@ private struct CommandCenterMRCardContent: View {
             }
         case .reviewApproval:
             primary(action.actionLabel) { openAttention(.drafts) }
+        case .reviewApprovalRemoval:
+            if let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor), approval.change == .remove {
+                Button { pendingApproval = approval } label: { Text(approval.change.title) }
+                    .buttonStyle(.bordered).disabled(isStarting || finishingCommentReview || approval.isBusy)
+            }
         case .verifyFeedback:
             primary(action.actionLabel, cta: .verifyFeedback) {
                 guard confirmMRAction(.verifyFeedback, title: action.actionLabel, monitor: monitor) else { return }

@@ -307,7 +307,8 @@ final class AuthoredMergeRequestMonitor {
     private func permitsAutomaticMerge(_ request: GitLabMergeRequest, account: Account, userID: Int) -> Bool {
         let target = MRAutomationScope.Target.mergeRequest(host: account.host, username: account.username,
             projectID: request.projectID, iid: request.iid)
-        guard settings.permitsAutomaticAction(.merge, for: request, target: target) else { return false }
+        guard settings.approvalBaseline(for: target, user: .init(id: userID, username: account.username))?.blocksAutomaticMerge != true,
+              settings.permitsAutomaticAction(.merge, for: request, target: target) else { return false }
         return settings.autoMergePreference(for: target) == .on
             || !settings.automation.autoMergeAuthorOnly || request.author.id == userID
     }
@@ -388,6 +389,9 @@ final class AuthoredMergeRequestMonitor {
             )
             var status = evaluation.status
             guard isCurrent(account, revision: revision) else { return }
+            if settings.approvalBaseline(for: reviewTarget, user: user)?.blocksAutomaticMerge == true {
+                status.mayAutoMerge = false
+            }
 
             let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: request.projectID, iid: request.iid)
             // Keep the ordinary automatic merge's final feedback check after CI, close to the write.

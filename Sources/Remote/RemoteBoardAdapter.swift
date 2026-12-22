@@ -1188,6 +1188,10 @@ import MergeTetherRemote
         let draftBadge = finished.map { String(localized: $0.badge) }
             ?? (model.row.isDraft ? String(localized: .Menu.menuMrDraftBadge) : nil)
         let focus = model.boardFocus(held: decisionHoldsWork)
+        if model.suggestsApprovalRemoval, let blocker = focus.summary {
+            // Expanded cards use the full detail instead of the compact review summary.
+            card.detail = [blocker.title, blocker.detail, blocker.context].compactMap { $0 }.joined(separator: "\n")
+        }
         if focus.summary?.kind == .action, let title = model.reviewDecisionLabel, let human {
             card.primaryCTA = .init(title: String(localized: title), destination: human.remoteDestination)
         }
@@ -1304,6 +1308,7 @@ import MergeTetherRemote
         case .stop: shortcut(.stopJob)
         case .merge: shortcut(.merge, .enqueueMerge)
         case .markReady: shortcut(.markReady, title: .Remote.remoteMarkReady)
+        case .workflow where model.suggestsApprovalRemoval: shortcut(.removeApproval, title: .Board.boardApprovalsRemove)
         case .workflow: workflow
         case .feedback: .init(title: String(localized: .MRHumanAction.mrHumanActionActionReviewFeedback), destination: .feedback)
         case .none: nil
@@ -1360,7 +1365,7 @@ private extension MRHumanAction {
     var remoteDestination: RemoteCardCTA.Destination {
         switch action {
         case .reviewDrafts: .drafts
-        case .reviewApproval: .actions
+        case .reviewApproval, .reviewApprovalRemoval: .actions
         case .reviewRun, .retryRun: .assistantRuns
         case .retryDraftVerification: .drafts
         case .setupAssistant: .setup

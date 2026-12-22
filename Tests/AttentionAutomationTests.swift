@@ -23,6 +23,9 @@ struct MRAttentionStatusTests {
         case .reReviewReadiness: item.reReviewReadiness = .failed
         case .feedbackAssessment:
             item.authorFeedbackStatus = .init(head: "head", fingerprint: "text", phase: .failed)
+        case .postApprovalRegression:
+            item.reviewingAssessment = .init(progress: .needsReview,
+                postApproval: .blocker(.init(path: "Client.swift", introducedChange: "Removed a guard.", impact: "An empty list crashes the app.")))
         }
         #expect(item.status.primary == .actionRequired)
         #expect(item.status.blockers == [blocker])

@@ -160,6 +160,13 @@ final class SettingsManager {
         return true
     }
 
+    /// Losing a vote is not evidence that the author fixed a regression.
+    /// Keep a confirmed blocker until a later approval or terminal observation.
+    func observeMissingApproval(for target: MRAutomationScope.Target, user: GitLabAuthenticatedUser) {
+        if case .blocker = approvalBaseline(for: target, user: user)?.postApprovalReview?.outcome { return }
+        setApprovalBaseline(nil, for: target, user: user)
+    }
+
     func approvalBaselineTargets(host: String, user: GitLabAuthenticatedUser) -> Set<MRAutomationScope.Target> {
         Set(mrSettingsArchive.records.compactMap { key, record in
             guard key.host == host, key.userID == nil || key.userID == user.id,

@@ -102,6 +102,7 @@ extension MergeRequestAttentionMonitor {
         enum Blocker: CaseIterable, Hashable, Sendable {
             case discussion, conflict, changesRequested, failedPipeline, pipelineHandoff, merge
             case discussionRecheck, reReviewUnconfirmed, feedback, reReviewReadiness, feedbackAssessment
+            case postApprovalRegression
         }
 
         enum Confirmation: CaseIterable, Hashable, Sendable { case commentReview, drafts, approval, reReview }
@@ -125,12 +126,13 @@ extension MergeRequestAttentionMonitor {
             if !evidence.feedback.isEmpty { blockers.insert(.feedback) }
             if let readiness = evidence.reReviewReadiness, readiness != .checking { blockers.insert(.reReviewReadiness) }
             if evidence.authorFeedbackStatus?.needsAttention == true { blockers.insert(.feedbackAssessment) }
+            if evidence.reviewingAssessment?.approvalBlocker != nil { blockers.insert(.postApprovalRegression) }
 
             var confirmations: Set<Confirmation> = []
             if evidence.requiresCommentReview { confirmations.insert(.commentReview) }
             if !evidence.drafts.isEmpty { confirmations.insert(.drafts) }
             let checkpointOpen = !confirmations.isEmpty
-            let approval = checkpointOpen || blockers.contains(.changesRequested)
+            let approval = checkpointOpen || blockers.contains(.changesRequested) || blockers.contains(.postApprovalRegression)
                 ? Approval.unavailable : evidence.approvalObservation.approval
             if approval == .manual { confirmations.insert(.approval) }
             if !checkpointOpen, evidence.reReviewFeedbackChecked, evidence.reReviewReadiness?.canConfirm == true {

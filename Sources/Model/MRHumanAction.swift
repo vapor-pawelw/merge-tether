@@ -201,7 +201,7 @@ struct MRHumanAction {
     }
 
     enum Kind: Equatable { case blockedRun, interruptedRun, publication, commentReview, uncheckedDrafts, duplicateDrafts, verificationFailure, setupAssistant, reviewDecision, approval, pipelineHandoff, merge, feedback, intent }
-    enum Action: Equatable { case reviewRun, retryRun, reviewDrafts, verifyFeedback, retryDraftVerification, retryReReview, setupAssistant, reviewDecision, reviewApproval, reviewHandoff, reviewMerge, handleFeedback, retryIntent, reviewFeedback, reviewIssue }
+    enum Action: Equatable { case reviewRun, retryRun, reviewDrafts, verifyFeedback, retryDraftVerification, retryReReview, setupAssistant, reviewDecision, reviewApproval, reviewApprovalRemoval, reviewHandoff, reviewMerge, handleFeedback, retryIntent, reviewFeedback, reviewIssue }
     let kind: Kind
     let action: Action
     let message: LocalizedStringResource
@@ -275,6 +275,7 @@ struct MRHumanAction {
         case .setupAssistant: .MRHumanAction.mrHumanActionActionSetupAssistant
         case .reviewDecision: .MRHumanAction.mrHumanActionActionReviewDecision
         case .reviewApproval: .MRHumanAction.mrHumanActionActionReviewApproval
+        case .reviewApprovalRemoval: .Board.boardApprovalsRemove
         case .reviewHandoff: .MRHumanAction.mrHumanActionActionReviewHandoff
         case .reviewMerge: .MRHumanAction.mrHumanActionActionReviewMerge
         case .handleFeedback: .MRHumanAction.mrHumanActionActionHandleFeedback
@@ -325,6 +326,12 @@ struct MRHumanAction {
                       detail: execution.attentionExplanation, summary: currentSummary)
             if executable { retryJob = row.latestJob }
             if let remaining, let status = item.authorFeedbackStatus { source = .finding(remaining, status.evidenceContext) }
+            return
+        }
+
+        if row.evidenceMatchesCatalogContext, let finding = item.evidence.reviewingAssessment?.approvalBlocker {
+            self.init(kind: .approval, action: .reviewApprovalRemoval, message: .ReviewingContext.reviewingApprovalDeltaBlocked,
+                      detail: finding.detail)
             return
         }
 
