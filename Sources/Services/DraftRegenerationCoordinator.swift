@@ -198,7 +198,7 @@ final class DraftRegenerationCoordinator {
     func isHeldForAutomaticPublication(_ draft: GitLabDraftNote, in id: MergeRequestAttentionMonitor.Item.ID) -> Bool {
         guard let account else { return false }
         if let batch, batch.phase != .finished, reserved[id]?.contains(draft) == true { return true }
-        return settings?.holdsRegeneratedDraft(draft, for: target(id, account: account)) == true
+        return settings?.requiresManualPublication(draft, for: target(id, account: account)) == true
     }
 
     private func target(_ id: MergeRequestAttentionMonitor.Item.ID, account: Account) -> MRAutomationScope.Target {
@@ -360,7 +360,7 @@ final class DraftRegenerationCoordinator {
             let reviewTarget = target(id, account: account)
             let replacement = draft.replacingBody(body)
             // The hold must be durable before an update can survive a lost response or restart.
-            guard settings.holdRegeneratedDraft(replacement, for: reviewTarget) else { return .failed }
+            guard settings.holdDraftForManualPublication(replacement, for: reviewTarget) else { return .failed }
             let updated: GitLabDraftNote
             do {
                 updated = try await glab.updateDraftNote(draft, body: body, projectID: id.projectID, iid: id.iid,

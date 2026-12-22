@@ -46,6 +46,8 @@ struct MRDiscussionThreadsView: View {
     var selection: Binding<DraftPublicationSelection>? = nil
     var selectionDisabled = false
     var draftActions: MRDiscussionDraftActions? = nil
+    var onCompose: ((CommentDraftEditorTarget.Destination) -> Void)? = nil
+    var allowsNewComment = false
     var aiReplyControls: AIReplyControls? = nil
     var title: LocalizedStringResource = .MRDiscussions.mrDiscussionsTitle
     var codeContext: MRDiscussionCodeContext? = nil
@@ -72,6 +74,12 @@ struct MRDiscussionThreadsView: View {
                 } else {
                     heading
                     Spacer()
+                }
+                if allowsNewComment, let onCompose {
+                    Button { onCompose(.comment) } label: {
+                        Label(.CommentEditor.commentEditorNewComment, systemImage: "square.and.pencil")
+                    }
+                    .accessibilityIdentifier("comment-editor.new")
                 }
                 Button(action: onRefresh) {
                     Label { Text(.MRDiscussions.mrDiscussionsRefresh) } icon: { Image(systemName: "arrow.clockwise") }
@@ -199,6 +207,7 @@ struct MRDiscussionThreadsView: View {
                                selection: selection, selectionDisabled: selectionDisabled,
                                extraContexts: extraContexts, replyTo: replyMessage(thread.id),
                                draftActions: draftActions, aiReplyControls: aiReplyControls,
+                               onCompose: onCompose,
                                onSetOrigin: onSetOrigin,
                                publicationPreference: thread.discussionID.flatMap { threadPublicationPreferences[$0] } ?? .default,
                                threadPublicationPaused: threadPublicationPaused, onSetThreadPublication: onSetThreadPublication,
@@ -221,6 +230,7 @@ struct MRDiscussionDraftActions {
     let settings: SettingsManager
     let onIgnore: ((GitLabDraftNote) -> Void)?
     let onRegenerate: ((GitLabDraftNote) -> Void)?
+    var onEdit: ((GitLabDraftNote) -> Void)? = nil
 }
 
 typealias MRDiscussionOriginAction = (AICommentOriginOverride.Classification?, [GitLabMergeRequestDiscussion.Note]) -> Void
@@ -239,6 +249,7 @@ private struct MRDiscussionThreadView: View {
     var replyTo: RemotePeopleMessage? = nil
     var draftActions: MRDiscussionDraftActions? = nil
     var aiReplyControls: AIReplyControls? = nil
+    var onCompose: ((CommentDraftEditorTarget.Destination) -> Void)? = nil
     var onSetOrigin: MRDiscussionOriginAction? = nil
     var publicationPreference: MRAutomationPreference = .default
     var threadPublicationPaused = false
@@ -284,6 +295,15 @@ private struct MRDiscussionThreadView: View {
                                 .id(MRDiscussionNavigation.Anchor(threadID: thread.id, reply: row.key))
                         }
                         if selection == nil { draftRows }
+                        if let onCompose, let id = thread.discussionID, !id.isEmpty,
+                           let noteID = comments.first?.id, noteID > 0,
+                           mergeRequestURL.gitHubPullRequest == nil || thread.state == .open {
+                            Button { onCompose(.reply(discussionID: id, noteID: noteID)) } label: {
+                                Label(.CommentEditor.commentEditorReply, systemImage: "arrowshape.turn.up.left")
+                            }
+                            .controlSize(.small)
+                            .accessibilityIdentifier("comment-editor.reply")
+                        }
                     }
                     .padding(.top, 10)
                 }
@@ -623,6 +643,13 @@ private struct MRDiscussionDraftMenu: View {
             CopyMergeRequestLinkButton(url: url)
             Divider()
             AssistantContextMenu(context: .init(url: url), settings: actions.settings)
+            if let onEdit = actions.onEdit, DraftPublicationSelection.canSelect(draft), draft.resolveDiscussion != true {
+                Button { onEdit(draft) } label: {
+                    Label(.CommentEditor.commentEditorEditDraft, systemImage: "pencil")
+                }
+                .disabled(disabled)
+                .accessibilityIdentifier("comment-editor.edit-\(draft.id ?? 0)")
+            }
             if let onRegenerate = actions.onRegenerate, DraftPublicationSelection.canSelect(draft) {
                 Button { onRegenerate(draft) } label: {
                     Label(.DraftRegeneration.draftRegenerationOneAction, systemImage: "arrow.clockwise")
@@ -770,7 +797,7 @@ private extension MRDiscussionMarkdownCache {
     }
 }
 
-private struct MRDiscussionBody: View {
+struct MRDiscussionBody: View {
     let source: String?
     let markdownCache: MRDiscussionMarkdownCache
     var body: some View {

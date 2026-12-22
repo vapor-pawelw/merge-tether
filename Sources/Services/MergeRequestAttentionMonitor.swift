@@ -248,11 +248,11 @@ final class MergeRequestAttentionMonitor {
     }
 
     enum ConfirmationState: Equatable, Sendable {
-        case publishing, approving, removingApproval, deleting, finishingCommentReview, failed, workerActive, changed, discussionResolved, reviewAlreadyApproved
+        case publishing, approving, removingApproval, deleting, savingDraft, finishingCommentReview, failed, workerActive, changed, discussionResolved, reviewAlreadyApproved
 
         var isBusy: Bool {
             switch self {
-            case .publishing, .approving, .removingApproval, .deleting, .finishingCommentReview: true
+            case .publishing, .approving, .removingApproval, .deleting, .savingDraft, .finishingCommentReview: true
             case .failed, .workerActive, .changed, .discussionResolved, .reviewAlreadyApproved: false
             }
         }
@@ -264,7 +264,7 @@ final class MergeRequestAttentionMonitor {
             case .changed: .Menu.menuConfirmChanged
             case .discussionResolved: .CommentReview.commentReviewDiscussionResolved
             case .reviewAlreadyApproved: .CommentReview.commentReviewAlreadyApproved
-            case .publishing, .approving, .removingApproval, .deleting, .finishingCommentReview: nil
+            case .publishing, .approving, .removingApproval, .deleting, .savingDraft, .finishingCommentReview: nil
             }
         }
     }
@@ -1842,7 +1842,7 @@ final class MergeRequestAttentionMonitor {
                                 ? authenticatedPublicationDrafts(id: item.id, account: account, user: user) : []
                             let candidates = item.drafts.filter {
                                 $0.id.map(duplicates.contains) != true
-                                    && !settings.holdsRegeneratedDraft($0, for: lifecycleTarget)
+                                    && !settings.requiresManualPublication($0, for: lifecycleTarget)
                                     && (!item.isAuthored || (settings.automation.allowFollowUpPush && $0.id.map(contextDraftIDs.contains) == true))
                             }
                             for draft in candidates {
@@ -2657,6 +2657,106 @@ final class MergeRequestAttentionMonitor {
         guard let account, isCurrent(account), let user, let request = item.mergeRequest else { return false }
         return request.isOpen && request.author.id != user.id && !item.isAuthored
             && !hasActiveWorker(for: item.id, account: account)
+    }
+
+    func saveCommentDraft(_ editor: CommentDraftEditorTarget, body: String) async throws {
+        typealias SaveError = CommentDraftEditorTarget.SaveError
+        let expected = editor.request, id = expected.mergeRequestID
+        let destination = editor.destination, revision = editor.accountRevision
+        guard let account, let user, let settings, isCurrent(account, revision: revision),
+              expected.webURL.isGitLabMergeRequest(host: account.host, iid: id.iid),
+              editor.destination.accepts(body), expected.isOpen else { throw SaveError.changed }
+        guard !isConfirming(id), !hasActiveWorker(for: id, account: account) else { throw SaveError.busy }
+        let generation = accountGeneration
+        let canSave: @MainActor @Sendable () -> Bool = {
+            !Task.isCancelled && self.accountGeneration == generation && self.isCurrent(account, revision: revision)
+                && !self.hasActiveWorker(for: id, account: account)
+        }
+        confirmationStates[id] = .savingDraft
+        defer {
+            if generation == accountGeneration, confirmationStates[id] == .savingDraft { confirmationStates[id] = nil }
+            signalAutomaticActionIdle()
+        }
+
+        let authenticated = try await glab.fetchAuthenticatedUser(host: account.host, expectedUsername: account.username)
+        guard authenticated == user, canSave() else { throw SaveError.changed }
+        let request = try await glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: account.host)
+        guard request.isOpen, request.mergeRequestID == id, request.webURL == expected.webURL,
+              MRAttentionRecord.sameContext(request, expected) else { throw SaveError.changed }
+        if case .reply(let threadID, let noteID) = destination {
+            let threads = try await glab.fetchMergeRequestDiscussions(projectID: id.projectID, iid: id.iid, host: account.host)
+            let matches = threads.filter { $0.id == threadID }
+            guard matches.count == 1, let root = matches.first?.reviewRoot, root.id == noteID,
+                  glab.provider == .gitLab || (root.resolvable == true && root.resolved != true) else { throw SaveError.changed }
+        }
+        func readDrafts() async throws -> [GitLabDraftNote] {
+            try await glab.fetchOwnDraftNotes(projectID: id.projectID, iid: id.iid, host: account.host, userID: user.id)
+        }
+        let drafts = try await readDrafts()
+        guard canSave() else { throw SaveError.changed }
+        let target = commentReviewTarget(id, account: account)
+        let original = destination.originalDraft
+        let replacement = original?.replacingBody(body)
+        let intent = SettingsManager.CommentReviewProgress.ManualDraftIntent(
+            authorID: user.id, discussionID: destination.discussionID, body: body)
+        func matchesNewDraft(_ draft: GitLabDraftNote) -> Bool {
+            draft.authorID == user.id && draft.discussionID == destination.discussionID
+                && draft.note == body && (destination.discussionID != nil || draft.position?.isAnchored != true)
+        }
+        if let original, let replacement {
+            guard let draftID = original.id, draftID > 0, original.authorID == user.id,
+                  original.resolveDiscussion != true, drafts.filter({ $0.id == draftID }) == [original] else {
+                updateItem(id) { $0.drafts = drafts }
+                throw SaveError.changed
+            }
+            guard settings.holdDraftForManualPublication(replacement, for: target) else { throw SaveError.failed }
+        } else {
+            guard !drafts.contains(where: matchesNewDraft) else {
+                updateItem(id) { $0.drafts = drafts }
+                throw SaveError.duplicate
+            }
+            // A write may succeed before the server returns the draft ID. Protect the content before sending it.
+            guard settings.reserveManualDraft(intent, for: target) else { throw SaveError.failed }
+        }
+
+        let saved: GitLabDraftNote
+        do {
+            if let original {
+                saved = try await glab.updateDraftNote(original, body: body, projectID: id.projectID, iid: id.iid,
+                                                       host: account.host, shouldProceed: canSave)
+            } else if let discussionID = destination.discussionID {
+                saved = try await glab.createDraftReply(projectID: id.projectID, iid: id.iid, host: account.host,
+                    userID: user.id, discussionID: discussionID, body: body, shouldProceed: canSave)
+            } else {
+                let folder = FileManager.default.temporaryDirectory.appending(path: "mergetether-comment-\(UUID())")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+                defer { try? FileManager.default.removeItem(at: folder) }
+                saved = try await glab.api.createReviewDraft(.init(body: body, path: nil, line: nil, discussionID: nil),
+                    position: nil, refs: nil, target: request, userID: user.id, host: account.host,
+                    temporaryDirectory: folder, shouldProceed: canSave)
+            }
+        } catch {
+            guard canSave(), let latest = try? await readDrafts() else { throw error }
+            let existingIDs = Set(drafts.compactMap(\.id))
+            let matches = latest.filter { draft in
+                guard let draftID = draft.id, draftID > 0, draft.resolveDiscussion != true else { return false }
+                if let replacement { return draft.matchesBodyUpdate(replacement) }
+                return !existingIDs.contains(draftID) && matchesNewDraft(draft)
+            }
+            guard matches.count == 1, let recovered = matches.first else { throw error }
+            saved = recovered
+        }
+        guard generation == accountGeneration, isCurrent(account, revision: revision) else { throw SaveError.changed }
+        if original == nil { _ = settings.holdDraftForManualPublication(saved, for: target, completing: intent) }
+        previousDrafts[id] = nil
+        updateItem(id) {
+            $0.drafts = drafts
+            if let index = drafts.firstIndex(where: { $0.id == saved.id }) { $0.drafts[index] = saved }
+            else { $0.drafts.append(saved) }
+            if let savedID = saved.id { $0.automaticDraftIDs.remove(savedID) }
+        }
+        requestFeedbackRefresh()
     }
 
     func deleteDraft(_ expected: GitLabDraftNote, from id: Item.ID) async {

@@ -15,6 +15,22 @@ extension SettingsManager {
             }
         }
 
+        struct ManualDraftIntent: Codable, Hashable, Sendable {
+            let authorID: Int
+            let discussionID: String?
+            let bodyDigest: String
+
+            init(authorID: Int, discussionID: String?, body: String) {
+                self.init(authorID: authorID, discussionID: discussionID, bodyDigest: AICommentAssessmentStore.digest(body))
+            }
+
+            init(authorID: Int, discussionID: String?, bodyDigest: String) {
+                self.authorID = authorID
+                self.discussionID = discussionID
+                self.bodyDigest = bodyDigest
+            }
+        }
+
         struct AutomaticPublication: Codable, Equatable, Sendable {
             let userID: Int
             let requestContext: String
@@ -35,16 +51,18 @@ extension SettingsManager {
         var confirmedPublishedDraftIDs: Set<Int> = []
         var automaticPublication: AutomaticPublication?
         var regeneratedDrafts: Set<RegeneratedDraft>?
+        var manualDraftIntents: Set<ManualDraftIntent>?
         var manualReplies: ManualReplyCheckpoint?
         var confirmedReplies: ManualReplyCheckpoint?
 
         private enum CodingKeys: String, CodingKey {
-            case observedDraftIDs, automaticPublication, regeneratedDrafts, manualReplies, confirmedReplies
+            case observedDraftIDs, automaticPublication, regeneratedDrafts, manualDraftIntents, manualReplies, confirmedReplies
             case confirmedPublishedDraftIDs = "automaticallyPublishedDraftIDs"
         }
     }
 
-    func holdRegeneratedDraft(_ draft: GitLabDraftNote, for target: MRAutomationScope.Target) -> Bool {
+    func holdDraftForManualPublication(_ draft: GitLabDraftNote, for target: MRAutomationScope.Target,
+                                       completing intent: CommentReviewProgress.ManualDraftIntent? = nil) -> Bool {
         guard target.iid != nil, let held = CommentReviewProgress.RegeneratedDraft(draft) else { return false }
         pendingCommentReviews.insert(target)
         var progress = commentReviewProgress[target] ?? .init()
@@ -54,13 +72,27 @@ extension SettingsManager {
         var regenerated = progress.regeneratedDrafts ?? []
         regenerated.insert(held)
         progress.regeneratedDrafts = regenerated
+        if let intent { progress.manualDraftIntents?.remove(intent) }
         commentReviewProgress[target] = progress
         return save() && persistenceDegraded.isEmpty
     }
 
-    func holdsRegeneratedDraft(_ draft: GitLabDraftNote, for target: MRAutomationScope.Target) -> Bool {
+    func requiresManualPublication(_ draft: GitLabDraftNote, for target: MRAutomationScope.Target) -> Bool {
         guard let held = CommentReviewProgress.RegeneratedDraft(draft) else { return false }
-        return commentReviewProgress[target]?.regeneratedDrafts?.contains(held) == true
+        let progress = commentReviewProgress[target]
+        if progress?.regeneratedDrafts?.contains(held) == true { return true }
+        let intent = CommentReviewProgress.ManualDraftIntent(authorID: held.authorID,
+            discussionID: draft.discussionID, bodyDigest: held.bodyDigest)
+        return progress?.manualDraftIntents?.contains(intent) == true
+    }
+
+    func reserveManualDraft(_ intent: CommentReviewProgress.ManualDraftIntent, for target: MRAutomationScope.Target) -> Bool {
+        var progress = commentReviewProgress[target] ?? .init()
+        var intents = progress.manualDraftIntents ?? []
+        intents.insert(intent)
+        progress.manualDraftIntents = intents
+        commentReviewProgress[target] = progress
+        return save() && persistenceDegraded.isEmpty
     }
 
     func commentReviewRevision(for target: MRAutomationScope.Target) -> UInt64 {

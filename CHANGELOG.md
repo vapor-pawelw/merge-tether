@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- On Mac, write comments and replies and edit private drafts in Details. The editor offers Markdown formatting and a preview. Publish saved drafts from the existing review controls.
+
 - On Mac, details opened from a saved board card show loading progress and switch to the current request in the same window when startup sync finishes.
 
 - Reviewing cards on Mac, iPhone and iPad explain when your approval stops counting. If a change introduced a confirmed regression, the card shows what broke, whether your approval still counts and why MergeTether paused auto-merge.

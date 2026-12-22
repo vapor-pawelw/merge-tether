@@ -108,6 +108,7 @@ private struct CommandCenterMRDetailContent: View {
     @State private var isDecidingAIReply = false
     @State private var aiReplyResult: LocalizedStringResource?
     @State private var regenerationPresentation: DraftRegenerationPresentation?
+    @State private var commentEditor: CommentDraftEditorTarget?
     @State private var agentContext: MRAgentContextPresentation?
     @State private var discussionNavigation: MRDiscussionNavigation?
     @State private var expandedDiscussion: MRDiscussionNavigation?
@@ -390,6 +391,11 @@ private struct CommandCenterMRDetailContent: View {
             }
             decisionAlerts(withObservers)
             .sheet(item: $regenerationPresentation) { monitor.draftRegenerationSheet($0) }
+            .sheet(item: $commentEditor) { target in
+                CommentDraftEditor(target: target) { body in
+                    try await monitor.attention.saveCommentDraft(target, body: body)
+                }
+            }
             .sheet(item: $agentContext) { $0.editor(monitor: monitor) }
             .environment(\.gitLabPersonSourceURL, item.url)
             .environment(\.gitLabViewerUsername, monitor.glab.currentUsername)
@@ -1277,7 +1283,9 @@ private struct CommandCenterMRDetailContent: View {
                 || monitor.attention.confirmationStates[item.id]?.isBusy == true,
             draftActions: .init(settings: monitor.settings,
                 onIgnore: ignoreReviewFinding,
-                onRegenerate: regenerateDraft),
+                onRegenerate: regenerateDraft,
+                onEdit: commentAction.map { action in { action(.edit($0)) } }),
+            onCompose: commentAction,
             aiReplyControls: aiReplyControls,
             title: .DraftPublication.draftPublicationThreads, codeContext: discussionCodeContext, onSetOrigin: originAction,
             threadPublicationPreferences: threadPublicationPreferences,
@@ -1374,14 +1382,29 @@ private struct CommandCenterMRDetailContent: View {
         }
     }
 
+    private var commentAction: ((CommentDraftEditorTarget.Destination) -> Void)? {
+        guard discussionTarget != nil, let request = presentationRow.displayRequest,
+              request.isOpen, request.webURL == item.url else { return nil }
+        let revision = monitor.glab.accountRevision
+        return { destination in
+            commentEditor = .init(request: request, accountRevision: revision, destination: destination)
+        }
+    }
+
     @ViewBuilder private func discussionThreads(_ discussions: MRDiscussionSnapshot) -> some View {
         let current = discussionStore.hasCurrentTarget(discussionTarget, accountRevision: monitor.glab.accountRevision)
         let snapshot = showsPublication ? discussions.remainingDiscussions : discussions
-        if !showsPublication || !snapshot.threads.isEmpty {
+        let compose = commentAction
+        // GitHub supports one summary per pending review.
+        let allowsNewComment = compose != nil && (monitor.glab.provider == .gitLab || !item.drafts.contains {
+            $0.position?.isAnchored != true
+        })
+        if !showsPublication || !snapshot.threads.isEmpty || allowsNewComment {
             MRDiscussionThreadsView(snapshot: snapshot, mergeRequestURL: item.url,
             currentUsername: monitor.glab.currentUsername, isLoading: isLoadingDiscussions,
             hasError: current && discussionStore.hasError, hasLoaded: current && discussionStore.hasLoaded,
             isManuallyRefreshing: isManuallyRefreshingDiscussions,
+            onCompose: compose, allowsNewComment: allowsNewComment,
             codeContext: discussionCodeContext, onSetOrigin: originAction,
             threadPublicationPreferences: threadPublicationPreferences,
             threadPublicationPaused: !monitor.settings.automationGloballyEnabled, onSetThreadPublication: threadPublicationAction,

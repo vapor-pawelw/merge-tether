@@ -5817,6 +5817,62 @@ import MergeTetherRemote
         #expect(harness.log("drafts.json").contains("/merge"))
     }
 
+    @Test(arguments: [false, true])
+    func commentEditorSavesMarkdownAsAPrivateDraftEvenIfTheResponseIsLost(_ loseResponse: Bool) async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        harness.settings.automation.applyPreset(.full, for: .codex)
+        try harness.write("drafts.json", "[]")
+        try harness.recordVerdict("objections", head: head)
+        try await harness.poll()
+        let request = try #require(harness.monitor.currentOpenItems.first?.mergeRequest)
+        let body = "See **this** example:\n\n```swift\nlet name = \"żółć\"\n```"
+        let handler = try #require(harness.gitlab.handler)
+        harness.gitlab.handler = { command in
+            guard command.method == "POST", command.endpoint.hasSuffix("/draft_notes") else {
+                return try await handler(command)
+            }
+            let inputIndex = try #require(command.arguments.firstIndex(of: "--input"))
+            let data = try Data(contentsOf: URL(fileURLWithPath: command.arguments[inputIndex + 1]))
+            let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(payload["note"] as? String == body)
+            #expect(payload["resolve_discussion"] as? Bool == false)
+            let draft: [String: Any] = ["id": 71, "author_id": 3, "note": body, "resolve_discussion": false]
+            try JSONSerialization.data(withJSONObject: [draft]).store(in: harness.gitlab, as: "drafts.json")
+            return loseResponse ? InMemoryGitLab.output(code: 1) : try InMemoryGitLab.json(draft)
+        }
+
+        try await harness.monitor.saveCommentDraft(.init(request: request, accountRevision: harness.glab.accountRevision,
+            destination: .comment), body: body)
+        try await harness.poll()
+        try await harness.poll()
+
+        let saved = try #require(harness.monitor.currentOpenItems.first?.drafts.first)
+        #expect(saved.note == body)
+        #expect(harness.gitlab.requests.filter { $0.method != "GET" }.map(\.method) == ["POST"])
+        let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 2)
+        #expect(harness.settings.requiresManualPublication(saved, for: target))
+    }
+
+    @Test func commentEditorKeepsADraftChangedByAnotherClient() async throws {
+        let harness = try makeHarness(assistantWorked: false)
+        defer { harness.cleanUp() }
+        try harness.write("drafts.json", draftJSON)
+        try await harness.poll()
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let request = try #require(item.mergeRequest)
+        let draft = try #require(item.drafts.first)
+        try harness.gitlab.editArray("drafts.json") { $0[0]["note"] = "Changed in another client" }
+
+        await #expect(throws: CommentDraftEditorTarget.SaveError.changed) {
+            try await harness.monitor.saveCommentDraft(.init(request: request, accountRevision: harness.glab.accountRevision,
+                destination: .edit(draft)), body: "My edit")
+        }
+
+        #expect(harness.monitor.currentOpenItems.first?.drafts.first?.note == "Changed in another client")
+        #expect(harness.gitlab.requests.allSatisfy { $0.method == "GET" })
+    }
+
     @Test func maxPublishesTheEligibleSiblingAndLeavesTheRegeneratedDraftForManualPublication() async throws {
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
@@ -5826,7 +5882,7 @@ import MergeTetherRemote
         let drafts = try JSONDecoder().decode([GitLabDraftNote].self, from: harness.gitlab.data("drafts.json"))
         let regenerated = try #require(drafts.first { $0.id == 11 })
         let target = MRAutomationScope.Target(host: host, username: "me", projectID: 1, iid: 2)
-        try #require(harness.settings.holdRegeneratedDraft(regenerated, for: target))
+        try #require(harness.settings.holdDraftForManualPublication(regenerated, for: target))
 
         try await harness.poll()
         try await harness.poll()
