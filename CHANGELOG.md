@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- The Mac board restores native cards from saved data. You can filter the board, inspect badges and open request details during startup.
+
 - On Mac, the last complete board appears dimmed after a restart. Startup and manual reload show one progress banner above the board, and the toolbar keeps its refresh icon.
 
 - With automation turned off in Settings, **Mine** and **Reviewing** show ready MRs and PRs first and group drafts under **Drafts** on Mac, iPhone and iPad. This works with both manual and automatic ordering.

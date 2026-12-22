@@ -128,18 +128,32 @@ struct BoardRefreshStateTests {
         let account = BoardLaunchSnapshot.Account(provider: .gitLab, host: "gitlab.example",
             username: "reviewer", userID: 8, sources: .all)
         let filters = RemoteBoardLaneFilter(cards: [.pinned], sections: [.regular])
-        let first = BoardLaunchSnapshot.Tile(label: "Second by number", height: 217, png: Data([2]))
-        let second = BoardLaunchSnapshot.Tile(label: "First by number", height: 183, png: Data([1]))
-        let snapshot = BoardLaunchSnapshot(accounts: [account], filter: nil,
-            appearance: .init(locale: "pl", dark: true, rightToLeft: false), width: 590, reviewingSelected: true,
-            own: .init(count: 2, filters: .init(filters), hiddenExpanded: false, tiles: [first, second]),
-            reviewing: .init(count: 0, filters: .init(.init()), hiddenExpanded: true, tiles: []))
+        let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
+        var first = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url,
+            title: "Second by number", text: .init(author: "Reviewer", repository: "repo", status: "Review required"))
+        first.pinned = true
+        first.primaryAction = .init(title: "Review drafts", destination: .drafts)
+        let second = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 1),
+            url: try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/1")),
+            title: "First by number", text: .init(repository: "repo"))
+        let snapshot = BoardLaunchSnapshot(accounts: [account], filter: nil, locale: "pl", reviewingSelected: true,
+            own: .init(filters: .init(filters), hiddenExpanded: false, cards: [first, second], hidden: []),
+            reviewing: .init(filters: .init(.init()), hiddenExpanded: true, cards: [], hidden: []))
         try await BoardLaunchSnapshotStore(directory: directory).save(snapshot)
 
         let reopened = try #require(await BoardLaunchSnapshotStore(directory: directory).load())
         #expect(reopened == snapshot)
         #expect(reopened.own.filters.selection == filters)
-        #expect(reopened.own.tiles.map(\.label) == ["Second by number", "First by number"])
+        #expect(reopened.own.cards.map(\.title) == ["Second by number", "First by number"])
+        let filteredCards = reopened.own.cards.filter { $0.matches(filters) }
+        #expect(filteredCards.map(\.url) == [url])
+        #expect(filteredCards.first?.text.status == "Review required")
+        #expect(filteredCards.first?.primaryAction?.destination == .drafts)
+        let contents = try Data(contentsOf: directory.appending(path: "board-v2.plist"))
+        let plist = try #require(PropertyListSerialization.propertyList(from: contents, format: nil) as? [String: Any])
+        let lane = try #require(plist["own"] as? [String: Any])
+        #expect(lane["tiles"] == nil)
+        #expect((lane["cards"] as? [[String: Any]])?.count == 2)
         #expect(reopened.accounts[0].matches(account.sourceAccount))
         #expect(!reopened.accounts[0].matches(.init(provider: .gitLab, host: "gitlab.example", userID: 9, username: "reviewer")))
     }
@@ -148,7 +162,18 @@ struct BoardRefreshStateTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try Data([0, 1, 2]).write(to: directory.appending(path: "board-v1.plist"))
+        try Data([0, 1, 2]).write(to: directory.appending(path: "board-v2.plist"))
         #expect(await BoardLaunchSnapshotStore(directory: directory).load() == nil)
+    }
+
+    @Test func aLegacyRasterPreviewIsDiscarded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let legacy = directory.appending(path: "board-v1.plist")
+        let pngTile = ["tiles": [["png": Data([0x89, 0x50, 0x4e, 0x47])]]]
+        try PropertyListSerialization.data(fromPropertyList: ["own": pngTile], format: .binary, options: 0).write(to: legacy)
+        #expect(await BoardLaunchSnapshotStore(directory: directory).load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
     }
 }

@@ -10,7 +10,7 @@ enum MRBoardGrouping: String, Codable, CaseIterable {
 
 /// Visual grouping only; action admission still requires current GitLab evidence.
 struct MRBoardActivity: Hashable {
-    enum Group: Int {
+    enum Group: Int, Codable, Sendable {
         case finished, regular, inactive, drafts
 
         var isInLowerSection: Bool { self == .inactive || self == .drafts }

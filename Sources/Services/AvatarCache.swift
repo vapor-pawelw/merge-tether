@@ -55,12 +55,6 @@ actor AvatarCache {
         return image
     }
 
-    func cachedImages(for urls: Set<URL>) -> [URL: NSImage] {
-        urls.reduce(into: [:]) { images, url in
-            images[url] = memoryCache[url] ?? NSImage(contentsOf: diskPath(for: url))
-        }
-    }
-
     private func diskPath(for url: URL) -> URL {
         let hash = SHA256.hash(data: Data(url.absoluteString.utf8))
         let hex = hash.compactMap { String(format: "%02x", $0) }.joined()

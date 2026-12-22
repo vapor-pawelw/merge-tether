@@ -19,23 +19,78 @@ struct BoardLaunchSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    struct Appearance: Codable, Equatable, Sendable {
-        let locale: String
-        let dark: Bool
-        let rightToLeft: Bool
-    }
+    struct Card: Codable, Equatable, Identifiable, Sendable {
+        struct Action: Codable, Equatable, Sendable {
+            let title: String
+            let destination: RemoteCardCTA.Destination
+        }
 
-    struct Tile: Codable, Equatable, Sendable {
-        let label: String?
-        let height: Double
-        let png: Data
+        struct Decision: Codable, Equatable, Sendable {
+            let message: String
+            let pending: Bool
+            let action: String
+        }
+
+        struct Approval: Codable, Equatable, Sendable {
+            let completed: Int
+            let required: Int
+            let satisfied: Bool?
+            let approvedBy: [Todo.Author]
+            let previousApprovers: [Todo.Author]
+
+            init(_ progress: MergeRequestApprovalProgress) {
+                completed = progress.completed
+                required = progress.required
+                satisfied = progress.requirementsSatisfied
+                approvedBy = progress.approvedBy
+                previousApprovers = progress.participants(reviewers: [])
+                    .filter { $0.status == .previouslyApproved }.map(\.author)
+            }
+
+            var progress: MergeRequestApprovalProgress? {
+                var result = MergeRequestApprovalProgress(completed: completed, required: required, approvedBy: approvedBy)
+                result?.requirementsSatisfied = satisfied
+                for person in previousApprovers {
+                    result?.reviewHistory.activities[person.id] = .init(author: person, previouslyApproved: true)
+                }
+                return result
+            }
+        }
+
+        let requestID: ChangeRequestID
+        let url: URL
+        let title: String
+        let text: RemoteCardText
+        var id: URL { url }
+        var approval: Approval?
+        var reviewers: [Todo.Author]?
+        var viewer: String?
+        var isOwn = false
+        var issues: [RemoteMRIssue] = []
+        var dependencies: RemoteMRDependencies?
+        var attention: String?
+        var primaryAction: Action?
+        var decision: Decision?
+        var pinned = false
+        var isNew = false
+        var needsAttention = false
+        var group: MRBoardActivity.Group = .regular
+        var showsAutomationSection = false
+        var boardAutomationEnabled = false
+        var automationEnabled: Bool?
+        var promotedReview = false
+        var hidden = false
+
+        func matches(_ filter: RemoteBoardLaneFilter) -> Bool {
+            filter.matches(needsAttention: needsAttention, isNew: isNew, isPinned: pinned, isInactive: group.isInLowerSection)
+        }
     }
 
     struct Lane: Codable, Equatable, Sendable {
-        let count: Int
         let filters: Filters
         let hiddenExpanded: Bool
-        let tiles: [Tile]
+        let cards: [Card]
+        let hidden: [Card]
     }
 
     struct Filters: Codable, Equatable, Sendable {
@@ -66,8 +121,7 @@ struct BoardLaunchSnapshot: Codable, Equatable, Sendable {
 
     let accounts: [Account]
     let filter: CodeHost?
-    let appearance: Appearance
-    let width: Double
+    let locale: String
     let reviewingSelected: Bool
     let own: Lane
     let reviewing: Lane
@@ -78,19 +132,17 @@ actor BoardLaunchSnapshotStore {
         .appending(path: "Board Preview", directoryHint: .isDirectory))
     private static let maximumFileSize = 48 * 1024 * 1024
     private let directory: URL
-    private var file: URL { directory.appending(path: "board-v1.plist") }
+    private var file: URL { directory.appending(path: "board-v2.plist") }
+    private var legacyFile: URL { directory.appending(path: "board-v1.plist") }
 
     init(directory: URL) { self.directory = directory }
 
     func load() -> BoardLaunchSnapshot? {
+        try? FileManager.default.removeItem(at: legacyFile)
         guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= Self.maximumFileSize, let bytes = try? Data(contentsOf: file, options: .mappedIfSafe)
         else { return nil }
-        guard let snapshot = try? PropertyListDecoder().decode(BoardLaunchSnapshot.self, from: bytes),
-              snapshot.width.isFinite, snapshot.width > 2,
-              (snapshot.own.tiles + snapshot.reviewing.tiles).allSatisfy({ $0.height.isFinite && $0.height > 0 })
-        else { return nil }
-        return snapshot
+        return try? PropertyListDecoder().decode(BoardLaunchSnapshot.self, from: bytes)
     }
 
     func save(_ snapshot: BoardLaunchSnapshot) throws {
@@ -103,5 +155,6 @@ actor BoardLaunchSnapshotStore {
                                                 attributes: [.posixPermissions: 0o700])
         try Task.checkCancellation()
         try bytes.write(to: file, options: .atomic)
+        try? FileManager.default.removeItem(at: legacyFile)
     }
 }
