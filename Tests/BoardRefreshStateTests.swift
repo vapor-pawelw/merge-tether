@@ -187,6 +187,21 @@ struct BoardRefreshStateTests {
         #expect(restored.timeline?.labels == timeline.labels)
     }
 
+    @Test func aSavedLabelKeepsTheCurrentLocaleAndItsArguments() throws {
+        let title: LocalizedStringResource = .AutomationTimeline.issuesBlockApproval(2)
+        let message = MRCardMessage.localized(title)
+        let data = try PropertyListEncoder().encode(message)
+        let restored = try PropertyListDecoder().decode(MRCardMessage.self, from: data)
+        guard case .localized(let label) = restored else {
+            Issue.record("Expected a localized label")
+            return
+        }
+        #expect(label.key == title.key)
+        #expect(label.table == title.table)
+        #expect(label.locale.identifier == title.locale.identifier)
+        #expect(restored.rendered == message.rendered)
+    }
+
     @Test func aNewStoreRestoresBothLanesWithTheirSavedOrderAndFilters() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -194,13 +209,22 @@ struct BoardRefreshStateTests {
             username: "reviewer", userID: 8, sources: .all)
         let filters = RemoteBoardLaneFilter(cards: [.pinned], sections: [.regular])
         let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
+        // On macOS 15 the current locale can compare unequal to its decoded value.
+        // Use a fixed locale so the entire snapshot can be compared after reopening.
+        func label(_ resource: LocalizedStringResource) -> LocalizedStringResource {
+            var resource = resource
+            resource.locale = Locale(identifier: "pl_PL")
+            return resource
+        }
+        let status = label(.ReviewingContext.reviewingReviewNeeded)
         var first = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url,
             title: "Second by number")
-        first.status = .neutral(.ReviewingContext.reviewingReviewNeeded)
-        first.review = .init(kind: .blocker, title: .localized(.AutomationTimeline.issuesBlockApproval(2)),
-            context: .joined([.localized(.AutomationTimeline.otherOpenThreads(3)), .localized(.AutomationTimeline.blocksMerge)], .bullet))
+        first.status = .neutral(status)
+        first.review = .init(kind: .blocker, title: .localized(label(.AutomationTimeline.issuesBlockApproval(2))),
+            context: .joined([.localized(label(.AutomationTimeline.otherOpenThreads(3))),
+                              .localized(label(.AutomationTimeline.blocksMerge))], .bullet))
         first.pinned = true
-        first.primaryAction = .init(title: .AutomationTimeline.reviewDraftDecision, destination: .drafts)
+        first.primaryAction = .init(title: label(.AutomationTimeline.reviewDraftDecision), destination: .drafts)
         let second = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 1),
             url: try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/1")),
             title: "First by number")
@@ -215,7 +239,7 @@ struct BoardRefreshStateTests {
         #expect(reopened.own.cards.map(\.title) == ["Second by number", "First by number"])
         let filteredCards = reopened.own.cards.filter { $0.matches(filters) }
         #expect(filteredCards.map(\.url) == [url])
-        #expect(filteredCards.first?.status == .neutral(.ReviewingContext.reviewingReviewNeeded))
+        #expect(filteredCards.first?.status == .neutral(status))
         #expect(filteredCards.first?.review?.remote == first.review?.remote)
         #expect(filteredCards.first?.primaryAction?.destination == .drafts)
         let contents = try Data(contentsOf: directory.appending(path: "board-v3.plist"))
