@@ -4,6 +4,7 @@ import SwiftUI
 
 enum CommandCenterMRDetailSection: Hashable {
     case overview, drafts, assistantRuns, feedback
+    case reviewComment(noteID: Int)
 
     var title: LocalizedStringResource {
         switch self {
@@ -11,6 +12,7 @@ enum CommandCenterMRDetailSection: Hashable {
         case .drafts: .CommandCenter.commandCenterConfirmations
         case .assistantRuns: .AutomationHistory.automationHistoryTitle
         case .feedback: .CommandCenter.commandCenterFeedback
+        case .reviewComment: .MRDiscussions.mrDiscussionsTitle
         }
     }
 
@@ -108,6 +110,7 @@ private struct CommandCenterMRDetailContent: View {
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @State private var agentContext: MRAgentContextPresentation?
     @State private var discussionNavigation: MRDiscussionNavigation?
+    @State private var expandedDiscussion: MRDiscussionNavigation?
 
     private enum Anchor: Hashable { case overview, drafts, comments, details, actions, feedbackStatus, assistantRuns }
 
@@ -238,7 +241,7 @@ private struct CommandCenterMRDetailContent: View {
                                 showsFeedbackVerification: presentationItem.authorFeedbackStatus == nil && feedbackRecheck == nil,
                                 showsStatusCard: true,
                                 textFont: .callout,
-                                coveredBlockers: shownRequirements(presentation)?.coveredBlockers ?? [],
+                                coveredBlockers: shownRequirements(presentation)?.coveredBlockers.map(ManualMergeBlocker.prerequisite) ?? [],
                                 hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission, statusTrailer: {
                                     MREffectivePolicySummary(rowID: row.id, monitor: monitor, prepared: policy,
                                         excluding: [presentation.humanAction?.explanation ?? "",
@@ -287,6 +290,9 @@ private struct CommandCenterMRDetailContent: View {
                 if needsHumanAttention && presentationItem.authorFeedbackStatus?.needsAttention == true { feedbackExpanded = true }
                 switch initialSection {
                 case .overview: return
+                case .reviewComment:
+                    commentsExpanded = true
+                    pendingInitialAnchor = .comments
                 case .drafts:
                     pendingInitialAnchor = showsDecisions ? .drafts : nil
                 case .assistantRuns:
@@ -308,16 +314,22 @@ private struct CommandCenterMRDetailContent: View {
             }
             .task(id: initialDestinationIsReady(showsDecisions: showsDecisions)) {
                 guard initialDestinationIsReady(showsDecisions: showsDecisions), let anchor = pendingInitialAnchor else { return }
-                await scroll(to: anchor, proxy: proxy)
+                if case .reviewComment(let noteID) = initialSection {
+                    if !openDiscussion(noteID: noteID, discussionID: nil, in: discussions) {
+                        let onlyDrafts = showsPublication && discussions.remainingDiscussions.threads.isEmpty
+                        await scroll(to: onlyDrafts ? .drafts : .comments, proxy: proxy)
+                    }
+                } else {
+                    await scroll(to: anchor, proxy: proxy)
+                }
                 guard !Task.isCancelled else { return }
                 pendingInitialAnchor = nil
             }
-            .task(id: discussionNavigation) {
-                guard let discussionNavigation, commentsExpanded else { return }
-                await Task.yield()
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                proxy.scrollTo(discussionNavigation.anchor, anchor: .top)
+            .onPreferenceChange(MRDiscussionNavigation.Expanded.self) { expandedDiscussion = $0 }
+            .task(id: expandedDiscussion) {
+                guard let expandedDiscussion, expandedDiscussion == discussionNavigation else { return }
+                proxy.scrollTo(expandedDiscussion.anchor, anchor: .top)
+                discussionNavigation = nil
             }
             .task(id: discussionTarget) {
                 initialDiscussionAttemptFinished = false
@@ -1310,12 +1322,9 @@ private struct CommandCenterMRDetailContent: View {
     }
 
     private func openDiscussion(noteID: Int, discussionID: String?, in snapshot: MRDiscussionSnapshot) -> Bool {
-        guard let thread = snapshot.threads.first(where: { thread in
-            if let discussionID, thread.discussionID != discussionID { return false }
-            return thread.notes.contains { $0.id == noteID }
-        }) else { return false }
+        guard let request = MRDiscussionNavigation(noteID: noteID, discussionID: discussionID, in: snapshot) else { return false }
         commentsExpanded = true
-        discussionNavigation = .init(anchor: .init(threadID: thread.id))
+        discussionNavigation = request
         return true
     }
 

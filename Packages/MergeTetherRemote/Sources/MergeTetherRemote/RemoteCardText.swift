@@ -1,22 +1,57 @@
 import Foundation
 
 public extension RemoteCardText {
+    /// Only a complete, renderable timeline may replace other information on the board.
+    var timelineStyle: RemoteCardStepStyle? {
+        guard let stepStyle, let steps, let currentStep, (2...3).contains(steps.count),
+              (0...1).contains(currentStep), steps.count - currentStep <= 2,
+              steps.allSatisfy({ !$0.isEmpty }), !stepStyle.badge.isEmpty,
+              stepStyle.previousFailure == nil || currentStep == 1,
+              !stepStyle.replaces.contains(.requirements) || requirements?.count == 1,
+              statusContext?.finished == nil, statusContext?.refreshFailureHelp == nil else { return nil }
+        return stepStyle
+    }
+
+    var boardChips: [RemoteCardChip] {
+        guard let style = timelineStyle else { return chips }
+        return chips.filter { !style.covers($0.timelineElement, failure: $0.timelineFailure) }
+    }
+
     var showsDraftStyle: Bool {
         // Older Macs only sent the translated badge. These were the two supported locales.
         isDraft ?? (draftBadge == "DRAFT" || draftBadge == "SZKIC")
     }
 }
 
+public extension RemoteReviewSummary {
+    var quotedNoteID: Int? {
+        guard kind == .blocker, detailIsQuote == true, detail?.isEmpty == false, let noteID, noteID > 0 else { return nil }
+        return noteID
+    }
+}
+
 public struct RemoteCardSelection: Identifiable, Equatable, Sendable {
     public let card: RemoteCard
     public let cta: RemoteCardCTA?
+    public let quotedNoteID: Int?
     public var id: String { card.id }
-    public var destination: RemoteCardCTA.Destination { cta?.destination ?? .overview }
+    public var destination: RemoteCardCTA.Destination { quotedNoteID == nil ? cta?.destination ?? .overview : .discussions }
     public var needsDetails: Bool { [.feedback, .assistantRuns, .discussions].contains(destination) }
-    public var reviewSeenAction: RemoteAction? { cta?.duplicatesCardTap == false ? card.reviewSeenAction : nil }
+    public var reviewSeenAction: RemoteAction? {
+        quotedNoteID != nil || cta?.duplicatesCardTap == false ? card.reviewSeenAction : nil
+    }
 
-    public init(card: RemoteCard, cta: RemoteCardCTA? = nil) {
+    public init(card: RemoteCard, cta: RemoteCardCTA? = nil, quotedNoteID: Int? = nil) {
         self.card = card; self.cta = cta
+        self.quotedNoteID = cta == nil && card.presentation?.reviewSummary?.quotedNoteID == quotedNoteID ? quotedNoteID : nil
+    }
+
+    /// A finding quotes the opening note. Preserve its identity even when a refresh reorders the threads.
+    public func quotedThreadID(in threads: [RemoteDetailThread]?) -> String? {
+        guard let quotedNoteID, let threads else { return nil }
+        let matches = threads.filter { $0.notes.first?.id == String(quotedNoteID) }
+        guard matches.count == 1, let id = matches.first?.id, threads.count(where: { $0.id == id }) == 1 else { return nil }
+        return id
     }
 
     public func action(in current: RemoteCard) -> RemoteAction? {
@@ -118,8 +153,16 @@ public extension RemoteCard {
         return presentation?.nextStep
     }
 
-    var boardStatus: String? { presentation?.reviewCompletionInDetailsOnly == true ? nil : visibleStatus }
-    var boardNextStep: String? { presentation?.reviewCompletionInDetailsOnly == true ? nil : visibleNextStep }
+    var boardStatus: String? {
+        guard presentation?.reviewSummary == nil, presentation?.reviewCompletionInDetailsOnly != true,
+              presentation?.timelineStyle?.replaces.contains(.status) != true else { return nil }
+        return visibleStatus
+    }
+    var boardNextStep: String? {
+        guard presentation?.reviewSummary == nil, presentation?.reviewCompletionInDetailsOnly != true else { return nil }
+        if let style = presentation?.timelineStyle, style.showsNextStep != true { return nil }
+        return visibleNextStep
+    }
 
     /// Policy lines already stated by the card itself, mirroring the Mac summary's exclusions.
     func visiblePolicy(_ policy: [String]) -> [String] {

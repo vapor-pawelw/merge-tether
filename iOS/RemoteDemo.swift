@@ -93,13 +93,15 @@ import MergeTetherRemote
                 confirmationText: String(localized: .CommentReview.commentReviewPublishSelectedHelp), requiresExplicitConfirmation: true),
             .init(id: "enqueueMerge", kind: .enqueueMerge, token: "preview")
         ] + card.drafts.map { .init(id: "ignoreReviewFinding:\($0.id)", kind: .ignoreReviewFinding, token: "preview") }
-        card.presentation?.pendingDrafts = String(localized: .Board.boardPendingDrafts(card.drafts.count))
+        card.presentation?.pendingDrafts = nil
         card.presentation?.steps = [
-            String(localized: .CommentReview.commentReviewStepCommentReview),
-            String(localized: .CommentReview.commentReviewStepReviewVerdict),
-            String(localized: .CommentReview.commentReviewStepApproval)
+            String(localized: .AutomationTimeline.feedback),
+            String(localized: .AutomationTimeline.reviewDrafts(card.drafts.count)),
+            String(localized: .AutomationTimeline.reviewReadiness)
         ]
-        card.presentation?.currentStep = 0
+        card.presentation?.currentStep = 1
+        card.presentation?.stepStyle = .init(phase: .action, badge: String(localized: .AutomationTimeline.yourTurn),
+                                             replaces: [.attention])
         preview.lanes = [.init(id: .own, cards: [card])]
         return preview
     }

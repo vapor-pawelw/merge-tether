@@ -1,10 +1,390 @@
+import AppKit
 import Foundation
 import MergeTetherRemote
+import SwiftUI
 import Testing
 @testable import MergeTether
 
 @MainActor
 struct MRProgressPresentationTests {
+    @Test(arguments: ["drafts", "manualPublishing", "approval", "unverified", "held", "authored"])
+    func theReviewDecisionAndItsControlShareOneBoardHeadline(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let authored = scenario == "authored"
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: authored)
+        if scenario == "approval" {
+            item.approvalObservation = .checked(manualVerdictPermitsApproval: true, automaticGatePassed: false,
+                awaitsDiscussionReadiness: false)
+        } else {
+            item.drafts = attentionFixtureDrafts(2)
+            item.requiresDiscussionRecheck = scenario == "unverified"
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: !authored, assistantReady: true,
+            timelinePolicy: .init(enabled: true, approval: scenario != "manualPublishing"))
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"),
+            model: model, decisionHoldsWork: scenario == "held")
+        #expect(phone.needsAttention == true)
+        if scenario == "held" || authored {
+            #expect(phone.presentation?.reviewSummary == nil)
+            #expect((phone.presentation?.steps != nil) == authored)
+            return
+        }
+        let summary = try #require(phone.presentation?.reviewSummary)
+        #expect(summary == model.boardFocus().summary)
+        #expect(summary.kind == .action)
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.pendingDrafts == nil)
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.detail == model.message)
+        switch scenario {
+        case "approval":
+            #expect(summary.title == "Ready for your approval")
+            #expect(phone.primaryCTA?.title == "Approve…")
+            #expect(phone.primaryCTA?.destination == .actions)
+            #expect(phone.primaryCTA?.actionID == nil)
+        case "unverified":
+            #expect(summary.title == "2 comments need verification")
+            #expect(phone.primaryCTA?.destination == .drafts)
+            #expect(!phone.actions.contains { $0.kind == .publish })
+        default:
+            #expect(summary.title == "2 drafts need your decision")
+            #expect(summary.context == (scenario == "drafts" ? "Publish or discard them before auto-approval." : nil))
+            #expect(phone.primaryCTA?.title == "Review drafts")
+            #expect(phone.primaryCTA?.destination == .drafts)
+            #expect(phone.primaryCTA?.actionID == nil)
+            #expect(phone.actions.contains { $0.kind == .publish })
+        }
+    }
+
+    @Test(arguments: ["review", "conflict", "priorFailure", "oldCommit", "assigned"])
+    func theTimelineDescribesOnlyTheActionAvailableForThisRevision(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let conflict = scenario == "conflict" || scenario == "oldCommit"
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: conflict)
+        if conflict { item.catalogIssues = [.conflict] }
+        let intent = MRTodoIntent(id: UUID(), target: .init(host: "gitlab.example.test", username: "me", projectID: 1, iid: 2),
+            kind: conflict ? .conflict : .review, state: scenario == "priorFailure" ? .failed : .pending,
+            todoIDs: [], noteIDs: [], sourceEvents: [], request: request,
+            headSHA: scenario == "oldCommit" ? "older" : try #require(request.sha), updatedAt: .now)
+        let assigned = scenario == "assigned"
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: assigned ? [] : [intent],
+            attentionPresentation: .init(evidence: item, humanActionRequired: !assigned),
+            newReviewAssignedAt: assigned ? .now : nil, waitsForReviewStart: assigned)
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: !conflict, assistantReady: true)
+        switch scenario {
+        case "review": #expect(model.stepChain?.labels == ["Code review", "Check result"])
+        case "assigned": #expect(model.stepChain?.labels == ["Review requested", "Code review", "Check result"])
+        case "conflict": #expect(model.stepChain?.labels == ["Merge conflict", "Resolve conflicts", "Verify changes"])
+        default: #expect(model.stepChain == nil)
+        }
+        #expect(!model.working)
+        #expect(model.humanAction?.retryIntent?.id == (assigned ? nil : intent.id))
+    }
+
+    @Test(arguments: ["manual", "multiple", "unavailable", "setup", "deferred"])
+    func manualReviewExplainsTheTriggerWithoutClaimingWork(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1, draft: scenario == "deferred")
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        item.reviewingAssessment = .init(progress: .needsReview, reasons: scenario == "multiple"
+            ? [.headChanged, .authorReplied] : scenario == "unavailable" ? [.noVerifiedReview] : [.headChanged])
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: false))
+        let context = ReviewingContext(row: row, assistantReady: scenario != "setup")
+        let model = MRCardPresentation(row: row, reviewingContext: context, allowsRemoval: true,
+            assistantReady: scenario != "setup")
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        #expect(!model.working)
+        if scenario == "setup" || scenario == "deferred" {
+            #expect(model.stepChain == nil)
+            return
+        }
+        #expect(model.boardPrimary == .workflow)
+        #expect(model.stepChain?.labels == (scenario == "unavailable"
+            ? ["Code review", "Check result"] : ["New commit", "Code review", "Check result"]))
+        #expect(phone.presentation?.steps == nil)
+        #expect(phone.presentation?.reviewSummary?.title == "Review required")
+        #expect(phone.presentation?.reviewSummary?.context == model.reviewActionReason)
+        #expect(phone.primaryCTA?.destination == .actions)
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.visibleNextStep == model.reviewActionReason)
+    }
+
+    @Test(arguments: ["handoff", "conflict", "both", "manual", "unavailable", "failed", "uncertain"])
+    func onlyUnambiguousMineDecisionsReplaceAttention(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request, isAuthored: true)
+        let expected: [String]?
+        switch scenario {
+        case "handoff":
+            item.catalogIssues = [.failedPipeline]
+            item.pipelineHandoffPending = true
+            expected = ["CI failed", "Confirm handoff", "Investigate CI"]
+        case "conflict", "both":
+            item.catalogIssues = scenario == "both" ? [.conflict, .failedPipeline] : [.conflict]
+            expected = scenario == "both" ? nil : ["Merge conflict", "Review issue"]
+        default:
+            item.reReviewFeedbackChecked = true
+            item.reReviewReadiness = scenario == "manual" ? .manual : scenario == "unavailable"
+                ? .unavailable : scenario == "failed" ? .failed : .uncertain([])
+            expected = scenario == "manual" ? ["Feedback checked", "Confirm readiness", "Request re-review"] : nil
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: false, assistantReady: true)
+        let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        #expect(model.stepChain?.labels == expected)
+        #expect(card.presentation?.steps == expected)
+        #expect(!card.detail.isEmpty && card.detail == model.message)
+        #expect(model.boardPrimary == .workflow)
+        if expected != nil {
+            #expect(model.stepChain?.style.replaces.contains(.attention) == true)
+            #expect(card.presentation?.boardChips.isEmpty == true)
+            let chips = model.chips(for: model.stepChain?.style)
+            #expect(chips.isEmpty)
+        }
+        if scenario == "both" { #expect(card.presentation?.boardChips.count == 2) }
+    }
+
+    @Test(arguments: ["drafts", "unchecked", "manual", "unsafe", "checking", "failed"])
+    func aLiveCardRespectsTheMRScopeEvenWhenItsBoardGroupIsUnchanged(_ stage: String) throws {
+        let suite = "TimelineScope.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsManager(defaults: defaults)
+        settings.automation.applyPreset(.full, for: .codex)
+        settings.boardGrouping = .drafts
+        let gitlab = InMemoryGitLab()
+        defer { gitlab.close() }
+        let host = "gitlab.example.test"
+        let glab = gitlab.service(host: host, username: "me")
+        glab.authStatus = .authenticated
+        settings.gitLabEnabled = true
+        settings.glabPath = glab.glabPath
+        settings.resolvedHost = host
+        let monitor = TodoMonitorService(settings: settings, glab: glab, managed: true)
+        defer { monitor.stopTimer() }
+        try #require(glab.confirmAuthenticatedAccount(.init(host: host, username: "me", userID: 3),
+            revision: glab.accountRevision))
+        let account = try #require(glab.boardAccount)
+        settings.boardSourcesByAccount[account.id] = .all
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, drafts: attentionFixtureDrafts(2), mergeRequest: request)
+        item.requiresDiscussionRecheck = stage != "drafts"
+        item.draftProofRecoveryChecking = stage == "checking"
+        if stage == "failed" { item.draftProofRecoveryFailure = "Unable to confirm draft ownership" }
+        if stage == "unsafe" { item.drafts = [item.drafts[0].replacingBody("/resolve")] }
+        let job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: host, projectID: 1, iid: 2), username: "me", workspace: "",
+            access: .gitLabRead), title: "Review", prompt: "", createdAt: .now, allowsPush: false,
+            execution: .init(state: .succeeded), mergeRequestURL: request.webURL, workflow: .review,
+            expectedHeadSHA: request.sha)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: stage == "drafts" ? nil : job, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let target = try #require(monitor.scopeTarget(projectID: 1, iid: 2, url: request.webURL))
+        settings.automation.scope[target] = .active
+        settings.setActionPreference(stage == "manual" ? .off : .on, for: .commentPublication, target: target)
+        let active = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
+        if stage != "drafts" {
+            #expect(active.confirmationOffers.publishableDraftIDs.isEmpty)
+            #expect(active.stepChain?.style.titleIncludesStatus == true)
+            let pending = active.pendingDrafts(for: active.stepChain?.style)
+            #expect(pending == nil)
+        }
+        switch stage {
+        case "drafts": #expect(active.stepChain?.labels == ["Review 2 drafts", "Check discussions"])
+        case "unchecked":
+            #expect(active.stepChain?.labels == ["Code review", "2 comments need verification", "Auto-publish if eligible"])
+            #expect(active.stepChain?.style.badge == "Needs verification")
+            #expect(active.humanAction?.action == .reviewDrafts)
+        case "manual": #expect(active.stepChain?.labels == ["Code review", "2 comments need verification"])
+        case "unsafe": #expect(active.stepChain?.labels == ["Code review", "1 comment needs verification"])
+        case "checking":
+            #expect(active.stepChain?.labels == ["Code review", "Verifying 2 comments", "Auto-publish if eligible"])
+            #expect(active.stepChain?.style.phase == .active)
+            #expect(active.stepChain?.style.badge == "Verifying")
+        case "failed":
+            #expect(active.stepChain?.labels == ["Code review", "Verification failed for 2 comments", "Retry verification"])
+            #expect(active.stepChain?.style.phase == .failed)
+            #expect(active.stepChain?.style.badge == "Check failed")
+            #expect(active.humanAction?.action == .retryDraftVerification)
+            let covered = active.explainedBlockers(active.stepChain?.style)
+            #expect(covered.contains(.prerequisite(.commentReview)))
+        default: Issue.record("Unknown stage")
+        }
+        settings.automation.scope[target] = .paused
+        let paused = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: true)
+        #expect(paused.stepChain == nil)
+        #expect(paused.humanAction?.kind == active.humanAction?.kind)
+        #expect(gitlab.requests.isEmpty)
+    }
+
+    @Test(arguments: ["changed", "failed", "rejected", "unavailable"])
+    func specificVerificationWarningsStayVisible(_ reason: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, drafts: attentionFixtureDrafts(1), requiresDiscussionRecheck: true, mergeRequest: request)
+        if reason == "rejected" {
+            item.draftProofRecoveryFailure = "Unexpected file"
+            item.draftProofRecoverySummary = "A reply references the wrong revision."
+        }
+        if reason == "unavailable" {
+            item.draftProofRecoveryFailure = "Service unavailable"
+            item.draftProofRecoveryReadFailure = true
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true,
+            confirmationState: reason == "changed" ? .changed : reason == "failed" ? .failed : nil)
+        #expect(model.stepChain == nil)
+        #expect(!model.message.isEmpty)
+        #expect(model.confirmationOffers.publishableDraftIDs.isEmpty)
+    }
+
+    @Test(arguments: [0, 1])
+    func currentStepStaysCenteredWithOrWithoutAPreviousEvent(_ current: Int) {
+        let layout = MRCardTimeline.Columns(current: current, minimumWidth: 276)
+        let focus = layout.column(current, in: 300)
+        #expect(focus.x + focus.width / 2 == 150)
+        #expect(focus.width == 156)
+        let next = layout.column(current + 1, in: 300)
+        #expect(next.x == focus.x + focus.width)
+        #expect(next.x + next.width == 300)
+        if current == 1 {
+            let previous = layout.column(0, in: 300)
+            #expect(previous.x == 0)
+            #expect(previous.width == focus.x)
+        }
+    }
+
+    @Test(arguments: [
+        (["Code review", "4 comments need verification", "Auto-publish if eligible"],
+         RemoteCardStepStyle(phase: .action, badge: "Needs verification", replaces: [.attention],
+                             needsVerification: true, titleIncludesStatus: true)),
+        (["Twoje zatwierdzenie", "Czekam na pozostałe zatwierdzenia"],
+         RemoteCardStepStyle(phase: .waiting, badge: "Oczekiwanie", replaces: [.status], titleIncludesStatus: true))
+    ])
+    func longSideLabelsFitAtTheMinimumRowWidth(_ steps: [String], _ style: RemoteCardStepStyle) {
+        let view = MRCardTimeline(steps: steps, current: 1, style: style, startedAt: nil)
+        func height(_ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: view.frame(width: width)).fittingSize.height
+        }
+        #expect(height(276) == height(340))
+        #expect(height(306) == height(340))
+    }
+
+    @Test func findingExcerptsKeepFreeFormCommentsAndBoundLongProblemDescriptions() throws {
+        typealias Block = MergeRequestAttentionMonitor.ApprovalFindingBlock
+        let freeForm = "Check **both** conditions.\n**Problem:** The retry may fail."
+        #expect(Block.excerpt(from: "\n\(freeForm)\n\n\(SafeMarkdown.publishAllOnlyMarker)") == freeForm)
+        #expect(Block.excerpt(from: " \n \(SafeMarkdown.publishAllOnlyMarker)") == nil)
+        #expect(Block.excerpt(from: "**Problem**: First line\nSecond line\n\n**Evidence:** Logs") == "First line\nSecond line")
+        let long = String(repeating: "Another attempt. ", count: 48)
+        let excerpt = try #require(Block.excerpt(from: "**Impact:** \(long)\n**Problem:**\nA retry failed. \(long)"))
+        #expect(excerpt.hasPrefix("A retry failed."))
+        #expect(excerpt.count == 512 && excerpt.hasSuffix("…"))
+    }
+
+    @Test func quotedFindingsShowInlineFormattingWithoutAddingTapTargets() throws {
+        let markdown = "**Retry** `submit()`. [See details](https://example.test) ![test](https://example.test/image)"
+        let finding = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: markdown, detailIsQuote: true, noteID: 42)
+        let text = try #require(finding.renderedQuote)
+        #expect(String(text.characters).hasPrefix("Retry submit(). See details"))
+        #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        #expect(text.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+        #expect(text.runs.allSatisfy { $0.link == nil && $0.imageURL == nil })
+        let count = RemoteReviewSummary(kind: .blocker, title: "Discussions", detail: "1 open thread", noteID: 42)
+        #expect(count.renderedQuote == nil)
+    }
+
+    @Test func theFindingQuoteOpensItsCommentSeparatelyFromTheBrowserLink() throws {
+        let url = try #require(URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2"))
+        let summary = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: "Check **both** requests.",
+                                          detailIsQuote: true, noteID: 42)
+        var opened: [URL] = []
+        var comments: [Int] = []
+        let view = MRReviewSummaryView(summary: summary, requestURL: url, onOpenQuote: { comments.append($0) }) { EmptyView() }
+            .frame(width: 440)
+            .boardCardInteraction(title: "Card", repositoryPath: "p/repo", gitLabURL: url) {
+                Issue.record("The card opened the overview instead of the quoted comment")
+            }
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        func element(_ x: CGFloat, _ y: CGFloat) throws -> AnyObject {
+            let point = window.convertPoint(toScreen: host.convert(.init(x: x, y: y), to: nil))
+            return try #require(host.accessibilityHitTest(point) as AnyObject?)
+        }
+        let quote = try element(45, host.bounds.height - 12)
+        try #require(quote.accessibilityRole?() == .button)
+        #expect(quote.accessibilityLabel?() == "Check both requests.")
+        try #require(quote.accessibilityPerformPress?() == true)
+        #expect(comments == [42])
+        #expect(opened.isEmpty)
+        let link = try element(host.bounds.width - 45, 12)
+        #expect(link.accessibilityRole?() == .link)
+        try #require(link.accessibilityPerformPress?() == true)
+        #expect(comments == [42])
+        #expect(opened.count == 1 && opened.first == url.reviewNoteURL(42))
+    }
+
+    @Test func theQuickFindingPreviewGrowsToFourLinesAndStopsThere() {
+        func height(lines: Int) -> CGFloat {
+            let body = Array(repeating: "A short line", count: lines).joined(separator: "\n")
+            let summary = RemoteReviewSummary(kind: .blocker, title: "Finding", detail: body, detailIsQuote: true, noteID: 42)
+            let view = MRReviewSummaryView(summary: summary, requestURL: nil) { EmptyView() }
+            return NSHostingView(rootView: view.frame(width: 350)).fittingSize.height
+        }
+        let short = height(lines: 1)
+        let three = height(lines: 3)
+        let four = height(lines: 4)
+        #expect(short > 0 && three > short && four > three)
+        // SwiftUI can round the last line differently when it draws the ellipsis.
+        #expect(abs(height(lines: 12) - four) <= 1)
+    }
+
+    @Test func reviewSummaryMovesTheControlBelowLongTitlesOnNarrowCards() {
+        let summary = RemoteReviewSummary(kind: .blocker,
+            title: "Alexandra Kowalska-Wojciechowska’s finding blocks auto-approval",
+            detail: "The refund can be applied twice.", context: "1 other open thread", noteID: 42)
+        let content = MRReviewSummaryView(summary: summary,
+            requestURL: URL(string: "https://gitlab.example.test/p/repo/-/merge_requests/2")) { EmptyView() }
+        func height(_ width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: content.frame(width: width)).fittingSize.height
+        }
+        let wide = height(650)
+        #expect(wide > 0)
+        #expect(height(266) > wide + 20)
+    }
+
+    @Test func timelineAdaptsToNarrowCardsAndAccessibilitySizes() {
+        let view = MRCardTimeline(steps: ["New commit", "Code review in progress", "Check result"], current: 1,
+            style: .init(phase: .active, badge: "OpenCode", replaces: [.status]), startedAt: .now)
+        func height(_ width: CGFloat, _ typeSize: DynamicTypeSize = .large) -> CGFloat {
+            NSHostingView(rootView: view.frame(width: width).dynamicTypeSize(typeSize)).fittingSize.height
+        }
+        let wide = height(408)
+        #expect(wide > 0)
+        #expect(height(220) > wide)
+        #expect(height(408, .accessibility2) > wide)
+    }
+
     @Test(arguments: [CommandCenterMRDetailSection.overview, .drafts])
     func runningReviewWithoutADecisionHidesNextStep(_ section: CommandCenterMRDetailSection) throws {
         let running = presentation("review", state: .running)
@@ -99,6 +479,8 @@ struct MRProgressPresentationTests {
             allowsRemoval: false, assistantReady: true, cliHoldKind: .rateLimited)
         #expect(!model.working && model.actionsBlocked)
         #expect(model.status == "Paused: CLI usage limit")
+        #expect(model.stepChain?.style.phase == .paused)
+        #expect(model.stepChain?.labels == ["Wait for limit reset", "Address feedback"])
     }
 
     @Test(arguments: ["queued", "newWork", "switched", "deselected", "checking"])
@@ -200,7 +582,7 @@ struct MRProgressPresentationTests {
     }
 
     @Test(arguments: [true, false])
-    func pendingCommentReviewShowsTheStepOrderWithCommentReviewCurrent(_ authored: Bool) {
+    func privateDraftsWithNoHistoryShowOnlyTheDecisionAndImmediateCheck(_ authored: Bool) {
         var item = MergeRequestAttentionMonitor.Item(id: .init(projectID: 1, iid: 2), title: "Example",
             url: URL(string: "https://gitlab.example.test/group/repo/-/merge_requests/2")!, isAuthored: authored)
         let idle = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [])
@@ -213,18 +595,139 @@ struct MRProgressPresentationTests {
         let chain = model.stepChain
         #expect(chain?.current == 0)
         #expect(chain?.steps.map { String(localized: $0) } == (authored
-            ? ["Comment review", "Re-review readiness", "Merge checks"]
-            : ["Comment review", "Review verdict and discussion checks", "Approval"]))
+            ? ["Review 1 draft", "Check review readiness"]
+            : ["Review 1 draft", "Check discussions"]))
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
-        #expect(phone.presentation?.steps == chain?.steps.map { String(localized: $0) })
-        #expect(phone.presentation?.currentStep == 0)
+        if authored {
+            #expect(phone.presentation?.steps == chain?.labels)
+            #expect(phone.presentation?.currentStep == 0)
+        } else {
+            #expect(phone.presentation?.steps == nil)
+            #expect(phone.presentation?.reviewSummary?.title == "1 draft needs your decision")
+        }
         #expect(phone.presentation?.nextStep == model.nextStep)
+    }
+
+    @Test(arguments: [AssistantJobExecution.State.queued, .running, .succeeded])
+    func reviewTimelineMovesFromQueueThroughReviewToPrivateDrafts(_ state: AssistantJobExecution.State) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        if state == .succeeded { item.drafts = attentionFixtureDrafts(2) }
+        var job = AssistantAutomationRunner.Handoff(id: UUID(), key: .init(assistant: .codex,
+            work: .init(host: "gitlab.example.test", projectID: 1, iid: 2), username: "me", workspace: "",
+            access: .gitLabRead), title: "Review", prompt: "", createdAt: .now, allowsPush: false,
+            execution: .init(state: state), mergeRequestURL: request.webURL, workflow: .review,
+            expectedHeadSHA: request.sha)
+        if state == .running { job.reviewLaunchReasons = [.headChanged] }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let text = try #require(RemoteBoardAdapter.presentation(
+            RemoteBoardAdapter.card(item, account: "me@host"), model: model).presentation)
+        switch state {
+        case .queued:
+            #expect(text.steps == ["Waiting for an agent", "Code review"])
+            #expect(text.currentStep == 0)
+            #expect(text.stepStyle?.phase == .queued)
+            #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
+        case .running:
+            #expect(text.steps == ["New commit", "Code review in progress", "Check result"])
+            #expect(text.currentStep == 1)
+            #expect(text.stepStyle?.badge == "Codex")
+            #expect(text.stepStyle?.titleIncludesStatus != true)
+            #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
+        default:
+            #expect(text.steps == nil && text.currentStep == nil)
+            #expect(text.reviewSummary?.title == "2 drafts need your decision")
+        }
+        #expect(model.boardPrimary == (state.isActive ? .stop : .workflow))
+    }
+
+    @Test(arguments: ["oldHead", "wrongURL", "otherTask", "noHead", "failedRead", "changedContext", "draft", "paused",
+                      "runningOldHead", "queuedWrongURL"])
+    func timelineRequiresCurrentEvidenceAndAnActiveScope(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1, draft: scenario == "draft")
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, drafts: attentionFixtureDrafts(2), mergeRequest: request)
+        let state: AssistantJobExecution.State = scenario == "runningOldHead" ? .running : scenario == "queuedWrongURL" ? .queued : .succeeded
+        var job = try #require(presentation(scenario == "otherTask" ? "followUp" : "review", state: state).row.latestJob)
+        job.expectedHeadSHA = scenario == "noHead" ? nil : request.sha
+        if scenario == "oldHead" || scenario == "runningOldHead" { job.expectedHeadSHA = String(repeating: "b", count: 40) }
+        job.mergeRequestURL = request.webURL
+        if scenario == "wrongURL" || scenario == "queuedWrongURL" {
+            job.mergeRequestURL = try MRDependencyPresentationTests().request(3, project: 1).webURL
+        }
+        var row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [])
+        row.evidenceMatchesCatalogContext = scenario != "changedContext"
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true,
+            refreshFailures: scenario == "failedRead" ? [.init(check: .mergeRequests)] : [],
+            timelinePolicy: scenario == "paused" ? .init(enabled: false) : nil)
+        if state.isActive {
+            #expect(model.working)
+            #expect(model.status != nil && model.stepChain == nil)
+        } else if ["failedRead", "changedContext", "draft", "paused"].contains(scenario) {
+            #expect(model.stepChain == nil)
+            #expect(model.nextStep == nil)
+        } else {
+            #expect(model.stepChain?.current == 0)
+            #expect(model.stepChain?.labels == ["Review 2 drafts", "Check discussions"])
+        }
+    }
+
+    @Test(arguments: ["manual", "fallback", "allowed", "disabled", "newReview"])
+    func timelineDoesNotPromiseApprovalOnTheBasisOfAReviewAlone(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        let manual = scenario == "manual" || scenario == "fallback"
+        if scenario != "newReview" {
+            item.approvalObservation = scenario == "fallback" ? .manualFallback
+                : .checked(manualVerdictPermitsApproval: true, automaticGatePassed: false, awaitsDiscussionReadiness: !manual)
+        }
+        if !manual { item.reviewingProgress = .checking }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: manual))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row), allowsRemoval: true,
+            assistantReady: true, timelinePolicy: .init(enabled: true, approval: scenario != "disabled"))
+        switch scenario {
+        case "manual":
+            #expect(model.stepChain?.labels == ["No objections", "Manual approval"])
+            #expect(model.stepChain?.current == 1)
+            #expect(model.stepChain?.style.phase == .action)
+        case "allowed":
+            #expect(model.stepChain?.labels == ["Check discussions", "Approve if checks pass"])
+        case "newReview":
+            #expect(model.stepChain?.labels == ["Check review", "Review if needed"])
+        default:
+            #expect(model.stepChain == nil)
+        }
     }
 
     @Test func anIdleAuthoredMRAlwaysHasAStatusWithoutInventingWork() {
         let model = presentation("idle")
+        #expect(model.stepChain == nil)
         #expect(model.status == "Monitoring MR")
         #expect(!model.working && !model.busy && model.humanAction == nil)
+    }
+
+    @Test func waitingForOtherDiscussionsKeepsApprovalConditionalOnPolicy() throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        item.reviewingProgress = .waitingForOtherDiscussions
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [])
+        func model(approval: Bool) -> MRCardPresentation {
+            .init(row: row, reviewingContext: ReviewingContext(row: row), allowsRemoval: true, assistantReady: true,
+                  timelinePolicy: .init(enabled: true, approval: approval))
+        }
+        let active = model(approval: true)
+        #expect(active.stepChain?.style.phase == .waiting)
+        #expect(active.stepChain?.labels.last == "Approve if checks pass")
+        #expect(active.stepChain?.current == 1)
+        #expect(model(approval: false).stepChain?.labels.count == 2)
+        #expect(active.boardPrimary == .none && !active.confirmationOffers.approve)
     }
 
     @Test(arguments: [false, true])
@@ -271,6 +774,8 @@ struct MRProgressPresentationTests {
             allowsRemoval: false, assistantReady: true, showsReadProgress: false)
         #expect(model.status == "Queued for auto-merge")
         #expect(model.mergeStage == .queued)
+        #expect(model.stepChain?.labels == ["Merge requested", "Queued for auto-merge"])
+        #expect(model.stepChain?.current == 1)
         #expect(!model.working && model.activityStartedAt == nil && model.humanAction == nil)
     }
 
@@ -338,6 +843,7 @@ struct MRProgressPresentationTests {
             confirmationState: jobState == .running ? .publishing : nil,
             automaticPipelineProgress: jobState == .running, automaticMergeProgress: true)
         #expect(!model.busy && !model.working)
+        #expect(model.stepChain == nil)
         #expect(model.mergeStage == nil)
         #expect(model.actionsBlocked)
         #expect(model.humanAction == nil && model.actionLabel == nil && model.nextStep == nil)
@@ -405,6 +911,49 @@ struct MRProgressPresentationTests {
             == (state.isActive ? "The reason for this review was not recorded" : nil))
     }
 
+    @Test(arguments: [
+        ([ReviewLaunchReason.automaticRetry, .headChanged, .metadataChanged], "New commit"),
+        ([.retryReview, .authorReplied], "Author replied"),
+        ([.automaticRetry, .discussionsChanged], "Discussion changed"),
+        ([.headChangedSameDiff], "New commit"),
+        ([.pushedDuringReview], "Push during review"),
+        ([.metadataChanged], "Title or description changed"),
+        ([.approvalRequested], "Approval requested"),
+        ([.fullReview], "Full review requested")
+    ])
+    func reviewExplainsTheChangeEvenAfterARestart(_ reasons: [ReviewLaunchReason], _ expected: String) throws {
+        let model = presentation("review", state: .running)
+        var job = try #require(model.row.latestJob)
+        job.reviewLaunchReasons = reasons
+        let row = MergeRequestBoardSnapshot.Row(item: model.row.item, latestJob: job, intents: [])
+        let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(row.item, account: "me@host"), model: card)
+        #expect(card.stepChain?.labels == [expected, "Code review in progress", "Check result"])
+        #expect(card.stepChain?.current == 1)
+        #expect(card.stepChain?.style.replaces.contains(.launchReason) == true)
+        let detail = reasons.contains(.metadataChanged) && expected == "New commit" ? "MR title or description changed" : nil
+        #expect(card.stepChain?.style.detail == detail)
+        #expect(phone.presentation?.timelineStyle?.detail == detail)
+        #expect(phone.presentation?.steps == card.stepChain?.labels)
+        #expect(card.reviewLaunchReason(workflows: [], intents: []) == ReviewLaunchReason.message(for: reasons))
+    }
+
+    @Test(arguments: [true, false])
+    func queuedRetryOnlyShowsARecordedChange(_ hasChange: Bool) throws {
+        let model = presentation("review", state: .queued)
+        var job = try #require(model.row.latestJob)
+        job.reviewLaunchReasons = hasChange ? [.automaticRetry, .headChanged] : [.automaticRetry]
+        let row = MergeRequestBoardSnapshot.Row(item: model.row.item, latestJob: job, intents: [])
+        let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let chain = try #require(card.stepChain)
+        #expect(chain.labels == (hasChange
+            ? ["New commit", "Waiting for an agent", "Code review"] : ["Waiting for an agent", "Code review"]))
+        #expect(chain.style.replaces.contains(.launchReason) == hasChange)
+        #expect(chain.style.detail == nil)
+    }
+
     @Test func manualReviewKeepsItsReasonWhenTheCardAndHistoryChange() throws {
         let model = presentation("review", state: .running)
         var job = try #require(model.row.latestJob)
@@ -416,6 +965,9 @@ struct MRProgressPresentationTests {
             allowsRemoval: true, assistantReady: true)
         #expect(card.reviewLaunchReason(workflows: [], intents: [])
             == "Source commit (HEAD) changed · Discussion content changed")
+        #expect(card.stepChain?.labels == ["New commit", "Code review in progress", "Check result"])
+        #expect(card.stepChain?.style.replaces.contains(.launchReason) == true)
+        #expect(card.stepChain?.style.detail == "Discussion content changed")
     }
 
     private func presentation(_ stage: String, state: AssistantJobExecution.State? = nil,

@@ -7,6 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Unreleased
 
 - Stack badges on Mac, iPhone and iPad show your position when the merge order is known. Open the badge to learn how branch targets form a stack and see links to stack members and explicit dependencies, with the current request highlighted.
+- In Reviewing, decisions such as **Review drafts** and **Approve…** appear next to a single headline. The timeline stays visible during automatic work. Open suggestions are marked as non-blocking only when the current review confirms it.
+- Reviewing cards identify whose findings block auto-approval. Click or tap a quoted comment to expand its thread and jump to it in Details. **View thread** opens the original in your browser. Multiple issues show counts by reviewer.
+- In Reviewing, **You approved** appears beside the approval count. The card keeps a short summary of open threads, with yours first. It distinguishes discussions holding up auto-approval from discussions blocking merge.
+- Older iPhones and iPads can still open MR details when the paired Mac shows a timeline or status badges.
+- A card refreshing after a completed review shows **Checking review result** while its discussion data predates that review. Newer changes can still require another review.
+- A review card waiting for a reply to your comment shows how many other threads are open.
+- MR cards on Mac, iPhone and iPad give the current automation step more space in the center. Quieter labels show the previous event and next check when known. Reviews show the change that triggered them, even after a restart. The timeline highlights comments awaiting verification, review and merge decisions, and scheduled retries. Cards show each draft count once and keep specific warnings and reply recipients visible.
 - In Reviewing on Mac, iPhone and iPad, cards with your current approval have a subtle green outline.
 - GitHub refresh diagnostics distinguish PR details, approval and conversation reads. They report pagination failures and identify missing or invalid response fields without including PR links or private draft text.
 - On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.

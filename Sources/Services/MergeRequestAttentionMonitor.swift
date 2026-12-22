@@ -76,6 +76,8 @@ final class MergeRequestAttentionMonitor {
         var discussionReadStartedAt: Date?
         var approvalObservation: ApprovalObservation = .unchecked
         var metApprovalThreshold: AutoApprovalThreshold?
+        /// The discussion read used for the threshold, which can predate the card's read.
+        var metThresholdDiscussionFingerprint: String?
         var remainingApprovalFindings: [ReviewVerdictStore.RemainingFinding] = []
         var catalogIssues: Set<CatalogIssue> = []
         var discussionObservation: DiscussionObservation = .resolved
@@ -1534,6 +1536,7 @@ final class MergeRequestAttentionMonitor {
                         }
                         updated.approvalObservation = .unchecked
                         updated.metApprovalThreshold = nil
+                        updated.metThresholdDiscussionFingerprint = nil
                         updated.remainingApprovalFindings = []
                         if drafts?.isEmpty == true, !item.isAuthored,
                            let request = item.mergeRequest,
@@ -1580,6 +1583,8 @@ final class MergeRequestAttentionMonitor {
                                 findingBlock: findingBlock)
                             if classifiedReviewAllowsApproval, let verdict = authenticatedVerdict, let discussions = check.discussions {
                                 updated.metApprovalThreshold = approvalThreshold
+                                updated.metThresholdDiscussionFingerprint = ReviewVerdict.fingerprint(
+                                    GitLabMergeRequestDiscussion.activeForReview(discussions))
                                 updated.remainingApprovalFindings = await ReviewVerdictStore.remainingFindings(verdict,
                                     discussions: discussions, in: verdictDirectory)
                             }
@@ -2378,12 +2383,29 @@ final class MergeRequestAttentionMonitor {
               let fingerprint = ReviewVerdict.fingerprint(GitLabMergeRequestDiscussion.activeForReview(discussions)) else { return nil }
         let blockers = ReviewVerdictStore.remainingFindings(verdict, discussions: discussions, in: directory)
             .filter { !$0.level.allows(threshold) }
-        guard let first = blockers.first else { return nil }
-        let reviewer: GitLabWorkflowUser? = if blockers.count == 1, let noteID = first.noteID {
-            discussions.lazy.compactMap(\.reviewRoot).first { $0.id == noteID }?.author
-        } else { nil }
-        return .init(reviewerName: reviewer.map { PersonIdentity(name: $0.name, username: $0.username) }?.messageName,
-                     activeDiscussionFingerprint: fingerprint)
+        guard !blockers.isEmpty else { return nil }
+        let roots = Dictionary(discussions.compactMap(\.reviewRoot).compactMap { note in
+            note.id.map { ($0, note) }
+        }, uniquingKeysWith: { first, _ in first })
+        // A thread can carry several levels. Count it once and attribute it to the
+        // person who raised the finding, even when the viewer wrote the last reply.
+        var seen = Set<Int>()
+        let issues = blockers.compactMap { finding -> ApprovalFindingBlock.Issue? in
+            guard let id = finding.noteID, id > 0, let root = roots[id] else {
+                return .init(owner: .unknown, noteID: nil, excerpt: nil)
+            }
+            guard seen.insert(id).inserted else { return nil }
+            let owner: ApprovalFindingBlock.Issue.Owner
+            if let author = root.author, author.id == user.id {
+                owner = .viewer
+            } else if let author = root.author, author.id > 0, let name = author.person.messageName {
+                owner = .reviewer(id: author.id, name: name)
+            } else {
+                owner = .unknown
+            }
+            return .init(owner: owner, noteID: id, excerpt: ApprovalFindingBlock.excerpt(from: root.body))
+        }
+        return .init(issues: issues, activeDiscussionFingerprint: fingerprint)
     }
 
     private nonisolated static func approvalCheck(

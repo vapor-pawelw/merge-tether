@@ -14,8 +14,11 @@ struct CommandCenterMRCard: View {
 
     var body: some View {
         let presentation = MRCardPresentation(row: row, monitor: monitor, allowsRemoval: allowsRemoval)
+        let decisions = BusinessDecisionPresentation(row: row, monitor: monitor)
         CommandCenterMRCardContent(row: row, monitor: monitor, allowsRemoval: allowsRemoval, moveButtons: moveButtons,
             onAttention: onAttention, onDetails: onDetails, onActivate: activate, isNewReview: isNewReview,
+            decisions: decisions, focus: presentation.boardFocus(held: decisions.primary?.holdsWork == true
+                || decisions.replaces(presentation.humanAction)),
             presentation: presentation, policy: MREffectivePolicySummary.presentation(for: presentation, monitor: monitor))
     }
 
@@ -59,11 +62,18 @@ private struct CommandCenterMRCardContent: View {
     private var scopeTarget: MRAutomationScope.Target? {
         monitor.scopeTarget(projectID: item.id.projectID, iid: item.id.iid, url: item.url)
     }
+    let decisions: BusinessDecisionPresentation
+    let focus: MRCardPresentation.BoardFocus
+    private var chain: MRCardPresentation.StepChain? { focus.chain }
+    private var reviewSummary: RemoteReviewSummary? { focus.summary }
     let presentation: MRCardPresentation
     let policy: MREffectivePolicySummary.Presentation
     private var busy: Bool { presentation.busy }
     private var humanAction: MRHumanAction? { presentation.humanAction }
-    private var decisions: BusinessDecisionPresentation { .init(row: row, monitor: monitor) }
+    private var covered: [RemoteCardStepStyle.Element] { chain?.style.replaces ?? [] }
+    private var coveredBlockers: [ManualMergeBlocker] {
+        presentation.explainedBlockers(chain?.style) + (shownRequirements?.coveredBlockers.map(ManualMergeBlocker.prerequisite) ?? [])
+    }
 
     private var contentOpacity: Double { isDraft ? 0.5 : 1 }
     private var showsInlineHide: Bool { isNewReview && row.waitsForReviewStart && reviewingContext.nextStep == .runReview }
@@ -78,61 +88,25 @@ private struct CommandCenterMRCardContent: View {
                     actionsBlocked: presentation.actionsBlocked || isStarting || finishingCommentReview,
                     projectedControls: presentation.mergeControls,
                     onReviewFeedback: { openAttention(.feedback) },
-                    showsExplanations: false, showsRecoveryActions: false,
+                    showsExplanations: false, showsReplySources: !coveredBlockers.contains(.feedback(.reply)),
+                    showsRecoveryActions: false,
                     showsMergeAction: presentation.boardPrimary == .merge, textFont: .callout,
-                    coveredBlockers: shownRequirements?.coveredBlockers ?? [],
+                    coveredBlockers: coveredBlockers,
                     hidesBlockedActions: presentation.working, highlightedSubmission: presentation.mergeStage?.submission,
-                    statusTopPadding: humanAction == nil ? 0 : 8, statusOpacity: contentOpacity,
+                    statusTopPadding: humanAction == nil || covered.contains(.attention) ? 0 : 8, statusOpacity: contentOpacity,
                     statusLayout: MRCardStatusLayout(heading: cardHeading, status: cardStatus.opacity(contentOpacity)),
                     assignmentClaim: presentation.boardPrimary == .claim ? presentation.assignmentClaimRequest : nil,
                     statusTrailer: { mergeActionStatus }) { _ in
-                    if isNewReview && !showsInlineHide {
-                        Button(action: markReviewSeen) {
-                            Label { Text(.Board.boardReviewAssignmentSeen) } icon: { Image(systemName: "checkmark") }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                    if presentation.showsRunAlongsideRetry {
-                        Button { openAttention(.assistantRuns) } label: { Text(.MRHumanAction.mrHumanActionActionReviewRun) }
-                            .buttonStyle(.plain)
-                    }
-                    Spacer(minLength: 6)
-                    if let pendingPrimary {
-                        primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
-                    } else {
-                        if !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
-                            primaryAction
-                        }
-                        if presentation.showsManualApprovalShortcut,
-                           let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
-                           approval.change == .approve {
-                            Button { markReviewSeen(); pendingApproval = approval } label: { Text(approval.change.title) }
-                                .buttonStyle(.bordered).disabled(isStarting || finishingCommentReview || approval.isBusy)
-                        }
-                    }
-                    if showsInlineHide {
-                        Button {
-                            hideBoardMergeRequest(row.displayItem, monitor: monitor)
-                        } label: { Text(.Board.boardReviewAssignmentHide) }
-                        .buttonStyle(.plain)
-                        if let request = row.displayRequest {
-                            LeaveReviewButton(request: request, monitor: monitor, inline: true)
-                        }
-                    }
-                    if presentation.showsAdditionalCommentReview || finishingCommentReview {
-                        Button {
-                            markReviewSeen()
-                            guard confirmCommentReview(item) else { return }
-                            finishingCommentReview = true
-                            Task {
-                                defer { finishingCommentReview = false }
-                                await monitor.attention.finishCommentReview(item)
+                    if inlineChips {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) { statusChips.opacity(contentOpacity); footerActions }
+                            VStack(alignment: .leading, spacing: 8) {
+                                statusChips.opacity(contentOpacity)
+                                HStack(spacing: 8) { footerActions }
                             }
-                        } label: {
-                            MRActionProgressLabel(working: finishingCommentReview) { Text(item.commentReviewTitle) }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(isStarting || finishingCommentReview || presentation.actionsBlocked || !presentation.confirmationOffers.finishCommentReview)
+                    } else {
+                        footerActions
                     }
                 }
             } else {
@@ -204,7 +178,7 @@ private struct CommandCenterMRCardContent: View {
             if finishedState != nil {
                 FinishedMergeRequestStatus(item: row.displayItem, monitor: monitor)
             } else {
-                if let stage = presentation.mergeStage {
+                if let stage = presentation.mergeStage, !covered.contains(.mergeStage) {
                     MRMergeStageBanner(stage: stage)
                 }
                 if isNewReview, let scopeTarget,
@@ -219,6 +193,21 @@ private struct CommandCenterMRCardContent: View {
                     .font(.subheadline)
                 }
                 BusinessDecisionPanel(presentation: decisions, monitor: monitor)
+                if let reviewSummary {
+                    MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL,
+                        onOpenQuote: { openAttention(.reviewComment(noteID: $0)) }) {
+                        if reviewSummary.kind == .blocker {
+                            Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }
+                                .buttonStyle(.bordered)
+                        } else if let pendingPrimary {
+                            primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
+                        } else if let label = presentation.reviewDecisionLabel {
+                            primary(label) { openAttention(.drafts) }
+                        } else {
+                            primaryAction
+                        }
+                    }
+                }
                 attentionAndDrafts
                 if let retryError {
                     Label { Text(verbatim: retryError) } icon: {
@@ -240,7 +229,7 @@ private struct CommandCenterMRCardContent: View {
                 }
                 if let job = row.latestJob { AssistantJobPreflightNotice(jobID: job.id, monitor: monitor) }
                 MRAutomaticRetryNotices(messages: presentation.retryNotices)
-                if showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored) {
+                if reviewSummary == nil && !covered.contains(.status) && (showsWorkingStatus || presentation.refreshFailed || humanAction != nil || neutralStatus != nil || (isDraft && item.isAuthored)) {
                     Group {
                         if showsWorkingStatus {
                             if let status = presentation.status {
@@ -262,7 +251,7 @@ private struct CommandCenterMRCardContent: View {
                             .font(.callout)
                         } else if let message = presentation.statusPeopleMessage {
                             PeopleMessageLabel(message: message)
-                                .font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary)
+                                .font(.callout).foregroundStyle(isMuted || presentation.showsReviewApprovalOutline ? Color.secondary : Color.primary)
                         } else if humanAction == nil, let status = neutralStatus {
                             Text(status).font(.callout).foregroundStyle(isMuted ? Color.secondary : Color.primary).lineLimit(2)
                                 .help(Text(reviewingContext.presenceMessage)
@@ -271,9 +260,19 @@ private struct CommandCenterMRCardContent: View {
                     }
                     .font(.caption).foregroundStyle(.secondary)
                 }
-                if let chain = presentation.stepChain {
-                    BoardStepChain(steps: chain.steps.map { String(localized: $0) }, current: chain.current)
-                } else if let nextStep = presentation.cardNextStep {
+                if let chain {
+                    MRCardTimeline(steps: chain.labels, current: chain.current, style: chain.style,
+                                   startedAt: presentation.activityStartedAt)
+                    if showsWorkingStatus, !covered.contains(.launchReason),
+                       let reason = presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
+                                                                    intents: monitor.settings.mrActionIntents) {
+                        Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if chain.style.showsNextStep == true, let reason = presentation.cardNextStep {
+                        Text(verbatim: reason).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if reviewSummary == nil, decisions.primary?.holdsWork != true, let nextStep = presentation.cardNextStep {
                     let explainsStatus = neutralStatus != nil && presentation.nextStepExplainsReviewStatus
                     Text(verbatim: nextStep)
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -286,17 +285,16 @@ private struct CommandCenterMRCardContent: View {
     }
 
     @ViewBuilder private var attentionAndDrafts: some View {
-        let drafts = presentation.working ? nil : MRPendingDraftsSummary(item: item)
         if !item.drafts.isEmpty && !monitor.attention.draftWorkerIDs(for: item.id).isEmpty {
             DraftPreparationWarning()
         }
-        if humanAction != nil && !decisions.replaces(humanAction) {
+        if reviewSummary == nil && humanAction != nil && !decisions.replaces(humanAction) && !covered.contains(.attention) {
             MergeRequestAttentionCallout(message: presentation.message)
                 .font(.callout.weight(.medium))
                 .lineLimit(3)
                 .help(Text(verbatim: presentation.message))
         }
-        if let drafts {
+        if let drafts = focus.pendingDrafts {
             Label {
                 Group {
                     if let message = drafts.peopleMessage { PeopleMessageLabel(message: message) }
@@ -308,20 +306,77 @@ private struct CommandCenterMRCardContent: View {
             .font(.callout)
             .fixedSize(horizontal: false, vertical: true)
             .labelStyle(BoardCardStatusLabelStyle())
-            .layoutValue(key: MRCardContentSpacing.self, value: humanAction != nil ? 16 : 8)
+            .layoutValue(key: MRCardContentSpacing.self, value: 8)
+        }
+    }
+
+    @ViewBuilder private var footerActions: some View {
+        if isNewReview && !showsInlineHide {
+            Button(action: markReviewSeen) {
+                Label { Text(.Board.boardReviewAssignmentSeen) } icon: { Image(systemName: "checkmark") }
+            }
+            .buttonStyle(.bordered)
+        }
+        if presentation.showsRunAlongsideRetry {
+            Button { openAttention(.assistantRuns) } label: { Text(.MRHumanAction.mrHumanActionActionReviewRun) }
+                .buttonStyle(.plain)
+        }
+        Spacer(minLength: 6)
+        if reviewSummary == nil {
+            if let pendingPrimary {
+                primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
+            } else if !decisions.replaces(humanAction) && !(presentation.boardPrimary == .feedback && !decisions.pending.isEmpty) {
+                primaryAction
+            }
+            if pendingPrimary == nil, presentation.showsManualApprovalShortcut,
+               let approval = BoardApprovalProgressBadge.Action(row: row, monitor: monitor),
+               approval.change == .approve {
+                Button { markReviewSeen(); pendingApproval = approval } label: { Text(approval.change.title) }
+                    .buttonStyle(.bordered).disabled(isStarting || finishingCommentReview || approval.isBusy)
+            }
+        }
+        if showsInlineHide {
+            Button {
+                hideBoardMergeRequest(row.displayItem, monitor: monitor)
+            } label: { Text(.Board.boardReviewAssignmentHide) }
+            .buttonStyle(.plain)
+            if let request = row.displayRequest {
+                LeaveReviewButton(request: request, monitor: monitor, inline: true)
+            }
+        }
+        if presentation.showsAdditionalCommentReview || finishingCommentReview {
+            Button {
+                markReviewSeen()
+                guard confirmCommentReview(item) else { return }
+                finishingCommentReview = true
+                Task {
+                    defer { finishingCommentReview = false }
+                    await monitor.attention.finishCommentReview(item)
+                }
+            } label: {
+                MRActionProgressLabel(working: finishingCommentReview) { Text(item.commentReviewTitle) }
+            }
+            .buttonStyle(.bordered)
+            .disabled(isStarting || finishingCommentReview || presentation.actionsBlocked || !presentation.confirmationOffers.finishCommentReview)
+        }
+    }
+
+    private var inlineChips: Bool { chain != nil && !chips.isEmpty && presentation.boardPrimary != .merge }
+
+    private var statusChips: some View {
+        StatusFlowLayout(spacing: 5) {
+            ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
+                BoardStatusChip(title: chip.title, symbol: chip.symbol)
+            }
         }
     }
 
     @ViewBuilder private var mergeActionStatus: some View {
-        if chips.isEmpty {
+        if chips.isEmpty || inlineChips {
             automationHolds
         } else {
             VStack(alignment: .leading, spacing: 5) {
-                StatusFlowLayout(spacing: 5) {
-                    ForEach(Array(chips.enumerated()), id: \.offset) { _, chip in
-                        BoardStatusChip(title: chip.title, symbol: chip.symbol)
-                    }
-                }
+                statusChips
                 automationHolds
             }
         }
@@ -358,6 +413,7 @@ private struct CommandCenterMRCardContent: View {
             if finishedState == nil {
                 BoardMRApprovalBadge(row: row, monitor: monitor)
                     .fixedSize(horizontal: true, vertical: false)
+                if presentation.showsReviewApprovalOutline && !isNewReview { ViewerApprovalLabel() }
             }
             if !issues.isEmpty {
                 MRIssueTag(issues: issues, mergeRequestURL: row.displayURL)
@@ -624,7 +680,7 @@ private struct CommandCenterMRCardContent: View {
             reviewAssignment: allowsRemoval ? row.displayRequest : nil)
     }
 
-    private var chips: [MRCardPresentation.Chip] { presentation.chips }
+    private var chips: [MRCardPresentation.Chip] { presentation.chips(for: chain?.style) }
 
 }
 
@@ -840,29 +896,6 @@ struct BoardWaitingRequirements: View {
                 BoardRequirementLine(text: line, isMuted: isMuted)
             }
         }
-    }
-}
-
-/// The automation order with the current step emphasised and later steps dimmed.
-struct BoardStepChain: View {
-    let steps: [String]
-    let current: Int
-
-    var body: some View {
-        StatusFlowLayout(spacing: 4) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(spacing: 4) {
-                    if index > 0 { Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary) }
-                    Text(verbatim: step)
-                        .fontWeight(index == current ? .semibold : .regular)
-                        .foregroundStyle(index == current ? AnyShapeStyle(.primary)
-                            : index < current ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
-                }
-            }
-        }
-        .font(.subheadline)
-        .help(Text(.CommentReview.commentReviewStepsHelp))
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -23,6 +23,17 @@ import Testing
         return card
     }
 
+    @Test(arguments: [RemoteReviewSummary.Kind.action, .blocker, .context])
+    func compactReviewCopyKeepsTheFullExplanationInDetails(_ kind: RemoteReviewSummary.Kind) throws {
+        var card = card(detail: "Review", status: "Open thread", next: "View discussions")
+        card.presentation?.reviewSummary = .init(kind: kind, title: "Headline", context: "Explanation")
+        let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(phone.boardStatus == nil && phone.boardNextStep == nil)
+        #expect(phone.visibleStatus == "Open thread" && phone.visibleNextStep == "View discussions")
+        card.presentation?.reviewSummary = nil
+        #expect(card.boardStatus == "Open thread" && card.boardNextStep == "View discussions")
+    }
+
     @Test func aStatusRepeatingTheExplanationIsShownOnce() {
         let repeated = card(detail: "Awaiting required approvals", status: "Awaiting required approvals.", next: nil)
         #expect(repeated.visibleStatus == nil)

@@ -3,6 +3,97 @@ import Testing
 @testable import MergeTetherRemote
 
 @Suite struct CardPresentationTests {
+    @Test func oldTimelineTitlesStillNeedTheirStatusBadge() throws {
+        let legacy = #"{"phase":"waiting","badge":"Waiting","replaces":["status"]}"#
+        let existing = try JSONDecoder().decode(RemoteCardStepStyle.self, from: Data(legacy.utf8))
+        #expect(existing.titleIncludesStatus == nil)
+        #expect(existing.detail == nil)
+        let updated = RemoteCardStepStyle(phase: .waiting, badge: "Waiting", replaces: [.status], titleIncludesStatus: true)
+        let decoded = try JSONDecoder().decode(RemoteCardStepStyle.self, from: JSONEncoder().encode(updated))
+        #expect(decoded.titleIncludesStatus == true)
+        #expect(decoded.badge == existing.badge)
+    }
+
+    @Test func timelineKeepsSecondaryContextSeparateFromTheFullExplanation() throws {
+        let style = RemoteCardStepStyle(phase: .active, badge: "Codex", replaces: [.status, .launchReason],
+                                        detail: "Discussion content changed")
+        let decoded = try JSONDecoder().decode(RemoteCardStepStyle.self, from: JSONEncoder().encode(style))
+        #expect(decoded == style)
+        #expect(decoded.detail == "Discussion content changed")
+    }
+
+    @Test func aFailedPreviousStepCanReplaceItsOwnChipWithoutLosingDetails() throws {
+        let json = """
+        {"repository":"app","working":false,"chips":[
+          {"title":"Conflict","symbol":"arrow.triangle.branch","timelineFailure":"conflict"},
+          {"title":"In train","symbol":"arrow.triangle.branch"}],
+         "steps":["Merge conflict","Review issue"],"currentStep":1,
+         "stepStyle":{"phase":"action","badge":"Your turn","replaces":["attention"],"previousFailure":"conflict"}}
+        """
+        var text = try JSONDecoder().decode(RemoteCardText.self, from: Data(json.utf8))
+        #expect(text.boardChips.map(\.title) == ["In train"])
+        #expect(text.chips.count == 2)
+        text.currentStep = nil
+        #expect(text.boardChips.count == 2)
+    }
+
+    @Test func aManualReviewCanKeepAdditionalReasonsAlongsideTheTimeline() throws {
+        var card = RemoteCard(id: "mr:1:2", title: "Test", project: "example/app", url: nil,
+            presentation: .init(repository: "app", nextStep: "Review requested by Alex", working: false,
+                                steps: ["Code review", "Check result"], currentStep: 0))
+        let json = #"{"phase":"action","badge":"Your turn","replaces":["status"],"showsNextStep":true}"#
+        card.presentation?.stepStyle = try JSONDecoder().decode(RemoteCardStepStyle.self, from: Data(json.utf8))
+        #expect(card.boardNextStep == "Review requested by Alex")
+        #expect(card.visibleNextStep == card.boardNextStep)
+    }
+
+    @Test func timelineOnlyCompactsAnIntactBoardCardAndKeepsDetailsAndActions() throws {
+        var card = RemoteCard(id: "mr:1:2", title: "Test", project: "example/app", url: nil,
+            actions: [.init(id: "stop", kind: .stopJob, token: "task")],
+            presentation: .init(repository: "app", status: "Reviewing", nextStep: "Check result",
+                                working: true, steps: ["Review", "Check result"], currentStep: 0))
+        let legacy = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(legacy.presentation?.stepStyle == nil)
+        #expect(legacy.boardStatus == "Reviewing")
+        card.presentation?.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
+        let copy = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(copy == card)
+        #expect(copy.boardStatus == nil)
+        #expect(copy.boardNextStep == nil)
+        #expect(copy.visibleStatus == "Reviewing")
+        #expect(copy.visibleNextStep == "Check result")
+        #expect(copy.detailContextDigest == legacy.detailContextDigest)
+        #expect(copy.actions == legacy.actions)
+
+        card.presentation?.currentStep = 7
+        #expect(card.boardStatus == "Reviewing")
+        card.presentation?.steps = nil
+        #expect(card.boardNextStep == "Check result")
+    }
+
+    @Test func aSecondMergeRequirementCannotBeHiddenByTheReviewTimeline() {
+        var text = RemoteCardText(repository: "app", requirements: ["Waiting for a reviewer"],
+                                  steps: ["Waiting for a reviewer", "Check merge"], currentStep: 0)
+        text.stepStyle = .init(phase: .waiting, badge: "Waiting", replaces: [.status, .requirements])
+        #expect(text.timelineStyle != nil)
+        text.requirements?.append("Check merge permissions")
+        #expect(text.timelineStyle == nil)
+    }
+
+    @Test func onlyTheCompactTimelineCanReplaceACorrespondingChip() throws {
+        let failed = RemoteCardChip(title: "CI failed", symbol: "xmark.circle", timelineElement: .pipeline)
+        let independent = RemoteCardChip(title: "Conflict", symbol: "arrow.triangle.branch")
+        var text = RemoteCardText(repository: "app", chips: [failed, independent],
+                                  steps: ["Pipeline failed", "Investigate failure"], currentStep: 0)
+        #expect(text.boardChips == text.chips)
+        text.stepStyle = .init(phase: .failed, badge: "CI", replaces: [.attention, .pipeline])
+        let copy = try JSONDecoder().decode(RemoteCardText.self, from: JSONEncoder().encode(text))
+        #expect(copy.chips == [failed, independent])
+        #expect(copy.boardChips == [independent])
+        text.steps = nil
+        #expect(text.boardChips == text.chips)
+    }
+
     @Test func boardAvatarsPrioritizeVisibleAuthorsAndIncludeOnlyAssigneesFromHiddenCards() throws {
         let urls = try (1...10).map { try #require(URL(string: "https://gitlab.example.org/avatar/\($0)")) }
         func person(_ index: Int) -> RemotePerson { .init(name: "User", username: nil, avatarURL: urls[index]) }
@@ -290,6 +381,27 @@ import Testing
         #expect(selection.needsDetails == [.feedback, .assistantRuns, .discussions].contains(destination))
         #expect(RemoteCardSelection(card: card).destination == .overview)
         #expect(selection.action(in: card) == nil)
+    }
+
+    @Test func tappingAQuoteFindsItsOriginalThreadAfterDetailsArrive() {
+        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "g/p", url: nil)
+        card.presentation = .init(repository: "g/p")
+        card.presentation?.reviewSummary = .init(kind: .blocker, title: "Finding", detail: "Please check",
+                                                 detailIsQuote: true, noteID: 42)
+        let selection = RemoteCardSelection(card: card, quotedNoteID: 42)
+        #expect(selection.destination == .discussions && selection.needsDetails)
+        #expect(selection.cta == nil && selection.action(in: card) == nil)
+        #expect(selection.quotedThreadID(in: nil) == nil)
+        let other = RemoteDetailThread(id: "other", state: .open, notes: [.init(id: "1", body: "Please check")])
+        let thread = RemoteDetailThread(id: "target", state: .resolved,
+            notes: [.init(id: "42", body: "Edited"), .init(id: "43", body: "Done")])
+        #expect(selection.quotedThreadID(in: [other]) == nil)
+        #expect(selection.quotedThreadID(in: [other, thread]) == "target")
+        #expect(selection.quotedThreadID(in: [thread, thread]) == nil)
+        #expect(RemoteCardSelection(card: card).destination == .overview)
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 43).quotedNoteID == nil)
+        card.presentation?.reviewSummary = .init(kind: .blocker, title: "Hold", detail: "1 open thread", noteID: 42)
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 42).quotedNoteID == nil)
     }
 
     @Test(arguments: ["unchanged", "head", "token", "missing", "unrelated"])

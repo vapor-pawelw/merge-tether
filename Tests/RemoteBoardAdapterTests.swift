@@ -4,6 +4,58 @@ import MergeTetherRemote
 @testable import MergeTether
 
 @MainActor @Suite struct RemoteBoardAdapterTests {
+    @Test(arguments: ["publication", "unchecked", "paused", "duplicate", "mixed", "recipient"])
+    func draftAttentionShowsEachCountOnceWithoutHidingRecipientsOrWarnings(_ scenario: String) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, drafts: attentionFixtureDrafts(4), mergeRequest: request)
+        if scenario == "unchecked" { item.requiresDiscussionRecheck = true }
+        if scenario == "recipient" || scenario == "duplicate" {
+            item.drafts[0] = .init(id: 1, authorID: 3, note: "Reply", discussionID: "thread", position: nil)
+            if scenario == "recipient" {
+                item.replyRecipients = ["thread": [.init(name: "Alex Example", username: "alex")]]
+            } else {
+                item.drafts = [item.drafts[0]]
+                item.rememberPublishedReply(item.drafts[0])
+            }
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: true))
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row), allowsRemoval: true,
+            assistantReady: true, automaticallyPublishedDraftIDs: scenario == "mixed" ? [1] : [],
+            timelinePolicy: .init(enabled: scenario != "paused"))
+        let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+        let text = try #require(card.presentation)
+        #expect(card.needsAttention == true)
+        #expect(card.detail == model.message)
+        #expect(text.steps == nil && text.stepStyle == nil)
+        #expect(text.reviewSummary?.kind == .action)
+        if scenario == "mixed" {
+            #expect(text.reviewSummary?.title == "3 drafts need your decision")
+            #expect(text.pendingDrafts == "4 unpublished drafts")
+        } else if scenario == "recipient" {
+            #expect(text.pendingDraftsPeopleMessage?.people.first?.username == "alex")
+            #expect(text.pendingDrafts?.contains("Alex Example") == true)
+            #expect(text.pendingDrafts?.contains("4") == false)
+        } else {
+            #expect(text.pendingDrafts == nil)
+        }
+        if scenario == "unchecked" {
+            #expect(card.detail == "4 comments still need verification before automatic publication.")
+            #expect(text.reviewSummary?.title == "4 comments need verification")
+            #expect(text.nextStep == nil)
+            #expect(!card.actions.contains { $0.kind == .publish })
+        }
+        if scenario == "duplicate" {
+            #expect(text.reviewSummary?.title == "1 duplicate draft")
+            #expect(text.reviewSummary?.context == "Reply published")
+            #expect(!card.actions.contains { $0.kind == .publish })
+        }
+        if scenario == "paused" {
+            #expect(text.steps == nil && text.nextStep == nil)
+        }
+    }
+
     @Test(arguments: ["ready", "quickAction", "unchecked", "duplicate", "refresh", "neutral"])
     func phoneUsesMacCardActivityAndDraftOffer(_ scenario: String) throws {
         let request = try MRDependencyPresentationTests().request(2, project: 1)

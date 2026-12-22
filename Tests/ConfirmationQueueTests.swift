@@ -3771,6 +3771,22 @@ import MergeTetherRemote
         #expect(harness.log("approve.log").isEmpty)
         // Waiting on others is not something the user has to confirm.
         #expect(harness.monitor.currentItems.isEmpty)
+        let item = try #require(harness.monitor.currentOpenItems.first)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            attentionPresentation: .init(evidence: item, humanActionRequired: false))
+        func model(approval: Bool) -> MRCardPresentation {
+            .init(row: row, reviewingContext: ReviewingContext(row: row, viewerUsername: "me"),
+                  allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: approval))
+        }
+        let active = model(approval: true)
+        let focus = active.boardFocus()
+        #expect(focus.summary?.title == "Open discussions block auto-approval")
+        #expect(focus.summary?.kind == .blocker && focus.summary?.noteID == 40)
+        #expect(focus.summary?.detail == "1 open thread")
+        #expect(focus.summary?.detailIsQuote != true)
+        #expect(focus.chain == nil && active.humanAction == nil)
+        #expect(active.boardPrimary == .workflow)
+        #expect(model(approval: false).boardFocus().summary == nil)
 
         // Another reviewer's thread gets resolved without our action.
         try harness.write("discussions.json", othersThread.replacingOccurrences(of: "\"resolved\":false", with: "\"resolved\":true"))
@@ -3846,6 +3862,70 @@ import MergeTetherRemote
         }
     }
 
+    @Test(arguments: ["own", "other", "mixed", "general"])
+    func reviewCardExplainsOnlyTheCurrentFindingsAboveTheApprovalThreshold(_ scenario: String) async throws {
+        let harness = try makeHarness(assistantWorked: true)
+        defer { harness.cleanUp() }
+        harness.settings.automation.autoApprovalThreshold = .noMajorIssues
+        let threads = #"""
+        [
+            {"id":"mine","notes":[{"id":10,"author":{"id":3,"username":"me"},"system":false,"body":"**Wpływ:** 🟠 średni  \n**Ryzyko wystąpienia:** 🧩 edge case\n\n**Problem:**  \nPonowne wywołanie `submit()` może **powielić zamówienie**.\n\n**Propozycja zmiany:**  \nMożna dodać blokadę.","resolvable":true,"resolved":false}]},
+            {"id":"also-mine","notes":[{"id":20,"author":{"id":3,"username":"me"},"system":false,"body":"Missing rollback","resolvable":true,"resolved":false}]},
+            {"id":"other","notes":[{"id":30,"author":{"id":8,"username":"reviewer","name":"Reviewer"},"system":false,"body":"Concurrent requests can duplicate the refund.","resolvable":true,"resolved":false}]},
+            {"id":"cosmetic","notes":[{"id":40,"author":{"id":8,"username":"reviewer","name":"Reviewer"},"system":false,"body":"Optional cleanup","resolvable":true,"resolved":false}]},
+            {"id":"done","notes":[{"id":50,"author":{"id":8,"username":"reviewer"},"system":false,"body":"Resolved","resolvable":true,"resolved":true}]}
+        ]
+        """#
+        try harness.write("discussions.json", threads)
+        try harness.write("approvals.json", #"{"approvals_required":2,"approvals_left":2,"approved_by":[],"user_can_approve":true}"#)
+        try harness.recordVerdict("classified_findings", head: head, findingLevels: [
+            "10": ["own", "mixed"].contains(scenario) ? "major" : "none",
+            "20": scenario == "mixed" ? "major" : "none",
+            "30": ["other", "mixed"].contains(scenario) ? "major" : "minor_code",
+            "40": "non_code", "50": "major"
+        ], generalFindingLevel: scenario == "general" ? "major" : "none")
+        try await harness.poll()
+        var observed = try #require(harness.monitor.currentOpenItems.first)
+        func projection() throws -> RemoteCard {
+            let row = MergeRequestBoardSnapshot.Row(item: observed, latestJob: nil, intents: [])
+            let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row, viewerUsername: "me"),
+                allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: true))
+            let card = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(observed, account: "me@host"), model: model)
+            return try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        }
+        let card = try projection()
+        #expect(card.needsAttention == false)
+        #expect(card.presentation?.steps == nil)
+        #expect(harness.log("approve.log").isEmpty)
+        let summary = try #require(card.presentation?.reviewSummary)
+        #expect(summary.kind == .blocker)
+        #expect((summary.detailIsQuote == true) == ["own", "other"].contains(scenario))
+        #expect(card.boardStatus == nil && card.boardNextStep == nil)
+        #expect(card.visibleNextStep != nil)
+        switch scenario {
+        case "own":
+            #expect(summary.title == "Your finding blocks auto-approval")
+            #expect(summary.detail == "Ponowne wywołanie `submit()` może **powielić zamówienie**.")
+            #expect(summary.context?.contains("2 other open threads") == true)
+            #expect(summary.noteID == 10)
+        case "other":
+            #expect(summary.title == "Reviewer’s finding blocks auto-approval")
+            #expect(summary.detail == "Concurrent requests can duplicate the refund.")
+            #expect(summary.context?.contains("1 other open thread") == true)
+            #expect(summary.noteID == 30)
+        case "mixed":
+            #expect(summary.title == "3 issues block auto-approval")
+            #expect(summary.detail == "2 from you · 1 from Reviewer")
+            #expect(summary.noteID == nil)
+        default:
+            #expect(summary.title == "Review findings block auto-approval")
+            #expect(summary.detail == nil && summary.noteID == nil)
+        }
+        observed.observedActiveDiscussionFingerprint = "another-snapshot"
+        let changed = try projection()
+        #expect(changed.presentation?.reviewSummary == nil)
+    }
+
     @Test(arguments: ["current", "disabled", "edited"])
     func approvalCardIdentifiesTheOtherReviewersThreadAfterYouReply(_ scenario: String) async throws {
         let harness = try makeHarness(assistantWorked: true)
@@ -3863,15 +3943,24 @@ import MergeTetherRemote
         let observed = try #require(harness.monitor.currentOpenItems.first)
         let row = MergeRequestBoardSnapshot.Row(item: observed, latestJob: nil, intents: [])
         let card = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
-            allowsRemoval: true, assistantReady: true)
+            allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: scenario != "disabled"))
         #expect(card.showsManualApprovalShortcut == (scenario == "current"))
+        if scenario == "current" {
+            let summary = try #require(card.boardFocus().summary)
+            #expect(summary.title == "Reviewer’s finding blocks auto-approval")
+            #expect(summary.noteID == 40)
+            #expect(summary.context == "No reply to your comment yet")
+        } else {
+            #expect(card.boardFocus().summary?.kind != .blocker)
+        }
         switch scenario {
         case "current": #expect(card.cardNextStep == "Auto-approval blocked by Reviewer’s finding.")
         case "disabled": #expect(card.cardNextStep == "Watching for updates to open review discussions.")
         default: #expect(card.cardNextStep == "Discussion content changed")
         }
         let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(observed, account: "me@host"), model: card)
-        #expect(phone.boardNextStep == card.cardNextStep)
+        #expect(phone.visibleNextStep == card.cardNextStep)
+        #expect(phone.boardNextStep == (scenario == "disabled" ? card.cardNextStep : nil))
         if scenario != "edited" { #expect(phone.primaryCTA?.destination == .discussions) }
         #expect(harness.monitor.personalApprovalAction(for: row) == .approve)
         #expect(harness.log("approve.log").isEmpty)
@@ -3915,7 +4004,8 @@ import MergeTetherRemote
         let harness = try makeHarness(assistantWorked: true)
         defer { harness.cleanUp() }
         harness.settings.automation.autoApproveEnabled = false
-        try harness.write("discussions.json", othersThread)
+        try harness.write("discussions.json", othersThread.replacingOccurrences(of: #""id":8"#,
+            with: #""id":8,"username":"reviewer","name":"Ola""#))
         try harness.recordVerdict("classified_findings", head: head, findingLevels: ["40": "minor_code"])
 
         try await harness.poll()
@@ -3925,6 +4015,17 @@ import MergeTetherRemote
         #expect(item.metApprovalThreshold == .noMajorIssues)
         #expect(item.remainingApprovalFindings.map(\.noteID) == [40])
         #expect(item.remainingApprovalFindings.map(\.level) == [.minorCode])
+        func summary(for value: MergeRequestAttentionMonitor.Item) -> RemoteReviewSummary? {
+            let row = MergeRequestBoardSnapshot.Row(item: value, latestJob: nil, intents: [],
+                attentionPresentation: .init(evidence: value, humanActionRequired: true))
+            return MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+                allowsRemoval: true, assistantReady: true).boardFocus().summary
+        }
+        #expect(summary(for: item)?.title == "Ready for your approval")
+        #expect(summary(for: item)?.context == "1 open thread from Ola · Non-blocking suggestion")
+        var changed = item
+        changed.observedActiveDiscussionFingerprint = "different"
+        #expect(summary(for: changed) == nil)
         #expect(harness.log("approve.log").isEmpty)
     }
 

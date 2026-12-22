@@ -6,6 +6,26 @@ struct MRDiscussionNavigation: Equatable {
     struct Anchor: Hashable { let threadID: String }
     let anchor: Anchor
     private let requestID = UUID()
+
+    init?(noteID: Int, discussionID: String? = nil, in snapshot: MRDiscussionSnapshot) {
+        guard noteID > 0 else { return nil }
+        let matches = snapshot.threads.filter { thread in
+            if let discussionID, thread.discussionID != discussionID { return false }
+            return thread.notes.contains { $0.id == noteID }
+        }
+        guard matches.count == 1, let thread = matches.first,
+              snapshot.threads.count(where: { $0.id == thread.id }) == 1 else { return nil }
+        anchor = Anchor(threadID: thread.id)
+    }
+
+    /// Long comments can still be formatting after the discussions request finishes.
+    /// The expanded row supplies its anchor only once it is in the scroll view.
+    struct Expanded: PreferenceKey {
+        static let defaultValue: MRDiscussionNavigation? = nil
+        static func reduce(value: inout MRDiscussionNavigation?, nextValue: () -> MRDiscussionNavigation?) {
+            value = value ?? nextValue()
+        }
+    }
 }
 
 /// Conversation context with optional draft selection. Publication stays in the confirmation controls.
@@ -272,6 +292,7 @@ private struct MRDiscussionThreadView: View {
         .onChange(of: navigation, initial: true) { _, request in
             if request != nil { expansion = true }
         }
+        .preference(key: MRDiscussionNavigation.Expanded.self, value: expansion == true ? navigation : nil)
     }
 
     private func origin(of note: GitLabMergeRequestDiscussion.Note) -> MRDiscussionSnapshot.Origin? {

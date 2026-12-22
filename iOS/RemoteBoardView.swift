@@ -425,6 +425,7 @@ struct RemoteCardView: View {
         guard let selection else { return nil }
         return { selection.wrappedValue = .init(card: card, cta: $0) }
     }
+    private var reviewSummary: RemoteReviewSummary? { expanded ? nil : card.presentation?.reviewSummary }
     private var primaryCTA: RemoteCardCTA? { card.primaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var secondaryCTA: RemoteCardCTA? { card.presentation?.secondaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var additionalCTAs: [RemoteCardCTA] { (card.presentation?.additionalCTAs ?? []).filter { !$0.duplicatesCardTap } }
@@ -462,7 +463,7 @@ struct RemoteCardView: View {
         card.actions.first { $0.kind == .personalApprove && $0.label != nil }
     }
     private var hasCardActions: Bool {
-        primaryCTA != nil || secondaryCTA != nil || acknowledgement != nil || inlineApproval != nil
+        (reviewSummary == nil && (primaryCTA != nil || inlineApproval != nil)) || secondaryCTA != nil || acknowledgement != nil
             || !additionalCTAs.isEmpty || card.manualReplyURL != nil || card.businessDecisions != nil
     }
     private var activationTitle: LocalizedStringResource {
@@ -526,8 +527,8 @@ struct RemoteCardView: View {
             Link(destination: url) { Label(.CommentReview.commentReviewOpenFeedback, systemImage: "arrow.up.right.square") }
                 .accessibilityIdentifier("remote.open-feedback.\(card.id)")
         }
-        if let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
-        if let action = inlineApproval {
+        if reviewSummary == nil, let cta = primaryCTA { boardCTA(cta, prominent: isMergeRequestCard) }
+        if reviewSummary == nil, let action = inlineApproval {
             RemotePersonalApprovalControl(card: card, action: action, model: actionsModel,
                                           dismissOnApproval: false, minimumLabelHeight: nil)
         }
@@ -628,6 +629,7 @@ struct RemoteCardView: View {
     private var metadataBadges: some View {
         StatusFlowLayout(spacing: 8, centerRows: true) {
             approvalBadge
+            if showsReviewApprovalOutline { ViewerApprovalLabel() }
             Group {
                 issueBadge
                 if !isDraft { draftBadge }
@@ -758,7 +760,7 @@ struct RemoteCardView: View {
         return status
     }
     private var hasSupportingInformation: Bool {
-        card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
+        reviewSummary != nil || card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
             || card.presentation?.pendingDrafts != nil || (expanded && card.dependencies != nil)
             || card.presentation?.steps?.isEmpty == false || visibleNextStep != nil
             || !(card.presentation?.chips.isEmpty ?? card.drafts.isEmpty)
@@ -767,13 +769,23 @@ struct RemoteCardView: View {
     }
     private var informationRows: some View {
         let status = displayedStatus
+        let timeline = expanded ? nil : card.presentation?.timelineStyle
+        let covered = timeline?.replaces ?? []
         let explanation = status != nil && card.presentation?.nextStepExplainsStatus == true
             && card.presentation?.steps?.isEmpty != false ? visibleNextStep : nil
         return Group {
-            if let stage = statusContext?.mergeStage {
+            if let stage = statusContext?.mergeStage, !covered.contains(.mergeStage) {
                 mergeStage(stage)
             }
-            if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString {
+            if let reviewSummary {
+                MRReviewSummaryView(summary: reviewSummary, requestURL: card.url,
+                    onOpenQuote: { selection?.wrappedValue = .init(card: card, quotedNoteID: $0) }) {
+                    if selection != nil, let cta = primaryCTA {
+                        boardCTA(cta, prominent: reviewSummary.kind == .action)
+                    }
+                }
+                .buttonStyle(.bordered)
+            } else if !card.detail.isEmpty, card.detail != trainConflictURL?.absoluteString, !covered.contains(.attention) {
                 if card.needsAttention == true {
                     MergeRequestAttentionCallout(message: card.detail)
                         .font((expanded ? Font.callout : .subheadline).weight(.medium))
@@ -788,7 +800,7 @@ struct RemoteCardView: View {
                         .modifier(MRDetailStatusCard(isPresented: expanded))
                 }
             }
-            if let requirements = card.presentation?.requirements, !requirements.isEmpty {
+            if let requirements = card.presentation?.requirements, !requirements.isEmpty, !covered.contains(.requirements) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(requirements.enumerated()), id: \.offset) { index, line in
                         if index == 0, let message = requirementPeopleMessage {
@@ -834,13 +846,21 @@ struct RemoteCardView: View {
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
             if expanded, let dependencies = card.dependencies { RemoteMRDependencyRow(dependencies: dependencies) }
-            if let steps = card.presentation?.steps, !steps.isEmpty {
+            if let timeline, let steps = card.presentation?.steps, let current = card.presentation?.currentStep {
+                MRCardTimeline(steps: steps, current: current, style: timeline, startedAt: statusContext?.activityStartedAt)
+                if !covered.contains(.launchReason), let reason = statusContext?.activityDetail {
+                    Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                } else if let visibleNextStep {
+                    nextStepText(visibleNextStep)
+                }
+            } else if card.presentation?.stepStyle == nil, let steps = card.presentation?.steps, !steps.isEmpty {
                 RemoteStepChain(steps: steps, current: card.presentation?.currentStep ?? 0)
                     .font(expanded ? .callout : .caption)
             } else if explanation == nil, let nextStep = visibleNextStep {
                 nextStepText(nextStep)
             }
-            if let chips = card.presentation?.chips {
+            if let presentation = card.presentation {
+                let chips = expanded ? presentation.chips : presentation.boardChips
                 let notices = statusContext?.notices ?? []
                 if !chips.isEmpty || !notices.isEmpty {
                     StatusFlowLayout(spacing: 5) {

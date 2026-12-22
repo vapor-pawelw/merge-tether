@@ -101,6 +101,30 @@ On the Mac, a blocked run can offer an agent-suggested recovery when it has a co
 
 The worker can offer a one-commit hook exception when a local Checkstyle hook is the sole blocker, the repository permits the exception, and each violation was inherited unchanged from either parent of the staged merge. It checks both current branch heads and verifies the exact staged tree. After confirmation, it repeats those checks before committing and uses the existing conflict-push permission.
 
+MR cards on Mac, iPhone and iPad keep the current automation step in the center, even when only one adjacent step is known. Narrow cards and larger text sizes use a vertical layout. A muted green checkmark marks a known earlier event, such as a new commit or a completed review of the current commit. A red cross marks a failure or conflict. A dotted line leads to the next check or a conditional action. **Your turn** means the workflow needs a decision. Idle and finished requests, paused automation, failed refreshes and multiple independent merge requirements keep their individual status or warnings.
+
+The previous step for a review shows the first recorded change or request that triggered it. For example, a review restarted after a new commit still shows **New commit**. Other changes appear below the timeline. Details retain the full launch reason, including retries.
+
+During a refresh, **Checking review result** replaces an earlier **Review required** assessment if the review of this revision finished after the discussion read began. The next assessment determines whether another review is needed. This display state never schedules work or authorizes approval.
+
+The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
+
+On **Reviewing**, a decision takes precedence over the timeline. **Review drafts** opens the drafts for inspection. **Approve…** opens the existing approval controls. Neither shortcut sends anything by itself. A finding can be described as non-blocking only when the current review meets the configured threshold and still covers the discussions on the card.
+
+**You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status. The service can still require discussion resolution before merge, even when the review permits approval.
+
+When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. For one issue, the card quotes up to four lines from the original comment, starting with the problem description when the comment uses a **Problem** field. Click or tap the quote to open Details, expand the thread and scroll to the comment. If the comment is unavailable, Details opens at the discussions section. **View thread** opens the original in your browser.
+
+For multiple issues, the card shows your count first and links to the discussions. Each thread counts once, even if it contains multiple findings. The approval count still opens your personal approval controls.
+
+When a review without classified findings still requires discussion resolution for auto-approval, the card shows **Open discussions block auto-approval**. No reviewer is asked to confirm that wait.
+
+After you approve the current revision, **You approved** appears beside the approval count. The card keeps a short summary of open threads, with yours first. If the service reports that discussions block merge, the card identifies that requirement separately from your approval.
+
+On **Mine**, the timeline can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
+
+When a decision or warning already counts every unpublished draft, the card omits the repeated total. If some drafts qualify for automatic handling, the card can show both the number that need your review and the total. It still names people waiting for a reply.
+
 Reviewing cards show the MR author by display name, the review-request source when known, and participation in your review threads. On Mac, click the author's name or avatar to see their username, then click the preview to open their profile on GitLab or GitHub. Click the repository name to see and copy its full path. Historical replies in resolved threads do not count as pending work. Each card explains the next step and offers an action where needed; queued reviews and verification show automatic progress, while waits on other reviewers remain neutral. Without a recorded request source they say **Tracked for review**; missing discussion data is shown honestly rather than implying a first review. Proposals show the MR author and originating event.
 
 When a current-head review verdict no longer covers the MR title, description or discussion text, the workflow can recheck it once for that evidence context, including after a restart. This uses the existing review-update rule and respects its execution mode and scope. Before starting a queued re-review, MergeTether skips it if an authenticated verdict already covers the current head, target, diff base, title, description and discussion text. Known published private drafts can preserve their review verdict, as can resolution-only updates. Once a fresh review covers the current text, later edits can start a new attempt even if they restore earlier wording.

@@ -5,6 +5,7 @@ struct RemoteMRDetailContent: View {
     let details: RemoteMRDetails
     let card: RemoteCard
     let account: String
+    var initiallyExpandedThreadID: String? = nil
     var personalApproval: RemotePersonalApprovalControl? = nil
     var reviewerEditing: ReviewerEditing? = nil
     var onRefreshActivity: (() -> Void)? = nil
@@ -86,7 +87,8 @@ struct RemoteMRDetailContent: View {
                                 drafts: draftIDs.isEmpty ? [] : card.drafts.filter { draftIDs.contains($0.id) },
                                 draftContexts: details.draftContexts ?? [:], proposalIDs: proposalIDs,
                                 publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin,
-                                onChooseCommentOrigin: onChooseCommentOrigin)
+                                onChooseCommentOrigin: onChooseCommentOrigin, initiallyExpanded: thread.id == initiallyExpandedThreadID)
+                                .id(RemoteDetailAnchor.thread(thread.id))
                         }
                     }
                 } else { unavailable }

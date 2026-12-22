@@ -9,7 +9,10 @@ struct ReviewingActivity: Equatable, Sendable {
     var otherReplyCount = 0
     var isComplete = false
     var otherOpenThreadCount = 0
-    private(set) var hasOwnOpenThread = false
+    private(set) var otherOpenRootIDs: Set<Int> = []
+    private(set) var ownOpenThreadCount = 0
+    var hasOwnOpenThread: Bool { ownOpenThreadCount > 0 }
+    private(set) var openRootIDs: Set<Int> = []
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
     private(set) var otherReplyPeople: [PersonIdentity] = []
@@ -29,10 +32,12 @@ struct ReviewingActivity: Equatable, Sendable {
             let isOpen: (GitLabMergeRequestDiscussion.Note) -> Bool = { $0.resolvable == true && $0.resolved == false }
             if own.contains(where: isOpen) {
                 openThreadCount += 1
+                if let id = discussion.reviewRoot?.id { openRootIDs.insert(id) }
                 openThreadAuthors.append(discussion.reviewRoot?.author)
-                if discussion.reviewRoot?.author?.id == reviewerID { hasOwnOpenThread = true }
+                if discussion.reviewRoot?.author?.id == reviewerID { ownOpenThreadCount += 1 }
             } else if notes.contains(where: isOpen) {
                 otherOpenThreadCount += 1
+                if let id = discussion.reviewRoot?.id { otherOpenRootIDs.insert(id) }
                 otherOpenThreadAuthors.append(discussion.reviewRoot?.author)
             }
             let resolvable = notes.filter { $0.resolvable == true }
@@ -88,15 +93,24 @@ struct ReviewingContext {
         case monitoring, runReview, viewDiscussions, reviewComments, automaticReview, verifying, viewRun, setupAgent
     }
     private enum CompletedReviewApproval {
-        case unknown, waitingForViewer, waitingForRequired, complete
+        case unknown, waitingForViewer, waitingForRequired, waitingAfterApproval, complete
     }
     private(set) var nextStep: NextStep = .viewDiscussions
     private(set) var reviewReasons: [ReviewLaunchReason] = []
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     private(set) var hasCurrentViewerApproval = false
+    private(set) var discussionsBlockMerge = false
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
     var isMonitoringCompletedReview: Bool { status == .reviewCompleted && nextStep == .monitoring }
     var hasCompletedApprovals: Bool { completedReviewApproval == .complete }
+    var awaitingOtherApprovals: Bool { completedReviewApproval == .waitingAfterApproval }
+    /// A separate discussion doesn't change who last spoke in the viewer's own threads.
+    var otherOpenThreadsWhileAwaitingReply: Int? {
+        guard case .openThreads = status, nextStep == .monitoring, let activity, activity.isComplete,
+              activity.hasOwnOpenThread, activity.openThreadPeople.count == 1,
+              activity.authorReplyCount == 0, activity.otherReplyCount == 0 else { return nil }
+        return activity.otherOpenThreadCount
+    }
     var nextStepMessage: LocalizedStringResource {
         switch nextStep {
         case .automaticReview: .ReviewingContext.reviewingAutomatic
@@ -114,6 +128,8 @@ struct ReviewingContext {
                 .AutomationProgress.reviewSkippedDetail
             } else if status == .waitingForReady {
                 .ReviewingContext.reviewingWaitingReadyMessage
+            } else if discussionsBlockMerge && status == .waitingForOtherDiscussions {
+                .ReviewingContext.reviewingDiscussionsBlockMerge
             } else if status == .waitingForOtherDiscussions {
                 .ReviewingContext.reviewingWaitingOtherThreads
             } else if case .openThreads = status {
@@ -121,7 +137,9 @@ struct ReviewingContext {
                     ? .ReviewingContext.reviewingWaitingAuthor : .ReviewingContext.reviewingWatchingOpenDiscussions
             }
             else if completedReviewApproval == .waitingForViewer { .ReviewingContext.reviewingViewerApprovalPending }
-            else if completedReviewApproval == .waitingForRequired { .ReviewingContext.reviewingRequiredApprovalsPending }
+            else if completedReviewApproval == .waitingForRequired || awaitingOtherApprovals {
+                .ReviewingContext.reviewingRequiredApprovalsPending
+            }
             else { .ReviewingContext.reviewingMonitoring }
         }
     }
@@ -157,7 +175,7 @@ struct ReviewingContext {
     var presence: Presence = .tracked
     var status: Status = .activityUnknown
     private let presenceActor: PersonIdentity?
-    private let activity: ReviewingActivity?
+    let activity: ReviewingActivity?
     private var completedReviewApproval: CompletedReviewApproval = .unknown
 
     init(row: MergeRequestBoardSnapshot.Row, workflowState: MergeWorkflowActivityState? = nil,
@@ -276,24 +294,22 @@ struct ReviewingContext {
 
         if nextStep == .runReview, reviewReasons.isEmpty { reviewReasons = [.noVerifiedReview] }
 
-        if nextStep == .monitoring, row.evidenceMatchesCatalogContext, !item.requiresCommentReview,
-           item.reviewingProgress == .current || item.reviewingProgress == .waitingForOtherDiscussions,
-           let block = item.approvalObservation.findingBlock,
-           block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
-            approvalFindingBlock = block
-        }
-
         if row.evidenceMatchesCatalogContext, row.displayRequest?.isOpen == true, !row.waitsForReviewStart,
            item.reviewingProgress == .current,
            case .approved = row.displayItem.approvalProgress?.viewerApproval(
                username: viewerUsername, reviewers: [], isOwnMergeRequest: row.isOwnMergeRequest(viewer: viewerUsername)) {
             hasCurrentViewerApproval = true
+        } else if nextStep == .monitoring, row.evidenceMatchesCatalogContext, !item.requiresCommentReview,
+                  item.reviewingProgress == .current || item.reviewingProgress == .waitingForOtherDiscussions,
+                  let block = item.approvalObservation.findingBlock,
+                  block.activeDiscussionFingerprint == item.observedActiveDiscussionFingerprint {
+            approvalFindingBlock = block
         }
 
+        if row.evidenceMatchesCatalogContext, let request = row.displayRequest, request.isOpen {
+            discussionsBlockMerge = request.blockingDiscussionsResolved == false || request.detailedMergeStatus == .discussionsNotResolved
+        }
         if isMonitoringCompletedReview, row.evidenceMatchesCatalogContext {
-            let discussionsBlockMerge = row.displayRequest.map {
-                $0.blockingDiscussionsResolved == false || $0.detailedMergeStatus == .discussionsNotResolved
-            } == true
             if discussionsBlockMerge, let activity, activity.otherOpenThreadCount > 0 {
                 status = .waitingForOtherDiscussions
             } else if let progress = row.displayItem.approvalProgress {
@@ -306,7 +322,7 @@ struct ReviewingContext {
                                           viewerUsername: String?) -> CompletedReviewApproval {
         if let viewerUsername, !viewerUsername.isEmpty {
             if case .approved = progress.viewerApproval(username: viewerUsername, reviewers: [], isOwnMergeRequest: false) {
-                return progress.isSatisfied ? .complete : .waitingForRequired
+                return progress.isSatisfied ? .complete : .waitingAfterApproval
             }
             if progress.userCanApprove != false, progress.completed == progress.approvedBy.count {
                 return .waitingForViewer

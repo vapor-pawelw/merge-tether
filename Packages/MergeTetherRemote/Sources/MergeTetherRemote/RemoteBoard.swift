@@ -152,7 +152,15 @@ public struct RemoteCardCTA: Codable, Equatable, Sendable {
 public struct RemoteCardChip: Codable, Equatable, Sendable {
     public var title: String
     public var symbol: String
-    public init(title: String, symbol: String) { self.title = title; self.symbol = symbol }
+    public var timelineElement: RemoteCardStepStyle.Element?
+    public var timelineFailure: RemoteCardStepStyle.PreviousFailure?
+    public init(title: String, symbol: String, timelineElement: RemoteCardStepStyle.Element? = nil,
+                timelineFailure: RemoteCardStepStyle.PreviousFailure? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.timelineElement = timelineElement
+        self.timelineFailure = timelineFailure
+    }
 }
 
 public struct RemoteCardStatusContext: Codable, Equatable, Sendable {
@@ -195,6 +203,68 @@ public struct RemotePeopleMessage: Codable, Equatable, Sendable {
     }
 }
 
+/// Optional board presentation. Details and older clients retain the full status and action text.
+public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
+    public enum Phase: String, Codable, Sendable { case active, queued, action, waiting, paused, failed }
+    public enum PreviousFailure: String, Codable, Sendable { case pipeline, conflict, run }
+    public enum Element: String, Codable, Sendable {
+        case status, attention, requirements, mergeStage, pipeline, launchReason
+    }
+
+    public let phase: Phase
+    public let badge: String
+    public let replaces: [Element]
+    // Keep these additive so a paired device can still read older snapshots in either direction.
+    public let previousFailure: PreviousFailure?
+    public let needsVerification: Bool?
+    public let showsNextStep: Bool?
+    /// Only omit the badge text when the host sent a self-contained current step.
+    public let titleIncludesStatus: Bool?
+    /// Board-only context that isn't already in a step. Details retain the full explanation.
+    public let detail: String?
+
+    public init(phase: Phase, badge: String, replaces: [Element], previousFailure: PreviousFailure? = nil,
+                needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
+                detail: String? = nil) {
+        self.phase = phase
+        self.badge = badge
+        self.replaces = replaces
+        self.previousFailure = previousFailure
+        self.needsVerification = needsVerification ? true : nil
+        self.showsNextStep = showsNextStep ? true : nil
+        self.titleIncludesStatus = titleIncludesStatus ? true : nil
+        self.detail = detail
+    }
+
+    public func covers(_ element: Element?, failure: PreviousFailure? = nil) -> Bool {
+        if let failure, failure == previousFailure { return true }
+        return element.map(replaces.contains) == true
+    }
+}
+
+/// Compact board copy. The full status and next step remain available in Details.
+public struct RemoteReviewSummary: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case blocker, action, context }
+    public let kind: Kind
+    public let title: String
+    public let detail: String?
+    /// A note can also be linked from a thread count. Only quoted comments use Markdown.
+    public var detailIsQuote: Bool?
+    public let context: String?
+    /// Only a single, identified thread can be opened directly on the card's own MR.
+    public let noteID: Int?
+
+    public init(kind: Kind, title: String, detail: String? = nil, detailIsQuote: Bool = false,
+                context: String? = nil, noteID: Int? = nil) {
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.detailIsQuote = detailIsQuote ? true : nil
+        self.context = context
+        self.noteID = noteID
+    }
+}
+
 public struct RemoteCardText: Codable, Equatable, Sendable {
     public var author: String?
     /// Optional so older paired installations keep decoding snapshots.
@@ -215,6 +285,7 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     public var reviewCompletionInDetailsOnly: Bool?
     /// The signed-in reviewer has an active approval for the current review context.
     public var reviewApprovedByViewer: Bool?
+    public var reviewSummary: RemoteReviewSummary?
     public var working: Bool
     public var chips: [RemoteCardChip]
     public var secondaryCTA: RemoteCardCTA?
@@ -228,6 +299,7 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     /// The automation order behind `nextStep`, with the current step's index.
     public var steps: [String]?
     public var currentStep: Int?
+    public var stepStyle: RemoteCardStepStyle?
     /// Unpublished drafts and who still has no published reply; older phones ignore it.
     public var pendingDrafts: String?
     public var pendingDraftsPeopleMessage: RemotePeopleMessage?

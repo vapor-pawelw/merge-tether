@@ -253,6 +253,7 @@ struct MRHumanAction {
     }
     private var requiresPublishedReply = false
     private var commentReviewTitle: LocalizedStringResource?
+    private(set) var draftCountInMessage: Int?
     var explanation: String {
         if requiresPublishedReply { return String(localized: .MRHumanAction.mrHumanActionFeedbackReply) }
         let reason = kind == .feedback || retryIntent?.kind == .review ? AgentExplanation.summary(detail) : nil
@@ -364,6 +365,7 @@ struct MRHumanAction {
         if duplicates > 0 {
             self.init(kind: .duplicateDrafts, action: .reviewDrafts, message: duplicates == 1
                 ? .MRHumanAction.mrHumanActionDuplicateDraftSingle : .MRHumanAction.mrHumanActionDuplicateDrafts(duplicates))
+            draftCountInMessage = duplicates
             return
         }
         if count > 0 {
@@ -377,6 +379,7 @@ struct MRHumanAction {
             let reason = unchecked ? nil : Self.replyHoldReason(item)
             self.init(kind: unchecked ? .uncheckedDrafts : .publication, action: .reviewDrafts, message: message,
                       summary: reason.map { String(localized: message) + " · " + $0 })
+            draftCountInMessage = count
             return
         }
         let intent = row.attentionIntents.first { $0.state == .failed && !row.isReconciling($0) }

@@ -10,6 +10,14 @@ final class AssistantAutomaticRetryCoordinator {
     enum LaunchResult { case started(Handoff), deferred, obsolete, failed(String) }
 
     private(set) var pendingPlans: [AssistantAutomaticRetryPolicy.Plan] = []
+    private var scheduledPlans: [UUID: AssistantAutomaticRetryPolicy.Plan] = [:]
+
+    /// Scheduling checks can record a blocked reservation. Never run them from a board view.
+    func scheduledPlan(for job: Handoff) -> AssistantAutomaticRetryPolicy.Plan? {
+        guard let plan = scheduledPlans[job.id], plan.target == target(job), plan.dueAt > now(),
+              settings.automaticActionsAllowed else { return nil }
+        return plan
+    }
     private(set) var exhaustedJobIDs: Set<UUID> = []
     private(set) var exhaustedTargets: Set<MRAutomationScope.Target> = []
 
@@ -57,6 +65,7 @@ final class AssistantAutomaticRetryCoordinator {
 
     func cancel() {
         stopped = true
+        scheduledPlans = [:]
         timerTask?.cancel(); timerTask = nil
         drainTask?.cancel()
     }
@@ -103,6 +112,7 @@ final class AssistantAutomaticRetryCoordinator {
             let candidates = jobs.filter { $0.readOnlyReview != true }.map { candidate($0) }
             let assessments = AssistantAutomaticRetryPolicy.assess(candidates, attempts: settings.assistantAutomaticRetryAttempts)
             var plans: [AssistantAutomaticRetryPolicy.Plan] = []
+            var scheduled: [UUID: AssistantAutomaticRetryPolicy.Plan] = [:]
             var exhausted: Set<UUID> = []
             for assessment in assessments {
                 switch assessment {
@@ -110,8 +120,9 @@ final class AssistantAutomaticRetryCoordinator {
                     if let hold = deferrals[plan.parentJobID] { plan.dueAt = max(plan.dueAt, hold.until) }
                     plans.append(plan)
                     if settings.automaticActionsAllowed,
-                       jobs.first(where: { $0.id == plan.parentJobID }).map({ canRetry($0) }) == true,
-                       announcedPlans.insert(plan.id).inserted {
+                       jobs.first(where: { $0.id == plan.parentJobID }).map({ canRetry($0) }) == true {
+                        if plan.dueAt > now() { scheduled[plan.parentJobID] = plan }
+                        guard announcedPlans.insert(plan.id).inserted else { continue }
                         record(plan.target, state: .requested, jobID: plan.parentJobID,
                             message: String(localized: .AssistantRetry.assistantRetryScheduled(plan.attempt,
                                 AssistantAutomaticRetryPolicy.maximumRetries, max(plan.dueAt, now()).formatted(date: .abbreviated, time: .standard))))
@@ -133,8 +144,9 @@ final class AssistantAutomaticRetryCoordinator {
                 let pending = Set(plans.map(\.parentJobID))
                 deferrals = deferrals.filter { pending.contains($0.key) }
             }
-            if pendingPlans != plans || exhaustedJobIDs != exhausted {
+            if pendingPlans != plans || exhaustedJobIDs != exhausted || scheduledPlans != scheduled {
                 pendingPlans = plans
+                scheduledPlans = scheduled
                 exhaustedJobIDs = exhausted
                 exhaustedTargets = Set(jobs.filter { exhausted.contains($0.id) }.map(\.key.automationTarget))
                 onChange?()
