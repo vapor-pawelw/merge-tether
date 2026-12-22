@@ -164,24 +164,29 @@ extension GitHubProvider {
 
     /// The common case is a single request. Continue each cursor independently for large
     /// conversations and refuse to combine pages from different revisions.
-    func conversation(_ projectID: Int, _ iid: Int, _ host: String) async throws -> Conversation {
+    func conversation(_ projectID: Int, _ iid: Int, _ host: String,
+                      includePublishedContext: Bool = true) async throws -> Conversation {
         let identity = "id state headRefOid baseRefOid baseRefName"
+        let issueComments = includePublishedContext
+            ? "comments(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.commentFields) } }" : ""
+        let reviewFilter = includePublishedContext ? "" : ", states:[PENDING]"
         let fields = """
             \(identity)
-            comments(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.commentFields) } }
-            reviews(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) } }
+            \(issueComments)
+            reviews(first:100\(reviewFilter)) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.reviewFields) } }
             reviewThreads(first:50) { totalCount pageInfo { hasNextPage endCursor } nodes { \(Self.threadFields) } }
             """
-        let start: ConversationPage = try await readPull(projectID, iid, host, fields: fields, diagnosticLabel: "PR conversation")
+        let start: ConversationPage = try await readPull(projectID, iid, host, fields: fields,
+            diagnosticLabel: includePublishedContext ? "PR conversation" : "PR pending review and threads")
         guard !start.id.isEmpty, CodeHostService.isFullGitSHA(start.headRefOid), CodeHostService.isFullGitSHA(start.baseRefOid)
         else { throw ReadValidation.invalidConversationRevision.error }
         func collect<T>(_ key: KeyPath<ConversationPage, Connection<T>?>, _ name: String, _ node: String,
-                        label: String) async throws -> [T] {
+                        label: String, filter: String = "") async throws -> [T] {
             try await pages { cursor in
                 var result = start
                 if let cursor {
                     let selection = """
-                        \(identity) \(name)(first:50, after:$cursor) {
+                        \(identity) \(name)(first:50, after:$cursor\(filter)) {
                           totalCount pageInfo { hasNextPage endCursor } nodes { \(node) }
                         }
                         """
@@ -194,8 +199,10 @@ extension GitHubProvider {
                 return page
             }
         }
-        let comments = try await collect(\.comments, "comments", Self.commentFields, label: "PR conversation comments page")
-        let reviews = try await collect(\.reviews, "reviews", Self.reviewFields, label: "PR conversation reviews page")
+        let comments = includePublishedContext
+            ? try await collect(\.comments, "comments", Self.commentFields, label: "PR conversation comments page") : []
+        let reviews = try await collect(\.reviews, "reviews", Self.reviewFields,
+            label: includePublishedContext ? "PR conversation reviews page" : "PR pending reviews page", filter: reviewFilter)
         var threads = try await collect(\.reviewThreads, "reviewThreads", Self.threadFields, label: "PR review threads page")
         for index in threads.indices where threads[index].comments.pageInfo.hasNextPage {
             let thread = threads[index]
@@ -214,7 +221,7 @@ extension GitHubProvider {
             }
         }
         var dismissals: [String: Dismissal] = [:]
-        if reviews.contains(where: { $0.state == "DISMISSED" }) {
+        if includePublishedContext, reviews.contains(where: { $0.state == "DISMISSED" }) {
             struct Timeline: Decodable {
                 let id: String
                 let headRefOid: String

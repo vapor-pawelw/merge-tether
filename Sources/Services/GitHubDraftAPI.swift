@@ -49,7 +49,8 @@ extension GitHubProvider {
         func read() async throws -> [ReviewDraft] {
             try Task.checkCancellation()
             guard service.accountRevision == revision, !draftLocked(store) else { throw CancellationError() }
-            let live = try await conversation(project, iid, host)
+            // Drafts still need both sides of the pending review/thread count check.
+            let live = try await conversation(project, iid, host, includePublishedContext: false)
             let state = try store.load()
             guard service.accountRevision == revision, state.transaction == nil, !draftLocked(store) else {
                 throw CancellationError()
@@ -59,8 +60,12 @@ extension GitHubProvider {
 
         do {
             return try await read()
-        } catch PendingDraftError.missingReview, PendingDraftError.incompleteCommentList {
-            // A review can change between the review and thread pages. Re-read the complete snapshot once.
+        } catch PendingDraftError.missingReview, PendingDraftError.incompleteCommentList,
+                CodeHostError.decoding(ReadValidation.changedDuringPagination.rawValue),
+                CodeHostError.decoding(ReadValidation.incompleteResults.rawValue),
+                CodeHostError.decoding(ReadValidation.incompleteConnection.rawValue),
+                CodeHostError.decoding(ReadValidation.conversationChanged.rawValue) {
+            // A review can change while GitHub enumerates pages. Read a fresh snapshot once.
             return try await read()
         }
     }

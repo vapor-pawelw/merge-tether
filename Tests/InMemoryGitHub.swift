@@ -96,7 +96,8 @@ final class InMemoryGitHub {
                             "node": ["databaseId": project, "pullRequests": connection([pull()])] as JSON]]
                     } else if query.contains("query Pull(") {
                         guard arguments.contains("repository=repo"), arguments.contains("number=13") else { throw Failure.unexpected }
-                        result = ["data": ["viewer": actor, "node": ["databaseId": project, "pullRequest": pull()] as JSON]]
+                        let pull = pull(pendingReviewsOnly: query.contains("states:[PENDING]"))
+                        result = ["data": ["viewer": actor, "node": ["databaseId": project, "pullRequest": pull] as JSON]]
                     } else if let additionalEndpoint {
                         result = try additionalEndpoint(target, arguments, payload)
                     } else { throw Failure.unexpected }
@@ -163,8 +164,8 @@ final class InMemoryGitHub {
         return value
     }
 
-    func pull() -> JSON {
-        let reviews = publishedReviews + (pendingReview.map { [review($0)] } ?? [])
+    func pull(pendingReviewsOnly: Bool = false) -> JSON {
+        let reviews = (pendingReviewsOnly ? [] : publishedReviews) + (pendingReview.map { [review($0)] } ?? [])
         let author: JSON = authorID == userID ? actor : ["login": "author", "databaseId": authorID]
         let commit: JSON = ["oid": head, "committedDate": date, "statusCheckRollup": ["id": "rollup", "state": checkState]]
         var value: JSON = [
@@ -181,6 +182,10 @@ final class InMemoryGitHub {
         ]
         if autoMerge { value["autoMergeRequest"] = ["enabledAt": date] }
         transformPull?(&value)
+        if pendingReviewsOnly {
+            value.removeValue(forKey: "comments")
+            value.removeValue(forKey: "timelineItems")
+        }
         return value
     }
 

@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
-- _No notable changes yet._
+- GitHub draft refresh reads pending reviews and their thread data independently of public comments and review history. Inconsistent draft pages get one fresh read before the Inbox shows a warning.
 
 ## 2.2.1 - 2026-12-23
 

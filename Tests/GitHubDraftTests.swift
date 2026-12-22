@@ -120,20 +120,50 @@ struct GitHubDraftTests {
         #expect(api.operations.isEmpty)
     }
 
-    @Test func draftDiagnosticsIdentifyAnIncompleteConversationPage() async throws {
+    @Test func privateDraftsLoadWhenThePublicConversationIsIncomplete() async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(67, "Private inline draft")
+        api.summary = "Private review summary"
+        var oldReview = api.review(68, state: "COMMENTED")
+        oldReview.removeValue(forKey: "fullDatabaseId")
+        api.publishedReviews = [oldReview]
+        api.transformPull = { pull in
+            pull["comments"] = ["totalCount": 1, "pageInfo": ["hasNextPage": false], "nodes": []] as InMemoryGitHub.JSON
+        }
+        let service = try await api.connect()
+        #expect(Set(try await api.drafts(service).compactMap(\.note)) == ["Private inline draft", "Private review summary"])
+        await #expect(throws: CodeHostError.self) {
+            try await service.fetchMergeRequestDiscussions(projectID: api.project, iid: api.iid, host: api.host)
+        }
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func incompleteDraftThreadListIsRetriedOnce(recoverable: Bool) async throws {
         let api = InMemoryGitHub()
         defer { api.cleanup() }
         api.summary = "Private review content"
+        var reads = 0
         api.transformPull = { pull in
-            pull["comments"] = ["totalCount": 1, "pageInfo": ["hasNextPage": false], "nodes": []] as InMemoryGitHub.JSON
+            reads += 1
+            if reads == 1 || !recoverable {
+                pull["reviewThreads"] = ["totalCount": 1, "pageInfo": ["hasNextPage": false], "nodes": []] as InMemoryGitHub.JSON
+            }
         }
         let service = try await api.connect()
         let result = await GitHubRefreshDiagnostics.catalogRead("Read private review drafts") {
             try await api.drafts(service)
         }
 
-        #expect(result.value == nil)
-        #expect(result.failure == "Read private review drafts — Incomplete GitHub results")
+        #expect(reads == 2)
+        if recoverable {
+            #expect(result.value?.compactMap(\.note) == [api.summary])
+            #expect(result.failure == nil)
+        } else {
+            #expect(result.value == nil)
+            #expect(result.failure == "Read private review drafts — Incomplete GitHub results")
+        }
         #expect(GitHubRefreshDiagnostics.reason(CodeHostError.decoding(api.summary)) == "Invalid or incomplete GitHub response")
         #expect(api.operations.isEmpty)
     }
@@ -154,7 +184,7 @@ struct GitHubDraftTests {
         }
 
         let report = service.githubRefreshDiagnostics.lines(revision: service.accountRevision).joined(separator: "\n")
-        #expect(report.contains("PR conversation — Missing field at data.node.pullRequest.reviewThreads.nodes[].comments.nodes[].updatedAt"))
+        #expect(report.contains("PR pending review and threads — Missing field at data.node.pullRequest.reviewThreads.nodes[].comments.nodes[].updatedAt"))
         #expect(!report.contains("Private draft content"))
         #expect(!report.contains(api.url.absoluteString))
     }
