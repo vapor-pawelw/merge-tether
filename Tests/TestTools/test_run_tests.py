@@ -99,6 +99,18 @@ class TimingReportTests(unittest.TestCase):
             "Test run with 3 tests failed after 0.125 seconds with 1 issue.\n"), [0.125])
         self.assertEqual(self.runner.execution_spans("Build failed"), [])
 
+    def test_failure_names_cover_both_xcode_sources_and_group_parameterized_runs(self):
+        summary = {"testFailures": [{"testIdentifierString": "Suite/summaryOnly()"},
+                                    {"testIdentifierString": "Suite/parameter(_:)"}]}
+        rows = [{"test_id": "Suite/parameter(_:)", "result": "failed", "argument_identity": "first"},
+                {"test_id": "Suite/parameter(_:)", "result": "failed", "argument_identity": "second"},
+                {"test_id": "Suite/timingOnly()", "result": "failed"},
+                {"test_id": "Suite/successful()", "result": "passed"},
+                {"test_id": "Suite/skipped()", "result": "skipped"}]
+        self.assertEqual(self.runner.failed_test_names(summary, rows),
+                         ["Suite/parameter(_:)", "Suite/summaryOnly()", "Suite/timingOnly()"])
+        self.assertEqual(self.runner.failed_test_names({}, rows[3:]), [])
+
     def test_retention_only_removes_owned_completed_runs(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -140,9 +152,11 @@ else:
             tree = {"testNodes": [{"nodeType": "Test Case", "name": "failed()",
                                    "durationInSeconds": 0.25, "result": "Failed"}]}
             summary = {"result": "Failed", "failedTests": 1, "startTime": 100, "finishTime": 101,
+                       "testFailures": [{"testIdentifierString": "Suite/failed()", "failureText": "private detail"}],
                        "devicesAndConfigurations": [{"failedTests": 1}]}
             diagnostic = (self.event("12:00:00.000", "failed()")
                           + self.event("12:00:00.250", "failed()", "failed"))
+            diagnostic = diagnostic.replace('"]>', '"] private-argument>')
             exporter.write_text(f"""#!{sys.executable}
 import json, pathlib, sys
 if 'diagnostics' in sys.argv:
@@ -159,6 +173,12 @@ else:
                                        capture_output=True, text=True)
             self.assertEqual(completed.returncode, 65, completed.stderr + completed.stdout)
             run = next(results.glob("run-*"))
+            expected = ["Failed test: Suite/failed()"]
+            for output in (completed.stdout, (run / "summary.txt").read_text()):
+                self.assertEqual([line for line in output.splitlines() if line.startswith("Failed test:")], expected)
+            self.assertNotIn("private detail", completed.stdout)
+            self.assertNotIn("private-argument", completed.stdout)
+            self.assertIn("Slowest executions:", (run / "summary.txt").read_text())
             report = json.loads((run / "report.json").read_text())
             self.assertEqual(report["phases"]["test"]["exit_code"], 65)
             self.assertEqual(report["xcresult_elapsed_seconds"], 1)
@@ -170,6 +190,7 @@ else:
             self.assertFalse((results / "DerivedData").exists())
 
             executable.write_text(executable.read_text().replace("sys.exit(65)", "sys.exit(0)"))
+            summary.pop("testFailures")
             for configuration in ([], [{"passedTests": 2}], "invalid schema"):
                 summary["devicesAndConfigurations"] = configuration
                 summary["result"] = "Passed"

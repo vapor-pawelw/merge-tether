@@ -263,7 +263,10 @@ Each timestamped app-test run under the ignored `.test-results/` directory conta
   Overlapping identical identities are flagged as ambiguous rather than silently
   accepted. Missing durations, ambiguity, missing execution counts or a row-count mismatch
   against Xcode's per-device execution counts make reporting fail explicitly.
-- `summary.txt`: total counts, phase durations, slowest cases and suites.
+- `summary.txt` includes total counts, failed test names, phase durations and the
+  slowest cases and suites. On a test failure the console lists each failing
+  method once, without argument values or assertion text. The detailed timing
+  tables stay in the local report.
 - `report.json`: commit/dirty state, tracked-diff and untracked-file hashes,
   runner hash, Xcode version, exact commands, exit codes,
   build/test wall times and summed case time. The Swift Testing execution span
