@@ -7,13 +7,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Incoming review filter"
+            "value": "Rules for Reviewing"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filtr nowych MR-ów do przeglądu"
+            "value": "Reguły dla kolumny „Do przeglądu”"
           }
         }
       }
@@ -24,13 +24,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter new review requests with an agent"
+            "value": "Apply rules to new review requests"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filtruj nowe MR-y do przeglądu za pomocą agenta"
+            "value": "Stosuj reguły do nowych próśb o przegląd"
           }
         }
       }
@@ -41,13 +41,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter instructions"
+            "value": "When to hide MRs or turn off automation"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instrukcje filtrowania"
+            "value": "Kiedy ukrywać MR-y lub wyłączać automatyzację"
           }
         }
       }
@@ -55,36 +55,36 @@
     "reviewIntakeCriteriaRequired": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Enter criteria or turn off the filter to save." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz kryteria lub wyłącz filtr, aby zapisać zmiany." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Enter at least one rule to save." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wpisz co najmniej jedną regułę, aby zapisać zmiany." } }
       }
     },
-    "reviewIntakeExampleDraft": {
+    "reviewIntakeExample": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide drafts from @release-bot when the title contains “dependency update”." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Ukryj szkice od @release-bot, jeśli tytuł zawiera „dependency update”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Hide MRs with 20 or more reviewers.\nTurn off automation for MRs by @release-bot.\nDisable auto-publish and auto-approve for MRs by @alex." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ukrywaj MR-y z co najmniej 20 recenzentami.\nWyłącz automatyzację dla MR-ów od @release-bot.\nDla MR-ów od @alex wyłącz automatyczną publikację i zatwierdzanie." } }
       }
     },
-    "reviewIntakeExampleProject": {
+    "reviewIntakeScope": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Keep only MRs from platform/api that target main or have the “security” label." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zachowaj tylko MR-y z platform/api, które mają gałąź docelową main lub etykietę „security”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Rules include requests waiting in Inbox and skip the Mine column." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Reguły obejmują też prośby czekające w Inboxie. Pomijają kolumnę „Moje”." } }
       }
     },
-    "reviewIntakeExampleBranch": {
+    "reviewIntakeAboutRules": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide MRs targeting branches that start with release/, unless they have the “hotfix” label." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Ukryj MR-y kierowane do gałęzi zaczynających się od release/, chyba że mają etykietę „hotfix”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "How review rules work" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Jak działają reguły dla nowych MR-ów" } }
       }
     },
-    "reviewIntakeExampleDisplayName": {
+    "reviewIntakeMigratedFilter": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Hide MRs labeled “maintenance” if the author’s display name contains “Bot”." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Ukryj MR-y z etykietą „maintenance”, jeśli nazwa wyświetlana autora zawiera „Bot”." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Hide review requests according to this filter: “%@”" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ukrywaj MR-y do przeglądu zgodnie z tym filtrem: „%@”" } }
       }
     },
     "reviewIntakeSave": {
@@ -93,13 +93,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save filter"
+            "value": "Save rules"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zapisz filtr"
+            "value": "Zapisz reguły"
           }
         }
       }
@@ -110,13 +110,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Could not save the review filter."
+            "value": "Could not save review rules."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nie udało się zapisać filtra MR-ów."
+            "value": "Nie udało się zapisać reguł."
           }
         }
       }
@@ -127,13 +127,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The filter uses the lightweight verifier configured in Agent settings to assess new requests for Inbox and Reviewing. The verifier needs a working, signed-in CLI. Requests follow the usual workflow if the verifier is unavailable or unsure. Filtered requests can be restored under Reviewing → Hidden."
+            "value": "Tell the agent when to hide an MR or turn off automation. You can disable any combination of auto-publish, auto-approve and auto-merge. Auto-merge only applies if you later take ownership.\n\nHiding takes priority. If no rule clearly matches, the usual settings apply. You can change the decision on the MR card."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filtr używa lekkiego weryfikatora wybranego w ustawieniach agenta do oceny nowych MR-ów trafiających do Inboxa lub Reviewing. Weryfikator wymaga działającego, zalogowanego CLI. Gdy jest niedostępny lub niepewny, MR trafia na zwykłą ścieżkę. Odfiltrowane MR-y możesz przywrócić w sekcji Do przeglądu → Ukryte."
+            "value": "Napisz agentowi, kiedy ukrywać MR-y lub wyłączać automatyzację. Możesz wyłączyć wszystko albo wybrać dowolną kombinację publikacji, zatwierdzania i scalania. Ustawienie scalania działa dopiero po przejęciu MR-a.\n\nUkrywanie ma pierwszeństwo. Jeśli żadna reguła nie pasuje jednoznacznie, obowiązują zwykłe ustawienia. Decyzję możesz zmienić na karcie MR-a."
           }
         }
       }
@@ -161,13 +161,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The filter is paused while automation is off."
+            "value": "Rules are paused while automation is off."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filtr jest wstrzymany, gdy automatyzacja jest wyłączona."
+            "value": "Reguły są wstrzymane, gdy automatyzacja jest wyłączona."
           }
         }
       }
@@ -229,13 +229,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter skipped. The verifier was unavailable."
+            "value": "Rules skipped. The verifier was unavailable."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pominięto filtr. Weryfikator był niedostępny."
+            "value": "Pominięto reguły. Weryfikator był niedostępny."
           }
         }
       }
@@ -246,13 +246,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter skipped. The assessment was interrupted."
+            "value": "Rules skipped. The assessment was interrupted."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pominięto filtr. Ocena została przerwana."
+            "value": "Pominięto reguły. Ocena została przerwana."
           }
         }
       }
@@ -263,13 +263,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter skipped. The verifier could not complete the assessment."
+            "value": "Rules skipped. The verifier could not complete the assessment."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pominięto filtr. Weryfikator nie ukończył oceny."
+            "value": "Pominięto reguły. Weryfikator nie ukończył oceny."
           }
         }
       }
@@ -280,13 +280,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter skipped. The assessment could not be saved."
+            "value": "Rules skipped. The assessment could not be saved."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pominięto filtr. Nie udało się zapisać oceny."
+            "value": "Pominięto reguły. Nie udało się zapisać oceny."
           }
         }
       }
@@ -297,13 +297,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter skipped. The settings changed during the assessment."
+            "value": "Rules skipped. The settings changed during the assessment."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pominięto filtr. Ustawienia zmieniły się w trakcie oceny."
+            "value": "Pominięto reguły. Ustawienia zmieniły się w trakcie oceny."
           }
         }
       }

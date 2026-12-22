@@ -2,10 +2,16 @@ import Foundation
 
 struct IncomingReviewFilterSettings: Codable, Equatable, Sendable {
     var enabled = false
-    var criteria = ""
+    var criteria = "" {
+        didSet {
+            if oldValue != criteria { legacyHideOnly = false }
+        }
+    }
     var showHiddenReviewsInInbox = true
+    // Until the text is edited, an upgraded filter can only hide incoming reviews.
+    private(set) var legacyHideOnly = false
 
-    private enum CodingKeys: String, CodingKey { case enabled, criteria, showHiddenReviewsInInbox }
+    private enum CodingKeys: String, CodingKey { case enabled, criteria, showHiddenReviewsInInbox, legacyHideOnly }
 
     init(enabled: Bool = false, criteria: String = "", showHiddenReviewsInInbox: Bool = true) {
         self.enabled = enabled
@@ -16,8 +22,15 @@ struct IncomingReviewFilterSettings: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         enabled = try values.decode(Bool.self, forKey: .enabled)
-        criteria = try values.decode(String.self, forKey: .criteria)
+        let text = try values.decode(String.self, forKey: .criteria)
         showHiddenReviewsInInbox = try values.decodeIfPresent(Bool.self, forKey: .showHiddenReviewsInInbox) ?? true
+        if let filterOnly = try values.decodeIfPresent(Bool.self, forKey: .legacyHideOnly) {
+            criteria = text
+            legacyHideOnly = filterOnly
+        } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            criteria = String(localized: .ReviewIntake.reviewIntakeMigratedFilter(text))
+            legacyHideOnly = true
+        }
     }
 
     var activeCriteria: String? {
@@ -47,7 +60,7 @@ struct IncomingReviewFilterLedger: Codable, Equatable, Sendable {
     typealias Target = MRAutomationScope.Target
 
     enum Outcome: Codable, Equatable, Sendable {
-        case pending, passed
+        case pending, passed, paused
         case bypassed(IncomingReviewFilterNotice)
     }
 

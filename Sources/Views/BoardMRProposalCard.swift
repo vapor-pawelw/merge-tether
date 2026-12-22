@@ -44,6 +44,7 @@ struct BoardMRProposalCard: View {
     /// "Add and handle" when the action follows the add: another event kind, or a review that automation
     /// takes over. Otherwise "Add" only tracks the MR; its Reviewing card carries the action.
     private var startsWork: Bool {
+        guard !monitor.settings.isReviewPausedByRule(proposal.target) else { return false }
         let username = proposal.target.username
         let otherAction = proposal.intents.contains { $0.state != .completed && $0.kind != .refresh && $0.kind != .review }
             || proposal.todos.contains { MRTodoIntent.kind(for: $0, username: username).map { $0 != .review } == true }

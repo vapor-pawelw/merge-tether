@@ -831,8 +831,13 @@ final class TodoMonitorService {
         guard let host = glab.resolvedHost, let username = glab.currentUsername else { return [] }
         return Set(allTodos.filter { todo in
             guard let iid = todo.target.iid, todo.targetType == .mergeRequest,
-                  todo.targetURL.gitLabTodoMergeRequestURL(host: host, iid: iid) != nil else { return false }
+                  let url = todo.targetURL.gitLabTodoMergeRequestURL(host: host, iid: iid) else { return false }
             let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: todo.project.id, iid: iid)
+            // A paused review is already represented by its card. Never create a receipt
+            // that would mark the remote to-do done, or suppress it before the card exists.
+            if settings.isReviewPausedByRule(target), settings.automation.scope.isManaged(target),
+               settings.reviewAssignments.request(for: target)?.webURL == url,
+               MRTodoIntent.kind(for: todo, username: username) == .review { return true }
             return settings.routedMRTodoReceipts.contains { $0.target == target && $0.event == todo.feedbackIdentity }
                 || currentMRTodoIntents.contains { $0.target == target && $0.sourceEvents.contains(todo.feedbackIdentity) }
         }.map(\.id))

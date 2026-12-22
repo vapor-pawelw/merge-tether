@@ -250,6 +250,44 @@ extension SettingsManager {
         automaticActionOptIns[action] = optedIn.isEmpty ? nil : optedIn
     }
 
+    func isReviewPausedByRule(_ target: MRAutomationScope.Target) -> Bool {
+        automation.scope[target] == .paused && reviewAssignments.incomingReviewFilter.entries[target]?.outcome == .paused
+    }
+
+    /// An intake rule can only narrow the current policy. In particular, setting the MR
+    /// to On to edit individual actions would also opt a draft or excluded repository in.
+    func saveIncomingReviewRestrictions(paused: Set<MRAutomationScope.Target>,
+                                        disabledActions: [MRAutomationScope.Target: [MRAutomaticAction]]) -> Bool {
+        guard automaticActionsAllowed else { return false }
+        let previousScope = automation.scope
+        let previousApproval = autoApproveOptOuts
+        let previousMerge = autoMergeOptOuts
+        let previousPublication = autoPublishOptOuts
+        for target in paused {
+            automation.scope[target] = .paused
+            // Direct intake normally skips paused targets. Track these without adding
+            // the temporary hold that would be lifted by starting a manual review.
+            if addNewReviewsToReviewed, let entry = reviewAssignments.incomingReviewFilter.entries[target] {
+                automation.scope.adoptAutomatically(target)
+                automation.scope.rememberRepository(entry.url.gitLabProjectPath, for: target)
+            }
+        }
+        for (target, actions) in disabledActions {
+            for action in actions where storedActionPreference(action, for: target) == .default {
+                setActionPreference(.off, for: action, target: target)
+            }
+        }
+        guard save(), automaticActionsAllowed else {
+            automation.scope = previousScope
+            autoApproveOptOuts = previousApproval
+            autoMergeOptOuts = previousMerge
+            autoPublishOptOuts = previousPublication
+            save()
+            return false
+        }
+        return true
+    }
+
     func hasAutoMergeOptIn(host: String?, username: String?) -> Bool {
         guard let host, let username else { return false }
         return autoMergeOptIns.contains {

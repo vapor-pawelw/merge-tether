@@ -58,8 +58,8 @@ final class IncomingReviewFilterCoordinator {
     var isEnabled: Bool { configuration != nil }
 
     private var configuration: Verifier.Configuration? {
-        guard settings.automationGloballyEnabled, let criteria = settings.incomingReviewFilterSettings.activeCriteria else { return nil }
-        return .init(criteria: criteria, automation: settings.automation)
+        guard settings.automationGloballyEnabled else { return nil }
+        return .init(settings: settings.incomingReviewFilterSettings, automation: settings.automation)
     }
 
     func observeInbox(_ todos: [Todo], host: String, username: String, excluding: Set<Target>) {
@@ -192,39 +192,59 @@ final class IncomingReviewFilterCoordinator {
             releaseInterruptedAccount(batch, account: account)
             return
         }
-        let rejected = batch.filter { decisions[$0.entry.id]?.decision == .reject }
-        let confirmed = await readEvidence(rejected, account: account)
+        let changes = batch.filter { decisions[$0.entry.id]?.requiresConfirmation == true }
+        let confirmed = await readEvidence(changes, account: account)
         guard isCurrent(account, configuration) else {
             releaseInterruptedAccount(batch, account: account)
             return
         }
-        let hideable = rejected.compactMap { candidate -> HiddenReview? in
+        apply(decisions, to: batch, initial: initial, confirmed: confirmed, configuration: configuration)
+    }
+
+    private func apply(_ decisions: [UUID: Verifier.Result], to batch: [Candidate],
+                       initial: [UUID: Verifier.Evidence], confirmed: [UUID: Verifier.Evidence],
+                       configuration: Verifier.Configuration) {
+        var toHide: [HiddenReview] = []
+        var reasons: [Target: String] = [:]
+        var paused: Set<Target> = []
+        var disabledActions: [Target: [MRAutomaticAction]] = [:]
+        var outcomes: [Target: Ledger.Outcome] = [:]
+        for candidate in batch {
             let id = candidate.entry.id, target = candidate.target
             guard let current = settings.reviewAssignments.incomingReviewFilter.entries[target],
                   current.id == id, current.outcome == .pending, !settings.ignoredMergeRequests.contains(target),
-                  let original = initial[id], confirmed[id] == original else { return nil }
-            return .init(target: target, title: original.title, url: original.url)
-        }
-        let toHide = Set(hideable.map(\.target))
-        let reasons = Dictionary(uniqueKeysWithValues: rejected.compactMap { candidate -> (Target, String)? in
-            guard toHide.contains(candidate.target), let result = decisions[candidate.entry.id] else { return nil }
-            return (candidate.target, GlabService.redactWorkflowEvidence(result.reason))
-        })
-        let hidden = !hideable.isEmpty && settings.hideFilteredReviews(hideable, reasons: reasons) ? toHide : []
-        settle(batch, hidden: hidden) { candidate in
-            guard let decision = decisions[candidate.entry.id], initial[candidate.entry.id] != nil else {
-                return .bypassed(.uncertain(nil))
-            }
-            switch decision.decision {
-            case .accept: return .passed
-            case .reject:
-                if hidden.contains(candidate.target) { return .passed }
-                return .bypassed(toHide.contains(candidate.target) ? .storage : .uncertain(nil))
+                  let original = initial[id], let result = decisions[id], result.id == id, result.isValid,
+                  !result.requiresConfirmation || confirmed[id] == original else { continue }
+            switch result.decision {
+            case .normal:
+                outcomes[target] = .passed
             case .uncertain:
-                return .bypassed(.uncertain(GlabService.redactWorkflowEvidence(decision.reason)))
+                outcomes[target] = .bypassed(.uncertain(GlabService.redactWorkflowEvidence(result.reason)))
+            case .hide:
+                toHide.append(.init(target: target, title: original.title, url: original.url))
+                reasons[target] = GlabService.redactWorkflowEvidence(result.reason)
+            case .pause, .disable:
+                guard !configuration.legacyHideOnly else { continue }
+                // A manual choice made while the verifier was reading takes precedence.
+                let scope = settings.automation.scope
+                guard scope[target] == .inherit, !scope.followsActionDefaults(for: target), !scope.isManaged(target) else {
+                    outcomes[target] = .bypassed(.configurationChanged)
+                    continue
+                }
+                if result.decision == .pause { paused.insert(target) }
+                else { disabledActions[target] = result.disabledActions }
             }
         }
-        if !hidden.isEmpty { onHidden?(hideable) }
+        // Commit per-MR restrictions while the intake hold still blocks automatic work.
+        if !paused.isEmpty || !disabledActions.isEmpty {
+            let saved = settings.saveIncomingReviewRestrictions(paused: paused, disabledActions: disabledActions)
+            for target in paused { outcomes[target] = saved ? .paused : .bypassed(.storage) }
+            for target in disabledActions.keys { outcomes[target] = saved ? .passed : .bypassed(.storage) }
+        }
+        let savedHides = !toHide.isEmpty && settings.hideFilteredReviews(toHide, reasons: reasons)
+        for review in toHide { outcomes[review.target] = savedHides ? .passed : .bypassed(.storage) }
+        settle(batch, hidden: savedHides ? Set(reasons.keys) : []) { outcomes[$0.target] ?? .bypassed(.uncertain(nil)) }
+        if savedHides { onHidden?(toHide) }
     }
 
     private func isCurrent(_ account: Account, _ configuration: Verifier.Configuration) -> Bool {

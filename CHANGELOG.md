@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Mac, names use the normal text color. Click a name or avatar to see the username. Click the preview to open the profile on GitLab or GitHub, or right-click it to copy the username.
 - On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
+- In **Settings → Merge requests → Rules for Reviewing** on Mac, describe when to hide new review requests, turn off all automation or disable selected actions. Existing filters keep their behavior. The rules exclude **Mine**.
 
 ## 2.2.0 - 2026-12-20
 

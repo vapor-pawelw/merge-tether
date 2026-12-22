@@ -4,7 +4,7 @@ struct IncomingReviewFilterSettingsSection: View {
     let monitor: TodoMonitorService
     @Environment(\.openSettings) private var openSettings
     @State private var draft: IncomingReviewFilterSettings
-    @State private var example: LocalizedStringResource = .ReviewIntake.reviewIntakeExampleDraft
+    @State private var showsRuleHelp = false
     @State private var saveFailed = false
 
     init(monitor: TodoMonitorService) {
@@ -14,32 +14,40 @@ struct IncomingReviewFilterSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle(isOn: $draft.enabled) { Text(.ReviewIntake.reviewIntakeToggle) }
+            HStack(spacing: 6) {
+                Toggle(isOn: $draft.enabled) { Text(.ReviewIntake.reviewIntakeToggle) }
+                Button { showsRuleHelp.toggle() } label: {
+                    Image(systemName: "info.circle")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(Text(.ReviewIntake.reviewIntakeAboutRules))
+                .help(Text(.ReviewIntake.reviewIntakeAboutRules))
+                .popover(isPresented: $showsRuleHelp) {
+                    Text(.ReviewIntake.reviewIntakeHelp)
+                        .frame(width: 300, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(14)
+                }
+            }
             if draft.enabled {
                 VStack(alignment: .leading, spacing: 8) {
                     SettingsPromptHeader.reviewFilter($draft)
-                    TextEditor(text: $draft.criteria)
-                        .font(.body)
-                        .frame(minHeight: 85)
-                        .overlay(alignment: .topLeading) {
-                            if draft.criteria.isEmpty {
-                                Text(example)
-                                    .foregroundStyle(Color(nsColor: .placeholderTextColor))
-                                    .padding(.horizontal, 5)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
+                    ZStack(alignment: .topLeading) {
+                        TextEditor(text: $draft.criteria)
+                            .accessibilityLabel(Text(.ReviewIntake.reviewIntakeCriteria))
+                            .accessibilityHint(Text(.ReviewIntake.reviewIntakeExample))
+                        if draft.criteria.isEmpty {
+                            Text(.ReviewIntake.reviewIntakeExample)
+                                .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 5)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
-                        .accessibilityLabel(Text(.ReviewIntake.reviewIntakeCriteria))
-                        .accessibilityHint(Text(example))
-                        .onAppear {
-                            example = [
-                                .ReviewIntake.reviewIntakeExampleDraft,
-                                .ReviewIntake.reviewIntakeExampleProject,
-                                .ReviewIntake.reviewIntakeExampleBranch,
-                                .ReviewIntake.reviewIntakeExampleDisplayName
-                            ].randomElement() ?? example
-                        }
+                    }
+                    .font(.body)
+                    .frame(minHeight: 85)
                 }
                 Toggle(isOn: $draft.showHiddenReviewsInInbox) {
                     Text(.ReviewIntake.reviewIntakeShowHiddenInInbox)
@@ -56,7 +64,9 @@ struct IncomingReviewFilterSettingsSection: View {
                     }
                     Spacer()
                     Button(.ReviewIntake.reviewIntakeSave) {
-                        let criteriaChanged = draft.activeCriteria != monitor.settings.incomingReviewFilterSettings.activeCriteria
+                        let previous = monitor.settings.incomingReviewFilterSettings
+                        let criteriaChanged = draft.activeCriteria != previous.activeCriteria
+                            || draft.legacyHideOnly != previous.legacyHideOnly
                         saveFailed = !monitor.settings.saveIncomingReviewFilterSettings(draft)
                         if !saveFailed && criteriaChanged { monitor.incomingReviewFilter.configurationChanged() }
                     }
@@ -67,7 +77,7 @@ struct IncomingReviewFilterSettingsSection: View {
         } header: {
             Text(.ReviewIntake.reviewIntakeTitle)
         } footer: {
-            Text(.ReviewIntake.reviewIntakeHelp)
+            Text(.ReviewIntake.reviewIntakeScope)
         }
     }
 
@@ -96,5 +106,4 @@ struct IncomingReviewFilterSettingsSection: View {
             }
         }
     }
-
 }
