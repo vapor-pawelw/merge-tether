@@ -262,7 +262,10 @@ private struct CommandCenterMRCardContent: View {
                 }
                 if let chain {
                     MRCardTimeline(steps: chain.labels, current: chain.current, style: chain.style,
-                                   startedAt: presentation.activityStartedAt)
+                                   startedAt: presentation.activityStartedAt,
+                                   onOpenDiscussion: { noteID in
+                                       openAttention(noteID.map { .reviewComment(noteID: $0) } ?? .discussions)
+                                   })
                     if showsWorkingStatus, !covered.contains(.launchReason),
                        let reason = presentation.reviewLaunchReason(workflows: monitor.settings.workflowActivity,
                                                                     intents: monitor.settings.mrActionIntents) {

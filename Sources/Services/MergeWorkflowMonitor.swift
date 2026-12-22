@@ -60,6 +60,7 @@ final class MergeWorkflowMonitor {
         /// A personal approval may have no corresponding assistant verdict.
         var approvedDiff: ReviewDiffSnapshot? = nil
         var reviewedNoteRevisions: [Int: String]? = nil
+        var additionalTimelineRevisions: [Int: String]? = nil
         /// Keep watching an equivalent or still-unverified head for later comments,
         /// description edits and retargets. This is never a review or approval.
         var replay: Replay? = nil
@@ -588,6 +589,7 @@ final class MergeWorkflowMonitor {
                 previous.reviewedHead = nil
                 previous.reviewedDiff = nil
                 previous.reviewedNoteRevisions = nil
+                previous.additionalTimelineRevisions = nil
                 previous.lastObservedVerdictDigest = nil
             }
             let savedVerdictDigest: String? = {
@@ -612,6 +614,8 @@ final class MergeWorkflowMonitor {
             if changedVerdict || (covered == true && previous.reviewWasCovered != true) {
                 previous.reviewCoverageEpoch = (previous.reviewCoverageEpoch ?? 0) + 1
             }
+            // Do not attribute comments from an older checkpoint to a review we never observed in full.
+            if changedVerdict && covered != true { previous.additionalTimelineRevisions = nil }
             if let verdictDigest { previous.lastObservedVerdictDigest = verdictDigest }
             if let covered {
                 previous.reviewWasCovered = covered
@@ -625,6 +629,8 @@ final class MergeWorkflowMonitor {
                 }
                 previous.reviewedHead = head
                 previous.reviewedNoteRevisions = revisions
+                previous.additionalTimelineRevisions = ReviewTimelineContext.Comments.additionalRevisions(
+                    in: discussions, active: revisions)
             }
             // A review can finish between polls or while our approval is still
             // active. Only its authenticated result can recover a missing baseline.
@@ -637,6 +643,7 @@ final class MergeWorkflowMonitor {
                 previous.reviewedHead = verdict.headSHA
                 previous.reviewedDiff = nil
                 previous.reviewedNoteRevisions = nil
+                previous.additionalTimelineRevisions = nil
                 previous.replay = nil
             }
             let externallySuperseded = covered != true && reviewHistory.contains { job in
@@ -844,8 +851,18 @@ final class MergeWorkflowMonitor {
                     reasons.append(staleReason)
                 }
                 let context = parts.joined(separator: " ")
-                events.append(observation.event(.reviewUpdate, token: token, context: context, noteIDs: ids,
-                    reviewUpdateReasons: reasons, reviewCheck: reviewCheck))
+                var event = observation.event(.reviewUpdate, token: token, context: context, noteIDs: ids,
+                    reviewUpdateReasons: reasons, reviewCheck: reviewCheck)
+                event.reviewTimeline = .init(head: head, comparisonHead: scope.reviewedHead,
+                    comments: .init(discussions: discussions, reviewerID: account.userID,
+                        active: previous.reviewedNoteRevisions, additional: previous.additionalTimelineRevisions,
+                        replyIDs: newReplies))
+                if onlyOwnOrRemoved {
+                    event.reviewTimeline?.focus = .confirm
+                } else if scope.diffComparison == .unchanged, !changedActiveNotes.isEmpty, !metadataNeedsReview {
+                    event.reviewTimeline?.focus = .discussions
+                }
+                events.append(event)
                 if let staleContext {
                     previous.reportedEvidenceContexts = (previous.reportedEvidenceContexts ?? []).union([staleContext])
                 }

@@ -1025,7 +1025,8 @@ struct ReviewingContextTests {
         let pending = scenario == "nextRun"
         let update = MergeWorkflowActivityEntry(id: "update", event: .init(kind: .reviewUpdate,
             mergeRequest: try #require(item.mergeRequest), identity: "update", context: "",
-            reviewUpdateReasons: [.authorReplied]), createdAt: pending ? finished.addingTimeInterval(1) : job.createdAt,
+            reviewUpdateReasons: [.authorReplied], reviewTimeline: .init(head: "abc", comparisonHead: "earlier")),
+            createdAt: pending ? finished.addingTimeInterval(1) : job.createdAt,
             host: job.key.work.host, user: .init(id: 3, username: "me"),
             state: pending ? .queued : .waitingForAssistant, assistantJobID: pending ? nil : job.id)
         let input = MRBoardProjector.RowInput(account: nil, automation: .init(),
@@ -1061,6 +1062,7 @@ struct ReviewingContextTests {
             if scenario == "failedRead" { #expect(model.refreshFailed && model.stepChain == nil) }
             if pending {
                 #expect(model.stepChain?.labels == ["Author replied", "Waiting for an agent", "Code review"])
+                #expect(model.stepChain?.style.info(at: 2, count: 3)?.facts.contains { $0.value == "earlier" } == true)
                 #expect(model.working && model.actionLabel == nil)
             }
         }
@@ -1197,6 +1199,10 @@ struct ReviewingContextTests {
         let phone = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
         let detail = count == 1 ? "1 other open thread" : "\(count) other open threads"
         #expect(model.stepChain?.labels == ["You commented", "Waiting for a reply"])
+        let previous = try #require(phone.presentation?.timelineStyle?.info(at: 0, count: 2))
+        #expect(previous.comments.map(\.noteID) == [3])
+        #expect(previous.comments.first?.excerpt == "Comment")
+        #expect(phone.presentation?.timelineStyle?.info(at: 1, count: 2)?.showsDiscussions == true)
         #expect(model.stepChain?.style.detail == detail)
         #expect(model.stepChain?.style.phase == .waiting)
         #expect(phone.presentation?.steps == model.stepChain?.labels)

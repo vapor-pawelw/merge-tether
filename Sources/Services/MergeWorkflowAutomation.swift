@@ -1206,7 +1206,8 @@ final class MergeWorkflowAutomation {
                 configurationSnapshot: bindLaunchSnapshot ? settingsBeforeLaunch : nil,
                 glab: glab.freshSession(), workflowEventKind: event.kind, pipelineHandoffConfirmation: confirmation,
                 preparedWorkflowReview: preparedReviewJobID.map { .init(jobID: $0, user: entry.user, checkedRequest: checkedRequest) },
-                blockerDiagnosis: currentBlocker, reviewLaunchReasons: event.reviewUpdateReasons
+                blockerDiagnosis: currentBlocker, reviewLaunchReasons: event.reviewUpdateReasons,
+                reviewTimeline: event.reviewTimeline
             )
         } catch let failure as AssistantAutomationRunner.ReviewAdmissionReadFailure where event.kind == .reviewUpdate {
             throw PrelaunchReadFailure(cause: failure.cause, configuration: settingsBeforeLaunch)

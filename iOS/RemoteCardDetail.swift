@@ -15,6 +15,8 @@ struct RemoteCardDetail: View {
     @State private var openedReview = false
     @State private var initialActionChanged = false
     @State private var scrolledToInitialDestination = false
+    @State private var visibleQuotedThread: String?
+    @State private var scrolledToReply = false
     @State private var confirmation: RemoteAction?
     @State private var confirmationCard: RemoteCard?
     @State private var approvalID: UUID?
@@ -114,6 +116,15 @@ struct RemoteCardDetail: View {
                     .padding(16)
                 }
                 .background(Color(uiColor: .systemGroupedBackground))
+                .onPreferenceChange(VisibleQuotedThread.self) { visibleQuotedThread = $0 }
+                .task(id: scrolledToInitialDestination ? visibleQuotedThread : nil) {
+                    guard scrolledToInitialDestination, !scrolledToReply, let quotedThreadID,
+                          visibleQuotedThread == quotedThreadID, let noteID = initialSelection?.quotedNoteID,
+                          shown?.threads?.first(where: { $0.id == quotedThreadID })?.notes.first?.id != String(noteID)
+                    else { return }
+                    proxy.scrollTo(String(noteID), anchor: .top)
+                    scrolledToReply = true
+                }
                 .task(id: anchor) {
                     guard let selection = initialSelection else { return }
                     if !appliedInitialAction {

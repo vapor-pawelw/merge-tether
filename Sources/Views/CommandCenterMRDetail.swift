@@ -3,7 +3,7 @@ import MergeTetherRemote
 import SwiftUI
 
 enum CommandCenterMRDetailSection: Hashable {
-    case overview, drafts, assistantRuns, feedback
+    case overview, drafts, assistantRuns, feedback, discussions
     case reviewComment(noteID: Int)
 
     var title: LocalizedStringResource {
@@ -12,7 +12,7 @@ enum CommandCenterMRDetailSection: Hashable {
         case .drafts: .CommandCenter.commandCenterConfirmations
         case .assistantRuns: .AutomationHistory.automationHistoryTitle
         case .feedback: .CommandCenter.commandCenterFeedback
-        case .reviewComment: .MRDiscussions.mrDiscussionsTitle
+        case .discussions, .reviewComment: .MRDiscussions.mrDiscussionsTitle
         }
     }
 
@@ -290,7 +290,7 @@ private struct CommandCenterMRDetailContent: View {
                 if needsHumanAttention && presentationItem.authorFeedbackStatus?.needsAttention == true { feedbackExpanded = true }
                 switch initialSection {
                 case .overview: return
-                case .reviewComment:
+                case .discussions, .reviewComment:
                     commentsExpanded = true
                     pendingInitialAnchor = .comments
                 case .drafts:

@@ -7,6 +7,7 @@ struct MRCardTimeline: View {
     let current: Int
     let style: RemoteCardStepStyle
     let startedAt: Date?
+    var onOpenDiscussion: ((Int?) -> Void)? = nil
 
     @ScaledMetric(relativeTo: .caption) private var minimumRowWidth: CGFloat = 276
     @ScaledMetric(relativeTo: .caption) private var badgeHeight: CGFloat = 20
@@ -30,19 +31,19 @@ struct MRCardTimeline: View {
             if typeSize < .xxLarge {
                 Columns(current: current, minimumWidth: minimumRowWidth) {
                     ForEach(steps.indices, id: \.self) { index in
-                        VStack(spacing: 4) {
-                            HStack(spacing: 5) {
-                                connector(to: index)
-                                marker(index)
-                                connector(to: index + 1)
+                        step(index) {
+                            VStack(spacing: 4) {
+                                HStack(spacing: 5) {
+                                    connector(to: index)
+                                    marker(index)
+                                    connector(to: index + 1)
+                                }
+                                .frame(height: badgeHeight)
+                                // Side captions can use the card inset without moving their markers.
+                                caption(index).multilineTextAlignment(.center)
+                                    .padding(.horizontal, index == current ? 5 : -4)
                             }
-                            .frame(height: badgeHeight)
-                            // Side captions can use the card inset without moving their markers.
-                            caption(index).multilineTextAlignment(.center)
-                                .padding(.horizontal, index == current ? 5 : -4)
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(spokenStep(index))
                     }
                 }
             }
@@ -51,17 +52,27 @@ struct MRCardTimeline: View {
                     let layout = index == current && (typeSize.isAccessibilitySize || startedAt != nil)
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(spacing: 8))
-                    layout {
-                        marker(index)
-                        caption(index)
+                    step(index) {
+                        layout {
+                            marker(index)
+                            caption(index)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(spokenStep(index))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func step(_ index: Int, @ViewBuilder content: () -> some View) -> some View {
+        let label = content().accessibilityElement(children: .ignore).accessibilityLabel(spokenStep(index))
+        if let info = style.info(at: index, count: steps.count) {
+            MRCardStepButton(info: info, onOpenDiscussion: onOpenDiscussion) { label }
+        } else {
+            label
+        }
     }
 
     /// Keep the current step in the same place across cards, even when one side has no event.

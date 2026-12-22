@@ -115,13 +115,21 @@ MR cards on Mac, iPhone and iPad keep the current automation step in the center,
 
 The previous step for a review shows the first recorded change or request that triggered it. For example, a review restarted after a new commit still shows **New commit**. Other changes appear below the timeline. Details retain the full launch reason, including retries.
 
+Click or tap a review step for more information. On a narrow phone screen the details open in a sheet.
+
+- **Discussion changed** shows how many comments were added or edited since the last review when both versions are known. Up to three previews show the author and a short excerpt, with replies to you first. Select a comment to expand its thread and jump to that reply. **View discussions** opens the full list when previews are missing or incomplete.
+- **Code review in progress** shows the source commit, the comparison commit when known, and the source and target branches. The merge base identifies the start of the branch diff. A previous approval can further limit which new issues the agent reports. If the approved commit is unavailable, the step shows the approval date when known.
+- **Check result** explains the checks for the current review, including which conditions apply to drafts and automatic approval. Opening a step does not run a check or grant approval.
+
+Queued reviews retain comment identifiers and revision hashes for previews. The running review uses comments already read at launch. If the author or text has changed since the trigger, the earlier event keeps its count and omits that excerpt. The saved Mac startup board keeps the counts and scope. Comment previews become available after refresh.
+
 During a refresh, **Checking review result** replaces an earlier **Review required** assessment if the review of this revision finished after the discussion read began. The next assessment determines whether another review is needed. This display state never schedules work or authorizes approval.
 
 The current step tells you how many comments need verification, are being checked or failed verification. **Auto-publish if eligible** appears only when the current publication settings allow that possibility. The usual evidence checks still apply. A duplicate draft leads to review of the existing reply. Open the MR for the full explanation.
 
 On **Reviewing**, a decision takes precedence over the timeline. **Review drafts** opens the drafts for inspection. **Approve…** opens the existing approval controls. Neither shortcut sends anything by itself. A finding can be described as non-blocking only when the current review meets the configured threshold and still covers the discussions on the card.
 
-**You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status. The service can still require discussion resolution before merge, even when the review permits approval.
+**You commented** followed by **Waiting for a reply** means your comment is still the latest in your own open discussions. Open **You commented** to see your latest comment in up to three of those threads. The count below covers other open threads. If someone has replied or the discussion history is incomplete, the card keeps its regular status. The service can still require discussion resolution before merge, even when the review permits approval.
 
 When a current review finds issues above your auto-approval threshold, the card identifies the reviewer who opened the thread. A reply does not change that attribution. For one issue, the card quotes up to four lines from the original comment, starting with the problem description when the comment uses a **Problem** field. Click or tap the quote to open Details, expand the thread and scroll to the comment. If the comment is unavailable, Details opens at the discussions section. **View thread** opens the original in your browser.
 

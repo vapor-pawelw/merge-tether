@@ -1,6 +1,13 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "afterApprovalScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent checks whether changes since your last approval introduced any merge blockers, including regressions in unchanged code."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdza, czy zmiany od Twojego ostatniego zatwierdzenia spowodowały problemy blokujące scalenie, także w niezmienionym kodzie."}}
+      }
+    },
     "approvalDeltaView": {
       "extractionState": "manual",
       "localizations": {
@@ -22,6 +29,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zaloguj się do %@"}}
       }
     },
+    "approvalChecks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Only if the review and all required checks pass"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Tylko po pozytywnym review i spełnieniu wszystkich warunków"}}
+      }
+    },
+    "approvalOnHold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Hold approval until addressed"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wstrzymanie zatwierdzenia do wyjaśnienia"}}
+      }
+    },
     "approveIfClear": {
       "extractionState": "manual",
       "localizations": {
@@ -36,11 +57,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zaakceptuj…"}}
       }
     },
+    "approvedRevision": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last approved commit"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ostatnio zatwierdzony commit"}}
+      }
+    },
     "authorReplied": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Author replied"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź autora"}}
+      }
+    },
+    "autoApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Auto-approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatyczne zatwierdzenie"}}
       }
     },
     "autoPublishIfEligible": {
@@ -71,11 +106,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odnowienie limitu"}}
       }
     },
+    "awaitingReplyExplanation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your comment is still the latest in each of these threads. No reply is waiting for you."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "W każdym z tych wątków ostatni komentarz jest Twój. Nikt nie czeka tu na Twoją odpowiedź."}}
+      }
+    },
     "before": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Previous"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Poprzednio"}}
+      }
+    },
+    "blockingFindings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Blocking findings"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Uwagi blokujące"}}
       }
     },
     "blocksMerge": {
@@ -97,6 +146,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Check merge if CI passes"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Po sukcesie sprawdzę scalenie"}}
+      }
+    },
+    "checkDraftsFirst": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check before publishing"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Weryfikacja przed publikacją"}}
       }
     },
     "checkFailed": {
@@ -155,6 +211,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Błąd CI"}}
       }
     },
+    "codeReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The source branch moved to a different commit after the previous review."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Od ostatniego review zmienił się commit na gałęzi źródłowej."}}
+      }
+    },
     "commentsToVerify.%lld": {
       "extractionState": "manual",
       "localizations": {
@@ -178,6 +241,13 @@
         }
       }
     },
+    "comparedWith": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Compared with"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Porównanie z"}}
+      }
+    },
     "confirmHandoff": {
       "extractionState": "manual",
       "localizations": {
@@ -192,11 +262,46 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Potwierdź gotowość"}}
       }
     },
+    "confirmScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "No one else added or edited an open comment. The agent checks whether the existing review still applies."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nikt inny nie dodał ani nie zmienił komentarza w otwartym wątku. Agent sprawdza, czy poprzednie review jest nadal aktualne."}}
+      }
+    },
     "conflicts": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Resolve conflicts"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Rozwiązywanie konfliktów"}}
+      }
+    },
+    "currentScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The review covers the current diff against the target branch and the discussions."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Review obejmuje aktualny diff względem gałęzi docelowej i dyskusje."}}
+      }
+    },
+    "diffBase": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Merge base"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wspólny przodek"}}
+      }
+    },
+    "discussionReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The discussion differs from the last review. The exact comment changes are unavailable."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Treść dyskusji zmieniła się od ostatniego review. Brakuje danych o zmianach w poszczególnych komentarzach."}}
+      }
+    },
+    "discussionScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent checks new or edited comments and whether they address earlier findings."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdza nowe i zmienione komentarze oraz to, czy wyjaśniają wcześniejsze uwagi."}}
       }
     },
     "discussions": {
@@ -280,6 +385,36 @@
         }
       }
     },
+    "editedComment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Edited"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Po edycji"}}
+      }
+    },
+    "editedComments.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld edited comment"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld edited comments"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld zmieniony komentarz"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld zmienione komentarze"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld zmienionych komentarzy"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Zmienione komentarze (%lld)"}}
+            }
+          }
+        }
+      }
+    },
     "failedCI": {
       "extractionState": "manual",
       "localizations": {
@@ -329,11 +464,39 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Potwierdzono poprawkę"}}
       }
     },
+    "fullReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You requested a fresh review of the entire diff, including code checked earlier."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wybrano ponowne review całego diffu, również wcześniej sprawdzonego kodu."}}
+      }
+    },
+    "fullScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent reviews the full diff and discussions, including earlier findings."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdza cały diff i dyskusje, w tym wcześniejsze uwagi."}}
+      }
+    },
+    "incrementalScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent compares both versions of the diff and checks whether earlier findings still apply."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent porównuje obie wersje diffu i sprawdza, czy wcześniejsze uwagi są nadal aktualne."}}
+      }
+    },
     "inspectCI": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Investigate failure"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdź przyczynę"}}
+      }
+    },
+    "interruptedByPush": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "A push during the previous review changed the source branch. This review uses the new commit."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Podczas poprzedniego review ktoś wysłał zmiany na gałąź źródłową. To review dotyczy nowego commita."}}
       }
     },
     "investigateCI": {
@@ -380,6 +543,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "%lld od Ciebie"}}
       }
     },
+    "lastApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Last approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ostatnie zatwierdzenie"}}
+      }
+    },
+    "latestComment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your latest comment"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Twój ostatni komentarz"}}
+      }
+    },
     "manualApproval": {
       "extractionState": "manual",
       "localizations": {
@@ -408,6 +585,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zlecono scalenie"}}
       }
     },
+    "metadataScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent checks whether the updated title or description changes the requirements or earlier findings."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdza, czy zmiana tytułu lub opisu wpływa na wymagania lub wcześniejsze uwagi."}}
+      }
+    },
     "moreIssues.%lld": {
       "extractionState": "manual",
       "localizations": {
@@ -422,11 +606,55 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Do weryfikacji"}}
       }
     },
+    "newComment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New comment"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowy komentarz"}}
+      }
+    },
+    "newComments.%lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld new comment"}},
+              "other": {"stringUnit": {"state": "translated", "value": "%lld new comments"}}
+            }
+          }
+        },
+        "pl": {
+          "variations": {
+            "plural": {
+              "one": {"stringUnit": {"state": "translated", "value": "%lld nowy komentarz"}},
+              "few": {"stringUnit": {"state": "translated", "value": "%lld nowe komentarze"}},
+              "many": {"stringUnit": {"state": "translated", "value": "%lld nowych komentarzy"}},
+              "other": {"stringUnit": {"state": "translated", "value": "Nowe komentarze (%lld)"}}
+            }
+          }
+        }
+      }
+    },
     "newCommit": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "New commit"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit"}}
+      }
+    },
+    "newDrafts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New drafts"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowe szkice"}}
+      }
+    },
+    "newThread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New thread"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Nowy wątek"}}
       }
     },
     "next": {
@@ -517,6 +745,13 @@
         }
       }
     },
+    "pauseExplanation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The review is waiting for the agent to be available again."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Review czeka, aż agent znów będzie dostępny."}}
+      }
+    },
     "paused": {
       "extractionState": "manual",
       "localizations": {
@@ -531,6 +766,41 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie CI"}}
       }
     },
+    "pipelineCommit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Commit"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Commit"}}
+      }
+    },
+    "pipelineNumber": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Pipeline"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pipeline"}}
+      }
+    },
+    "privateDrafts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The comments are saved as private drafts. Other participants can see them only after publication."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Komentarze są zapisane jako prywatne szkice. Pozostali uczestnicy zobaczą je dopiero po publikacji."}}
+      }
+    },
+    "publicationChecks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Only verified drafts that still match your publishing rules can be posted automatically."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Automatycznie można opublikować tylko sprawdzone szkice, które nadal spełniają Twoje warunki publikacji."}}
+      }
+    },
+    "queueExplanation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The review is queued. The agent will recheck the current commit before starting."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Review jest w kolejce. Przed rozpoczęciem agent ponownie sprawdzi aktualny commit."}}
+      }
+    },
     "queued": {
       "extractionState": "manual",
       "localizations": {
@@ -543,6 +813,20 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Push during review"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Nowy commit w trakcie review"}}
+      }
+    },
+    "readOnlyResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent reports its findings. This review cannot trigger automatic approval."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent przedstawi swoje uwagi. To review nie może uruchomić automatycznego zatwierdzenia."}}
+      }
+    },
+    "readOnlyScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The agent checks the diff and discussions without recording an approval verdict."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent sprawdza diff i dyskusje bez zapisywania decyzji o zatwierdzeniu."}}
       }
     },
     "readyToApprove": {
@@ -566,11 +850,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Ponowna kontrola MR"}}
       }
     },
+    "replayedPatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The commit changed, but the patch looks the same. The review checks for any effect on the target branch."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Commit się zmienił, ale diff wygląda tak samo. Review sprawdza wpływ zmian na gałąź docelową."}}
+      }
+    },
     "replyPublished": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Reply published"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź opublikowana"}}
+      }
+    },
+    "replyReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The author replied in a discussion you took part in. The review will check whether the issue is resolved."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Autor odpowiedział w dyskusji z Twoim udziałem. Review sprawdzi, czy problem został rozwiązany."}}
       }
     },
     "replyTo.%@": {
@@ -580,11 +878,32 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedz · %@"}}
       }
     },
+    "replyToYou": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reply to you"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Odpowiedź dla Ciebie"}}
+      }
+    },
     "requestReReview": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Request re-review"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Prośba o ponowne review"}}
+      }
+    },
+    "requestReason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "You were asked to review this change. The agent checks the diff and discussions before an approval decision."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Poproszono Cię o review tej zmiany. Przed decyzją o zatwierdzeniu agent sprawdza diff i dyskusje."}}
+      }
+    },
+    "resultChecks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The result must still match the commit, target branch and discussion at the end of the review."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Po zakończeniu review wynik musi nadal pasować do commita, gałęzi docelowej i treści dyskusji."}}
       }
     },
     "retry.%lld.%lld": {
@@ -594,11 +913,25 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Ponowienie %1$lld z %2$lld"}}
       }
     },
+    "retryConditions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Before retrying, MergeTether checks the latest commit and whether the task is still needed."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Przed ponowną próbą MergeTether sprawdzi aktualny commit oraz to, czy zadanie jest nadal potrzebne."}}
+      }
+    },
     "retryVerification": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Retry verification"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Ponów weryfikację"}}
+      }
+    },
+    "retryVerificationScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Try the checks again with the latest code and comments. The drafts stay private during verification."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Ponowne sprawdzenie uwzględni aktualny kod i komentarze. W trakcie weryfikacji szkice pozostaną prywatne."}}
       }
     },
     "review": {
@@ -613,6 +946,13 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Review comments"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Oceń komentarze"}}
+      }
+    },
+    "reviewCommit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Commit under review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzany commit"}}
       }
     },
     "reviewDraftDecision": {
@@ -680,6 +1020,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Prośba o review"}}
       }
     },
+    "reviewScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Review scope"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Zakres review"}}
+      }
+    },
+    "reviewer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agent"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agent"}}
+      }
+    },
     "runningCI": {
       "extractionState": "manual",
       "localizations": {
@@ -694,11 +1048,32 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Zadanie przerwane"}}
       }
     },
+    "scheduledTime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Scheduled for"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Planowany termin"}}
+      }
+    },
     "showCommentInDetails": {
       "extractionState": "manual",
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "Show comment in Details"}},
         "pl": {"stringUnit": {"state": "translated", "value": "Pokaż komentarz w szczegółach"}}
+      }
+    },
+    "showStepDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Show step details"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Pokaż szczegóły kroku"}}
+      }
+    },
+    "sinceReview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Since your last review"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Od Twojego ostatniego review"}}
       }
     },
     "singleOpenThreadFrom.%@": {
@@ -713,6 +1088,27 @@
       "localizations": {
         "en": {"stringUnit": {"state": "translated", "value": "1 open thread from you"}},
         "pl": {"stringUnit": {"state": "translated", "value": "1 Twój otwarty wątek"}}
+      }
+    },
+    "sourceBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Source branch"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Gałąź źródłowa"}}
+      }
+    },
+    "targetBranch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Target branch"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Gałąź docelowa"}}
+      }
+    },
+    "targetScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The target branch changed. The previous review may no longer cover the diff against the new target."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Po zmianie gałęzi docelowej poprzednie review może już nie obejmować aktualnego diffu."}}
       }
     },
     "threadAllowsApproval": {
@@ -764,6 +1160,20 @@
             }
           }
         }
+      }
+    },
+    "verificationResult": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Check which comments are ready to publish and which still need your decision."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzenie, które komentarze można opublikować, a które nadal wymagają Twojej decyzji."}}
+      }
+    },
+    "verificationScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Each draft is checked against the current code and discussion to see if the comment is still accurate."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Każdy szkic jest sprawdzany względem aktualnego kodu i dyskusji, żeby potwierdzić, czy uwaga jest nadal trafna."}}
       }
     },
     "verifyChanges": {

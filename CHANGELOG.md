@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Open a review timeline step on Mac, iPhone or iPad to see what triggered the review, which commits and branches it compares, and what checks follow. Select a quoted comment to open its thread at that reply.
+
 - The Mac board restores native cards from saved data. You can filter the board, inspect badges and open request details during startup.
 
 - On Mac, the last complete board appears dimmed after a restart. Startup and manual reload show one progress banner above the board, and the toolbar keeps its refresh icon.

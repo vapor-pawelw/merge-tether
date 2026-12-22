@@ -383,6 +383,7 @@ final class MRBoardProjector {
             return reasons
         } ?? []
         return ReviewingContext(row: row, workflowState: workflow?.state, workflowReasons: reasons,
+            workflowTimeline: workflow?.event.reviewTimeline,
             checkingReviewChange: workflow?.event.reviewCheck != nil && !reasons.isEmpty,
             assistantReady: input.assistantReady, assistantChecking: input.assistantChecking,
             draftAutomationAllowed: input.automation.hasEnabledAutomation && row.displayRequest.map {

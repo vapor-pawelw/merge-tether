@@ -293,12 +293,22 @@ enum AssistantJobExecutor {
         let ignoredReviewFindings = if isReview {
             try await IgnoredReviewFindings.loadForReview(for: handoff.key.work, userID: user.id).instructions()
         } else { "" }
-        let approvedRevisionInstructions = if isReview {
-            await IncrementalReviewScope.approvalScope(glab: glab, target: handoff.key.automationTarget, userID: user.id,
-                discussions: try? await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid,
-                    host: handoff.key.work.host),
-                localDecision: IncrementalReviewScope.localApprovalDecision(for: handoff.key.automationTarget, user: user, settings: settings)).instructions
-        } else { "" }
+        let approvedRevisionInstructions: String
+        let reviewScope: ActiveReviewScope?
+        if isReview {
+            let discussions = try? await glab.fetchMergeRequestDiscussions(projectID: request.projectID, iid: request.iid,
+                host: handoff.key.work.host)
+            let approval = await IncrementalReviewScope.approvalScope(glab: glab, target: handoff.key.automationTarget,
+                userID: user.id, discussions: discussions,
+                localDecision: IncrementalReviewScope.localApprovalDecision(for: handoff.key.automationTarget, user: user, settings: settings))
+            approvedRevisionInstructions = approval.instructions
+            reviewScope = ActiveReviewScope(request: request, approval: approval.prior,
+                timeline: handoff.reviewTimeline, discussions: discussions)
+        } else {
+            approvedRevisionInstructions = ""
+            reviewScope = nil
+        }
+        let processActivity = settings.assistantProcessActivity(for: handoff.id, review: reviewScope)
         let approvalLookup = provider == .gitHub
             ? "`/bin/sh \"$MERGETETHER_PROVIDER_CLI\" provider approvers`"
             : "the live GitLab /projects/\(request.projectID)/merge_requests/\(request.iid)/approvals endpoint"
@@ -541,7 +551,7 @@ enum AssistantJobExecutor {
                 requiredWorkerDirectories: [invocation.temporaryDirectory],
                 usage: .init(role: .codingAgent, assistant: .opencode, model: model, mergeRequest: usageMergeRequest),
                 beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
-                onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
+                onProcessActivity: processActivity)
             capturedOutput = output
             try OpenCodeCLI.checkExit(output)
             reportedResult = try AssistantJobResult.codex(OpenCodeCLI.response(output.stdout, access: .tools))
@@ -557,7 +567,7 @@ enum AssistantJobExecutor {
                                                     model: (handoff.codingModel ?? handoff.reviewModel)?.rawValue,
                                                     mergeRequest: usageMergeRequest),
                                                   beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
-                                                  onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
+                                                  onProcessActivity: processActivity)
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
             try AssistantJobResult.validateCodexEvents(output.stdout)
@@ -576,7 +586,7 @@ enum AssistantJobExecutor {
                                                     model: handoff.claudeCodingModel?.rawValue,
                                                     mergeRequest: usageMergeRequest),
                                                   beforeLaunch: beforeLaunch, authorizeLaunch: authorizeLaunch,
-                                                  onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
+                                                  onProcessActivity: processActivity)
             capturedOutput = output
             guard output.exitCode == 0 else { throw CLIProcessError(exitCode: output.exitCode, diagnostic: output.stderr) }
             reportedResult = try AssistantJobResult.claude(output.stdout)

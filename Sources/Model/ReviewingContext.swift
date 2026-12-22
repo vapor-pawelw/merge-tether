@@ -16,6 +16,7 @@ struct ReviewingActivity: Equatable, Sendable {
     private(set) var openThreadPeople: [PersonIdentity] = []
     private(set) var otherOpenThreadPeople: [PersonIdentity] = []
     private(set) var otherReplyPeople: [PersonIdentity] = []
+    private(set) var unansweredComments: [ReviewCommentPreview] = []
 
     init(discussions: [GitLabMergeRequestDiscussion], reviewerID: Int, authorID: Int) {
         guard reviewerID > 0, authorID > 0 else { return }
@@ -23,6 +24,7 @@ struct ReviewingActivity: Equatable, Sendable {
         var openThreadAuthors: [GitLabWorkflowUser?] = []
         var otherOpenThreadAuthors: [GitLabWorkflowUser?] = []
         var otherReplyAuthors: [GitLabWorkflowUser?] = []
+        var unanswered: [GitLabMergeRequestDiscussion.Note] = []
         for discussion in discussions {
             let notes = discussion.notes.filter { $0.system != true }
             let complete = notes.allSatisfy { ($0.id ?? 0) > 0 && ($0.author?.id ?? 0) > 0 }
@@ -48,6 +50,10 @@ struct ReviewingActivity: Equatable, Sendable {
             // classify that thread as awaiting us from partial evidence.
             guard complete, let lastOwnID = own.compactMap(\.id).max() else { continue }
             let replies = notes.filter { ($0.id ?? 0) > lastOwnID && $0.author?.id != reviewerID }
+            if replies.isEmpty, discussion.reviewRoot?.author?.id == reviewerID, own.contains(where: isOpen),
+               let latest = own.first(where: { $0.id == lastOwnID }) {
+                unanswered.append(latest)
+            }
             if replies.contains(where: { $0.author?.id == authorID }) { authorReplyCount += 1 }
             else if !replies.isEmpty {
                 otherReplyCount += 1
@@ -57,6 +63,9 @@ struct ReviewingActivity: Equatable, Sendable {
         openThreadPeople = Self.uniquePeople(openThreadAuthors)
         otherOpenThreadPeople = Self.uniquePeople(otherOpenThreadAuthors)
         otherReplyPeople = Self.uniquePeople(otherReplyAuthors)
+        if isComplete && authorReplyCount == 0 && otherReplyCount == 0 {
+            unansweredComments = unanswered.sorted { ($0.id ?? 0) > ($1.id ?? 0) }.prefix(3).compactMap(ReviewCommentPreview.init)
+        }
     }
 
     private static func uniquePeople(_ users: [GitLabWorkflowUser?]) -> [PersonIdentity] {
@@ -103,6 +112,7 @@ struct ReviewingContext {
     }
     private(set) var nextStep: NextStep = .viewDiscussions
     private(set) var reviewReasons: [ReviewLaunchReason] = []
+    private(set) var queuedReviewTimeline: ReviewTimelineContext?
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     private(set) var hasCurrentViewerApproval = false
     private(set) var postApproval: PostApprovalReview.Outcome?
@@ -186,7 +196,8 @@ struct ReviewingContext {
     private var completedReviewApproval: CompletedReviewApproval = .unknown
 
     init(row: MergeRequestBoardSnapshot.Row, workflowState: MergeWorkflowActivityState? = nil,
-         workflowReasons: [ReviewLaunchReason] = [], checkingReviewChange: Bool = false,
+         workflowReasons: [ReviewLaunchReason] = [], workflowTimeline: ReviewTimelineContext? = nil,
+         checkingReviewChange: Bool = false,
          assistantReady: Bool = true, assistantChecking: Bool = false,
          draftAutomationAllowed: Bool = false, viewerUsername: String? = nil) {
         let item = row.presented
@@ -272,7 +283,12 @@ struct ReviewingContext {
         } else if queued {
             status = workflowState == .running ? .running : .queued
             nextStep = readyAction(.automaticReview)
-            reviewReasons = queuedWorkflow && !workflowReasons.isEmpty ? workflowReasons : automaticIntent?.reviewLaunchReasons ?? observedReasons
+            if queuedWorkflow && !workflowReasons.isEmpty {
+                reviewReasons = workflowReasons
+                queuedReviewTimeline = workflowTimeline
+            } else {
+                reviewReasons = automaticIntent?.reviewLaunchReasons ?? observedReasons
+            }
         } else if checking {
             status = .verifying
             nextStep = readyAction(.verifying)

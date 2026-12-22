@@ -122,6 +122,23 @@ struct BoardRefreshStateTests {
                                   isRefreshing: false, hasError: true) == .current)
     }
 
+    @Test func restoredReviewStepsKeepCountsAndScopeWithoutSavingLiveCommentExcerpts() throws {
+        let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
+        var text = RemoteCardText(repository: "repo", steps: ["Discussion changed", "Review", "Check result"], currentStep: 1)
+        text.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
+        text.stepStyle?.stepDetails = [
+            .init(title: "1 new comment", comments: [.init(noteID: 42, author: "Max", label: "Reply", excerpt: "Sample excerpt")]),
+            .init(title: "Review scope", facts: [.init(label: "Target branch", value: "main")]), nil
+        ]
+        let card = BoardLaunchSnapshot.Card(requestID: .init(projectID: 1, iid: 2), url: url, title: "Test", text: text)
+        let data = try PropertyListEncoder().encode(card)
+        let restored = try PropertyListDecoder().decode(BoardLaunchSnapshot.Card.self, from: data)
+        let change = try #require(restored.text.stepStyle?.info(at: 0, count: 3))
+        #expect(change.title == "1 new comment" && change.comments.isEmpty && change.showsDiscussions == true)
+        #expect(restored.text.stepStyle?.info(at: 1, count: 3)?.facts.first?.value == "main")
+        #expect(text.stepStyle?.info(at: 0, count: 3)?.comments.first?.noteID == 42)
+    }
+
     @Test func aNewStoreRestoresBothLanesWithTheirSavedOrderAndFilters() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

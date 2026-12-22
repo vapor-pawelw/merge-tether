@@ -306,6 +306,7 @@ enum AssistantAutomationRunner {
         var workflowEventKind: MergeWorkflowTrigger? = nil
         var workflowOriginKnown: Bool? = nil
         var reviewLaunchReasons: [ReviewLaunchReason]? = nil
+        var reviewTimeline: ReviewTimelineContext? = nil
         var reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil
         var pipelineHandoffConfirmation: PipelineHandoffConfirmation? = nil
         var readOnlyReview: Bool? = nil
@@ -493,6 +494,7 @@ enum AssistantAutomationRunner {
         readOnlyReview: Bool = false,
         blockerDiagnosis: MergeBlockerDiagnosis? = nil,
         reviewLaunchReasons: [ReviewLaunchReason]? = nil,
+        reviewTimeline: ReviewTimelineContext? = nil,
         reviewAssignment: ReviewAssignmentLedger.InitialReview? = nil,
         retryRecovery: AssistantJobRecovery? = nil,
         agentContextRestart: UUID? = nil
@@ -716,13 +718,19 @@ enum AssistantAutomationRunner {
         guard !executionCoordinator.isWorking(on: work) else { throw HandoffError.mergeRequestBusy }
         let provider = mergeRequestURL.requestProvider
         let taskPrompt: String
+        var timeline = reviewTimeline
         if let reviewRetry, case let .some(.review(fromScratch, configuredInstructions)) = intent {
             guard let headSHA, !headSHA.isEmpty else { throw AssistantJobExecutor.ExecutionError.headChanged }
             // The head can remain unchanged while the discussions have moved on.
             let task = currentReviewTask(work: work, head: headSHA, context: reviewContext,
                 user: reviewer, settings: settings,
                 fullReview: fromScratch, configuredInstructions: configuredInstructions)
-            taskPrompt = task + retryContext(for: reviewRetry)
+            taskPrompt = task.instructions + retryContext(for: reviewRetry)
+            timeline = task.timeline
+            // Same-head retries keep the original trigger. Preflight still has to match each quoted revision.
+            if !fromScratch, reviewRetry.expectedHeadSHA == headSHA, reviewRetry.reviewTimeline?.head == headSHA {
+                timeline?.comments = reviewRetry.reviewTimeline?.comments
+            }
         } else if let reviewRetry, diagnosesPipeline {
             taskPrompt = "Diagnose this MR's failed pipeline using current \(provider.name) evidence. Report a verified diagnosis and proposed fix."
                 + retryContext(for: reviewRetry)
@@ -875,7 +883,9 @@ enum AssistantAutomationRunner {
             verifiedFeedbackDigests: verifiedFeedbackDigests?.filter { selected.contains($0.key) },
             taskIntent: intent, foreignPipelineDiagnosis: pipelineDiagnosis,
             workflowEventKind: workflowEventKind, workflowOriginKnown: true,
-            reviewLaunchReasons: launchReasons, reviewAssignment: reviewAssignment,
+            reviewLaunchReasons: launchReasons,
+            reviewTimeline: recordsReviewVerdict && !usesReadOnlyReview ? timeline?.pinned(to: headSHA) : nil,
+            reviewAssignment: reviewAssignment,
             pipelineHandoffConfirmation: pipelineHandoffConfirmation,
             readOnlyReview: usesReadOnlyReview ? true : nil,
             blockerDiagnosis: blockerDiagnosis,
@@ -1076,7 +1086,8 @@ enum AssistantAutomationRunner {
 
     static func currentReviewTask(work: MergeRequestWork, head: String, context: EvidenceContext?,
                                   user: GitLabAuthenticatedUser?,
-                                  settings: SettingsManager, fullReview: Bool, configuredInstructions: String? = nil) -> String {
+                                  settings: SettingsManager, fullReview: Bool, configuredInstructions: String? = nil)
+        -> ReviewTask {
         let baseline = fullReview ? nil : user.flatMap {
             ReviewVerdictStore.reviewPromptBaseline(host: work.host, projectID: work.projectID, iid: work.iid,
                 user: $0, settings: settings, current: context)
@@ -1095,7 +1106,9 @@ enum AssistantAutomationRunner {
                 Verify earlier findings and author replies. \(settings.automation.publicationMode == .disabled ? "Report any remaining concerns privately." : "Prepare warranted private \(settings.codeHost(for: work.host).name) draft findings or replies without duplicates.")
                 """ + (scope.isEmpty ? "" : "\n\n" + scope)
         }
-        return task + (configuredInstructions.map { TaskIntent.customInstructions + $0 } ?? "")
+        return .init(instructions: task + (configuredInstructions.map { TaskIntent.customInstructions + $0 } ?? ""),
+                     timeline: .init(head: head, comparisonHead: reviewedHead,
+                                     focus: baseline?.needsMetadataReview == true ? .metadata : nil))
     }
 
     static func recordsReviewVerdict(for handoff: Handoff, history: [Handoff] = []) -> Bool {

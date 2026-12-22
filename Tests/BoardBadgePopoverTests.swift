@@ -175,14 +175,49 @@ struct BoardBadgePopoverTests {
         }
     }
 
-    private func checkPresentation(_ badge: some View) throws {
+    @Test(arguments: [0.12, 0.5, 0.88])
+    func pressingATimelineStepTogglesOnlyItsPopover(_ position: CGFloat) throws {
+        var style = RemoteCardStepStyle(phase: .active, badge: "Codex", replaces: [.status])
+        let steps = ["Discussion changed", "Code review in progress", "Check result"]
+        let plain = MRCardTimeline(steps: steps, current: 1, style: style, startedAt: nil).frame(width: 440)
+        style.stepDetails = steps.map { .init(title: $0, explanation: "Context") }
+        let interactive = MRCardTimeline(steps: steps, current: 1, style: style, startedAt: nil).frame(width: 440)
+        #expect(NSHostingView(rootView: plain).fittingSize == NSHostingView(rootView: interactive).fittingSize)
+        try checkPresentation(interactive, xFraction: position)
+    }
+
+    @Test func pressingTheCommentPreviewOpensTheReplyEvenWhenItContainsALink() throws {
+        let info = RemoteCardStepDetail(title: "1 new comment", comments: [
+            .init(noteID: 47, author: "Max", label: "Reply to you", excerpt: "**Done** [link](https://example.test/)")
+        ])
+        var opened: [Int?] = []
+        let popover = MRCardStepPopover(info: info) { opened.append($0) }.frame(width: 350)
+        try withElement(popover, yFraction: 0.65) { node, _ in
+            #expect(node.accessibilityRole?() == .button)
+            try #require(node.accessibilityPerformPress?() == true)
+        }
+        #expect(opened == [47])
+    }
+
+    @Test func aStepWithoutExcerptsOpensAllDiscussionsWithoutSelectingANote() throws {
+        let info = RemoteCardStepDetail(title: "1 new comment", showsDiscussions: true)
+        var opened: [Int?] = []
+        let popover = MRCardStepPopover(info: info) { opened.append($0) }.frame(width: 350)
+        try withElement(popover, xFraction: 0.16, yFraction: 0.66) { node, _ in
+            #expect(node.accessibilityRole?() == .button)
+            try #require(node.accessibilityPerformPress?() == true)
+        }
+        #expect(opened == [nil])
+    }
+
+    private func checkPresentation(_ badge: some View, xFraction: CGFloat = 0.5) throws {
         var presented = false
         let view = badge
             .boardCardInteraction(title: "Sort results", repositoryPath: "team/app", gitLabURL: nil) {
                 Issue.record("Pressing the badge also opened the card")
             }
             .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { presented = $0 }
-        try withElement(view) { node, host in
+        try withElement(view, xFraction: xFraction) { node, host in
             #expect(node.accessibilityRole?() == .button)
             #expect(!presented)
             try #require(node.accessibilityPerformPress?() == true)
@@ -194,7 +229,8 @@ struct BoardBadgePopoverTests {
         }
     }
 
-    private func withElement(_ view: some View, xFraction: CGFloat = 0.5, check: (AnyObject, NSView) throws -> Void) throws {
+    private func withElement(_ view: some View, xFraction: CGFloat = 0.5, yFraction: CGFloat = 0.5,
+                             check: (AnyObject, NSView) throws -> Void) throws {
         let host = NSHostingView(rootView: view.environment(\.accessibilityEnabled, true))
         let window = NSWindow(contentRect: .init(origin: .zero, size: host.fittingSize),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -202,7 +238,7 @@ struct BoardBadgePopoverTests {
         window.contentView = host
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
-        let target = CGPoint(x: host.bounds.width * xFraction, y: host.bounds.midY)
+        let target = CGPoint(x: host.bounds.width * xFraction, y: host.bounds.height * (host.isFlipped ? yFraction : 1 - yFraction))
         let point = window.convertPoint(toScreen: host.convert(target, to: nil))
         let node = try #require(host.accessibilityHitTest(point) as AnyObject?)
         try check(node, host)

@@ -1,6 +1,14 @@
 import SwiftUI
 import MergeTetherRemote
 
+/// A reply only becomes a scroll target once its enclosing lazy row has appeared.
+struct VisibleQuotedThread: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) {
+        value = value ?? nextValue()
+    }
+}
+
 struct RemoteMRDetailContent: View {
     let details: RemoteMRDetails
     let card: RemoteCard
@@ -88,6 +96,7 @@ struct RemoteMRDetailContent: View {
                                 draftContexts: details.draftContexts ?? [:], proposalIDs: proposalIDs,
                                 publicationPaused: card.automation?.globallySuspended == true, onCommentOrigin: onCommentOrigin,
                                 onChooseCommentOrigin: onChooseCommentOrigin, initiallyExpanded: thread.id == initiallyExpandedThreadID)
+                                .preference(key: VisibleQuotedThread.self, value: thread.id == initiallyExpandedThreadID ? thread.id : nil)
                                 .id(RemoteDetailAnchor.thread(thread.id))
                         }
                     }

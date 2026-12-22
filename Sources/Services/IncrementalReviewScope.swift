@@ -23,9 +23,14 @@ enum MergeRequestDiffDigest {
         var revisions: [Int: String] = [:]
         for note in discussions.flatMap(\.notes) where note.system != true {
             guard let id = note.id, id > 0, let author = note.author?.id, author != excluded else { continue }
-            revisions[id] = UserAttentionSnapshot.digest("\(author)\n\(note.body ?? "")")
+            revisions[id] = noteRevision(note)
         }
         return revisions
+    }
+
+    static func noteRevision(_ note: GitLabMergeRequestDiscussion.Note) -> String? {
+        guard let author = note.author?.id else { return nil }
+        return UserAttentionSnapshot.digest("\(author)\n\(note.body ?? "")")
     }
 
     static func changedNotes(from previous: [Int: String], to current: [Int: String]) -> [Int] {
@@ -262,9 +267,20 @@ struct IncrementalReviewScope: Equatable, Sendable {
     }
 
     struct ApprovalScope: Sendable {
-        var head: String? = nil
-        var date: Date? = nil
+        /// A known approval still limits the review when the provider cannot identify its commit.
+        struct PriorApproval: Equatable, Sendable {
+            let head: String?
+            let date: Date?
+        }
+
+        var prior: PriorApproval? = nil
+        var head: String? { prior?.head }
+        var date: Date? { prior?.date }
         var instructions = ""
+
+        static func afterApproval(head: String?, date: Date?) -> Self {
+            .init(prior: .init(head: head, date: date), instructions: approvedRevisionInstructions(head: head))
+        }
     }
 
     private static let withdrawnApprovalScope = ApprovalScope(instructions: """
@@ -288,15 +304,15 @@ struct IncrementalReviewScope: Equatable, Sendable {
         if let localDecision, (latest == nil || approvalDate.map { localDecision.createdAt >= $0 } == true) {
             if localDecision.action == .removeApproval { return withdrawnApprovalScope }
             if let localHead {
-                return .init(head: localHead, date: localDecision.createdAt, instructions: approvedRevisionInstructions(head: localHead))
+                return .afterApproval(head: localHead, date: localDecision.createdAt)
             }
         }
         if latest?.approvalEvent == .withdrawn { return withdrawnApprovalScope }
         if latest != nil, let iid = target.iid, let approvalDate {
             let head = try? await glab.fetchReviewHead(projectID: target.projectID, iid: iid, approvedAt: approvalDate, host: target.host)
-            return .init(head: head, date: approvalDate, instructions: approvedRevisionInstructions(head: head))
+            return .afterApproval(head: head, date: approvalDate)
         }
-        if latest != nil { return .init(instructions: approvedRevisionInstructions(head: nil)) }
+        if latest != nil { return .afterApproval(head: nil, date: nil) }
         if discussions == nil {
             return .init(instructions: "\n\nRead the reviewer's \(glab.provider.name) approval history before raising new findings. Preserve the latest approval as a review boundary after any reset unless the reviewer explicitly removed it. If an approval boundary applies, \(postApprovalRules)")
         }

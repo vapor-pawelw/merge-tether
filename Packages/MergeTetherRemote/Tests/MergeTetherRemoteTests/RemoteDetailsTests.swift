@@ -394,6 +394,18 @@ import Testing
         #expect(!withoutQuoteStyle.matches(board))
     }
 
+    @Test func olderPhonesCanOpenAReviewWithoutTheOptionalStepDetails() throws {
+        var board = board()
+        var text = RemoteCardText(repository: "p", steps: ["Review", "Check result"], currentStep: 0)
+        text.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
+        board.lanes[0].cards[0].presentation = text
+        let request = try RemoteDetailRequest(card: board.cards[0], board: board)
+        board.lanes[0].cards[0].presentation?.stepStyle?.stepDetails = [.init(title: "Scope"), nil]
+        #expect(request.matches(board))
+        board.lanes[0].cards[0].title += " updated"
+        #expect(!request.matches(board))
+    }
+
     @Test(arguments: ["step", "chip", "both"])
     func phonesWithoutTimelineFieldsCanOpenTheSameCard(_ scenario: String) throws {
         var board = board()

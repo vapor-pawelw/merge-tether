@@ -26,12 +26,15 @@ extension MRCardPresentation {
         let approval: Bool
         let merge: Bool
         let publication: Bool
+        let allowsDrafts: Bool
 
-        init(enabled: Bool, approval: Bool = false, merge: Bool = false, publication: Bool = false) {
+        init(enabled: Bool, approval: Bool = false, merge: Bool = false, publication: Bool = false,
+             allowsDrafts: Bool = true) {
             self.enabled = enabled
             self.approval = approval
             self.merge = merge
             self.publication = publication
+            self.allowsDrafts = allowsDrafts
         }
 
         @MainActor
@@ -54,13 +57,22 @@ extension MRCardPresentation {
                     policy.couldAllow($0, request: request, userID: viewerID, host: target.host)
                 }
             }
+            let allowsDrafts = settings.automation.publicationMode != .disabled
+                && (row.latestJob?.operationalExecution?.state.isActive != true
+                    || row.latestJob?.permitsCommentDrafts(under: settings.automation) == true)
             self.init(enabled: true, approval: !row.item.isAuthored && permits(.approval),
-                      merge: row.item.isAuthored && permits(.merge), publication: mayPublishDrafts())
+                      merge: row.item.isAuthored && permits(.merge), publication: mayPublishDrafts(), allowsDrafts: allowsDrafts)
         }
     }
 
     /// One observed event, the current step, and at most one continuation.
     struct StepChain {
+        struct Details {
+            var previous: RemoteCardStepDetail?
+            var current: RemoteCardStepDetail?
+            var next: RemoteCardStepDetail?
+        }
+
         let steps: [LocalizedStringResource]
         let current: Int
         let style: RemoteCardStepStyle
@@ -72,7 +84,7 @@ extension MRCardPresentation {
               replaces: [RemoteCardStepStyle.Element] = [.status],
               previousFailure: RemoteCardStepStyle.PreviousFailure? = nil,
               needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
-              detail: String? = nil) {
+              detail: String? = nil, details: Details? = nil) {
             guard previous != nil || next != nil else { return nil }
             steps = [previous, title, next].compactMap { $0 }
             current = previous == nil ? 0 : 1
@@ -85,9 +97,16 @@ extension MRCardPresentation {
             case .failed: .AutomationTimeline.failure
             }
             let label = time?.formatted(date: .omitted, time: .shortened) ?? String(localized: badge ?? defaultBadge)
-            style = .init(phase: phase, badge: label, replaces: replaces,
+            var style = RemoteCardStepStyle(phase: phase, badge: label, replaces: replaces,
                           previousFailure: previousFailure, needsVerification: needsVerification, showsNextStep: showsNextStep,
                           titleIncludesStatus: titleIncludesStatus || phase == .waiting, detail: detail)
+            if let details {
+                var visible = [details.current]
+                if previous != nil { visible.insert(details.previous, at: 0) }
+                if next != nil { visible.append(details.next) }
+                if visible.contains(where: { $0 != nil }) { style.stepDetails = visible }
+            }
+            self.style = style
         }
     }
 
@@ -132,7 +151,7 @@ extension MRCardPresentation {
                          badge: assistant.displayName)
         case .working(.reviewResult, _, _):
             return .init(.active, .AutomationTimeline.checkingReviewResult, previous: .AutomationTimeline.review,
-                         titleIncludesStatus: true)
+                         titleIncludesStatus: true, details: .init(current: resultDetail(readOnly: false)))
         case .working(.automaticReview, _, _):
             if case .drafts = reviewingContext.status {
                 if row.item.aiOriginChecking || row.item.draftProofRecoveryChecking { return checkSteps }
@@ -186,7 +205,8 @@ extension MRCardPresentation {
             })
         }
         return .init(phase, title, previous: trigger?.timelineLabel, next: next, badge: badge, replaces: replaces,
-                     showsNextStep: phase == .action && trigger == nil && reviewActionReason != nil, detail: detail)
+                     showsNextStep: phase == .action && trigger == nil && reviewActionReason != nil, detail: detail,
+                     details: reviewStepDetails(phase: phase, trigger: trigger, reasons: reasons))
     }
 
     private var workerSteps: StepChain? {
@@ -270,7 +290,7 @@ extension MRCardPresentation {
                   job.mergeRequestURL == row.displayURL, !row.obsoletePipelineJobIDs.contains(job.id) else { return nil }
             return .init(.queued, .AutomationTimeline.retry(plan.attempt, AssistantAutomaticRetryPolicy.maximumRetries),
                          previous: .AutomationTimeline.runStopped, next: .AutomationTimeline.recheckMR, time: plan.dueAt,
-                         replaces: human.summary == nil ? [.attention] : [], previousFailure: .run)
+                         replaces: human.summary == nil ? [.attention] : [], previousFailure: .run, details: retryDetails(plan))
         case .feedback:
             return verifiedReplySteps(human)
         case .reviewDecision:
@@ -283,7 +303,8 @@ extension MRCardPresentation {
             guard item.isAuthored, hasCurrentCIFailure, !item.hasConflict,
                   row.displayRequest?.hasMergeConflict != true else { return nil }
             return .init(.action, .AutomationTimeline.confirmHandoff, previous: .AutomationTimeline.ciFailed,
-                         next: .AutomationTimeline.investigateCI, replaces: [.attention, .pipeline], previousFailure: .pipeline)
+                         next: .AutomationTimeline.investigateCI, replaces: [.attention, .pipeline], previousFailure: .pipeline,
+                         details: .init(previous: pipelineDetail))
         case .merge:
             return mergeDecisionSteps
         case .publication:
@@ -313,19 +334,20 @@ extension MRCardPresentation {
         let previous = completedTask ?? (row.item.draftCount >= count ? .AutomationTimeline.draftsSaved : nil)
         let next: LocalizedStringResource? = timelinePolicy.publication && row.item.draftCount >= count
             ? .AutomationTimeline.autoPublishIfEligible : nil
+        let details = verificationDetails(phase: phase, canPublish: next != nil)
         switch phase {
         case .action:
             return .init(.action, .AutomationTimeline.commentsToVerify(count), previous: previous, next: next,
                          badge: .AutomationTimeline.needsVerification, replaces: [.attention],
-                         needsVerification: true, titleIncludesStatus: true)
+                         needsVerification: true, titleIncludesStatus: true, details: details)
         case .active:
             return .init(.active, .AutomationTimeline.verifyingComments(count), previous: previous,
                          next: next ?? .AutomationTimeline.checkResult, badge: .AutomationTimeline.verifying,
-                         titleIncludesStatus: true)
+                         titleIncludesStatus: true, details: details)
         case .failed:
             return .init(.failed, .AutomationTimeline.verificationFailed(count), previous: previous,
                          next: .AutomationTimeline.retryVerification, badge: .AutomationTimeline.checkFailed,
-                         replaces: [.attention], titleIncludesStatus: true)
+                         replaces: [.attention], titleIncludesStatus: true, details: details)
         default: return nil
         }
     }
@@ -382,7 +404,7 @@ extension MRCardPresentation {
         }
         guard human.action == .reviewIssue, hasCurrentCIFailure else { return nil }
         return .init(.failed, .AutomationTimeline.failedCI, next: .AutomationTimeline.inspectCI,
-                     replaces: [.attention, .pipeline])
+                     replaces: [.attention, .pipeline], details: .init(current: pipelineDetail))
     }
 
     private var waitingSteps: StepChain? {
@@ -391,7 +413,7 @@ extension MRCardPresentation {
            !row.item.requiresCommentReview, row.item.drafts.isEmpty {
             if let others = reviewingContext.otherOpenThreadsWhileAwaitingReply {
                 return .init(.waiting, .AutomationTimeline.waitingForReply, previous: .AutomationTimeline.youCommented,
-                             detail: waitingForReplyDetail(others: others))
+                             detail: waitingForReplyDetail(others: others), details: waitingForReplyDetails)
             }
         }
         // An open thread can also be shown after an ordinary review without a no-objections verdict.
@@ -415,6 +437,6 @@ extension MRCardPresentation {
               pipeline.status == .running, mergeControls.status?.blockers.allSatisfy({ $0 == .pipeline }) != false,
               !row.item.failedPipeline, row.item.drafts.isEmpty, !row.item.requiresCommentReview else { return nil }
         return .init(.waiting, .AutomationTimeline.runningCI, next: .AutomationTimeline.checkAfterCI,
-                     replaces: [.status, .pipeline])
+                     replaces: [.status, .pipeline], details: .init(current: pipelineDetail))
     }
 }

@@ -203,6 +203,48 @@ public struct RemotePeopleMessage: Codable, Equatable, Sendable {
     }
 }
 
+/// Read-only, localized context for one timeline step. The only navigation is to a quoted note on this MR.
+public struct RemoteCardStepDetail: Codable, Equatable, Sendable {
+    public struct Fact: Codable, Equatable, Sendable {
+        public let label: String
+        public let value: String
+
+        public init(label: String, value: String) {
+            self.label = label
+            self.value = value
+        }
+    }
+
+    public struct Comment: Codable, Equatable, Sendable {
+        public let noteID: Int
+        public let author: String?
+        public let label: String
+        public let excerpt: String
+
+        public init(noteID: Int, author: String?, label: String, excerpt: String) {
+            self.noteID = noteID
+            self.author = author
+            self.label = label
+            self.excerpt = excerpt
+        }
+    }
+
+    public let title: String
+    public let explanation: String?
+    public let facts: [Fact]
+    public let comments: [Comment]
+    public let showsDiscussions: Bool?
+
+    public init(title: String, explanation: String? = nil, facts: [Fact] = [], comments: [Comment] = [],
+                showsDiscussions: Bool = false) {
+        self.title = title
+        self.explanation = explanation
+        self.facts = facts
+        self.comments = comments
+        self.showsDiscussions = showsDiscussions ? true : nil
+    }
+}
+
 /// Optional board presentation. Details and older clients retain the full status and action text.
 public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     public enum Phase: String, Codable, Sendable { case active, queued, action, waiting, paused, failed }
@@ -222,6 +264,8 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     public let titleIncludesStatus: Bool?
     /// Board-only context that isn't already in a step. Details retain the full explanation.
     public let detail: String?
+    /// Mirrors the visible steps, including nil for a step without additional information.
+    public var stepDetails: [RemoteCardStepDetail?]?
 
     public init(phase: Phase, badge: String, replaces: [Element], previousFailure: PreviousFailure? = nil,
                 needsVerification: Bool = false, showsNextStep: Bool = false, titleIncludesStatus: Bool = false,
@@ -239,6 +283,11 @@ public struct RemoteCardStepStyle: Codable, Equatable, Sendable {
     public func covers(_ element: Element?, failure: PreviousFailure? = nil) -> Bool {
         if let failure, failure == previousFailure { return true }
         return element.map(replaces.contains) == true
+    }
+
+    public func info(at index: Int, count: Int) -> RemoteCardStepDetail? {
+        guard let stepDetails, stepDetails.count == count, stepDetails.indices.contains(index) else { return nil }
+        return stepDetails[index]
     }
 }
 

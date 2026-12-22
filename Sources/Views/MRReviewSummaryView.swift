@@ -104,6 +104,12 @@ struct MRReviewSummaryView<Action: View>: View {
 extension RemoteReviewSummary {
     var renderedQuote: AttributedString? {
         guard detailIsQuote == true, let detail else { return nil }
+        return SafeInlineMarkdown.cardQuote(detail)
+    }
+}
+
+extension SafeInlineMarkdown {
+    static func cardQuote(_ detail: String) -> AttributedString {
         var quote = SafeInlineMarkdown.render(detail) ?? AttributedString(SafeMarkdown.withoutPublicationMarker(detail))
         // The card has a single destination for the quote, even when the comment contains links.
         quote.link = nil

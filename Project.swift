@@ -123,6 +123,7 @@ let project = Project(
                       "Sources/Views/BoardInsertionDrag.swift", "Sources/Views/BoardLaneLabel.swift",
                       "Sources/Views/MRDependencyBadge.swift",
                       "Sources/Views/MRCardMetadataLayout.swift", "Sources/Views/MRCardTimeline.swift",
+                      "Sources/Views/MRCardStepPopover.swift",
                       "Sources/Views/MRReviewSummaryView.swift",
                       "Sources/Views/ReviewerEditingControls.swift",
                       "Sources/Views/MRIssueTag.swift", "Sources/Views/MRAgentContextEditor.swift",

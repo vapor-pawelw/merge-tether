@@ -91,6 +91,8 @@ struct ReadOnlyReviewJob {
         let approvalScope = await IncrementalReviewScope.approvalScope(glab: glab, target: handoff.key.automationTarget,
             userID: user.id, discussions: baselineThreads,
             localDecision: IncrementalReviewScope.localApprovalDecision(for: handoff.key.automationTarget, user: user, settings: settings))
+        let reviewScope = ActiveReviewScope(request: target, approval: approvalScope.prior,
+            timeline: nil, discussions: baselineThreads)
         let reader = ReviewReadService(glab: glab, target: target, host: work.host, user: user,
             relatedProjects: relatedProjects, isCurrent: current, approvalScope: approvalScope)
         let session = try ReviewToolSession(service: reader)
@@ -135,7 +137,7 @@ struct ReadOnlyReviewJob {
                         _ = try await glab.fetchAuthenticatedUser(host: work.host, expectedUsername: user.username,
                                                                   expectedUserID: user.id)
                         try await requireUnapprovedReview()
-                    }, authorizeLaunch: current, onProcessActivity: settings.assistantProcessActivity(for: handoff.id))
+                    }, authorizeLaunch: current, onProcessActivity: settings.assistantProcessActivity(for: handoff.id, review: reviewScope))
         session.stop()
         try await requireUnapprovedReview()
         guard output.exitCode == 0 else {

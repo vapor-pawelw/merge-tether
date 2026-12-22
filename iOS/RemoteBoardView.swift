@@ -425,6 +425,17 @@ struct RemoteCardView: View {
         guard let selection else { return nil }
         return { selection.wrappedValue = .init(card: card, cta: $0) }
     }
+    private var onOpenDiscussion: ((Int?) -> Void)? {
+        guard let selection else { return nil }
+        return { noteID in
+            if let noteID {
+                selection.wrappedValue = .init(card: card, quotedNoteID: noteID)
+            } else {
+                let discussions = RemoteCardCTA(title: String(localized: .AutomationTimeline.viewDiscussions), destination: .discussions)
+                selection.wrappedValue = .init(card: card, cta: discussions)
+            }
+        }
+    }
     private var reviewSummary: RemoteReviewSummary? { expanded ? nil : card.presentation?.reviewSummary }
     private var primaryCTA: RemoteCardCTA? { card.primaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
     private var secondaryCTA: RemoteCardCTA? { card.presentation?.secondaryCTA.flatMap { $0.duplicatesCardTap ? nil : $0 } }
@@ -850,7 +861,8 @@ struct RemoteCardView: View {
             }
             if expanded, let dependencies = card.dependencies { RemoteMRDependencyRow(dependencies: dependencies) }
             if let timeline, let steps = card.presentation?.steps, let current = card.presentation?.currentStep {
-                MRCardTimeline(steps: steps, current: current, style: timeline, startedAt: statusContext?.activityStartedAt)
+                MRCardTimeline(steps: steps, current: current, style: timeline, startedAt: statusContext?.activityStartedAt,
+                               onOpenDiscussion: onOpenDiscussion)
                 if !covered.contains(.launchReason), let reason = statusContext?.activityDetail {
                     Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
                 } else if let visibleNextStep {

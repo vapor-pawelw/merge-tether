@@ -313,6 +313,7 @@ final class MergeRequestTodoRouter {
         let candidate = ReviewVerdictStore.verdict(host: work.host, projectID: work.projectID, iid: work.iid,
             user: user, in: proofDirectory)
         let scope: String
+        var reviewTimeline: ReviewTimelineContext?
         if verified == nil, let candidate, candidate.runID == previous.id, candidate.headSHA == intent.headSHA,
            !candidate.requiresFreshReview(forSemanticContext: intent.request.semanticContextFingerprint) {
             scope = """
@@ -322,9 +323,11 @@ final class MergeRequestTodoRouter {
                 If coverage cannot be established, check the uncovered parts of the current diff before recording a verdict.
                 """
         } else {
-            scope = AssistantAutomationRunner.currentReviewTask(work: work, head: intent.headSHA,
+            let reviewTask = AssistantAutomationRunner.currentReviewTask(work: work, head: intent.headSHA,
                 context: intent.request.evidenceContext(), user: user,
                 settings: settings, fullReview: false)
+            scope = reviewTask.instructions
+            reviewTimeline = reviewTask.timeline
         }
         let custom = configured.instructions.isEmpty ? nil : configured.instructions
         let task = scope + """
@@ -340,7 +343,7 @@ final class MergeRequestTodoRouter {
             configurationSnapshot: configuration, glab: glab.freshSession(),
             taskIntent: .review(configuredInstructions: custom), workflowEventKind: .reviewUpdate,
             preparedWorkflowReview: .init(jobID: id, user: user), reviewLaunchReasons: [.unverifiedReview],
-            reviewAssignment: intent.reviewAssignment)
+            reviewTimeline: reviewTimeline, reviewAssignment: intent.reviewAssignment)
         return job.id
     }
 

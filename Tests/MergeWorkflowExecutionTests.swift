@@ -303,6 +303,8 @@ import Testing
             let handoff = try #require(settings.assistantHandoffs.first)
             #expect(settings.assistantHandoffs.count == 1)
             #expect(handoff.expectedHeadSHA == rebased)
+            #expect(handoff.reviewTimeline?.head == rebased)
+            #expect(handoff.reviewTimeline?.comparisonHead == reviewed)
             #expect(handoff.reviewLaunchReasons == (scenario == "focused" ? [.integrationRisk] : [.integrationUncertain]))
             #expect(handoff.prompt.contains("Client.swift"))
             #expect(handoff.prompt.contains("Client.swift:9") == (scenario == "focused"))
@@ -737,9 +739,16 @@ import Testing
         This is review-only work on another author's MR: do not edit or push its branches. Do not publish, approve, request changes, or merge.
         Bind the review verdict to the actual checked head and current discussion content. If the head changes while checking, report the stale result and require fresh verification.
         """ + "\n" + IncrementalReviewScope(reviewedHead: reviewedHead, currentHead: stoppedHead, fullReview: fromScratch).instructions
-        let failed = AssistantAutomationRunner.Handoff(id: UUID(), key: key, title: "Stopped review", prompt: task,
+        var failed = AssistantAutomationRunner.Handoff(id: UUID(), key: key, title: "Stopped review", prompt: task,
             createdAt: Date(), allowsPush: false, execution: .init(state: .failed), taskPrompt: task,
             mergeRequestURL: url, workflow: .review, manual: true, expectedHeadSHA: stoppedHead)
+        if !fromScratch {
+            let notes = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self,
+                from: Data(#"[{"notes":[{"id":21,"author":{"id":2},"body":"New reply"}]}]"#.utf8))
+            failed.reviewLaunchReasons = [.discussionsChanged]
+            failed.reviewTimeline = .init(head: stoppedHead, comparisonHead: reviewedHead,
+                comments: .init(discussions: notes, reviewerID: 1, active: [:], additional: [:]))
+        }
         settings.assistantHandoffs = [reviewed, failed]
         let retryTarget: UUID
         if scenario == "legacy-narrowed-retry" {
@@ -764,6 +773,9 @@ import Testing
         let retry = try await AssistantAutomationRunner.retry(retryTarget, settings: settings, jobCoordinator: coordinator, glab: glab)
         #expect(retry.expectedHeadSHA == nextHead)
         #expect(retry.retryOf == retryTarget)
+        #expect(retry.reviewTimeline?.head == nextHead)
+        #expect(retry.reviewTimeline?.comparisonHead == (fromScratch ? nil : reviewedHead))
+        #expect(retry.reviewTimeline?.comments?.samples.map(\.id) == (hasCurrentVerdict ? [21] : nil))
         #expect(retry.prompt.contains("Full review from scratch") == fromScratch)
         #expect(retry.prompt.contains("Incremental re-review") == (!fromScratch && !hasCurrentVerdict))
         #expect(retry.prompt.contains("Do not raise new findings about unchanged code") == (hasCurrentVerdict && !changedDescription))
@@ -908,6 +920,16 @@ import Testing
             else if route.hasPrefix("manual-") { .discussionsChanged }
             else { .reviewRequested }
         #expect(started.reviewLaunchReasons == [expectedReason])
+        if route == "manual-switched-new-head" {
+            #expect(started.reviewTimeline?.head == head)
+            #expect(started.reviewTimeline?.comparisonHead == reviewedHead)
+        }
+        // The injected todo coordinator skips the admission snapshot. No head is bound in that path.
+        if route.hasPrefix("todo-") {
+            #expect(started.expectedHeadSHA == nil)
+            #expect(started.reviewTimeline == nil)
+        }
+        if fromScratch || diagnosed { #expect(started.reviewTimeline?.comparisonHead == nil) }
         #expect(started.prompt.contains("Full review from scratch") == fromScratch)
         let discussionOnly = route == "manual-same-head" || route == "manual-switched-same-head"
         #expect(started.prompt.contains("Do not raise new findings about unchanged code") == discussionOnly)

@@ -72,6 +72,7 @@ struct MergeWorkflowEvent: Codable, Sendable {
     var leftMergeTrain: Bool? = nil
     var reviewUpdateReasons: [ReviewLaunchReason]? = nil
     var reviewCheck: ReviewChangeCheck? = nil
+    var reviewTimeline: ReviewTimelineContext? = nil
 
     var blockerDiagnosis: MergeBlockerDiagnosis? {
         guard kind == .blockerChange else { return nil }

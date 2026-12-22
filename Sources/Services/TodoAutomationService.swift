@@ -190,10 +190,10 @@ final class TodoAutomationService {
         let work = AssistantAutomationRunner.MergeRequestWork(host: host, projectID: todo.project.id, iid: iid)
         guard assistant == nil || !AssistantAutomationRunner.isWorking(on: work) else { return false }
         let accountRevision = glab.accountRevision
-        let reviewScope = if assistant != nil, event == .reviewRequested,
+        let reviewScope: ReviewTask? = if assistant != nil, event == .reviewRequested,
                              let reviewer = try? await glab.fetchAuthenticatedUser(host: host, expectedUsername: username) {
             await Self.reviewRequestScope(work: work, reviewer: reviewer, settings: settings, glab: glab)
-        } else { "" }
+        } else { nil }
         let context = TodoAutomationContext(todo: todo, event: event, author: author, iid: iid)
         let acknowledgement = assistant != nil && (manual || rule.markDoneOnSuccess) ? todo.feedbackIdentity : nil
         var noteIDs = todo.linkedNoteID.map { [$0] } ?? []
@@ -557,7 +557,7 @@ final class TodoAutomationService {
         manual: Bool,
         feedbackNoteIDs: [Int] = [],
         feedbackTodo: Todo.FeedbackIdentity? = nil,
-        reviewScope: String = "",
+        reviewScope: ReviewTask? = nil,
         verifiedFeedbackMarker: String? = nil, expectedHeadSHA: String? = nil,
         verifiedFeedbackNotes: [Int: String]? = nil,
         verifiedFeedbackDigests: [Int: String]? = nil,
@@ -602,7 +602,7 @@ final class TodoAutomationService {
                 Verify each original concern against the current remote code and complete thread. Address warranted findings under the usual follow-up permissions.
                 Report the evidence for each finding in the run result and leave its discussion open for my decision. These notes owe no reply, reaction or private draft. A separate actionable request by someone else still follows the ordinary reply rules.
                 """
-            let prompt = "\(task)\(scope)\(custom)\(isolation)\n\nFallback if needed: \(fallback)\(reviewScope)\(suppliedEvidence)\(verifiedContext)\(feedbackRecovery?.instructions ?? "")\(questions)\(ownFindings)"
+            let prompt = "\(task)\(scope)\(custom)\(isolation)\n\nFallback if needed: \(fallback)\(reviewScope?.instructions ?? "")\(suppliedEvidence)\(verifiedContext)\(feedbackRecovery?.instructions ?? "")\(questions)\(ownFindings)"
             return try await AssistantAutomationRunner.launch(
                 assistant, title: title, stackPosition: stackPosition, mergeRequestURL: context.url,
                 prompt: prompt,
@@ -617,7 +617,8 @@ final class TodoAutomationService {
                 retryOf: feedbackRecovery?.origin.id, feedbackRecoveryRootID: feedbackRecovery?.rootID,
                 taskIntent: context.event == .reviewRequested ? .review(configuredInstructions: configuredInstructions) : nil,
                 reviewLaunchReasons: context.event == .reviewRequested
-                    ? [ReviewLaunchReason.requestReason(for: feedbackTodo?.action) ?? .reviewRequested] : nil
+                    ? [ReviewLaunchReason.requestReason(for: feedbackTodo?.action) ?? .reviewRequested] : nil,
+                reviewTimeline: reviewScope?.timeline
             )
         } else {
             var environment = AssistantAutomationRunner.environment
@@ -646,9 +647,9 @@ final class TodoAutomationService {
     }
 
     private static func reviewRequestScope(work: AssistantAutomationRunner.MergeRequestWork, reviewer: GitLabAuthenticatedUser,
-                                           settings: SettingsManager, glab: GlabService) async -> String {
+                                           settings: SettingsManager, glab: GlabService) async -> ReviewTask? {
         let scope = reviewScope(work: work, reviewer: reviewer, settings: settings)
-        guard scope.isEmpty, ReviewVerdictStore.verdict(host: work.host, projectID: work.projectID, iid: work.iid,
+        guard scope == nil, ReviewVerdictStore.verdict(host: work.host, projectID: work.projectID, iid: work.iid,
             user: reviewer) != nil, let request = try? await glab.fetchMergeRequest(projectID: work.projectID,
                 iid: work.iid, host: work.host) else { return scope }
         return reviewScope(work: work, reviewer: reviewer, settings: settings, current: request.evidenceContext())
@@ -656,9 +657,9 @@ final class TodoAutomationService {
 
     /// A repeated review request reviews only what changed since this user's recorded review.
     static func reviewScope(work: AssistantAutomationRunner.MergeRequestWork, reviewer: GitLabAuthenticatedUser, settings: SettingsManager,
-                            current: EvidenceContext? = nil, directory: URL = ReviewVerdictStore.directory) -> String {
+                            current: EvidenceContext? = nil, directory: URL = ReviewVerdictStore.directory) -> ReviewTask? {
         guard let baseline = ReviewVerdictStore.reviewPromptBaseline(host: work.host, projectID: work.projectID, iid: work.iid,
-            user: reviewer, settings: settings, current: current, in: directory) else { return "" }
+            user: reviewer, settings: settings, current: current, in: directory) else { return nil }
         let text: String
         if baseline.headSHA == current?.head {
             text = baseline.needsMetadataReview ? IncrementalReviewScope.metadataReviewInstructions
@@ -667,7 +668,9 @@ final class TodoAutomationService {
             text = IncrementalReviewScope(reviewedHead: baseline.headSHA, currentHead: current?.head)
                 .instructions(for: settings.codeHost(for: work.host))
         }
-        return text.isEmpty ? "" : "\n\n" + text
+        guard !text.isEmpty else { return nil }
+        return .init(instructions: "\n\n" + text, timeline: .init(head: current?.head, comparisonHead: baseline.headSHA,
+                                                                 focus: baseline.needsMetadataReview ? .metadata : nil))
     }
 
     private enum ScriptError: Error {

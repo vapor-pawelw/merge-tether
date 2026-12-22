@@ -326,6 +326,54 @@ struct MergeWorkflowMonitorTests {
         #expect(github.operations.isEmpty)
     }
 
+    @Test func timelineOnlyQuotesTheObservedCommentRevisionWhileTheAgentIsRunning() throws {
+        let head = String(repeating: "a", count: 40)
+        let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: Data(mergeRequest(13, sha: head).utf8))
+        func discussions(_ text: String) throws -> [GitLabMergeRequestDiscussion] {
+            try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data(text.utf8))
+        }
+        let original = try discussions(#"[{"notes":[{"id":10,"author":{"id":1},"body":"Question","resolved":true},{"id":11,"author":{"id":2},"body":"Earlier"}]}]"#)
+        let reopened = #"[{"notes":[{"id":10,"author":{"id":1},"body":"Question","resolved":false},{"id":11,"author":{"id":2},"body":"Earlier"}]}]"#
+        let active = MergeRequestDiffDigest.noteRevisions(GitLabMergeRequestDiscussion.activeForReview(original), excludingAuthor: 1)
+        let other = ReviewTimelineContext.Comments.additionalRevisions(in: original, active: active)
+        func changes(_ text: String) throws -> ReviewTimelineContext.Comments? {
+            .init(discussions: try discussions(text), reviewerID: 1, active: active, additional: other)
+        }
+        #expect(try changes(reopened) == nil)
+        let updated = """
+        [{"notes":[{"id":10,"author":{"id":1},"body":"Question","resolved":false},
+        {"id":11,"author":{"id":2,"name":"Max"},"body":"Correction"},
+        {"id":12,"author":{"id":2,"name":"Max"},"body":"**Reply**"}]},
+        {"notes":[{"id":13,"author":{"id":3},"body":"Unrelated"}]},
+        {"notes":[{"id":14,"author":{"id":3},"body":"Another","resolvable":true}]},
+        {"notes":[{"id":15,"system":true,"body":"Pushed"}]}]
+        """
+        let comments = try #require(try changes(updated))
+        #expect(comments.summary == .sinceReview(added: 3, edited: 1))
+        #expect(comments.samples.map(\.kind) == [.replyToYou, .newThread, .added])
+        let timeline = ReviewTimelineContext(head: head, comparisonHead: nil, comments: comments)
+        let beforeLaunch = updated.replacingOccurrences(of: "Another", with: "Later edit")
+        let scope = try #require(ActiveReviewScope(request: request, approval: nil, timeline: timeline,
+            discussions: try discussions(beforeLaunch)))
+        #expect(scope.previews.map(\.id) == [12, 13])
+        #expect(scope.previews.first?.author == "Max")
+        #expect(scope.previews.first?.excerpt == "**Reply**")
+        let duplicate = updated.replacingOccurrences(of: #""id":13"#, with: #""id":12"#)
+        #expect(try changes(duplicate) == nil)
+        let wrongHead = ReviewTimelineContext(head: "old", comparisonHead: nil, comments: comments)
+        #expect(try ActiveReviewScope(request: request, approval: nil, timeline: wrongHead,
+            discussions: discussions(updated))?.previews.isEmpty == true)
+        let fixture = try FreshnessFixture(request: mergeRequest(13, sha: head))
+        defer { fixture.cleanUp() }
+        let settings = SettingsManager(defaults: fixture.defaults)
+        let jobID = UUID()
+        let activity = settings.assistantProcessActivity(for: jobID, review: scope)
+        activity(.now)
+        #expect(settings.activeReviewScopes[jobID] == scope)
+        activity(nil)
+        #expect(settings.activeReviewScopes.isEmpty)
+    }
+
     @Test(arguments: ["reply-only", "rebase", "code-change"])
     func reviewUpdateRecordsAnAuthorReplyAlongsideAnyHeadChange(_ update: String) async throws {
         let head = String(repeating: "a", count: 40)
@@ -351,6 +399,15 @@ struct MergeWorkflowMonitorTests {
         let event = try #require(events.first)
         #expect(events.count == 1)
         #expect(event.noteIDs == [102])
+        let timeline = try #require(event.reviewTimeline)
+        #expect(timeline.head == event.mergeRequest.sha)
+        #expect(timeline.comparisonHead == (update == "reply-only" ? nil : head))
+        let comments = try #require(timeline.comments)
+        #expect(comments.summary == .sinceReview(added: 1, edited: 0))
+        #expect(comments.samples.map(\.id) == [102])
+        #expect(comments.samples.first?.kind == .replyToYou)
+        let stored = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
+        #expect(!stored.contains("I added a test"))
         let reasons: [ReviewLaunchReason] = switch update {
         case "rebase": [.headChangedSameDiff, .authorReplied]
         case "code-change": [.headChanged, .authorReplied]
@@ -1336,7 +1393,7 @@ struct MergeWorkflowMonitorTests {
         }
         let historical = #"{"id":"historical","notes":[{"id":90,"author":{"id":1},"system":false,"resolvable":true,"resolved":true},{"id":91,"author":{"id":2},"system":false,"resolvable":true,"resolved":true}]}"#
         let before = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false}]}]"#
-        let after = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false},{"id":101,"author":{"id":2},"system":false}]}]"#
+        let after = "[" + historical + #",{"id":"mine","notes":[{"id":100,"author":{"id":1},"system":false,"resolvable":true,"resolved":false},{"id":101,"author":{"id":2},"system":false,"body":"Resolved in the latest commit"}]}]"#
         gitlab.write("threads", before)
         let monitor = MergeWorkflowMonitor(defaults: defaults)
         var events: [MergeWorkflowEvent] = []
@@ -1354,6 +1411,9 @@ struct MergeWorkflowMonitorTests {
         #expect(events.count == 1)
         #expect(events.first?.kind == .reviewUpdate)
         #expect(events.first?.noteIDs == [101])
+        let comments = try #require(events.first?.reviewTimeline?.comments)
+        #expect(comments.summary == .authorReplies(threads: 1, replies: 1))
+        #expect(comments.samples.map(\.id) == [101])
         events.removeAll()
         let restarted = MergeWorkflowMonitor(defaults: defaults)
         await poll(restarted)

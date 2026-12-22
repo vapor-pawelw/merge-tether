@@ -237,7 +237,8 @@ struct BoardLaunchCard: View {
             statusLine
         }
         if let steps = text.steps, let current = text.currentStep, let style = text.stepStyle {
-            MRCardTimeline(steps: steps, current: current, style: style, startedAt: text.statusContext?.activityStartedAt)
+            MRCardTimeline(steps: steps, current: current, style: style, startedAt: text.statusContext?.activityStartedAt,
+                onOpenDiscussion: onOpen.map { open in { _ in open(.discussions) } })
         }
         if text.reviewSummary == nil, text.stepStyle == nil || text.stepStyle?.showsNextStep == true, let next = text.nextStep {
             Text(verbatim: next).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

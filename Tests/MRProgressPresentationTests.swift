@@ -212,6 +212,8 @@ struct MRProgressPresentationTests {
             #expect(active.stepChain?.labels == ["Code review", "Verifying 2 comments", "Auto-publish if eligible"])
             #expect(active.stepChain?.style.phase == .active)
             #expect(active.stepChain?.style.badge == "Verifying")
+            #expect(active.stepChain?.style.info(at: 1, count: 3)?.explanation == String(localized: .AutomationTimeline.verificationScope))
+            #expect(active.stepChain?.style.info(at: 2, count: 3)?.explanation == String(localized: .AutomationTimeline.publicationChecks))
         case "failed":
             #expect(active.stepChain?.labels == ["Code review", "Verification failed for 2 comments", "Retry verification"])
             #expect(active.stepChain?.style.phase == .failed)
@@ -608,6 +610,87 @@ struct MRProgressPresentationTests {
         #expect(phone.presentation?.nextStep == model.nextStep)
     }
 
+    @Test(arguments: [true, false])
+    func reviewStepsExposeOnlyThePinnedScopeChangedCommentsAndApplicableChecks(_ automatic: Bool) throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let head = try #require(request.sha)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        let notes = try JSONDecoder().decode([GitLabMergeRequestDiscussion].self, from: Data("""
+            [{"notes":[{"id":10,"author":{"id":1},"body":"Question"},
+                       {"id":11,"author":{"id":2,"name":"Max"},"body":"**Reply**"}]},
+             {"notes":[{"id":12,"author":{"id":3,"name":"Pat"},"body":"Updated"}]}]
+            """.utf8))
+        let baseline = try #require(MergeRequestDiffDigest.noteRevision(notes[0].notes[0]))
+        let timeline = ReviewTimelineContext(head: head, comparisonHead: String(repeating: "c", count: 40),
+            comments: .init(discussions: notes, reviewerID: 1, active: [12: "old"], additional: [10: baseline]))
+        var job = try #require(presentation("review", state: .running).row.latestJob)
+        job.mergeRequestURL = request.webURL
+        job.expectedHeadSHA = head
+        job.reviewLaunchReasons = [.discussionsChanged]
+        job.reviewTimeline = timeline
+        let scope = try #require(ActiveReviewScope(request: request, approval: .init(head: String(repeating: "b", count: 40), date: nil),
+            timeline: timeline, discussions: notes))
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true, timelinePolicy: .init(enabled: true, approval: automatic, allowsDrafts: automatic),
+            activeReviewScope: scope)
+        let chain = try #require(model.stepChain)
+        let text = try #require(RemoteBoardAdapter.presentation(
+            RemoteBoardAdapter.card(item, account: "me@host"), model: model).presentation)
+        #expect(text.timelineStyle == chain.style)
+        let previous = try #require(chain.style.info(at: 0, count: 3))
+        #expect(previous.title == "1 new comment · 1 edited comment")
+        #expect(previous.comments.map(\.author) == ["Max", "Pat"])
+        #expect(previous.comments.map(\.label) == ["Reply to you", "Edited"])
+        #expect(previous.comments.first?.excerpt == "**Reply**")
+        let current = try #require(chain.style.info(at: 1, count: 3))
+        #expect(current.facts.map(\.value) == ["aaaaaaaa", "cccccccc", "bbbbbbbb", "feature", "main"])
+        #expect(current.explanation == String(localized: .AutomationTimeline.afterApprovalScope))
+        let next = try #require(chain.style.info(at: 2, count: 3))
+        #expect(next.facts.contains { $0.label == "Auto-approval" } == automatic)
+        #expect(next.facts.contains { $0.label == "New drafts" } == automatic)
+        #expect(model.boardPrimary == .stop)
+    }
+
+    @Test func approvalDateExplainsTheReviewBoundaryWhenTheProviderHasNoCommitForIt() throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        var job = try #require(presentation("review", state: .running).row.latestJob)
+        job.mergeRequestURL = request.webURL
+        job.expectedHeadSHA = request.sha
+        job.reviewLaunchReasons = [.headChanged]
+        let date = Date(timeIntervalSince1970: 1234567890)
+        let scope = ActiveReviewScope(request: request, approval: .init(head: nil, date: date), timeline: nil, discussions: nil)
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true, activeReviewScope: scope)
+        let current = try #require(model.stepChain?.style.info(at: 1, count: 3))
+        #expect(current.explanation == String(localized: .AutomationTimeline.afterApprovalScope))
+        #expect(current.facts.map(\.value) == ["aaaaaaaa", date.formatted(date: .abbreviated, time: .shortened), "feature", "main"])
+    }
+
+    @Test func aMissingOrMismatchedReviewContextOffersDiscussionsWithoutQuotingANewerComment() throws {
+        let request = try MRDependencyPresentationTests().request(2, project: 1)
+        let item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        var job = try #require(presentation("review", state: .running).row.latestJob)
+        job.mergeRequestURL = request.webURL
+        job.expectedHeadSHA = request.sha
+        job.reviewLaunchReasons = [.discussionsChanged]
+        job.reviewTimeline = .init(head: "different-head", comparisonHead: "old-head")
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: job, intents: [])
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        let chain = try #require(model.stepChain)
+        let previous = try #require(chain.style.info(at: 0, count: 3))
+        #expect(previous.title == "Discussion changed")
+        #expect(previous.showsDiscussions == true && previous.comments.isEmpty)
+        let current = try #require(chain.style.info(at: 1, count: 3))
+        #expect(current.facts.map(\.value) == ["aaaaaaaa", "feature", "main"])
+    }
+
     @Test(arguments: [AssistantJobExecution.State.queued, .running, .succeeded])
     func reviewTimelineMovesFromQueueThroughReviewToPrivateDrafts(_ state: AssistantJobExecution.State) throws {
         let request = try MRDependencyPresentationTests().request(2, project: 1)
@@ -630,6 +713,8 @@ struct MRProgressPresentationTests {
             #expect(text.steps == ["Waiting for an agent", "Code review"])
             #expect(text.currentStep == 0)
             #expect(text.stepStyle?.phase == .queued)
+            #expect(text.stepStyle?.info(at: 1, count: 2)?.title == "Review scope")
+            #expect(text.stepStyle?.info(at: 0, count: 2)?.facts.first?.value == "Codex")
             #expect(text.stepStyle?.replaces.contains(.launchReason) == true)
         case .running:
             #expect(text.steps == ["New commit", "Code review in progress", "Check result"])

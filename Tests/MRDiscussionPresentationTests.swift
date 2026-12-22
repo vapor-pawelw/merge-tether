@@ -8,7 +8,7 @@ import Testing
 
 @MainActor
 struct MRDiscussionPresentationTests {
-    @Test(arguments: [12, 99])
+    @Test(arguments: [12, 42, 99])
     func openingAQuoteWaitsForTheThreadAndFallsBackToDiscussionsIfMissing(_ noteID: Int) async throws {
         let suite = "DiscussionJump.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -30,15 +30,24 @@ struct MRDiscussionPresentationTests {
             url: request.webURL, mergeRequest: request)
         // The last sentence is beyond both the collapsed preview and the background formatting threshold.
         let lastSentence = "Keep the original request ID after a timeout."
+        let reply = "The new test covers that timeout."
         let longComment = String(repeating: "The retry can **duplicate** a payment.\n\n", count: 100) + lastSentence
         let discussions = (1...18).map { id -> [String: Any] in
             let note: [String: Any] = ["id": id, "system": false, "resolvable": true, "resolved": false,
                 "body": id == 12 ? longComment : "Another discussion", "author": ["id": 3, "username": "me"]]
-            return ["id": "thread-\(id)", "notes": [note]]
+            var notes = [note]
+            if id == 12 {
+                notes.append(["id": 42, "system": false, "resolvable": true, "resolved": false,
+                              "body": reply, "author": ["id": 7, "username": "author"]])
+            }
+            return ["id": "thread-\(id)", "notes": notes]
         }
         gitlab.handler = { call in
             if call.endpoint == "/user" || call.endpoint == "/users/3" {
                 return try InMemoryGitLab.json(["id": 3, "username": "me", "name": "Reviewer", "bot": false])
+            }
+            if call.endpoint == "/users/7" {
+                return try InMemoryGitLab.json(["id": 7, "username": "author", "name": "Author", "bot": false])
             }
             if call.endpoint.hasPrefix("/projects/1/merge_requests/2/discussions") {
                 gitlab.write("loading")
@@ -66,10 +75,10 @@ struct MRDiscussionPresentationTests {
             for y in stride(from: 4, through: 190, by: 8) {
                 let point = window.convertPoint(toScreen: host.convert(.init(x: 96, y: CGFloat(y)), to: nil))
                 let element = host.accessibilityHitTest(point) as AnyObject?
-                if noteID == 12 {
+                if noteID == 12 || noteID == 42 {
                     guard let text = element as? any NSAccessibilityProtocol,
                           text.accessibilityRole() == .staticText else { continue }
-                    if (text.accessibilityValue() as? String)?.contains(lastSentence) == true { return true }
+                    if (text.accessibilityValue() as? String)?.contains(noteID == 12 ? lastSentence : reply) == true { return true }
                 } else if element?.accessibilityLabel?()?.contains(String(localized: .MRDiscussions.mrDiscussionsTitle)) == true {
                     return true
                 }

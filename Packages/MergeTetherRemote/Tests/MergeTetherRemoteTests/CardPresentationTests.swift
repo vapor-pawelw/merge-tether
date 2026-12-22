@@ -383,6 +383,31 @@ import Testing
         #expect(selection.action(in: card) == nil)
     }
 
+    @Test func onlyTheQuotedTimelineReplyCanOpenItsUniqueThread() throws {
+        var card = RemoteCard(id: "mr:1:2", title: "MR", project: "g/p", url: nil)
+        card.presentation = .init(repository: "g/p", steps: ["Discussion changed", "Review", "Check result"], currentStep: 1)
+        card.presentation?.stepStyle = .init(phase: .active, badge: "Codex", replaces: [.status])
+        card.presentation?.stepStyle?.stepDetails = [
+            .init(title: "1 new comment", comments: [.init(noteID: 43, author: "Max", label: "Reply", excerpt: "Done")]),
+            .init(title: "Scope", facts: [.init(label: "Target", value: "main")]), nil
+        ]
+        let decoded = try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card))
+        #expect(decoded.presentation?.timelineStyle?.info(at: 1, count: 3)?.facts.first?.value == "main")
+        #expect(decoded.presentation?.timelineStyle?.info(at: 2, count: 3) == nil)
+        let selection = RemoteCardSelection(card: decoded, quotedNoteID: 43)
+        let reply = RemoteDetailNote(id: "43", body: "Done")
+        let thread = RemoteDetailThread(id: "target", state: .resolved, notes: [.init(id: "42", body: "Fix"), reply])
+        #expect(selection.destination == .discussions && selection.needsDetails)
+        #expect(selection.action(in: card) == nil)
+        #expect(selection.quotedThreadID(in: [thread]) == "target")
+        #expect(selection.quotedThreadID(in: [thread, .init(id: "other", state: .open, notes: [reply])]) == nil)
+        #expect(selection.quotedThreadID(in: [.init(id: "other", state: .open, notes: [reply, reply])]) == nil)
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 42).quotedNoteID == nil)
+        card.presentation?.steps?.removeLast()
+        #expect(RemoteCardSelection(card: card, quotedNoteID: 43).quotedNoteID == nil)
+        #expect(card.presentation?.timelineStyle?.info(at: 0, count: 2) == nil)
+    }
+
     @Test func tappingAQuoteFindsItsOriginalThreadAfterDetailsArrive() {
         var card = RemoteCard(id: "mr:1:2", title: "MR", project: "g/p", url: nil)
         card.presentation = .init(repository: "g/p")

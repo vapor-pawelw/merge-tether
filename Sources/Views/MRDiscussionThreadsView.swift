@@ -3,7 +3,10 @@ import MergeTetherRemote
 import SwiftUI
 
 struct MRDiscussionNavigation: Equatable {
-    struct Anchor: Hashable { let threadID: String }
+    struct Anchor: Hashable {
+        let threadID: String
+        var reply: StableRowKey? = nil
+    }
     let anchor: Anchor
     private let requestID = UUID()
 
@@ -14,8 +17,10 @@ struct MRDiscussionNavigation: Equatable {
             return thread.notes.contains { $0.id == noteID }
         }
         guard matches.count == 1, let thread = matches.first,
-              snapshot.threads.count(where: { $0.id == thread.id }) == 1 else { return nil }
-        anchor = Anchor(threadID: thread.id)
+              snapshot.threads.count(where: { $0.id == thread.id }) == 1,
+              thread.notes.count(where: { $0.id == noteID && $0.system != true }) == 1 else { return nil }
+        let root = thread.notes.first { $0.system != true }
+        anchor = Anchor(threadID: thread.id, reply: root?.id == noteID ? nil : .id(noteID))
     }
 
     /// Long comments can still be formatting after the discussions request finishes.
@@ -188,7 +193,7 @@ struct MRDiscussionThreadsView: View {
 
     private func threadView(_ thread: MRDiscussionSnapshot.Thread, currentUser: PersonIdentity?) -> some View {
         let anchor = MRDiscussionNavigation.Anchor(threadID: thread.id)
-        let expansion = navigation?.anchor == anchor ? navigation : nil
+        let expansion = navigation?.anchor.threadID == thread.id ? navigation : nil
         return MRDiscussionThreadView(thread: thread, mergeRequestURL: mergeRequestURL,
                                currentUsername: currentUsername, currentUser: currentUser, markdownCache: markdownCache, initiallyExpanded: expandPendingDrafts && !thread.drafts.isEmpty,
                                selection: selection, selectionDisabled: selectionDisabled,
@@ -276,6 +281,7 @@ private struct MRDiscussionThreadView: View {
                                                  authorKind: (note.author?.id).flatMap { thread.authorKinds[$0] },
                                                  mergeRequestURL: mergeRequestURL, threadLocation: thread.location,
                                                  markdownCache: markdownCache, onSetOrigin: noteOriginAction(note), extraContext: extraContexts.forNote(note.id))
+                                .id(MRDiscussionNavigation.Anchor(threadID: thread.id, reply: row.key))
                         }
                         if selection == nil { draftRows }
                     }

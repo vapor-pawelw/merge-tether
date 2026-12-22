@@ -140,7 +140,7 @@ struct IncrementalReviewScopeTests {
         #expect(!task.contains("entire current MR diff"))
     }
 
-    @Test(arguments: ["reset", "manual", "other-reviewer", "local-manual"])
+    @Test(arguments: ["reset", "manual", "other-reviewer", "local-manual", "missing-version"])
     func onlyPersonalManualRemovalDiscardsTheAcceptedRevision(_ scenario: String) async throws {
         let approved = String(repeating: "a", count: 40)
         let current = String(repeating: "b", count: 40)
@@ -155,6 +155,7 @@ struct IncrementalReviewScopeTests {
         let notes = try discussions(#"[{"id":"activity","notes":[{"id":9,"author":{"id":1},"system":true,"body":"approved this merge request","created_at":"2026-11-30T10:00:00Z"},{"id":10,"author":{"id":\#(actor)},"system":true,"body":"\#(action)","created_at":"2026-11-30T10:10:00Z"}]}]"#)
         gitlab.handler = { call in
             if call.endpoint.hasPrefix("/projects/7/merge_requests/13/versions?") {
+                if scenario == "missing-version" { return InMemoryGitLab.output("[]") }
                 return InMemoryGitLab.output(#"[{"head_commit_sha":"\#(current)","created_at":"2026-11-30T10:05:00Z"},{"head_commit_sha":"\#(approved)","created_at":"2026-11-30T09:00:00Z"}]"#)
             }
             return try gitlab.unexpected(call)
@@ -166,10 +167,15 @@ struct IncrementalReviewScopeTests {
         let scope = await IncrementalReviewScope.approvalScope(glab: glab, target: target, userID: user.id,
             discussions: notes, localDecision: local)
         if ["manual", "local-manual"].contains(scenario) {
+            #expect(scope.prior == nil)
             #expect(scope.head == nil)
             #expect(scope.instructions.contains("Discard scope limits inferred solely from that approval"))
             #expect(scope.instructions.contains("a separate documented review"))
             #expect(gitlab.requests.isEmpty)
+        } else if scenario == "missing-version" {
+            #expect(scope.prior?.date == MergeRequestReviewHistory.date("2026-11-30T10:00:00Z"))
+            #expect(scope.head == nil)
+            #expect(scope.instructions.contains("Establish the approved revision"))
         } else {
             #expect(scope.head == approved)
             #expect(scope.instructions.contains(approved))
@@ -205,13 +211,19 @@ struct IncrementalReviewScopeTests {
         let file = ReviewVerdictStore.fileURL(host: work.host, projectID: 7, iid: 13, in: directory)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(verdict).write(to: file)
-        #expect(TodoAutomationService.reviewScope(work: work, reviewer: user, settings: settings, directory: directory).isEmpty)
+        #expect(TodoAutomationService.reviewScope(work: work, reviewer: user, settings: settings, directory: directory) == nil)
 
         try await AssistantJobJournal.save(.init(result: .init(status: .succeeded, summary: "Reviewed"), output: ""),
             for: job, reviewVerdict: verdict)
-        #expect(TodoAutomationService.reviewScope(work: work, reviewer: user, settings: settings, directory: directory).contains(head))
+        let task = try #require(TodoAutomationService.reviewScope(work: work, reviewer: user, settings: settings, directory: directory))
+        #expect(task.instructions.contains(head))
+        #expect(task.timeline.comparisonHead == head)
+        let admitted = try #require(task.timeline.pinned(to: "current"))
+        #expect(admitted.head == "current" && admitted.comparisonHead == head)
+        #expect(task.timeline.pinned(to: nil) == nil)
+        #expect(admitted.pinned(to: "newer") == nil)
         let other = GitLabAuthenticatedUser(id: 2, username: user.username)
-        #expect(TodoAutomationService.reviewScope(work: work, reviewer: other, settings: settings, directory: directory).isEmpty)
+        #expect(TodoAutomationService.reviewScope(work: work, reviewer: other, settings: settings, directory: directory) == nil)
     }
 
     private func discussions(_ json: String) throws -> [GitLabMergeRequestDiscussion] {

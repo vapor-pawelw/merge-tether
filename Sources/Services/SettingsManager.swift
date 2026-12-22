@@ -648,9 +648,13 @@ final class SettingsManager {
         pendingAuditCache.value { assistantHandoffs.filter { $0.execution?.pendingWorkerAudit != nil } }
     }
     private(set) var assistantProcessStarts: [UUID: Date] = [:]
+    private(set) var activeReviewScopes: [UUID: ActiveReviewScope] = [:]
 
-    func assistantProcessActivity(for jobID: UUID) -> @MainActor @Sendable (Date?) -> Void {
-        { [weak self] startedAt in self?.assistantProcessStarts[jobID] = startedAt }
+    func assistantProcessActivity(for jobID: UUID, review: ActiveReviewScope? = nil) -> @MainActor @Sendable (Date?) -> Void {
+        { [weak self] startedAt in
+            self?.assistantProcessStarts[jobID] = startedAt
+            if let review { self?.activeReviewScopes[jobID] = startedAt == nil ? nil : review }
+        }
     }
     var workflowActivity: [MergeWorkflowActivityEntry] = [] {
         didSet { changedMRKeys.insert(Key.workflowActivity) }

@@ -81,6 +81,21 @@ struct BoardLaunchSnapshot: Codable, Equatable, Sendable {
         var promotedReview = false
         var hidden = false
 
+        init(requestID: ChangeRequestID, url: URL, title: String, text: RemoteCardText) {
+            self.requestID = requestID
+            self.url = url
+            self.title = title
+            // Save the step and its counts, but keep the extra comment excerpts on the live board.
+            var preview = text
+            if let steps = text.stepStyle?.stepDetails {
+                preview.stepStyle?.stepDetails = steps.map { step in
+                    guard let step, !step.comments.isEmpty else { return step }
+                    return .init(title: step.title, explanation: step.explanation, facts: step.facts, showsDiscussions: true)
+                }
+            }
+            self.text = preview
+        }
+
         func matches(_ filter: RemoteBoardLaneFilter) -> Bool {
             filter.matches(needsAttention: needsAttention, isNew: isNew, isPinned: pinned, isInactive: group.isInLowerSection)
         }

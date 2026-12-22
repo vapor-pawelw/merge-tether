@@ -142,6 +142,8 @@ struct MRCardPresentation {
     let cardActivity: CardActivity
     let timelinePolicy: TimelinePolicy
     let timelineReviewReasons: [ReviewLaunchReason]
+    private(set) var reviewTimeline: ReviewTimelineContext?
+    private(set) var activeReviewScope: ActiveReviewScope?
     private(set) var scheduledRetry: AssistantAutomaticRetryPolicy.Plan?
     private let workerStartedAt: Date?
     let automaticMergePolicyHold: LocalizedStringResource?
@@ -158,13 +160,25 @@ struct MRCardPresentation {
          cliHoldKind: AssistantCLIHealthIssue.Kind? = nil, assistant: AutomationAssistant = .codex,
          mergeStatus: AuthoredMergeRequestStatus? = nil, showsAutomaticMergePolicyHold: Bool = true,
          hasCurrentMergeCatalog: Bool = true, workerStartedAt: Date? = nil, retryNotices: [String] = [],
-         timelinePolicy: TimelinePolicy? = nil, workflows: [MergeWorkflowActivityEntry] = []) {
+         timelinePolicy: TimelinePolicy? = nil, workflows: [MergeWorkflowActivityEntry] = [],
+         activeReviewScope: ActiveReviewScope? = nil) {
         self.row = row; self.reviewingContext = reviewingContext; self.allowsRemoval = allowsRemoval
         self.timelinePolicy = timelinePolicy ?? .init(enabled: !row.isDraft)
         if let job = row.latestJob, job.operationalExecution?.state.isActive == true {
             timelineReviewReasons = job.reviewReasons(workflows: workflows, intents: row.intents)
+            if let request = row.displayRequest, let head = request.sha, job.expectedHeadSHA == head,
+               job.key.work.projectID == request.projectID, job.key.work.iid == request.iid,
+               job.mergeRequestURL == row.displayURL {
+                if job.reviewTimeline?.head == head { reviewTimeline = job.reviewTimeline }
+                if job.operationalExecution?.state == .running, activeReviewScope?.head == head {
+                    self.activeReviewScope = activeReviewScope
+                }
+            }
         } else {
             timelineReviewReasons = reviewingContext.reviewReasons
+            if let head = row.displayRequest?.sha, reviewingContext.queuedReviewTimeline?.head == head {
+                reviewTimeline = reviewingContext.queuedReviewTimeline
+            }
         }
         self.preservedHumanAction = preservedHumanAction; self.isRefreshingAttention = isRefreshingAttention
         self.refreshFailures = refreshFailures
@@ -247,6 +261,10 @@ struct MRCardPresentation {
         if let approval = monitor.attention.approvalRetryNotice(for: row.item) { retries.append(approval) }
         if let feedback = monitor.feedbackRetryNotice(for: row.item) { retries.append(feedback) }
         let reviewing = MRBoardProjector.reviewingContext(for: row, input: input)
+        let currentJob = row.latestJob.flatMap { job in
+            job.key.automationTarget == target && (job.accountUserID == nil || job.accountUserID == monitor.glab.authenticatedUserID)
+                ? job : nil
+        }
         self.init(row: row, reviewingContext: reviewing, allowsRemoval: allowsRemoval,
             assistantReady: ready, confirmationState: monitor.attention.confirmationStates[row.id],
             automaticallyPublishedDraftIDs: automatic,
@@ -264,9 +282,12 @@ struct MRCardPresentation {
             hasCurrentMergeCatalog: monitor.authoredMergeRequests.hasSyncedCurrentCatalog,
             workerStartedAt: row.latestJob?.progressStartedAt(processStarts: monitor.settings.assistantProcessStarts), retryNotices: retries,
             timelinePolicy: .init(row: row, target: target, settings: monitor.settings,
-                                  viewerID: monitor.glab.authenticatedUserID), workflows: input.workflowEntries)
-        if let job = row.latestJob, job.key.automationTarget == target, row.stoppedJobNeedsAttention,
-           job.accountUserID == nil || job.accountUserID == monitor.glab.authenticatedUserID {
+                                  viewerID: monitor.glab.authenticatedUserID), workflows: input.workflowEntries,
+            activeReviewScope: currentJob.flatMap { monitor.settings.activeReviewScopes[$0.id] })
+        if currentJob == nil && row.latestJob?.operationalExecution?.state.isActive == true {
+            reviewTimeline = nil
+        }
+        if let job = currentJob, row.stoppedJobNeedsAttention {
             scheduledRetry = monitor.automaticRetryCoordinator?.scheduledPlan(for: job)
         }
     }

@@ -17,6 +17,13 @@ public extension RemoteCardText {
         return chips.filter { !style.covers($0.timelineElement, failure: $0.timelineFailure) }
     }
 
+    fileprivate func quotesTimelineNote(_ id: Int) -> Bool {
+        guard id > 0, let details = timelineStyle?.stepDetails, details.count == steps?.count else { return false }
+        return details.contains { detail in
+            detail?.comments.prefix(3).contains { $0.noteID == id && !$0.excerpt.isEmpty } == true
+        }
+    }
+
     var showsDraftStyle: Bool {
         // Older Macs only sent the translated badge. These were the two supported locales.
         isDraft ?? (draftBadge == "DRAFT" || draftBadge == "SZKIC")
@@ -43,15 +50,23 @@ public struct RemoteCardSelection: Identifiable, Equatable, Sendable {
 
     public init(card: RemoteCard, cta: RemoteCardCTA? = nil, quotedNoteID: Int? = nil) {
         self.card = card; self.cta = cta
-        self.quotedNoteID = cta == nil && card.presentation?.reviewSummary?.quotedNoteID == quotedNoteID ? quotedNoteID : nil
+        if cta == nil, let quotedNoteID, let text = card.presentation,
+           text.reviewSummary?.quotedNoteID == quotedNoteID || text.quotesTimelineNote(quotedNoteID) {
+            self.quotedNoteID = quotedNoteID
+        } else {
+            self.quotedNoteID = nil
+        }
     }
 
-    /// A finding quotes the opening note. Preserve its identity even when a refresh reorders the threads.
+    /// Findings quote the opening note. A timeline may also quote a reply inside a thread.
     public func quotedThreadID(in threads: [RemoteDetailThread]?) -> String? {
         guard let quotedNoteID, let threads else { return nil }
-        let matches = threads.filter { $0.notes.first?.id == String(quotedNoteID) }
-        guard matches.count == 1, let id = matches.first?.id, threads.count(where: { $0.id == id }) == 1 else { return nil }
-        return id
+        let noteID = String(quotedNoteID)
+        let matches = threads.filter { $0.notes.contains { $0.id == noteID } }
+        guard matches.count == 1, let thread = matches.first, threads.count(where: { $0.id == thread.id }) == 1,
+              thread.notes.count(where: { $0.id == noteID }) == 1,
+              thread.notes.first?.id == noteID || card.presentation?.quotesTimelineNote(quotedNoteID) == true else { return nil }
+        return thread.id
     }
 
     public func action(in current: RemoteCard) -> RemoteAction? {
