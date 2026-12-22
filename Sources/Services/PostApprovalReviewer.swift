@@ -47,10 +47,11 @@ enum PostApprovalReviewer {
             \(provider.executable) api --method GET --hostname \(input.host) for this account and request.
             Confirm user ID, username, project, URL, active personal approval, current source head and target branch.
             \(input.comparisonInstructions) Match both supplied bases. Ignore unrelated target-branch commits.
-            The reviewedHead is the approved revision. The supplied paths are hints. Inspect their direct interactions.
+            The reviewedHead is the approved revision. The supplied paths identify where to start tracing changes.
             For this assessment, \(IncrementalReviewScope.postApprovalRules)
-            Return blocker only for the most serious proven regression. Give its changed path, the exact new edit
-            in introducedChange and the concrete failure in impact. Use \(AgentExplanation.language()) and at most
+            Return blocker only for the most serious proven regression. Use the path of the file containing the new edit
+            for path and describe that edit in introducedChange. In impact explain the resulting failure and where
+            it occurs, even in a different, unchanged file. Use \(AgentExplanation.language()) and at most
             \(AgentExplanation.maximumLength) characters per explanation. Return clear only after verifying the complete
             delta. Return uncertain for missing, partial, conflicting or stale evidence. For clear and uncertain use
             null for all three finding fields. Echo both exact source heads. Never change files or branches, create

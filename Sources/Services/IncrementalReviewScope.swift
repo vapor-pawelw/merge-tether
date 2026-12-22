@@ -304,7 +304,14 @@ struct IncrementalReviewScope: Equatable, Sendable {
     }
 
     static let postApprovalRules = """
-        report only confirmed merge blockers caused by changes since the approval. Compare the cumulative change from the approved version to the current version, including conflict resolutions. Use previously approved code only to establish the effect of a specific new edit. Never report pre-existing issues, even critical ones. Ignore style, optional refactors, minor concerns and speculative risks. Require a concrete failure scenario and material impact. If evidence is insufficient to assess the delta, report that limitation privately and withhold a clean verdict.
+        report only confirmed merge blockers caused by changes since the approval. Compare the cumulative change \
+        from the approved version to the current version, including conflict resolutions. Trace each new edit \
+        through the code it affects, including previously approved files. A failure in unchanged code is in scope \
+        if the edit causes it, makes it reachable or turns it into a merge blocker. Explain what happened in the \
+        same scenario at approval and what fails now. Never report pre-existing issues unaffected by the edit, \
+        even critical ones. Ignore style, optional refactors, minor concerns and speculative risks. Require a \
+        concrete failure scenario and material impact. If evidence is insufficient to assess the delta, report \
+        that limitation privately and withhold a clean verdict.
         """
 
     private static func approvedRevisionInstructions(head: String?) -> String {

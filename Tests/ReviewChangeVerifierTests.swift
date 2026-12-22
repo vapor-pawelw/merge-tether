@@ -61,8 +61,8 @@ struct ReviewChangeVerifierTests {
         #expect(result.locations == [.init(path: "Client.swift", line: 9)])
     }
 
-    @Test(arguments: CodeHost.allCases)
-    func privateReviewUsesTheCodingModelAndOnlyLooksForBlockersInTheDelta(_ provider: CodeHost) async throws {
+    @Test(arguments: CodeHost.allCases, [false, true])
+    func privateReviewCanTraceANewEditIntoApprovedCode(_ provider: CodeHost, newlyReachableCrash: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -87,14 +87,28 @@ struct ReviewChangeVerifierTests {
             assert '\(provider.executable) api --method GET --hostname \(host)' in text
             assert '\(github ? "each PR patch against its own merge base" : "head_commit_sha")' in text
             assert 'only confirmed merge blockers' in text and 'Never report pre-existing issues' in text
+            assert 'failure in unchanged code' in text and 'makes it reachable' in text
+            assert 'path of the file containing the new edit' in text
             assert 'read-only' in text and 'Never change files' in text and 'withdraw' in text
             assert 'a'*40 in text and 'b'*40 in text
             result={'reviewedHead':'a'*40,'currentHead':'b'*40,'decision':'clear','path':None,'introducedChange':None,'impact':None}
+            if \(newlyReachableCrash ? "True" : "False"):
+                result.update(decision='blocker', path='Client.swift',
+                              introducedChange='Removing the guard passes empty results to the renderer.',
+                              impact='Renderer.swift now crashes on items[0] when a search has no matches.')
             json.dump(result,open(args[args.index('-o')+1],'w'))
             """.utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         let result = try await PostApprovalReviewer.run(input, configuration: configuration, executable: script)
-        #expect(try result.outcome(for: change) == .clear)
+        let outcome = try result.outcome(for: change)
+        if newlyReachableCrash {
+            #expect(change.paths == ["Client.swift"])
+            guard case .blocker(let finding) = outcome else { Issue.record("Lost a regression in approved code"); return }
+            #expect(finding.path == "Client.swift")
+            #expect(finding.impact.contains("Renderer.swift"))
+        } else {
+            #expect(outcome == .clear)
+        }
     }
 
     @Test func noBlockerWithoutTheCorrectRevisionChangedPathCauseAndImpact() {

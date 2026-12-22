@@ -67,7 +67,9 @@ This comparison identifies equivalent patches without trying to reconstruct the 
 
 When GitLab or GitHub still counts your approval, **MR changes after review** uses the revision you personally approved. Even after several pushes, the comparison starts at that revision. An identical complete diff with the same target, base, title and description keeps the approval indicator without running an agent. A possible rebase goes to the verification model first. With **Run agent** enabled, new edits or unresolved integration risks go to the review model for a private check.
 
-The check looks only for a new merge blocker. It must identify the edit and explain the concrete failure it causes. It ignores minor issues and never reports a pre-existing problem, even a serious one. The result stays in MergeTether. It cannot grant or renew approval, create drafts or publish comments. While your approval counts, existing drafts stay private even if you select them for publication on Mac or the companion.
+The check looks for new merge blockers and follows the effects of each edit through previously approved code. For example, if a client stops filtering empty results and an unchanged renderer now crashes, the finding points to the client edit and describes the crash in the renderer. Minor concerns and existing problems unaffected by the edit stay out of scope.
+
+The result stays in MergeTether. It cannot grant or renew approval, create drafts or publish comments. While your approval counts, existing drafts stay private even if you select them for publication on Mac or the companion.
 
 If a change introduces a blocker, the card shows the affected file and impact. MergeTether holds its own automatic merge submissions and offers to withdraw your approval with confirmation. Your approval still counts on the host until you withdraw it or the host resets it. A merge already scheduled on the host or started by someone else is outside this hold. If the evidence is incomplete, use **View changes** to inspect the request. A later push is checked against the same approved revision.
 

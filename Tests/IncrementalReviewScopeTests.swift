@@ -176,6 +176,8 @@ struct IncrementalReviewScopeTests {
             #expect(!scope.instructions.contains(current))
             #expect(scope.instructions.contains("only confirmed merge blockers"))
             #expect(scope.instructions.contains("since the approval"))
+            #expect(scope.instructions.contains("failure in unchanged code"))
+            #expect(scope.instructions.contains("makes it reachable"))
             #expect(scope.instructions.contains("Never report pre-existing issues"))
             #expect(!scope.instructions.contains("newly discovered critical"))
         }
