@@ -1423,6 +1423,20 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Początkowa synchronizacja nie została ukończona"}}
       }
     },
+    "board.loadingDetails": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loading details…"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Wczytywanie szczegółów…"}}
+      }
+    },
+    "board.currentDetailsUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Current details are unavailable. Showing the saved card."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Bieżące szczegóły są niedostępne. Poniżej zapisana karta."}}
+      }
+    },
     "board.mergeRequest.number": {
       "extractionState": "manual",
       "localizations": {

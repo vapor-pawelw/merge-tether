@@ -34,11 +34,27 @@ struct CommandCenterBoardView: View {
         let account: GlabService.AuthedHost?
         var id: URL { item.url }
     }
-    private struct PreviewSelection: Identifiable {
+    struct PreviewSelection: Identifiable {
+        enum Detail {
+            case cached(isLoading: Bool)
+            case live(MergeRequestAttentionMonitor.Item)
+        }
+
         let card: BoardLaunchSnapshot.Card
         let account: BoardLaunchSnapshot.Account
         let section: CommandCenterMRDetailSection
         var id: URL { card.url }
+
+        func detail(refreshState: BoardRefreshState, currentAccount: BoardSourceAccount?,
+                    board: @autoclosure () -> MergeRequestBoardSnapshot) -> Detail {
+            guard refreshState == .current, let currentAccount, account.matches(currentAccount) else {
+                return .cached(isLoading: refreshState == .syncing)
+            }
+            let current = board()
+            let row = (current.own + current.reviewed + current.otherMergeRequests)
+                .first { $0.id == card.requestID && $0.displayURL == card.url }
+            return row.map { .live($0.item) } ?? .cached(isLoading: false)
+        }
     }
     enum LaneEntry: Identifiable {
         enum ID: Hashable {
@@ -78,7 +94,6 @@ struct CommandCenterBoardView: View {
     @FocusState private var focusedLane: Lane?
     @State private var laneFilters: [Lane: MRBoardLaneFilter] = [:]
     @State private var expandedHiddenLanes: Set<Lane> = []
-    @State private var detailPopoverPresented = false
     @State private var dragSession = BoardDragSession<BoardCardDrag>()
     @State private var launchSnapshot: BoardLaunchSnapshot?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -105,10 +120,10 @@ struct CommandCenterBoardView: View {
     private func accepts(_ snapshot: BoardLaunchSnapshot) -> Bool {
         guard monitor.settings.onboardingCompleted, snapshot.filter == monitor.settings.codeHostFilter,
               !snapshot.accounts.isEmpty else { return false }
-        return snapshot.accounts.allSatisfy { acceptsAccount($0) }
+        return snapshot.accounts.allSatisfy { Self.acceptsAccount($0, monitor: monitor) }
     }
 
-    private func acceptsAccount(_ saved: BoardLaunchSnapshot.Account) -> Bool {
+    private static func acceptsAccount(_ saved: BoardLaunchSnapshot.Account, monitor: TodoMonitorService) -> Bool {
         guard let owner = monitor.enabledServices.first(where: { $0.provider == saved.provider }),
               owner.glab.resolvedHost == saved.host,
               monitor.settings.boardSources(for: saved.sourceAccount) == saved.sources
@@ -162,21 +177,30 @@ struct CommandCenterBoardView: View {
             let laneCount: CGFloat = compact ? 1 : 2
             let contentWidth = max(320, (geometry.size.width - Self.boardLeadingInset) / laneCount - Self.laneScrollerGutter)
             let capture = capture()
-            HStack(alignment: .top, spacing: 0) {
-                if compact {
-                    lane(compactLane, contentWidth: contentWidth, leadingInset: Self.boardLeadingInset, compact: true)
-                } else {
-                    lane(.own, contentWidth: contentWidth, leadingInset: Self.boardLeadingInset)
-                    lane(.reviewing, contentWidth: contentWidth, leadingInset: 0)
+            let detailWidth = max(1, geometry.size.width - 24)
+            // Keep the sheet presenter alive when the lanes replace the cached board.
+            ZStack {
+                HStack(alignment: .top, spacing: 0) {
+                    if compact {
+                        lane(compactLane, contentWidth: contentWidth, leadingInset: Self.boardLeadingInset, compact: true)
+                    } else {
+                        lane(.own, contentWidth: contentWidth, leadingInset: Self.boardLeadingInset)
+                        lane(.reviewing, contentWidth: contentWidth, leadingInset: 0)
+                    }
+                }
+                .id(cachedBoard == nil ? accounts : [])
+                .padding(.vertical, 14)
+            }
+            .sheet(item: $selected) { selection in
+                DetailSheet(section: selection.section, availableWidth: detailWidth) {
+                    if let owner = monitor.session(for: selection.item.url), selection.account == account(owner) {
+                        CommandCenterMRDetail(item: selection.item, monitor: owner, initialSection: selection.section)
+                            .id(selection.id)
+                    }
                 }
             }
-            .id(cachedBoard == nil ? accounts : [])
-            .padding(.vertical, 14)
-            .sheet(item: $selected) { selection in
-                detailSheet(selection, availableWidth: max(1, geometry.size.width - 24)) { selected = nil }
-            }
             .sheet(item: $previewSelected) { selection in
-                previewDetailSheet(selection, availableWidth: max(1, geometry.size.width - 24))
+                PreviewDetailSheet(selection: selection, monitor: monitor, availableWidth: detailWidth)
             }
             .task(id: capture, priority: .utility) {
                 guard let capture else { return }
@@ -194,7 +218,9 @@ struct CommandCenterBoardView: View {
         }
         .onChange(of: accounts) { old, _ in
             selected = nil
-            if let previewSelected, !acceptsAccount(previewSelected.account) { self.previewSelected = nil }
+            if let previewSelected, !Self.acceptsAccount(previewSelected.account, monitor: monitor) {
+                self.previewSelected = nil
+            }
             if launchSnapshot.map({ accepts($0) }) != true && (!old.isEmpty || launchSnapshot != nil) {
                 laneFilters.removeAll()
                 expandedHiddenLanes.removeAll()
@@ -225,50 +251,70 @@ struct CommandCenterBoardView: View {
         }
     }
 
-    private func detailSheet(_ selection: Selection, availableWidth: CGFloat, close: @escaping () -> Void) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(selection.section.title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary)
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(detailPopoverPresented)
-                    .accessibilityLabel(Text(.CommandCenter.commandCenterClose))
-            }
-            .padding(.horizontal, 20).padding(.vertical, 10)
-            Divider()
-            if let monitor = monitor.session(for: selection.item.url), selection.account == account(monitor) {
-                CommandCenterMRDetail(item: selection.item, monitor: monitor, initialSection: selection.section)
-                    .id(selection.id)
-            }
-        }
-        .frame(minWidth: min(700, availableWidth), idealWidth: min(820, availableWidth), maxWidth: availableWidth,
-               minHeight: 600, idealHeight: 780)
-        .interactiveDismissDisabled(detailPopoverPresented)
-        .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { detailPopoverPresented = $0 }
-    }
+    private struct DetailSheet<Content: View>: View {
+        let section: CommandCenterMRDetailSection
+        let availableWidth: CGFloat
+        @ViewBuilder let content: () -> Content
+        @Environment(\.dismiss) private var dismiss
+        @State private var detailPopoverPresented = false
 
-    @ViewBuilder private func previewDetailSheet(_ selection: PreviewSelection, availableWidth: CGFloat) -> some View {
-        if acceptsAccount(selection.account) {
-            if let owner = monitor.session(for: selection.card.url), owner.boardRefreshState == .current,
-               let current = owner.glab.boardAccount, selection.account.matches(current),
-               let row = liveRow(for: selection.card, board: owner.boardSnapshot) {
-                detailSheet(.init(item: row.item, section: selection.section, account: account(owner)),
-                            availableWidth: availableWidth) { previewSelected = nil }
-            } else {
-                BoardItemDetailSheet {
-                    BoardLaunchCard(card: selection.card)
-                    Link(destination: selection.card.url) { Label(.CommandCenter.commandCenterOpenGitLab, systemImage: "arrow.up.right.square") }
+        var body: some View {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(section.title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(detailPopoverPresented)
+                        .accessibilityLabel(Text(.CommandCenter.commandCenterClose))
                 }
-                .frame(minWidth: min(650, availableWidth))
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                Divider()
+                content()
             }
+            .frame(minWidth: min(700, availableWidth), idealWidth: min(820, availableWidth), maxWidth: availableWidth,
+                   minHeight: 600, idealHeight: 780)
+            .interactiveDismissDisabled(detailPopoverPresented)
+            .onPreferenceChange(BoardDetailPopoverPresentedKey.self) { detailPopoverPresented = $0 }
         }
     }
 
-    private func liveRow(for card: BoardLaunchSnapshot.Card, board: MergeRequestBoardSnapshot) -> MergeRequestBoardSnapshot.Row? {
-        (board.own + board.reviewed + board.otherMergeRequests)
-            .first { $0.id == card.requestID && $0.displayURL == card.url }
+    private struct PreviewDetailSheet: View {
+        let selection: PreviewSelection
+        let monitor: TodoMonitorService
+        let availableWidth: CGFloat
+
+        var body: some View {
+            DetailSheet(section: selection.section, availableWidth: availableWidth) {
+                if CommandCenterBoardView.acceptsAccount(selection.account, monitor: monitor),
+                   let owner = monitor.session(for: selection.card.url) {
+                    switch selection.detail(refreshState: owner.boardRefreshState,
+                                            currentAccount: owner.glab.boardAccount, board: owner.boardSnapshot) {
+                    case .live(let item):
+                        CommandCenterMRDetail(item: item, monitor: owner, initialSection: selection.section)
+                            .id(selection.id)
+                    case .cached(let isLoading):
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 16) {
+                                HStack(spacing: 8) {
+                                    if isLoading { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                                    Text(isLoading ? .Board.boardLoadingDetails : .Board.boardCurrentDetailsUnavailable)
+                                }
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                BoardLaunchCard(card: selection.card)
+                                Link(destination: selection.card.url) {
+                                    Label(.CommandCenter.commandCenterOpenGitLab, systemImage: "arrow.up.right.square")
+                                }
+                            }
+                            .padding(24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private func card(_ row: MergeRequestBoardSnapshot.Row, removable: Bool,

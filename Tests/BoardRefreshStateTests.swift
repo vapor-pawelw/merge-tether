@@ -122,6 +122,50 @@ struct BoardRefreshStateTests {
                                   isRefreshing: false, hasError: true) == .current)
     }
 
+    @Test func openPreviewSwitchesToTheCurrentRequestAfterInitialSync() throws {
+        let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
+        let account = BoardLaunchSnapshot.Account(provider: .gitLab, host: "gitlab.example",
+            username: "reviewer", userID: 8, sources: .all)
+        let id = MergeRequestAttentionMonitor.Item.ID(projectID: 1, iid: 2)
+        let item = MergeRequestAttentionMonitor.Item(id: id, title: "Current title", url: url)
+        let preview = CommandCenterBoardView.PreviewSelection(
+            card: .init(requestID: id, url: url, title: "Saved title"), account: account, section: .discussions)
+        let board = MergeRequestBoardSnapshot(own: [], reviewed: [item], todos: [], attention: [], handoffs: [],
+                                               host: account.host, username: account.username)
+
+        guard case .cached(isLoading: true) = preview.detail(refreshState: .syncing, currentAccount: nil, board: board),
+              case .cached(isLoading: false) = preview.detail(refreshState: .unavailable, currentAccount: nil, board: board),
+              case .live(let live) = preview.detail(refreshState: .current, currentAccount: account.sourceAccount, board: board)
+        else {
+            Issue.record("Expected loading, saved fallback and then live details")
+            return
+        }
+
+        #expect(live.title == "Current title")
+        #expect(live.url == preview.id)
+        #expect(preview.section == .discussions)
+    }
+
+    @Test func completedSyncKeepsTheSavedPreviewWhenItCannotOpenTheSameRequest() throws {
+        let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
+        let otherURL = try #require(URL(string: "https://gitlab.example/team/other/-/merge_requests/2"))
+        let account = BoardLaunchSnapshot.Account(provider: .gitLab, host: "gitlab.example",
+            username: "reviewer", userID: 8, sources: .all)
+        let id = MergeRequestAttentionMonitor.Item.ID(projectID: 1, iid: 2)
+        let preview = CommandCenterBoardView.PreviewSelection(
+            card: .init(requestID: id, url: url, title: "Saved title"), account: account, section: .overview)
+        let item = MergeRequestAttentionMonitor.Item(id: id, title: "Other request", url: otherURL)
+        let board = MergeRequestBoardSnapshot(own: [], reviewed: [item], todos: [], attention: [], handoffs: [],
+                                               host: account.host, username: account.username)
+
+        guard case .cached(isLoading: false) = preview.detail(refreshState: .current,
+                                                               currentAccount: account.sourceAccount, board: board)
+        else {
+            Issue.record("Expected the saved preview when the current request is missing")
+            return
+        }
+    }
+
     @Test func restoredReviewStepsKeepCountsAndScopeWithoutSavingLiveCommentExcerpts() throws {
         let url = try #require(URL(string: "https://gitlab.example/team/repo/-/merge_requests/2"))
         let timeline = try #require(MRCardPresentation.StepChain(.active, .AutomationTimeline.review,
