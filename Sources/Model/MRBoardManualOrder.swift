@@ -10,16 +10,21 @@ struct MRBoardManualOrder: Codable, Equatable {
 
     struct Group: Hashable {
         let reviewing: Bool
-        let automationEnabled: Bool
+        let activity: MRBoardActivity
         let pinned: Bool
+
+        var automationEnabled: Bool { activity.grouping == .withoutAutomation && activity.group == .regular }
     }
 
     struct Entry {
         let target: Target
         let group: Group
         let needsAttention: Bool
-        /// A review that just arrived in Reviewing; it stays in the active block until the user acts on it.
         var isNew = false
+
+        /// Only the automation split promotes paused new reviews out of the lower section.
+        var promotedReview: Bool { isNew && group.activity.group == .inactive }
+        var activityGroup: MRBoardActivity.Group { promotedReview ? .regular : group.activity.group }
 
         // An ordinary snapshot belongs to a single account. Only the combined board
         // explicitly groups cards across its exact, currently visible sessions.
@@ -42,7 +47,7 @@ struct MRBoardManualOrder: Codable, Equatable {
             } else {
                 scope = .single(target.account)
             }
-            return .init(scope: scope, group: group, promotedReview: isNew && !group.automationEnabled)
+            return .init(scope: scope, group: group, promotedReview: promotedReview)
         }
     }
 
@@ -57,7 +62,7 @@ struct MRBoardManualOrder: Codable, Equatable {
         let positions = Dictionary(cards.enumerated().map { ($0.element.target, $0.offset) },
             uniquingKeysWith: { first, _ in first })
         func rank(_ entry: Entry) -> (Int, Int, Int, Int, Int) {
-            ((entry.group.automationEnabled || entry.isNew) ? 0 : 1, entry.group.pinned ? 0 : 1,
+            (entry.activityGroup.rawValue, entry.group.pinned ? 0 : 1,
              positions[entry.target] ?? Int.max, entry.target.projectID, entry.target.iid ?? 0)
         }
         return entries.sorted { rank($0) < rank($1) }

@@ -45,6 +45,18 @@ import MergeTetherRemote
         #expect(RemoteLaneRows(cards: [card, other]).positions != original)
     }
 
+    @Test func draftHeadingSurvivesFilteringAndSnapshotsWithoutReviewTraits() {
+        let ready = RemoteCard(id: "ready", title: "", project: "", url: nil,
+            presentation: .init(repository: "", isDraft: false))
+        let drafts = ["first", "second"].map { id in
+            RemoteCard(id: id, title: "", project: "", url: nil, presentation: .init(repository: "", isDraft: true))
+        }
+        let rows = RemoteLaneRows(cards: [ready] + drafts, groupsDrafts: true)
+        #expect(rows.positions.map(\.heading) == [nil, .drafts, nil])
+        #expect(RemoteLaneRows(cards: drafts, groupsDrafts: true).positions.map(\.heading) == [.drafts, nil])
+        #expect(RemoteLaneRows(cards: [ready], groupsDrafts: true).positions.map(\.heading) == [nil])
+    }
+
     @Test(arguments: [CodeHost.gitLab, .gitHub])
     func draftControlsMatchTheCountForUniqueNonemptyDraftsOnTheCurrentBoard(_ provider: CodeHost) async throws {
         let f = try PhoneFixture(), model = f.model

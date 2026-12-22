@@ -9,15 +9,21 @@ enum MRBoardGrouping: String, Codable, CaseIterable {
 }
 
 /// Visual grouping only; action admission still requires current GitLab evidence.
-struct MRBoardActivity: Equatable {
-    enum Group: Int { case finished, regular, inactive, drafts }
+struct MRBoardActivity: Hashable {
+    enum Group: Int {
+        case finished, regular, inactive, drafts
+
+        var isInLowerSection: Bool { self == .inactive || self == .drafts }
+    }
+    let grouping: MRBoardGrouping
     let group: Group
-    var isMuted: Bool { group == .inactive || group == .drafts }
+    var isMuted: Bool { group.isInLowerSection }
 
     init(automation: AutomationSettings, target: MRAutomationScope.Target?, isDraft: Bool, isFinished: Bool = false,
          grouping: MRBoardGrouping = .withoutAutomation) {
+        self.grouping = grouping.effective(for: automation)
         if isFinished { group = .finished }
-        else if grouping.effective(for: automation) == .drafts { group = isDraft ? .drafts : .regular }
+        else if self.grouping == .drafts { group = isDraft ? .drafts : .regular }
         else if let target, !automation.scope.resolve(target, isDraft: isDraft).active { group = .inactive }
         else { group = .regular }
     }

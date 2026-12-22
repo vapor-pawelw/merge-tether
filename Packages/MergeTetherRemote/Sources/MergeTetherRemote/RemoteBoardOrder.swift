@@ -3,6 +3,7 @@ import Foundation
 public struct RemoteBoardCardTraits: Codable, Equatable, Sendable {
     public var needsAttention: Bool
     public var isNew: Bool
+    /// Membership in the lower section, titled Drafts when the lane groups drafts.
     public var isInactive: Bool
 
     public init(needsAttention: Bool, isNew: Bool, isInactive: Bool) {
@@ -56,9 +57,12 @@ public struct RemoteBoardOrderGroup: Codable, Equatable, Sendable {
     public let pinned: Bool
     public let revision: String
 
-    public init?(lane: RemoteLaneID, automationEnabled: Bool, pinned: Bool, cardIDs: [String]) {
+    public init?(lane: RemoteLaneID, automationEnabled: Bool, pinned: Bool, cardIDs: [String],
+                 isDraftSection: Bool? = nil) {
+        // A whole group can switch sections without changing its members or their order.
+        let section = isDraftSection.map { $0 ? "drafts" : "ready" } ?? String(automationEnabled)
         guard let revision = try? RemoteDigest.token(
-            [lane.rawValue, String(automationEnabled), String(pinned)] + cardIDs
+            [lane.rawValue, section, String(pinned)] + cardIDs
         ) else { return nil }
         self.automationEnabled = automationEnabled
         self.pinned = pinned

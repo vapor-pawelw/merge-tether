@@ -14,10 +14,10 @@ extension RemoteBoardLaneFilter.Card {
 }
 
 extension RemoteBoardLaneFilter.Section {
-    var title: LocalizedStringResource {
+    func title(grouping: MRBoardGrouping) -> LocalizedStringResource {
         switch self {
         case .regular: .Board.boardFiltersRegular
-        case .inactive: .Board.boardFiltersInactive
+        case .inactive: grouping == .drafts ? .BoardActivity.draftsChoice : .Board.boardFiltersInactive
         }
     }
 }
@@ -26,13 +26,14 @@ extension RemoteBoardLaneFilter {
     func matches(_ row: MergeRequestBoardSnapshot.Row, activity: @autoclosure () -> MRBoardActivity.Group,
                  isPinned: @autoclosure () -> Bool, isNew: Bool? = nil) -> Bool {
         matches(needsAttention: row.needsAttention, isNew: isNew ?? (row.newReviewAssignedAt != nil),
-            isPinned: isPinned(), isInactive: activity() == .inactive)
+            isPinned: isPinned(), isInactive: activity().isInLowerSection)
     }
 }
 
 struct BoardLaneFilterButton: View {
     @Binding var selection: MRBoardLaneFilter
     let cardChoices: [MRBoardLaneFilter.Card]
+    let grouping: MRBoardGrouping
     @State private var showingFilters = false
 
     var body: some View {
@@ -70,7 +71,7 @@ struct BoardLaneFilterButton: View {
                 Text(.Board.boardFiltersSections).font(.caption).foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
                 ForEach(MRBoardLaneFilter.Section.allCases, id: \.self) { section in
-                    Toggle(isOn: membership(of: section, in: $selection.sections)) { Text(section.title) }
+                    Toggle(isOn: membership(of: section, in: $selection.sections)) { Text(section.title(grouping: grouping)) }
                 }
             }
         }

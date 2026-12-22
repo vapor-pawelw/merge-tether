@@ -49,7 +49,9 @@ struct MRBoardManualOrderTests {
     }
 
     @Test func aNewReviewCannotBeDraggedIntoAnotherSectionOrAccount() throws {
-        let group = MRBoardManualOrder.Group(reviewing: true, automationEnabled: false, pinned: false)
+        let reviews = try items([1], attention: [], authored: false)
+        let pausedBoard = manual(board(own: [], reviewed: reviews, paused: [1]), .init())
+        let group = try #require(pausedBoard.manualOrderEntries.first?.group)
         let new = MRBoardManualOrder.Entry(target: target(1), group: group, needsAttention: true, isNew: true)
         let paused = MRBoardManualOrder.Entry(target: target(2), group: group, needsAttention: false)
         let foreign = MRBoardManualOrder.Entry(target: target(3, username: "other"), group: group, needsAttention: true, isNew: true)
@@ -123,17 +125,36 @@ struct MRBoardManualOrderTests {
         #expect(manual(allCards, restoredOrder).own.map(\.id.iid) == [3, 1, 2, 4])
     }
 
-    @Test func manualSectionsFollowConfiguredAutomationEvenWithTheManualProfileOrDraftsGrouping() throws {
+    @Test(arguments: [false, true])
+    func manualOrderKeepsDraftsBelowReadyCardsWhenAutomationIsOff(reviewing: Bool) throws {
+        let requests = try items([1, 2, 3, 4], attention: [1], authored: !reviewing, drafts: [1, 3])
+        let original = board(own: reviewing ? [] : requests, reviewed: reviewing ? requests : [],
+            paused: [2], automationEnabled: false)
+        var order = MRBoardManualOrder()
+        func frame() -> MergeRequestBoardSnapshot {
+            original.applyingManualOrder(order, host: host, username: username, pinnedCards: [],
+                newReviews: [target(1), target(2)])
+        }
+
+        let entries = frame().manualOrderEntries
+        #expect(entries.map(\.target) == [target(2), target(4), target(1), target(3)])
+        #expect(entries.allSatisfy { !$0.group.automationEnabled })
+        #expect(BoardCardDrag.neighbors(in: entries)[target(4)]?.down == nil)
+        let crossed = order.move(target(1), to: target(2), in: entries)
+        #expect(!crossed)
+        let movedReady = order.move(target(4), to: target(2), in: entries)
+        let movedDraft = order.move(target(3), to: target(1), in: frame().manualOrderEntries)
+        #expect(movedReady && movedDraft)
+        #expect(frame().manualOrderEntries.map(\.target) == [target(4), target(2), target(3), target(1)])
+    }
+
+    @Test func manualSectionsFollowConfiguredAutomationRegardlessOfTheAutomaticGroupingPreference() throws {
         let own = try items([1, 2], attention: [], drafts: [2])
         let automatic = manual(board(own: own, grouping: .drafts), .init())
         #expect(automatic.manualOrderEntries.map(\.group.automationEnabled) == [true, false])
 
-        let paused = manual(board(own: own, grouping: .drafts, automationEnabled: false), .init())
-        #expect(paused.manualOrderEntries.map(\.group.automationEnabled) == [false, false])
-
         let headers = CommandCenterBoardView.laneEntries(automatic.own, automationOffExpanded: false,
-            showsAutomationOn: true,
-            activity: { $0.manualOrderEntry?.group.automationEnabled == true ? .regular : .inactive },
+            activity: { $0.manualOrderEntry?.activityGroup ?? .regular },
             hasHumanAction: { $0.needsAttention })
         #expect(headers.map(\.id) == [.manualSection(.automated, startingAt: own[0].id), .card(own[0].id), .automationOff])
     }
@@ -180,7 +201,7 @@ struct MRBoardManualOrderTests {
             username: username, pinnedCards: [], newReviews: [target(9)])
         #expect(settled.reviewed.map(\.id.iid) == [8, 9, 7])
         let entries = CommandCenterBoardView.laneEntries(settled.reviewed, automationOffExpanded: false,
-            showsAutomationOn: true, activity: { _ in .regular }, hasHumanAction: { _ in false })
+            activity: { $0.manualOrderEntry?.activityGroup ?? .regular }, hasHumanAction: { _ in false })
         #expect(entries.first?.id == .manualSection(.automatedAndNew, startingAt: reviewed[1].id))
     }
 

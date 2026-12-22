@@ -155,15 +155,16 @@ struct NewReviewIntakeTests {
         }
     }
 
-    @Test func aPromotedReviewWaitingForManualStartIsNotLabelledAsAutomatedOrMixedWithPausedMoveTargets() async throws {
-        try await fixture(preset: .manual) { monitor, settings in
+    @Test(arguments: [AutomationPreset.manual, .safe])
+    func newReviewsOnlyGetASeparateMoveGroupWhenAutomationIsConfigured(preset: AutomationPreset) async throws {
+        try await fixture(preset: preset) { monitor, settings in
             settings.automation.startNewReviewsAutomatically = false
             await monitor.refreshManually()
-            try checkManualReviewSection(monitor: monitor, settings: settings)
+            try checkManualReviewSection(monitor: monitor, settings: settings, automationEnabled: preset != .manual)
         }
     }
 
-    private func checkManualReviewSection(monitor: TodoMonitorService, settings: SettingsManager) throws {
+    private func checkManualReviewSection(monitor: TodoMonitorService, settings: SettingsManager, automationEnabled: Bool) throws {
         let other = MRAutomationScope.Target(host: host, username: "alice", projectID: 1, iid: 43)
         var requests: [GitLabMergeRequest] = []
         for entry in [target, other] {
@@ -178,21 +179,30 @@ struct NewReviewIntakeTests {
         settings.reviewAssignments.observe(requests, host: host, username: "alice", at: .now)
         settings.reviewAssignments.markSeen(other)
         let rows = monitor.boardSnapshot.reviewed
-        let entries = CommandCenterBoardView.laneEntries(rows, automationOffExpanded: false, showsAutomationOn: true,
+        let entries = CommandCenterBoardView.laneEntries(rows, automationOffExpanded: false,
             activity: { monitor.boardActivityGroup(for: $0) }, hasHumanAction: { _ in false })
         let current = try #require(rows.first { $0.id.iid == 42 })
         let visible = entries.map(\.id)
         let header = CommandCenterBoardView.LaneEntry.ID.manualSection(.newRequests, startingAt: current.id)
         #expect(visible.contains(.card(current.id)))
-        #expect(visible.first == header)
+        if automationEnabled {
+            #expect(visible.first == header)
+        } else {
+            #expect(visible == rows.map { .card($0.id) })
+        }
         let remote = RemoteBoardAdapter.board(monitor: monitor, session: UUID(), account: "alice@\(host)",
             includesBoardOrder: true, includesReviewBoard: true)
         let new = try #require(remote.cards.first { $0.id == "mr:1:42" })
         let paused = try #require(remote.cards.first { $0.id == "mr:1:43" })
-        #expect(new.boardTraits?.isInactive == false && paused.boardTraits?.isInactive == true)
+        #expect(new.boardTraits?.isNew == true && new.boardTraits?.isInactive == false)
+        #expect(paused.boardTraits?.isInactive == automationEnabled)
         #expect(new.orderGroup != nil && paused.orderGroup != nil)
-        #expect(new.orderGroup != paused.orderGroup)
-        #expect(remote.orderSource(for: new) == nil)
+        if automationEnabled {
+            #expect(new.orderGroup != paused.orderGroup)
+            #expect(remote.orderSource(for: new) == nil)
+        } else {
+            #expect(new.orderGroup == paused.orderGroup)
+        }
     }
 
     @Test func profilesThatStartNewReviewsKeepTheMergeRequestActive() async throws {

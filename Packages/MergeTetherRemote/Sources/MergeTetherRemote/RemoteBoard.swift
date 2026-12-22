@@ -519,6 +519,8 @@ public struct RemoteCard: Codable, Equatable, Identifiable, Sendable {
 public struct RemoteLane: Codable, Equatable, Identifiable, Sendable {
     public var id: RemoteLaneID
     public var cards: [RemoteCard]
+    /// Older Macs split manual lanes by automation status.
+    public var groupsDrafts: Bool?
     public init(id: RemoteLaneID, cards: [RemoteCard]) { self.id = id; self.cards = cards }
 }
 

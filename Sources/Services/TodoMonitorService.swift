@@ -1121,10 +1121,9 @@ final class TodoMonitorService {
     }
 
     func boardActivityGroup(for row: MergeRequestBoardSnapshot.Row) -> MRBoardActivity.Group {
-        if let entry = row.manualOrderEntry { return entry.group.automationEnabled || entry.isNew ? .regular : .inactive }
-        return boardActivity(projectID: row.id.projectID, iid: row.id.iid, url: row.item.url,
-            isDraft: row.item.section == .draftMergeRequests,
-            isFinished: MergeRequestFinishedState(row.item.mergeRequest) != nil).group
+        if let entry = row.manualOrderEntry { return entry.activityGroup }
+        return boardActivity(projectID: row.id.projectID, iid: row.id.iid, url: row.displayURL,
+            isDraft: row.isDraft, isFinished: MergeRequestFinishedState(row.displayRequest) != nil).group
     }
 
     func isNewReviewAssignment(_ row: MergeRequestBoardSnapshot.Row) -> Bool {

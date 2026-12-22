@@ -36,7 +36,7 @@ struct RemoteLaneBoard<Notices: View>: View {
                                 }
                             }
                             RemoteLaneFilterMenu(lane: lane.id, selection: filter(for: lane.id),
-                                supportsReviewBoard: supportsReviewBoard)
+                                supportsReviewBoard: supportsReviewBoard, groupsDrafts: lane.groupsDrafts == true)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -158,7 +158,7 @@ private struct RemoteLaneView<Notices: View>: View {
 
     var body: some View {
         let cards = filter.isActive ? lane.cards.filter(filter.matches) : lane.cards
-        let rows = RemoteLaneRows(cards: cards)
+        let rows = RemoteLaneRows(cards: cards, groupsDrafts: lane.groupsDrafts == true)
         VStack(alignment: .leading, spacing: 16) {
             if showsHeader {
                 HStack(spacing: 12) {
@@ -169,7 +169,8 @@ private struct RemoteLaneView<Notices: View>: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("remote.lane.header.\(lane.id.rawValue)")
-                    RemoteLaneFilterMenu(lane: lane.id, selection: $filter, supportsReviewBoard: supportsReviewBoard)
+                    RemoteLaneFilterMenu(lane: lane.id, selection: $filter, supportsReviewBoard: supportsReviewBoard,
+                        groupsDrafts: lane.groupsDrafts == true)
                 }
             }
             GeometryReader { viewport in
@@ -201,6 +202,8 @@ private struct RemoteLaneView<Notices: View>: View {
                 VStack(spacing: 0) {
                     if position.heading == .inactive {
                         sectionHeading(.BoardActivity.inactiveSection(rows.inactiveCount), anchor: card)
+                    } else if position.heading == .drafts {
+                        sectionHeading(.BoardActivity.draftsChoice, anchor: card)
                     } else if position.heading == .manual {
                         sectionHeading(manualSection.title, anchor: card)
                     }
@@ -281,6 +284,7 @@ private struct RemoteLaneFilterMenu: View {
     let lane: RemoteLaneID
     @Binding var selection: RemoteBoardLaneFilter
     let supportsReviewBoard: Bool
+    let groupsDrafts: Bool
 
     var body: some View {
         Menu {
@@ -298,7 +302,9 @@ private struct RemoteLaneFilterMenu: View {
             if supportsReviewBoard {
                 Section {
                     Toggle(isOn: membership(.regular, in: $selection.sections)) { Text(.Board.boardFiltersRegular) }
-                    Toggle(isOn: membership(.inactive, in: $selection.sections)) { Text(.Board.boardFiltersInactive) }
+                    Toggle(isOn: membership(.inactive, in: $selection.sections)) {
+                        Text(groupsDrafts ? .BoardActivity.draftsChoice : .Board.boardFiltersInactive)
+                    }
                 } header: { Text(.Board.boardFiltersSections) }
             }
         } label: {

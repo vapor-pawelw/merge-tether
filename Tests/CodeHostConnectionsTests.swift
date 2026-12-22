@@ -179,11 +179,14 @@ extension CodeHostConnectionsTests {
         let hubAccount = try #require(hub.boardAccount)
         #expect(sessions.applyBoardSources([labAccount: .all, hubAccount: .all]))
         let original = try await hub.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
-        let mr = try JSONDecoder().decode(ChangeRequest.self, from: JSONSerialization.data(withJSONObject: [
-            "project_id": 7, "iid": 13, "author": ["id": 9, "username": "other", "name": "Other"],
-            "title": "GitLab change", "web_url": "https://\(labHost)/org/example/-/merge_requests/13",
-            "state": "opened", "draft": false, "sha": api.head, "source_branch": "feature", "target_branch": "main", "labels": []
-        ]))
+        func mergeRequest(draft: Bool) throws -> ChangeRequest {
+            try JSONDecoder().decode(ChangeRequest.self, from: JSONSerialization.data(withJSONObject: [
+                "project_id": 7, "iid": 13, "author": ["id": 9, "username": "other", "name": "Other"],
+                "title": "GitLab change", "web_url": "https://\(labHost)/org/example/-/merge_requests/13",
+                "state": "opened", "draft": draft, "sha": api.head, "source_branch": "feature", "target_branch": "main", "labels": []
+            ]))
+        }
+        let mr = try mergeRequest(draft: false)
         let left = MRAutomationScope.Target.mergeRequest(host: labHost, username: "other", projectID: 7, iid: 13)
         let right = MRAutomationScope.Target.mergeRequest(host: api.host, username: api.login, projectID: 7, iid: 13)
         settings.mrLifecycleLedger.record(mr, for: left)
@@ -202,6 +205,10 @@ extension CodeHostConnectionsTests {
         let lane = try #require(phone.lanes.first { $0.id == .own })
         #expect(lane.cards.map(\.id) == ["mr:7:13:gh", "mr:7:13"])
         #expect(lane.cards.first?.orderGroup != nil && lane.cards.first?.orderGroup == lane.cards.last?.orderGroup)
+        let first = try #require(lane.cards.first)
+        let source = try #require(phone.orderSource(for: first))
+        let move = RemoteBoardOrderMove(source: source, destinationID: "mr:7:13")
+        #expect(phone.permitsOrderMove(move))
         #expect(lane.cards.first?.viewer(in: phone.account) == api.login)
         #expect(lane.cards.last?.viewer(in: phone.account) == "other")
         #expect(sessions.primary.agentQuestionContext().cards.map(\.url) == [api.url, mr.webURL])
@@ -211,6 +218,28 @@ extension CodeHostConnectionsTests {
         #expect(!sessions.gitHub.moveBoardCard(right, to: left, accountRevision: revision))
         #expect(RemoteConnectedBoard(sessions.primary, filter: nil).monitors.count == 2)
         sessions.filter(nil)
+
+        api.isDraft = true
+        let draftPR = try await hub.fetchMergeRequest(projectID: api.project, iid: api.iid, host: api.host)
+        settings.mrLifecycleLedger.record(draftPR, for: right)
+        let mixed = combined.project(session: phone.hostSession, order: true, actions: true, reviews: true)
+        let mixedLane = try #require(mixed.lanes.first { $0.id == .own })
+        #expect(sessions.primary.connectedBoard.own.map(\.displayURL) == [mr.webURL, api.url])
+        #expect(mixedLane.cards.map(\.id) == ["mr:7:13", "mr:7:13:gh"])
+        #expect(mixedLane.cards.first?.orderGroup != mixedLane.cards.last?.orderGroup)
+        let rows = RemoteLaneRows(cards: mixedLane.cards, groupsDrafts: mixedLane.groupsDrafts == true)
+        #expect(rows.positions.map(\.heading) == [nil, .drafts])
+
+        // The same pair can be reordered again, but a drag begun in the ready section has expired.
+        settings.mrLifecycleLedger.record(try mergeRequest(draft: true), for: left)
+        let drafts = combined.project(session: phone.hostSession, order: true, actions: true, reviews: true)
+        let draftLane = try #require(drafts.lanes.first { $0.id == .own })
+        #expect(draftLane.cards.map(\.id) == lane.cards.map(\.id))
+        #expect(draftLane.cards.first?.orderGroup != nil && draftLane.cards.first?.orderGroup == draftLane.cards.last?.orderGroup)
+        #expect(!drafts.permitsOrderMove(move))
+
+        settings.mrLifecycleLedger.record(mr, for: left)
+        settings.mrLifecycleLedger.record(original, for: right)
         lab.currentUsername = "changed"
         lab.currentUsername = "other"
         let stale = BoardCardDrag(entry: drag, accountRevision: revision)

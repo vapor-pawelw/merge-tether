@@ -15,7 +15,7 @@ enum RemotePhoneConnectionStatus { case unpaired, connecting, connected, offline
 
 /// Prepare the visible lane's headings and animation inputs without copying its cards.
 struct RemoteLaneRows {
-    enum Heading { case manual, inactive }
+    enum Heading { case manual, inactive, drafts }
     struct Position: Identifiable, Equatable {
         let index: Int
         let id: RemoteCard.ID
@@ -28,26 +28,33 @@ struct RemoteLaneRows {
     private(set) var hasAutomation = false
     private(set) var hasPromotedReview = false
 
-    init(cards: [RemoteCard]) {
+    init(cards: [RemoteCard], groupsDrafts: Bool = false) {
         positions.reserveCapacity(cards.count)
         var inManualSection = false
+        var addedDraftsHeading = false
         for index in cards.indices {
-            let automation = cards[index].orderGroup?.automationEnabled
-            // Older Macs only supplied the order group. New reviews can be promoted even when paused.
-            let inactive = cards[index].boardTraits?.isInactive ?? (automation == false)
-            let manual = automation != nil && !inactive
             let heading: Heading?
-            if inactive {
-                heading = inactiveCount == 0 ? .inactive : nil
-                inactiveCount += 1
+            if groupsDrafts {
+                let draft = cards[index].boardTraits?.isInactive ?? (cards[index].presentation?.isDraft == true)
+                heading = draft && !addedDraftsHeading ? .drafts : nil
+                if draft { addedDraftsHeading = true }
             } else {
-                heading = manual && !inManualSection ? .manual : nil
+                let automation = cards[index].orderGroup?.automationEnabled
+                // Older Macs only supplied the order group. New reviews can be promoted even when paused.
+                let inactive = cards[index].boardTraits?.isInactive ?? (automation == false)
+                let manual = automation != nil && !inactive
+                if inactive {
+                    heading = inactiveCount == 0 ? .inactive : nil
+                    inactiveCount += 1
+                } else {
+                    heading = manual && !inManualSection ? .manual : nil
+                }
+                if automation == true { hasAutomation = true }
+                if automation == false && !inactive { hasPromotedReview = true }
+                inManualSection = manual
             }
-            if automation == true { hasAutomation = true }
-            if automation == false && !inactive { hasPromotedReview = true }
             positions.append(.init(index: index, id: cards[index].id, heading: heading,
                 dependencies: cards[index].dependencies))
-            inManualSection = manual
         }
     }
 }

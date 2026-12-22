@@ -678,7 +678,10 @@ final class SettingsManager {
     var findMergeRequestIssues: Bool
     private(set) var boardManualOrder: MRBoardManualOrder
     var boardGrouping: MRBoardGrouping = .withoutAutomation
-    var effectiveBoardGrouping: MRBoardGrouping { boardGrouping.effective(for: configuredAutomation) }
+    var effectiveBoardGrouping: MRBoardGrouping {
+        let preference = boardOrderingMethod == .manual ? MRBoardGrouping.withoutAutomation : boardGrouping
+        return preference.effective(for: configuredAutomation)
+    }
     var mrLifecycleLedger = MergeRequestLifecycleLedger() {
         didSet { changedRefreshKeys.insert(Key.mrLifecycleLedger) }
     }

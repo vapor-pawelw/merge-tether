@@ -263,6 +263,12 @@ import MergeTetherRemote
         "mr:\(target.projectID):\(target.iid ?? 0)"
     }
 
+    static func boardOrderGroup(_ group: MRBoardManualOrder.Group, cardIDs: [String]) -> RemoteBoardOrderGroup? {
+        .init(lane: group.reviewing ? .reviewed : .own, automationEnabled: group.automationEnabled,
+            pinned: group.pinned, cardIDs: cardIDs,
+            isDraftSection: group.activity.grouping == .drafts ? group.activity.group == .drafts : nil)
+    }
+
     static func card(_ todo: Todo, account: String) -> RemoteCard {
         let iid = todo.targetType == .mergeRequest ? todo.target.iid : nil
         let project = iid == nil ? todo.project.nameWithNamespace : todo.project.pathWithNamespace
@@ -304,10 +310,8 @@ import MergeTetherRemote
         var orderGroups: [String: RemoteBoardOrderGroup] = [:]
         if includesBoardOrder {
             for (moveGroup, entries) in Dictionary(grouping: board.manualOrderEntries, by: \.moveGroup) {
-                let group = moveGroup.group
                 let ids = entries.map { boardOrderCardID($0.target) }
-                let orderGroup = RemoteBoardOrderGroup(lane: group.reviewing ? .reviewed : .own,
-                    automationEnabled: group.automationEnabled, pinned: group.pinned, cardIDs: ids.map(monitor.provider.scopedCardID))
+                let orderGroup = boardOrderGroup(moveGroup.group, cardIDs: ids.map(monitor.provider.scopedCardID))
                 for id in ids { orderGroups[id] = orderGroup }
             }
         }
@@ -315,7 +319,11 @@ import MergeTetherRemote
             uniquingKeysWith: { first, _ in first })
         let proposals = Dictionary(board.proposals.map { (boardOrderCardID($0.target), $0.target) },
             uniquingKeysWith: { first, _ in first })
+        let groupsDrafts = monitor.settings.effectiveBoardGrouping == .drafts
         for lane in result.lanes.indices {
+            if groupsDrafts, result.lanes[lane].id == .own || result.lanes[lane].id == .reviewed {
+                result.lanes[lane].groupsDrafts = true
+            }
             for index in result.lanes[lane].cards.indices {
                 var card = result.lanes[lane].cards[index]
                 var noticeTarget = proposals[card.id]
@@ -348,7 +356,7 @@ import MergeTetherRemote
                     if includesReviewBoard {
                         card.boardTraits = .init(needsAttention: row.needsAttention,
                             isNew: reviewing && monitor.isNewReviewAssignment(row),
-                            isInactive: monitor.boardActivityGroup(for: row) == .inactive)
+                            isInactive: monitor.boardActivityGroup(for: row).isInLowerSection)
                         if let pin = BoardCardPin.mergeRequest(host: monitor.glab.resolvedHost, username: monitor.glab.currentUsername,
                             projectID: row.id.projectID, iid: row.id.iid) {
                             card.pinned = monitor.settings.boardPins.contains(pin)

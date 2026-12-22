@@ -376,9 +376,9 @@ struct MergeRequestBoardSnapshot {
                     continue
                 }
                 let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: row.id.projectID, iid: row.id.iid)
-                let enabled = automation.hasEnabledAutomation && automation.scope.resolve(target, isDraft: row.isDraft).active
+                let activity = MRBoardActivity(automation: automation, target: target, isDraft: row.isDraft)
                 row.manualOrderEntry = .init(target: target,
-                    group: .init(reviewing: reviewing, automationEnabled: enabled, pinned: pinnedCards.contains(pin)),
+                    group: .init(reviewing: reviewing, activity: activity, pinned: pinnedCards.contains(pin)),
                     needsAttention: row.needsAttention, isNew: reviewing && newReviews.contains(target))
                 movable[target] = row
             }

@@ -8,7 +8,6 @@ struct CommandCenterBoardView: View {
     var refreshState: BoardRefreshState = .current
     @Binding var questionMergeRequest: URL?
     private var dimUnverifiedContent: Bool { refreshState != .current }
-    private var usesManualOrder: Bool { monitor.settings.boardOrderingMethod == .manual }
     private static let boardLeadingInset: CGFloat = 10
     private static let laneScrollerGutter: CGFloat = 18
 
@@ -199,21 +198,21 @@ struct CommandCenterBoardView: View {
     }
 
     static func laneEntries(_ rows: [MergeRequestBoardSnapshot.Row], automationOffExpanded: Bool,
-                            showsAutomationOn: Bool = false,
                             hiddenReviews: [HiddenReview] = [], hiddenExpanded: Bool = false,
                             activity: (MergeRequestBoardSnapshot.Row) -> MRBoardActivity.Group,
                             hasHumanAction: (MergeRequestBoardSnapshot.Row) -> Bool) -> [LaneEntry] {
         let groupedRows = rows.map { (row: $0, group: activity($0)) }
         let manualSection = ManualBoardSection(
             hasAutomation: rows.contains { $0.manualOrderEntry?.group.automationEnabled == true },
-            hasPromotedReview: rows.contains { $0.manualOrderEntry?.moveGroup.promotedReview == true })
+            hasPromotedReview: rows.contains { $0.manualOrderEntry?.promotedReview == true })
         let inactiveRows = groupedRows.compactMap { $0.group == .inactive ? $0.row : nil }
         var entries: [LaneEntry] = []
         var addedAutomationOffHeader = false
         var previousGroup: MRBoardActivity.Group?
         for (row, group) in groupedRows {
             defer { previousGroup = group }
-            if showsAutomationOn, group == .regular, previousGroup != .regular {
+            if group == .regular, previousGroup != .regular,
+               row.manualOrderEntry?.group.activity.grouping == .withoutAutomation {
                 entries.append(.manualSection(manualSection, startingAt: row.id))
             }
             if group == .inactive, !addedAutomationOffHeader {
@@ -235,7 +234,7 @@ struct CommandCenterBoardView: View {
                            automationOffExpanded: Binding<Bool>?, hiddenReviews: [HiddenReview],
                            hiddenExpanded: Binding<Bool>, viewportHeight: CGFloat) -> some View {
         let entries = Self.laneEntries(rows, automationOffExpanded: automationOffExpanded?.wrappedValue ?? true,
-            showsAutomationOn: usesManualOrder, hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded.wrappedValue,
+            hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded.wrappedValue,
             activity: activity) { row in
             MRCardPresentation(row: row, monitor: owner(row), allowsRemoval: removable).humanAction != nil
         }
@@ -438,7 +437,8 @@ struct CommandCenterBoardView: View {
                     }
                     Spacer()
                     HStack(spacing: 0) {
-                        BoardLaneFilterButton(selection: filter, cardChoices: lane.cardFilters)
+                        BoardLaneFilterButton(selection: filter, cardChoices: lane.cardFilters,
+                            grouping: settings.effectiveBoardGrouping)
                         if compact || reviewing {
                             Button { showingAdd = true } label: {
                                 BoardCardActionIcon(systemName: "plus")

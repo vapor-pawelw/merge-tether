@@ -19,7 +19,7 @@ See which reviews need you, what’s blocking your merges, and what Codex, Claud
 - **See what’s blocking a merge.** Check pipelines, approvals, open discussions, and merge dependencies, including stacked MRs, from the card. Open the MR for the discussion, private drafts, and activity history.
 - **Catch the decisions that need you.** The menu bar owl opens its eyes and turns orange when a reply draft is ready to publish, an automation run needs a retry, or another decision needs your input. Optional macOS notifications surface the same decisions.
 
-The board defaults to manual ordering. Drag an MR above, between, or below cards in the same column, automation section, and pin group. On a paired iPhone, touch and hold a card to reorder it on both devices. Choose automatic ordering or turn off attention-based promotion in **Settings → Merge requests**.
+The board defaults to manual ordering. With automation turned off in Settings, each column lists ready requests first and groups drafts under **Drafts**. Drag a card above, between, or below cards in the same column, section, and pin group. On a paired iPhone, touch and hold a card to reorder it on both devices. Choose automatic ordering or turn off attention-based promotion in **Settings → Merge requests**.
 
 ## Get started
 

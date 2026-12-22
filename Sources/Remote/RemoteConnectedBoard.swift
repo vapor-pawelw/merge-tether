@@ -89,9 +89,7 @@ struct RemoteConnectedBoard {
                     guard let owner = monitors.first(where: { $0.glab.resolvedHost == item.target.host }) else { return nil }
                     return owner.provider.scopedCardID(RemoteBoardAdapter.boardOrderCardID(item.target))
                 }
-                let group = moveGroup.group
-                let revision = RemoteBoardOrderGroup(lane: group.reviewing ? .reviewed : .own,
-                    automationEnabled: group.automationEnabled, pinned: group.pinned, cardIDs: ids)
+                let revision = RemoteBoardAdapter.boardOrderGroup(moveGroup.group, cardIDs: ids)
                 for id in ids { groups[id] = revision }
             }
         }

@@ -436,7 +436,9 @@ With **Automation → On**, choose **Default**, **On**, or **Off** for comment p
 
 ## Board grouping
 
-In **Settings → Automation → Scope**, choose the lower board section: **Without automation** (the default) or **Drafts**. The same choice controls ordering and muted titles/statuses across the board. Without automation uses effective MR/repository scope, including the Draft default; opted-in Drafts remain in the main group and keep their Draft title and badge. Drafts groups every Draft below Ready MRs, without changing action permissions. Pins and normal priority ordering apply within each group; finished MRs remain first. When all automatic features are off, the picker is hidden and Drafts is used temporarily. Re-enabling automation restores your saved choice.
+When automation is off in Settings, **Mine** and **Reviewing** show ready requests first and group open drafts under **Drafts**. This applies to both manual and automatic ordering. Pausing automation from the toolbar keeps the configured sections in place.
+
+With automation enabled, manual ordering groups cards by automation status. For automatic ordering, choose **Automation off** (the default) or **Drafts** in **Settings → Automation → Scope**. **Automation off** follows the MR and repository rules, including the default for drafts. A draft with automation enabled stays in the main group and keeps its Draft badge. **Drafts** groups all open drafts together. The choice controls ordering and muted titles and statuses without changing action permissions. Finished requests remain first. Pins and priority apply within each group. Turning automation back on restores your saved choice.
 
 On Mac, use **Move card up** or **Move card down** in a card’s context menu or the title’s VoiceOver actions. Each move goes to the adjacent visible card in the same section and pin group. Dragging uses the same boundaries.
 
