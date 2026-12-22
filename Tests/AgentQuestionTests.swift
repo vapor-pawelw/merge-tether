@@ -39,12 +39,24 @@ struct AgentQuestionTests {
         window.isReleasedWhenClosed = false
         window.contentView = view
         defer { window.close() }
-        view.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(80))
 
         func messageView(in view: NSView, containing text: String) -> NSTextView? {
             if let candidate = view as? NSTextView, candidate.string.contains(text) { return candidate }
             return view.subviews.lazy.compactMap { messageView(in: $0, containing: text) }.first
+        }
+        // SwiftUI can deliver the popover preference after the layout pass that dismissed it.
+        func waitForLayout(until ready: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            view.layoutSubtreeIfNeeded()
+            while !ready(), .now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                view.layoutSubtreeIfNeeded()
+            }
+            try #require(ready(), sourceLocation: sourceLocation)
+        }
+        try await waitForLayout {
+            messageView(in: view, containing: "Why is it blocked?") != nil &&
+                messageView(in: view, containing: "First paragraph") != nil
         }
         let questionView = try #require(messageView(in: view, containing: "Why is it blocked?"))
         #expect(questionView.isSelectable && !questionView.isEditable)
@@ -70,12 +82,11 @@ struct AgentQuestionTests {
         #expect(answerView.writeSelection(to: pasteboard, types: answerView.writablePasteboardTypes))
         #expect(pasteboard.string(forType: .string) == "paragraph with a comment by Alice.\n\nSecond")
         try #require(answerView.delegate?.textView?(answerView, clickedOnLink: profile, at: name.location) == true)
-        view.layoutSubtreeIfNeeded()
-        #expect(presented)
+        try await waitForLayout { presented }
         #expect(opened.isEmpty)
         try #require(answerView.delegate?.textView?(answerView, clickedOnLink: profile, at: name.location) == true)
-        view.layoutSubtreeIfNeeded()
-        #expect(!presented)
+        try await waitForLayout { !presented }
+        #expect(opened.isEmpty)
         try #require(answerView.delegate?.textView?(answerView, clickedOnLink: note, at: linkRange.location) == true)
         #expect(opened == [note])
     }
