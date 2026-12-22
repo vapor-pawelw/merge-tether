@@ -105,6 +105,14 @@ def execution_spans(log):
         r"Test run with \d+ tests?[^\n]*? (?:passed|failed) after ([\d.]+) seconds?", log)]
 
 
+def failed_test_names(summary, rows):
+    """Keep method identifiers even when Xcode reports several failing arguments."""
+    names = {failure["testIdentifierString"] for failure in summary.get("testFailures", [])
+             if failure.get("testIdentifierString")}
+    names.update(row["test_id"] for row in rows if row["result"] == "failed")
+    return sorted(names)
+
+
 def export_results(bundle, run, metadata):
     raw = {}
     for name in ("summary", "tests"):
@@ -149,6 +157,8 @@ def export_results(bundle, run, metadata):
              f"passed: {summary.get('passedTests', 0)}, failed: {summary.get('failedTests', 0)}, "
              f"skipped: {summary.get('skippedTests', 0)}",
              f"Timing rows: {len(rows)}; missing non-skipped durations: {len(missing)}"]
+    failures = failed_test_names(summary, rows)
+    lines += [f"Failed test: {name}" for name in failures]
     lines += [f"{name}: {phase['seconds']:.3f}s (exit {phase['exit_code']})"
               for name, phase in metadata["phases"].items()]
     lines += [f"Derived Data existed before run: {metadata.get('derived_data_preexisting', 'unknown')}"]
@@ -156,14 +166,17 @@ def export_results(bundle, run, metadata):
         lines += [f"Swift Testing execution: {spans[0]:.3f}s; "
                   f"test-command overhead: {metadata['runner_overhead_seconds']:.3f}s"]
     lines += [f"Summed case time: {metadata['summed_test_seconds']:.3f}s "
-              "(overlapping tests; not wall clock)", "", "Slowest executions:"]
-    lines += [f"{row['seconds']:9.3f}s  {row['path']}" for row in
-              sorted(measured, key=lambda row: row["seconds"], reverse=True)[:20]]
-    lines += ["", "Suites by summed case time (overlaps included):"]
-    lines += [f"{seconds:9.3f}s  {suite}" for suite, seconds in
-              sorted(suites.items(), key=lambda item: item[1], reverse=True)[:20]]
-    (run / "summary.txt").write_text("\n".join(lines) + "\n")
-    print("\n".join(lines), flush=True)
+              "(overlapping tests; not wall clock)"]
+    # The slowest-case paths include argument identities. Keep them on disk for failed runs.
+    details = ["", "Slowest executions:"]
+    details += [f"{row['seconds']:9.3f}s  {row['path']}" for row in
+                sorted(measured, key=lambda row: row["seconds"], reverse=True)[:20]]
+    details += ["", "Suites by summed case time (overlaps included):"]
+    details += [f"{seconds:9.3f}s  {suite}" for suite, seconds in
+                sorted(suites.items(), key=lambda item: item[1], reverse=True)[:20]]
+    report = "\n".join(lines + details)
+    (run / "summary.txt").write_text(report + "\n")
+    print("\n".join(lines) if failures or summary.get("failedTests") else report, flush=True)
     configurations = summary.get("devicesAndConfigurations", [])
     expected = sum(configuration.get(key, 0) for configuration in configurations
                    for key in ("passedTests", "failedTests", "skippedTests", "expectedFailures"))
