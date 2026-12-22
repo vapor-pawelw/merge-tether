@@ -5,6 +5,8 @@ private struct AvatarCacheKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var boardPreviewAvatars: [URL: NSImage] = [:]
+
     var avatarCache: AvatarCache? {
         get { self[AvatarCacheKey.self] }
         set { self[AvatarCacheKey.self] = newValue }
@@ -16,11 +18,12 @@ struct AvatarView: View {
     var size: CGFloat = 32
 
     @Environment(\.avatarCache) private var cache
+    @Environment(\.boardPreviewAvatars) private var previewAvatars
     @State private var image: NSImage?
 
     var body: some View {
         ZStack {
-            if let image {
+            if let image = image ?? url.flatMap({ previewAvatars[$0] }) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()

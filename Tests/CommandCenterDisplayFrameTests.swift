@@ -152,7 +152,11 @@ struct CommandCenterDisplayFrameTests {
 
         // then
         #expect(model.actionsBlocked == ["pipeline", "conflict", "loading", "running"].contains(change))
-        #expect(model.working == ["pipeline", "conflict", "loading", "running"].contains(change))
+        #expect(model.working == ["pipeline", "conflict", "running"].contains(change))
+        if change == "loading" {
+            #expect(model.isRefreshingAttention)
+            #expect(!model.showsReadProgress)
+        }
         #expect(model.refreshFailed == (change == "failed"))
         if change == "idle" || change == "failed" { #expect(model.humanAction != nil && model.actionLabel != nil) }
     }

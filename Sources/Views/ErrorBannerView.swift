@@ -37,10 +37,7 @@ struct ErrorBannerView: View {
                     Button {
                         presentation.perform(onRetry: onRetry, onOpenSetup: onOpenSetup, onOpenIntegration: onOpenIntegration)
                     } label: {
-                        HStack(spacing: 5) {
-                            if isRetrying, presentation.action == .retry { ProgressView().controlSize(.mini) }
-                            Text(presentation.actionTitle)
-                        }
+                        Text(presentation.actionTitle)
                     }
                     .controlSize(.small)
                     .disabled(isRetrying && presentation.action == .retry)

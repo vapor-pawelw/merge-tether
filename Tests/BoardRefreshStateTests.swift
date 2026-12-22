@@ -1,4 +1,5 @@
 import Foundation
+import MergeTetherRemote
 import Testing
 @testable import MergeTether
 
@@ -64,7 +65,7 @@ struct BoardRefreshStateTests {
                     isRefreshing: { false }, refresh: {
                         #expect(state.showsGlobal(accountRevision: 1))
                         #expect(state.showsRefresh(for: target, accountRevision: 1))
-                        #expect(state.showsRefresh(for: other, accountRevision: 1))
+                        #expect(!state.showsRefresh(for: other, accountRevision: 1))
                     })
                 #expect(!state.showsGlobal(accountRevision: 1))
                 #expect(state.showsRefresh(for: target, accountRevision: 1))
@@ -119,5 +120,35 @@ struct BoardRefreshStateTests {
     @Test func backgroundFailureDoesNotReenterTheInitialLoadingState() {
         #expect(BoardRefreshState(todosReady: true, catalogReady: true, authoredReady: true,
                                   isRefreshing: false, hasError: true) == .current)
+    }
+
+    @Test func aNewStoreRestoresBothLanesWithTheirSavedOrderAndFilters() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let account = BoardLaunchSnapshot.Account(provider: .gitLab, host: "gitlab.example",
+            username: "reviewer", userID: 8, sources: .all)
+        let filters = RemoteBoardLaneFilter(cards: [.pinned], sections: [.regular])
+        let first = BoardLaunchSnapshot.Tile(label: "Second by number", height: 217, png: Data([2]))
+        let second = BoardLaunchSnapshot.Tile(label: "First by number", height: 183, png: Data([1]))
+        let snapshot = BoardLaunchSnapshot(accounts: [account], filter: nil,
+            appearance: .init(locale: "pl", dark: true, rightToLeft: false), width: 590, reviewingSelected: true,
+            own: .init(count: 2, filters: .init(filters), hiddenExpanded: false, tiles: [first, second]),
+            reviewing: .init(count: 0, filters: .init(.init()), hiddenExpanded: true, tiles: []))
+        try await BoardLaunchSnapshotStore(directory: directory).save(snapshot)
+
+        let reopened = try #require(await BoardLaunchSnapshotStore(directory: directory).load())
+        #expect(reopened == snapshot)
+        #expect(reopened.own.filters.selection == filters)
+        #expect(reopened.own.tiles.map(\.label) == ["Second by number", "First by number"])
+        #expect(reopened.accounts[0].matches(account.sourceAccount))
+        #expect(!reopened.accounts[0].matches(.init(provider: .gitLab, host: "gitlab.example", userID: 9, username: "reviewer")))
+    }
+
+    @Test func aDamagedBoardPreviewIsTreatedAsMissing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data([0, 1, 2]).write(to: directory.appending(path: "board-v1.plist"))
+        #expect(await BoardLaunchSnapshotStore(directory: directory).load() == nil)
     }
 }

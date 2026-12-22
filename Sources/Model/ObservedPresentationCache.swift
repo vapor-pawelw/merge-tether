@@ -20,6 +20,11 @@ final class ObservedPresentationCache<Value> {
 
     private let invalidation: PresentationCacheInvalidation
     private var cached: Entry?
+    var revision: UInt64 {
+        let generation = invalidation.generation
+        generation.signal.observe()
+        return generation.revision
+    }
 
     init(scheduleNotification: @escaping PresentationNotificationScheduler = PresentationNotificationDelivery.schedule) {
         invalidation = PresentationCacheInvalidation(scheduleNotification: scheduleNotification)

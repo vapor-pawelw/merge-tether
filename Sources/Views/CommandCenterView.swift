@@ -15,6 +15,7 @@ struct CommandCenterView: View {
     @State private var regenerationPresentation: DraftRegenerationPresentation?
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var agentQuestionButton: some View {
         Button { showingAgentQuestion = true } label: {
@@ -108,23 +109,24 @@ struct CommandCenterView: View {
     }
 
     private func boardContent(_ display: ConnectedBoard) -> some View {
-        let initialRefresh = display.state
+        let services = monitor.enabledServices.filter { owner in
+            monitor.settings.codeHostFilter.map { $0 == owner.provider } ?? true
+        }
+        let awaitingCatalog = monitor.settings.onboardingCompleted && services.contains { owner in
+            if !owner.glab.boardFilter.isEmpty { return owner.boardRefreshState == .syncing }
+            return owner.isCheckingConnection ||
+                (owner.glab.authStatus == .unknown && owner.lastError == nil)
+        }
+        let initialRefresh: BoardRefreshState = awaitingCatalog ? .syncing : display.state
+        let refreshing = awaitingCatalog || monitor.showsConnectedRefreshProgress
         return VStack(spacing: 0) {
             if monitor.needsServiceSetup {
                 ServiceSetupPlaceholder(needsSources: monitor.needsBoardSources) {
                     SettingsNavigation.shared.showIntegration { openSettings() }
                 }
             } else {
+                boardRefreshBanner(visible: refreshing)
                 statusBanners
-                if initialRefresh == .syncing {
-                    HStack {
-                        ProgressView().controlSize(.small)
-                        Text(.Board.boardInitialSync)
-                        Spacer()
-                    }
-                    .font(.caption).padding(10)
-                    .help(Text(.Board.boardInitialSyncHelp))
-                }
                 NotificationPermissionView(notifications: monitor.notifications,
                                            enabled: monitor.settings.notificationsEnabled)
                     .padding(.horizontal, 18)
@@ -139,6 +141,27 @@ struct CommandCenterView: View {
                 accountFooter
             }
         }
+    }
+
+    private func boardRefreshBanner(visible: Bool) -> some View {
+        VStack(spacing: 0) {
+            if visible {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(.Board.boardRefreshing)
+                    Spacer(minLength: 0)
+                }
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.08))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("command-center.board-refresh")
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .clipped()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: visible)
     }
 
     private var automationNotices: some View {
@@ -174,10 +197,7 @@ struct CommandCenterView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 globalAutomationToggle
                 Button { Task { await monitor.refreshConnectedServices() } } label: {
-                    Label { Text(.CommandCenter.commandCenterRefresh) } icon: {
-                        if monitor.showsConnectedRefreshProgress { ProgressView().controlSize(.small) }
-                        else { Image(systemName: "arrow.clockwise") }
-                    }
+                    Label(.CommandCenter.commandCenterRefresh, systemImage: "arrow.clockwise")
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(monitor.showsConnectedRefreshProgress)
@@ -354,7 +374,8 @@ struct CommandCenterView: View {
             }
             .font(.caption).padding(10).background(.orange.opacity(0.1))
         } else if let error = monitor.lastError {
-            ErrorBannerView(error: error, authStatus: monitor.glab.authStatus, isRetrying: monitor.isLoading,
+            ErrorBannerView(error: error, authStatus: monitor.glab.authStatus,
+                isRetrying: monitor.showsGlobalRefreshProgress || monitor.isLoading,
                 onRetry: { Task { await monitor.refreshManually() } },
                 onOpenSetup: { openWindow(id: "onboarding") },
                 onOpenIntegration: { SettingsNavigation.shared.showIntegration { openSettings() } })

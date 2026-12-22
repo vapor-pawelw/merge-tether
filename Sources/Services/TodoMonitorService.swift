@@ -141,7 +141,7 @@ final class TodoMonitorService {
         boardRefreshState == .syncing || refreshProgress.showsGlobal(accountRevision: glab.accountRevision)
     }
     func showsRefreshProgress(for id: MergeRequestAttentionMonitor.Item.ID) -> Bool {
-        boardRefreshState == .syncing || refreshProgress.showsRefresh(for: id, accountRevision: glab.accountRevision)
+        refreshProgress.showsRefresh(for: id, accountRevision: glab.accountRevision)
     }
     var assistantJobActionError: String?
     var markMergeRequestReadyError: String?

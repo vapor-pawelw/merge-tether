@@ -44,7 +44,7 @@ final class RefreshProgressState {
     }
     func showsRefresh(for id: MergeRequestAttentionMonitor.Item.ID, accountRevision: UInt64) -> Bool {
         intents.values.contains {
-            $0.accountRevision == accountRevision && ($0.scope == .global || $0.scope == .mergeRequest(id))
+            $0.accountRevision == accountRevision && $0.scope == .mergeRequest(id)
         }
     }
 

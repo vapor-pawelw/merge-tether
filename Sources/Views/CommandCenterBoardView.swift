@@ -1,6 +1,8 @@
 import AppKit
+import ImageIO
 import MergeTetherRemote
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct CommandCenterBoardView: View {
     let monitor: TodoMonitorService
@@ -70,9 +72,70 @@ struct CommandCenterBoardView: View {
     @State private var expandedHiddenLanes: Set<Lane> = []
     @State private var detailPopoverPresented = false
     @State private var dragSession = BoardDragSession<BoardCardDrag>()
+    @State private var launchSnapshot: BoardLaunchSnapshot?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.locale) private var locale
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.codingProviderGlyph) private var codingProviderGlyph
+    @Environment(\.avatarCache) private var avatarCache
+
+    private struct Capture: Equatable {
+        let accounts: [BoardLaunchSnapshot.Account]
+        let revisions: [UInt64]
+        let filter: CodeHost?
+        let appearance: BoardLaunchSnapshot.Appearance
+        let width: CGFloat
+        let reviewingSelected: Bool
+        let laneFilters: [Lane: MRBoardLaneFilter]
+        let expandedHiddenLanes: Set<Lane>
+        let ownAutomationOffExpanded: Bool
+        let reviewingAutomationOffExpanded: Bool
+    }
+
+    private var appearance: BoardLaunchSnapshot.Appearance {
+        .init(locale: locale.identifier, dark: colorScheme == .dark, rightToLeft: layoutDirection == .rightToLeft)
+    }
+
+    private func accepts(_ snapshot: BoardLaunchSnapshot) -> Bool {
+        guard monitor.settings.onboardingCompleted, snapshot.filter == monitor.settings.codeHostFilter, snapshot.appearance == appearance,
+              !snapshot.accounts.isEmpty else { return false }
+        return snapshot.accounts.allSatisfy { saved in
+            guard let owner = monitor.enabledServices.first(where: { $0.provider == saved.provider }),
+                  owner.glab.resolvedHost == saved.host,
+                  monitor.settings.boardSources(for: saved.sourceAccount) == saved.sources
+            else { return false }
+            if let current = owner.glab.boardAccount { return saved.matches(current) }
+            let status = owner.glab.authStatus
+            return (status == .unknown || status == .authenticated)
+                && owner.glab.currentUsername.map { $0 == saved.username } != false
+                && owner.lastError != .notAuthenticated && owner.lastError != .cliNotInstalled
+        }
+    }
+
+    private var cachedBoard: BoardLaunchSnapshot? {
+        guard refreshState != .current, let launchSnapshot, accepts(launchSnapshot) else { return nil }
+        return launchSnapshot
+    }
+
+    private func capture(width: CGFloat) -> Capture? {
+        guard refreshState == .current, monitor.settings.onboardingCompleted, width > 2 else { return nil }
+        let owners = monitor.visibleServices
+        let records = owners.compactMap { owner -> BoardLaunchSnapshot.Account? in
+            guard !owner.isRefreshingInbox, owner.boardRefreshState == .current,
+                  let account = owner.glab.boardAccount else { return nil }
+            return .init(provider: account.provider, host: account.host, username: account.username,
+                         userID: account.userID, sources: monitor.settings.boardSources(for: account))
+        }
+        guard !records.isEmpty, records.count == owners.count else { return nil }
+        return .init(accounts: records, revisions: owners.map { $0.commandCenterDisplayFrameCache.revision },
+            filter: monitor.settings.codeHostFilter, appearance: appearance, width: width,
+            reviewingSelected: compactLane == .reviewing, laneFilters: laneFilters,
+            expandedHiddenLanes: expandedHiddenLanes,
+            ownAutomationOffExpanded: monitor.settings.ownAutomationOffExpanded,
+            reviewingAutomationOffExpanded: monitor.settings.reviewingAutomationOffExpanded)
+    }
 
     private func account(_ owner: TodoMonitorService) -> GlabService.AuthedHost? {
         guard let host = owner.glab.resolvedHost, let username = owner.glab.currentUsername else { return nil }
@@ -95,6 +158,7 @@ struct CommandCenterBoardView: View {
             let compact = geometry.size.width < 900
             let laneCount: CGFloat = compact ? 1 : 2
             let contentWidth = max(320, (geometry.size.width - Self.boardLeadingInset) / laneCount - Self.laneScrollerGutter)
+            let capture = capture(width: contentWidth)
             HStack(alignment: .top, spacing: 0) {
                 if compact {
                     lane(compactLane, contentWidth: contentWidth, leadingInset: Self.boardLeadingInset, compact: true)
@@ -103,10 +167,14 @@ struct CommandCenterBoardView: View {
                     lane(.reviewing, contentWidth: contentWidth, leadingInset: 0)
                 }
             }
-            .id(accounts)
+            .id(cachedBoard == nil ? accounts : [])
             .padding(.vertical, 14)
             .sheet(item: $selected) { selection in
                 detailSheet(selection, availableWidth: max(1, geometry.size.width - 24))
+            }
+            .task(id: capture, priority: .utility) {
+                guard let capture else { return }
+                await saveLaunchSnapshot(capture)
             }
         }
         .background(Color(white: colorScheme == .dark ? 0.095 : 0.99))
@@ -118,11 +186,26 @@ struct CommandCenterBoardView: View {
                 selected = Selection(item: row.item, section: .overview, account: account(owner(row)))
             }
         }
-        .onChange(of: accounts) { _, _ in
+        .onChange(of: accounts) { old, _ in
             selected = nil
-            laneFilters.removeAll()
-            expandedHiddenLanes.removeAll()
+            if cachedBoard == nil && (!old.isEmpty || launchSnapshot != nil) {
+                laneFilters.removeAll()
+                expandedHiddenLanes.removeAll()
+            }
             dragSession.finish()
+        }
+        .onChange(of: refreshState) { _, state in
+            if state == .current { launchSnapshot = nil }
+        }
+        .task {
+            guard let snapshot = await BoardLaunchSnapshotStore.shared.load(), refreshState != .current,
+                  accepts(snapshot) else { return }
+            launchSnapshot = snapshot
+            laneFilters = [.own: snapshot.own.filters.selection, .reviewing: snapshot.reviewing.filters.selection]
+            expandedHiddenLanes = []
+            if snapshot.own.hiddenExpanded { expandedHiddenLanes.insert(.own) }
+            if snapshot.reviewing.hiddenExpanded { expandedHiddenLanes.insert(.reviewing) }
+            compactLane = snapshot.reviewingSelected ? .reviewing : .own
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             if (notification.object as? NSWindow)?.identifier?.rawValue == "main" { selected = nil }
@@ -233,11 +316,8 @@ struct CommandCenterBoardView: View {
     private func laneCards(_ rows: [MergeRequestBoardSnapshot.Row], removable: Bool,
                            automationOffExpanded: Binding<Bool>?, hiddenReviews: [HiddenReview],
                            hiddenExpanded: Binding<Bool>, viewportHeight: CGFloat) -> some View {
-        let entries = Self.laneEntries(rows, automationOffExpanded: automationOffExpanded?.wrappedValue ?? true,
-            hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded.wrappedValue,
-            activity: activity) { row in
-            MRCardPresentation(row: row, monitor: owner(row), allowsRemoval: removable).humanAction != nil
-        }
+        let entries = displayedEntries(rows, removable: removable, automationOffExpanded: automationOffExpanded,
+                                       hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded)
         let lastBoardEntry = entries.last { entry in
             switch entry {
             case .hidden, .hiddenCard: false
@@ -259,6 +339,94 @@ struct CommandCenterBoardView: View {
         .frame(minHeight: viewportHeight, alignment: .topLeading)
     }
 
+    private func displayedEntries(_ rows: [MergeRequestBoardSnapshot.Row], removable: Bool,
+                                  automationOffExpanded: Binding<Bool>?, hiddenReviews: [HiddenReview],
+                                  hiddenExpanded: Binding<Bool>) -> [LaneEntry] {
+        Self.laneEntries(rows, automationOffExpanded: automationOffExpanded?.wrappedValue ?? true,
+            hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded.wrappedValue,
+            activity: activity) { row in
+            MRCardPresentation(row: row, monitor: owner(row), allowsRemoval: removable).humanAction != nil
+        }
+    }
+
+    private func saveLaunchSnapshot(_ capture: Capture) async {
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let own = try await renderLane(.own, capture: capture)
+            let reviewing = try await renderLane(.reviewing, capture: capture)
+            let snapshot = BoardLaunchSnapshot(accounts: capture.accounts, filter: capture.filter,
+                appearance: capture.appearance, width: capture.width, reviewingSelected: capture.reviewingSelected,
+                own: own, reviewing: reviewing)
+            guard accepts(snapshot) else { return }
+            try await BoardLaunchSnapshotStore.shared.save(snapshot)
+        } catch is CancellationError {
+        } catch {
+            Log.monitor.debug("Could not save board preview: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
+    private func renderLane(_ lane: Lane, capture: Capture) async throws -> BoardLaunchSnapshot.Lane {
+        let reviewing = lane == .reviewing
+        let selection = capture.laneFilters[lane] ?? .init()
+        let rows = visibleRows(in: lane, matching: selection)
+        let hidden = hiddenReviews(in: lane)
+        let hiddenExpanded = capture.expandedHiddenLanes.contains(lane)
+        let lowerExpanded: Binding<Bool>? = selection.isActive ? nil :
+            .constant(reviewing ? capture.reviewingAutomationOffExpanded : capture.ownAutomationOffExpanded)
+        let entries = displayedEntries(rows, removable: reviewing, automationOffExpanded: lowerExpanded,
+                                       hiddenReviews: hidden, hiddenExpanded: .constant(hiddenExpanded))
+        let neighbors = BoardCardDrag.neighbors(in: rows.compactMap(\.manualOrderEntry))
+        let avatarURLs = Set(rows.flatMap { row in
+            [row.displayRequest?.author.avatarURL] + row.item.feedback.map { $0.author?.avatarURL }
+        }.compactMap { $0 })
+        let avatars = await avatarCache?.cachedImages(for: avatarURLs) ?? [:]
+        var tiles: [BoardLaunchSnapshot.Tile] = []
+        if rows.isEmpty && (hidden.isEmpty || selection.isActive) {
+            let placeholder = emptyLane(lane, filtered: selection.isActive)
+            tiles.append(try await renderTile(placeholder, width: capture.width, label: nil, avatars: [:]))
+        }
+        for index in entries.indices {
+            try Task.checkCancellation()
+            let view = laneEntry(entries, index: index, removable: reviewing, automationOffExpanded: lowerExpanded,
+                                 hiddenExpanded: .constant(hiddenExpanded), neighbors: neighbors)
+            let label: String?
+            switch entries[index] {
+            case .card(let row, _): label = row.displayTitle
+            case .hiddenCard(let review): label = review.title
+            case .manualSection(let section, _): label = String(localized: section.title)
+            case .automationOff(let count, _): label = String(localized: .BoardActivity.inactiveSection(count))
+            case .hidden(let count): label = String(localized: .BoardActivity.hiddenSection(count))
+            }
+            tiles.append(try await renderTile(view, width: capture.width - 2, label: label, avatars: avatars))
+        }
+        return .init(count: rows.count, filters: .init(selection), hiddenExpanded: hiddenExpanded, tiles: tiles)
+    }
+
+    private func renderTile(_ content: some View, width: CGFloat, label: String?,
+                            avatars: [URL: NSImage]) async throws -> BoardLaunchSnapshot.Tile {
+        let view = content.frame(width: width)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.layoutDirection, layoutDirection)
+            .environment(\.locale, locale)
+            .environment(\.showsRepositoryService, monitor.showsRepositoryService)
+            .environment(\.codingProviderGlyph, codingProviderGlyph)
+            .environment(\.boardPreviewAvatars, avatars)
+        let renderer = ImageRenderer(content: view)
+        renderer.proposedSize = .init(width: width, height: nil)
+        renderer.scale = displayScale
+        guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
+        let bytes = await Task.detached(priority: .utility) { () -> Data? in
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+            else { return nil }
+            CGImageDestinationAddImage(destination, image, nil)
+            return CGImageDestinationFinalize(destination) ? data as Data : nil
+        }.value
+        try Task.checkCancellation()
+        guard let bytes else { throw CocoaError(.fileWriteUnknown) }
+        return .init(label: label, height: Double(CGFloat(image.height) / displayScale), png: bytes)
+    }
+
     private func laneEntries(_ entries: [LaneEntry], removable: Bool, automationOffExpanded: Binding<Bool>?,
                              hiddenExpanded: Binding<Bool>) -> some View {
         // Keep SwiftUI's identity lookups from copying the full row payload during layout.
@@ -277,52 +445,58 @@ struct CommandCenterBoardView: View {
             return row.manualOrderEntry
         })
         return ForEach(positions, id: \.id) { position in
-            let index = position.index
-            switch entries[index] {
-            case let .card(row, startsDrafts):
-                VStack(spacing: 10) {
-                    if startsDrafts {
-                        sectionHeading(.DraftMR.sectionTitle)
-                            .padding(.top, index == 0 ? 2 : 14)
-                            .padding(.horizontal, 4)
-                    }
-                    card(row, removable: removable, neighbors: row.manualOrderEntry.flatMap { neighbors[$0.target] })
+            laneEntry(entries, index: position.index, removable: removable, automationOffExpanded: automationOffExpanded,
+                      hiddenExpanded: hiddenExpanded, neighbors: neighbors)
+        }
+    }
+
+    @ViewBuilder private func laneEntry(_ entries: [LaneEntry], index: Int, removable: Bool,
+                                       automationOffExpanded: Binding<Bool>?, hiddenExpanded: Binding<Bool>,
+                                       neighbors: [MRAutomationScope.Target: BoardCardDrag.Neighbors]) -> some View {
+        switch entries[index] {
+        case let .card(row, startsDrafts):
+            VStack(spacing: 10) {
+                if startsDrafts {
+                    sectionHeading(.DraftMR.sectionTitle)
+                        .padding(.top, index == 0 ? 2 : 14)
+                        .padding(.horizontal, 4)
                 }
-                .transition(cardTransition)
-            case let .manualSection(section, _):
-                let heading = sectionHeading(section.title)
-                    .padding(.top, index == 0 ? 2 : 14)
-                    .padding(.horizontal, 4)
-                    .padding(.bottom, 5)
-                dropBeforeNextCard(heading, entries: entries, index: index)
-            case let .automationOff(count, attentionCount):
-                let title = sectionHeading(.BoardActivity.inactiveSection(count), attentionCount: attentionCount)
-                let heading = Group {
-                    if let automationOffExpanded {
-                        MRDetailDisclosureButton(isExpanded: automationOffExpanded) { title }
-                    } else {
-                        title
-                    }
-                }
-                .foregroundStyle(.secondary)
-                .padding(.top, index == 0 ? 2 : 14)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 5)
-                dropBeforeNextCard(heading, entries: entries, index: index)
-            case let .hidden(count):
-                MRDetailDisclosureButton(isExpanded: hiddenExpanded) {
-                    sectionHeading(.BoardActivity.hiddenSection(count))
-                }
-                .foregroundStyle(.secondary)
-                .padding(.top, index == 0 ? 2 : 14)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 5)
-            case let .hiddenCard(review):
-                BoardHiddenAssignmentCard(review: review,
-                    monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor, isOwn: !removable)
-                    .padding(.vertical, 5)
-                    .transition(cardTransition)
+                card(row, removable: removable, neighbors: row.manualOrderEntry.flatMap { neighbors[$0.target] })
             }
+            .transition(cardTransition)
+        case let .manualSection(section, _):
+            let heading = sectionHeading(section.title)
+                .padding(.top, index == 0 ? 2 : 14)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 5)
+            dropBeforeNextCard(heading, entries: entries, index: index)
+        case let .automationOff(count, attentionCount):
+            let title = sectionHeading(.BoardActivity.inactiveSection(count), attentionCount: attentionCount)
+            let heading = Group {
+                if let automationOffExpanded {
+                    MRDetailDisclosureButton(isExpanded: automationOffExpanded) { title }
+                } else {
+                    title
+                }
+            }
+            .foregroundStyle(.secondary)
+            .padding(.top, index == 0 ? 2 : 14)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 5)
+            dropBeforeNextCard(heading, entries: entries, index: index)
+        case let .hidden(count):
+            MRDetailDisclosureButton(isExpanded: hiddenExpanded) {
+                sectionHeading(.BoardActivity.hiddenSection(count))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.top, index == 0 ? 2 : 14)
+            .padding(.horizontal, 4)
+            .padding(.bottom, 5)
+        case let .hiddenCard(review):
+            BoardHiddenAssignmentCard(review: review,
+                monitor: monitor.connections?.monitor(host: review.target.host) ?? monitor, isOwn: !removable)
+                .padding(.vertical, 5)
+                .transition(cardTransition)
         }
     }
 
@@ -377,7 +551,8 @@ struct CommandCenterBoardView: View {
         HStack(spacing: 2) {
             ForEach([Lane.own, .reviewing], id: \.self) { candidate in
                 let selected = candidate == compactLane
-                let count = selected ? selectedCount : visibleRows(in: candidate, matching: laneFilters[candidate] ?? .init()).count
+                let count = selected ? selectedCount : cachedLane(candidate)?.count
+                    ?? visibleRows(in: candidate, matching: laneFilters[candidate] ?? .init()).count
                 BoardLaneButton(title: candidate.title, count: count, isSelected: selected) {
                     compactLane = candidate
                 }
@@ -398,15 +573,41 @@ struct CommandCenterBoardView: View {
         .accessibilityIdentifier("command-center.board-lane")
     }
 
+    private func cachedLane(_ lane: Lane) -> BoardLaunchSnapshot.Lane? {
+        guard let cachedBoard else { return nil }
+        return lane == .reviewing ? cachedBoard.reviewing : cachedBoard.own
+    }
+
+    private func hiddenReviews(in lane: Lane) -> [HiddenReview] {
+        monitor.visibleServices.flatMap { lane == .reviewing ? $0.hiddenReviewAssignments : $0.hiddenOwnMergeRequests }
+    }
+
+    private func previewTiles(_ tiles: [BoardLaunchSnapshot.Tile], width: CGFloat, savedWidth: CGFloat) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(tiles.indices, id: \.self) { index in
+                let tile = tiles[index]
+                let height = tile.height * (width / savedWidth)
+                if let image = NSImage(data: tile.png) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                        .frame(width: width - 2, height: height)
+                        .accessibilityLabel(Text(verbatim: tile.label ?? ""))
+                        .accessibilityHidden(tile.label == nil)
+                }
+            }
+        }
+        .padding(.vertical, 5)
+        .opacity(0.5)
+    }
+
     private func lane(_ lane: Lane, contentWidth: CGFloat, leadingInset: CGFloat, compact: Bool = false) -> some View {
         let reviewing = lane == .reviewing
         let filter = Binding(get: { laneFilters[lane] ?? .init() }, set: { laneFilters[lane] = $0 })
         let selection = filter.wrappedValue
-        let rows = visibleRows(in: lane, matching: selection)
+        let cached = cachedLane(lane)
+        let rows = cached == nil ? visibleRows(in: lane, matching: selection) : []
         let cardIDs = rows.map(\.displayURL)
-        let hiddenReviews = monitor.visibleServices.flatMap {
-            reviewing ? $0.hiddenReviewAssignments : $0.hiddenOwnMergeRequests
-        }
+        let hiddenReviews = cached == nil ? hiddenReviews(in: lane) : []
+        let count = cached?.count ?? rows.count
         let hiddenExpanded = Binding(
             get: { expandedHiddenLanes.contains(lane) },
             set: { expanded in
@@ -428,10 +629,10 @@ struct CommandCenterBoardView: View {
             VStack(spacing: 0) {
                 HStack {
                     if compact {
-                        compactLanePicker(selectedCount: rows.count)
+                        compactLanePicker(selectedCount: count)
                     } else {
                         Label {
-                            BoardLaneLabel(title: lane.title, count: rows.count)
+                            BoardLaneLabel(title: lane.title, count: count)
                         } icon: { Image(systemName: lane.symbol) }
                         .font(.subheadline.weight(.semibold))
                     }
@@ -439,6 +640,7 @@ struct CommandCenterBoardView: View {
                     HStack(spacing: 0) {
                         BoardLaneFilterButton(selection: filter, cardChoices: lane.cardFilters,
                             grouping: settings.effectiveBoardGrouping)
+                            .allowsHitTesting(cached == nil)
                         if compact || reviewing {
                             Button { showingAdd = true } label: {
                                 BoardCardActionIcon(systemName: "plus")
@@ -447,6 +649,7 @@ struct CommandCenterBoardView: View {
                             .buttonStyle(.plain)
                             .help(Text(.Board.boardAdd))
                             .accessibilityLabel(Text(.Board.boardAdd))
+                            .allowsHitTesting(cached == nil)
                         }
                     }
                 }
@@ -459,27 +662,25 @@ struct CommandCenterBoardView: View {
             GeometryReader { viewport in
                 ScrollView {
                     VStack {
-                        if rows.isEmpty && (hiddenReviews.isEmpty || selection.isActive || refreshState != .current) {
-                            if selection.isActive, refreshState == .current {
-                                Text(.Board.boardFiltersEmpty).foregroundStyle(.secondary).padding()
-                            } else {
-                                empty(reviewing ? .Board.boardEmptyReviewingTitle : .Board.boardEmptyOwnTitle,
-                                      message: reviewing ? .Board.boardLaneReviewingEmpty : .Board.boardLaneOwnEmpty,
-                                      symbol: lane.symbol)
+                        if let cached, let preview = cachedBoard {
+                            previewTiles(cached.tiles, width: contentWidth, savedWidth: preview.width)
+                        } else {
+                            if refreshState != .syncing, rows.isEmpty && (hiddenReviews.isEmpty || selection.isActive || refreshState != .current) {
+                                emptyLane(lane, filtered: selection.isActive && refreshState == .current)
                             }
-                        }
-                        if !rows.isEmpty || !hiddenReviews.isEmpty {
-                            laneCards(rows, removable: reviewing,
-                                automationOffExpanded: selection.isActive ? nil : automationOffExpanded,
-                                hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded,
-                                viewportHeight: rows.isEmpty ? 0 : max(0, viewport.size.height - 10))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 5).padding(.horizontal, 1)
-                                .opacity(dimUnverifiedContent ? 0.55 : 1)
-                                .animation(animation, value: cardIDs)
-                                .animation(animation, value: rows.map { $0.item.dependencies })
-                                .animation(animation, value: automationOffExpanded.wrappedValue)
-                                .animation(animation, value: hiddenExpanded.wrappedValue)
+                            if !rows.isEmpty || !hiddenReviews.isEmpty {
+                                laneCards(rows, removable: reviewing,
+                                    automationOffExpanded: selection.isActive ? nil : automationOffExpanded,
+                                    hiddenReviews: hiddenReviews, hiddenExpanded: hiddenExpanded,
+                                    viewportHeight: rows.isEmpty ? 0 : max(0, viewport.size.height - 10))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 5).padding(.horizontal, 1)
+                                    .opacity(dimUnverifiedContent ? 0.5 : 1)
+                                    .animation(animation, value: cardIDs)
+                                    .animation(animation, value: rows.map { $0.item.dependencies })
+                                    .animation(animation, value: automationOffExpanded.wrappedValue)
+                                    .animation(animation, value: hiddenExpanded.wrappedValue)
+                            }
                         }
                     }
                     .frame(width: contentWidth)
@@ -493,32 +694,33 @@ struct CommandCenterBoardView: View {
         .frame(maxHeight: .infinity)
     }
 
-    private func empty(_ title: LocalizedStringResource, message: LocalizedStringResource, symbol: String) -> some View {
-        VStack(spacing: 12) {
-            if refreshState == .syncing {
-                ProgressView().controlSize(.small)
-            } else {
+    @ViewBuilder private func emptyLane(_ lane: Lane, filtered: Bool) -> some View {
+        let reviewing = lane == .reviewing
+        let unavailable = refreshState == .unavailable
+        if filtered {
+            Text(.Board.boardFiltersEmpty).foregroundStyle(.secondary).padding()
+        } else {
+            VStack(spacing: 12) {
                 ZStack {
                     Circle().fill(Color.secondary.opacity(0.08)).frame(width: 44, height: 44)
-                    Image(systemName: refreshState == .unavailable ? "arrow.clockwise" : symbol)
+                    Image(systemName: unavailable ? "arrow.clockwise" : lane.symbol)
                         .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(.secondary).accessibilityHidden(true)
                 }
-            }
-            VStack(spacing: 6) {
-                Text(refreshState == .syncing ? .Board.boardEmptyLoadingTitle
-                     : refreshState == .unavailable ? .Board.boardEmptyUnavailableTitle : title)
-                    .font(.callout.weight(.medium)).foregroundStyle(.primary)
-                if refreshState != .syncing {
-                    Text(refreshState == .unavailable ? .Board.boardEmptyUnavailableDescription : message)
+                VStack(spacing: 6) {
+                    Text(unavailable ? .Board.boardEmptyUnavailableTitle :
+                        reviewing ? .Board.boardEmptyReviewingTitle : .Board.boardEmptyOwnTitle)
+                        .font(.callout.weight(.medium)).foregroundStyle(.primary)
+                    Text(unavailable ? .Board.boardEmptyUnavailableDescription :
+                        reviewing ? .Board.boardLaneReviewingEmpty : .Board.boardLaneOwnEmpty)
                         .font(.caption).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
+                .multilineTextAlignment(.center)
             }
-            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24).padding(.vertical, 48)
+            .frame(maxWidth: .infinity, minHeight: 210)
+            .transition(cardTransition)
         }
-        .padding(.horizontal, 24).padding(.vertical, 48)
-        .frame(maxWidth: .infinity, minHeight: 210)
-        .transition(cardTransition)
     }
 }
