@@ -21,14 +21,17 @@ extension MRCardPresentation {
     struct BoardFocus {
         let chain: StepChain?
         let review: ReviewSummary?
+        let approvalChange: ReviewSummary?
         let pendingDrafts: MRPendingDraftsSummary?
         var summary: RemoteReviewSummary? { review?.remote }
+        var approvalNotice: RemoteReviewSummary? { approvalChange?.remote }
     }
 
     func boardFocus(held: Bool = false) -> BoardFocus {
         let steps = held ? nil : stepChain
         let summary = held ? nil : reviewSummary(replacing: steps)
-        return .init(chain: summary == nil ? steps : nil, review: summary, pendingDrafts: pendingDrafts(for: steps?.style))
+        return .init(chain: summary == nil ? steps : nil, review: summary, approvalChange: approvalChange(alongside: summary),
+                     pendingDrafts: pendingDrafts(for: steps?.style))
     }
 
     /// A legacy no-objections review can still be waiting for unresolved discussions.
@@ -42,15 +45,50 @@ extension MRCardPresentation {
 
     var suggestsApprovalRemoval: Bool { humanAction?.action == .reviewApprovalRemoval }
 
+    private var countedRegression: ReviewSummary? {
+        guard let finding = row.presented.evidence.reviewingAssessment?.approvalBlocker else { return nil }
+        return .init(kind: .blocker, title: .localized(.ReviewingContext.reviewingApprovalDeltaBlocked),
+                     detail: .postApprovalFinding(finding), context: .localized(.ReviewingContext.reviewingApprovalDeltaRemove))
+    }
+
+    /// Keep a change of approval visible without displacing an active review or its controls.
+    private func approvalChange(alongside summary: ReviewSummary?) -> ReviewSummary? {
+        guard allowsRemoval, !row.item.isAuthored, row.displayRequest?.isOpen == true,
+              row.evidenceMatchesCatalogContext, !refreshFailed else { return nil }
+        let scope: MRCardMessage? = activeReviewScope?.approval == nil ? nil : .localized(.AutomationTimeline.afterApprovalScope)
+        if let loss = reviewingContext.approvalLoss {
+            let reason: MRCardMessage = switch loss.reason {
+            case .withdrawn: .localized(.ReviewingContext.reviewingApprovalWithdrawn)
+            case .reset: .localized(.ReviewingContext.reviewingApprovalReset)
+            case .unknown: .localized(.ReviewingContext.reviewingApprovalLost)
+            }
+            if let finding = loss.finding {
+                let withdrawn = loss.reason == .withdrawn
+                let title: LocalizedStringResource = withdrawn ? .ReviewingContext.reviewingApprovalWithdrawnAfterRegression
+                    : .ReviewingContext.reviewingApprovalDeltaBlocked
+                let fix = MRCardMessage.localized(.ReviewingContext.reviewingApprovalAwaitingFix)
+                return .init(kind: .blocker, title: .localized(title), detail: .postApprovalFinding(finding),
+                             context: withdrawn ? fix : .joined([reason, fix], .bullet))
+            }
+            return .init(kind: .context, title: reason, context: scope)
+        }
+        if let regression = countedRegression { return summary == regression ? nil : regression }
+        if reviewingContext.postApproval == .unverified, reviewingContext.status == .verifying {
+            return .init(kind: .context, title: .localized(.ReviewingContext.reviewingApprovalReviewScope),
+                         context: .localized(.ReviewingContext.reviewingApprovalStillCounts))
+        }
+        if let scope {
+            return .init(kind: .context, title: .localized(.ReviewingContext.reviewingApprovalReviewScope), context: scope)
+        }
+        return nil
+    }
+
     /// Only the Reviewing lane replaces the detailed status with one board headline.
     private func reviewSummary(replacing steps: StepChain?) -> ReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
               !refreshFailed, !working, !row.waitsForAssignmentClaim, confirmationState?.failureMessage == nil,
               scheduledRetry == nil else { return nil }
-        if suggestsApprovalRemoval, let finding = row.presented.evidence.reviewingAssessment?.approvalBlocker {
-            return .init(kind: .blocker, title: .localized(.ReviewingContext.reviewingApprovalDeltaBlocked),
-                         detail: .postApprovalFinding(finding), context: .localized(.ReviewingContext.reviewingApprovalDeltaRemove))
-        }
+        if suggestsApprovalRemoval { return countedRegression }
         if reviewingContext.postApproval == .unverified, reviewingContext.status == .reviewNeeded,
            humanAction == nil, !row.hasIndependentStoppedWork {
             return .init(kind: .action, title: .localized(.ReviewingContext.reviewingApprovalDeltaUnverified),

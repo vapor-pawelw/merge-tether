@@ -12,15 +12,64 @@
     "reviewing.approvalDeltaBlocked": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "New blocker since your approval" } },
-        "pl": { "stringUnit": { "state": "translated", "value": "Zmiana po akceptacji wymaga poprawki" } }
+        "en": { "stringUnit": { "state": "translated", "value": "Regression detected since your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wykryto regresję po Twojej akceptacji" } }
       }
     },
     "reviewing.approvalDeltaRemove": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "MergeTether paused auto-merge. Your approval still counts. Consider withdrawing it until the issue is fixed." } },
-        "pl": { "stringUnit": { "state": "translated", "value": "MergeTether wstrzymał automatyczne scalanie. Twoja akceptacja nadal się liczy. Rozważ jej cofnięcie do czasu naprawy błędu." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Your approval still counts. Consider withdrawing it until the author fixes the regression. MergeTether paused auto-merge." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoja akceptacja nadal się liczy. Rozważ jej cofnięcie, dopóki autor nie poprawi błędu. MergeTether wstrzymał automatyczne scalanie." } }
+      }
+    },
+    "reviewing.approvalWithdrawnAfterRegression": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Approval withdrawn after a regression" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Akceptacja cofnięta po wykryciu regresji" } }
+      }
+    },
+    "reviewing.approvalAwaitingFix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "This revision needs a fix. MergeTether paused auto-merge and kept the finding private." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ta wersja wymaga poprawki. MergeTether wstrzymał automatyczne scalanie. Wynik sprawdzenia jest prywatny." } }
+      }
+    },
+    "reviewing.approvalStillCounts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your approval still counts." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoja akceptacja nadal się liczy." } }
+      }
+    },
+    "reviewing.approvalLost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Your approval no longer counts" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoja akceptacja już się nie liczy" } }
+      }
+    },
+    "reviewing.approvalReset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "GitLab reset your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "GitLab zresetował Twoją akceptację" } }
+      }
+    },
+    "reviewing.approvalWithdrawn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "You withdrew your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Twoja akceptacja została cofnięta" } }
+      }
+    },
+    "reviewing.approvalReviewScope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Checking changes since your approval" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Sprawdzam zmiany od Twojej akceptacji" } }
       }
     },
     "reviewing.approvalDeltaUnverified": {

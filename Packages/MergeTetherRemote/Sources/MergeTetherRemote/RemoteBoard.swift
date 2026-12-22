@@ -336,6 +336,8 @@ public struct RemoteCardText: Codable, Equatable, Sendable {
     public var reviewCompletionInDetailsOnly: Bool?
     /// The signed-in reviewer has an active approval for the current review context.
     public var reviewApprovedByViewer: Bool?
+    /// Read-only context above the current action or running review.
+    public var approvalNotice: RemoteReviewSummary?
     public var reviewSummary: RemoteReviewSummary?
     public var working: Bool
     public var chips: [RemoteCardChip]

@@ -28,6 +28,12 @@ struct ReviewingContextTests {
               execution: .init(state: state), workflow: .review, expectedHeadSHA: "abc")
     }
 
+    private func card(_ row: MergeRequestBoardSnapshot.Row, viewer: String = "me",
+                      checking: Bool = false) -> MRCardPresentation {
+        .init(row: row, reviewingContext: .init(row: row, workflowState: checking ? .running : nil,
+            checkingReviewChange: checking, viewerUsername: viewer), allowsRemoval: true, assistantReady: true)
+    }
+
     @Test(arguments: [true, false])
     func legacyApprovalRequiresEvidenceItFollowsTheCurrentDiff(_ current: Bool) async throws {
         let fixture = try ApprovalFixture()
@@ -139,11 +145,20 @@ struct ReviewingContextTests {
         #expect(!model.showsReviewApprovalOutline)
         #expect(model.boardPrimary == .workflow)
         #expect(model.suggestsApprovalRemoval)
+        #expect(model.boardFocus().approvalNotice == nil)
         let summary = try #require(model.boardFocus().summary)
         #expect(summary.kind == .blocker)
+        #expect(summary.title == "Regression detected since your approval")
+        #expect(summary.context?.contains("Your approval still counts") == true)
         #expect(summary.detail?.contains("erases the entire database") == true)
         #expect(summary.detail?.contains("Client.swift") == true)
         #expect(attention.personalApprovalAction(for: snapshot) == .remove)
+        var job = reviewJob(.running)
+        job.expectedHeadSHA = fixture.head
+        let working = card(row(snapshot.item, job: job))
+        #expect(working.boardFocus().approvalNotice == summary)
+        #expect(working.boardFocus().summary == nil)
+        #expect(working.boardPrimary == .stop)
         var remote = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(snapshot.item, account: "me@host"), model: model)
         remote.actions = [.init(id: "remove", kind: .removeApproval, token: "1"), .init(id: "approve", kind: .personalApprove, token: "2")]
         RemoteBoardAdapter.projectBoardActions(&remote, model: model)
@@ -196,7 +211,8 @@ struct ReviewingContextTests {
         #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
-    @Test func losingTheVoteDoesNotResolveAConfirmedProblemOrPermitReapprovalOfTheSameHead() async throws {
+    @Test(arguments: [true, false])
+    func losingTheVoteDoesNotResolveAConfirmedProblemOrPermitReapprovalOfTheSameHead(manual: Bool) async throws {
         let fixture = try ApprovalFixture()
         defer { fixture.close() }
         fixture.head = String(repeating: "a", count: 40)
@@ -215,19 +231,121 @@ struct ReviewingContextTests {
             outcome: .blocker(.init(path: "Client.swift", introducedChange: "Removed a check.", impact: "An empty list crashes the app."))))
         #expect(settings.setApprovalBaseline(saved, for: fixture.target, user: user))
         #expect(settings.save())
-        fixture.approvalTime = nil
-        await fixture.refresh(attention)
+        if manual {
+            await fixture.refresh(attention)
+            let result = await attention.changePersonalApproval(.remove, for: request, accountRevision: fixture.glab.accountRevision)
+            try #require(result == .completed)
+        } else {
+            fixture.approvalTime = nil
+            await fixture.refresh(attention)
+        }
         #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == true)
         #expect(!attention.autoApproveApplies(to: request, host: fixture.target.host, username: user.username))
         let item = try #require(attention.currentOpenItems.first)
         #expect(attention.personalApprovalAction(for: row(item)) != .remove)
 
+        func checkLoss(_ item: MergeRequestAttentionMonitor.Item) throws {
+            let model = card(row(item))
+            let notice = try #require(model.boardFocus().approvalNotice)
+            var preview = BoardLaunchSnapshot.Card(requestID: item.id, url: item.url, title: item.title)
+            preview.approvalNotice = model.boardFocus().approvalChange
+            let encoded = try PropertyListEncoder().encode(preview)
+            let restored = try PropertyListDecoder().decode(BoardLaunchSnapshot.Card.self, from: encoded)
+            #expect(restored.approvalNotice?.remote == notice)
+            #expect(notice.kind == .blocker)
+            #expect(notice.title == (manual ? "Approval withdrawn after a regression"
+                : "Regression detected since your approval"))
+            #expect(notice.detail == "An empty list crashes the app.\nClient.swift — Removed a check.")
+            #expect(notice.context?.contains("needs a fix") == true)
+            #expect(notice.context?.contains("auto-merge") == true)
+            #expect(notice.context?.contains("private") == true)
+            if !manual { #expect(notice.context?.contains("no longer counts") == true) }
+            #expect(!model.suggestsApprovalRemoval && !model.showsReviewApprovalOutline)
+            let remote = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+            #expect(remote.presentation?.approvalNotice == notice)
+            #expect(card(row(item), viewer: "other").boardFocus().approvalNotice == nil)
+            var stale = row(item)
+            stale.evidenceMatchesCatalogContext = false
+            #expect(card(stale).boardFocus().approvalNotice == nil)
+        }
+        try checkLoss(item)
+        let restored = SettingsManager(defaults: fixture.defaults)
+        let restarted = fixture.monitor(settings: restored)
+        await fixture.refresh(restarted)
+        try checkLoss(try #require(restarted.currentOpenItems.first))
+
+        // A tracked review can leave the assigned-reviewer list without leaving the board.
+        restored.mrLifecycleLedger.record(request, for: fixture.target)
+        fixture.listed = false
+        await fixture.refresh(restarted)
+        try checkLoss(try #require(restarted.currentOpenItems.first))
+        fixture.listed = true
+
+        fixture.base = String(repeating: "e", count: 40)
+        await fixture.refresh(restarted)
+        let changedBase = try #require(restarted.currentOpenItems.first)
+        #expect(card(row(changedBase)).boardFocus().approvalNotice?.kind != .blocker)
+
         fixture.head = String(repeating: "d", count: 40)
         fixture.diffTime = "2026-01-03T11:00:00Z"
+        await fixture.refresh(attention)
+        let changedHead = try #require(attention.currentOpenItems.first)
+        #expect(card(row(changedHead)).boardFocus().approvalNotice?.kind != .blocker)
         fixture.approvalTime = "2026-01-03T12:00:00Z"
         await fixture.refresh(attention)
         #expect(settings.approvalBaseline(for: fixture.target, user: user)?.blocksAutomaticMerge == false)
         #expect(attention.currentOpenItems.first?.reviewingProgress == .current)
+        let approved = try #require(attention.currentOpenItems.first)
+        #expect(card(row(approved)).boardFocus().approvalNotice == nil)
+        let writes = fixture.gitlab.requests.filter { $0.method != "GET" }
+        #expect(writes.map(\.endpoint) == (manual ? ["/projects/1/merge_requests/2/unapprove"] : []))
+    }
+
+    @Test func resetExplainsARepeatReviewWithoutClaimingARegression() async throws {
+        let fixture = try ApprovalFixture()
+        defer { fixture.close() }
+        let monitor = fixture.monitor()
+        await fixture.refresh(monitor)
+        fixture.approvalTime = nil
+        fixture.metadataChange = "reset approvals from @me"
+        fixture.head = "def"
+        await fixture.refresh(monitor)
+        let item = try #require(monitor.currentOpenItems.first)
+        let model = card(row(item))
+        let notice = try #require(model.boardFocus().approvalNotice)
+        #expect(notice.kind == .context)
+        #expect(notice.title == "GitLab reset your approval")
+        #expect(notice.detail == nil)
+        #expect(!model.suggestsApprovalRemoval)
+        #expect(model.boardFocus().summary?.kind == .action)
+
+        var job = reviewJob(.running)
+        job.expectedHeadSHA = fixture.head
+        let checking = card(row(item, job: job))
+        #expect(checking.reviewingContext.status == .running)
+        #expect(checking.boardFocus().approvalNotice == notice)
+        #expect(checking.boardFocus().summary == nil)
+        #expect(RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"),
+            model: checking).presentation?.approvalNotice == notice)
+        #expect(card(row(item), checking: true).boardFocus().approvalNotice == notice)
+        fixture.metadataChange = "reset approvals from @me-too"
+        await fixture.refresh(monitor)
+        let unknown = card(row(try #require(monitor.currentOpenItems.first)))
+        #expect(unknown.boardFocus().approvalNotice?.title == "Your approval no longer counts")
+
+        fixture.metadataChange = "reset approvals from @me"
+        fixture.approvalTime = "2026-01-03T12:00:00Z"
+        await fixture.refresh(monitor)
+        let newer = try #require(monitor.currentOpenItems.first)
+        #expect(card(row(newer)).boardFocus().approvalNotice == nil)
+        fixture.approvalTime = nil
+        await fixture.refresh(monitor)
+        let lostAgain = try #require(monitor.currentOpenItems.first)
+        #expect(card(row(lostAgain)).boardFocus().approvalNotice?.title == "Your approval no longer counts")
+        fixture.approvalReadFails = true
+        await fixture.refresh(monitor)
+        let unreadable = try #require(monitor.currentOpenItems.first)
+        #expect(card(row(unreadable)).boardFocus().approvalNotice == nil)
         #expect(fixture.gitlab.requests.allSatisfy { $0.method == "GET" })
     }
 
@@ -291,6 +409,10 @@ struct ReviewingContextTests {
                 allowsRemoval: true, assistantReady: true)
             #expect(!model.showsReviewApprovalOutline && !model.suggestsApprovalRemoval)
             #expect(model.boardFocus().summary?.showsChangesLink == true)
+            let checking = card(snapshot, checking: true)
+            #expect(checking.boardFocus().approvalNotice?.title == "Checking changes since your approval")
+            #expect(checking.boardFocus().approvalNotice?.context == "Your approval still counts.")
+            #expect(checking.boardFocus().summary == nil)
             #expect(model.reviewingContext.nextStep != .runReview)
         }
         #expect(settings.assistantHandoffs.isEmpty)
@@ -498,6 +620,9 @@ struct ReviewingContextTests {
                     if approvalReadFails { throw GlabError.unknown("approval read failed") }
                     let approval = approvalTime.map { #"{"user":{"id":\#(userID),"username":"\#(username)"},"approved_at":"\#($0)"}"# } ?? ""
                     return InMemoryGitLab.output(#"{"project_id":1,"iid":2,"approvals_required":1,"approvals_left":0,"approved_by":[\#(approval)]}"#)
+                case "/projects/1/merge_requests/2/unapprove":
+                    approvalTime = nil
+                    return InMemoryGitLab.output(#"{"project_id":1,"iid":2,"approvals_required":1,"approvals_left":1,"approved_by":[]}"#)
                 case "/projects/1/merge_requests/2/versions?per_page=1":
                     if diffReadFails { throw GlabError.unknown("diff read failed") }
                     return InMemoryGitLab.output(#"[{"head_commit_sha":"\#(head)","base_commit_sha":"\#(base)","start_commit_sha":"start","created_at":"\#(diffTime)"}]"#)

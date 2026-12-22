@@ -25,6 +25,7 @@ struct MergeRequestApprovalProgress: Equatable, Sendable {
     let approvedBy: [Todo.Author]
     var requirementsSatisfied: Bool? = nil
     var reviewHistory = MergeRequestReviewHistory()
+    var approvalLoss: ApprovalLoss?
     var approvalDates: [Int: Date] = [:]
     var currentApproverIDs: Set<Int>? = nil
     var userCanApprove: Bool? = nil
@@ -34,6 +35,39 @@ struct MergeRequestApprovalProgress: Equatable, Sendable {
         guard required >= 0, completed >= 0 else { return nil }
         self.completed = completed; self.required = required
         self.approvedBy = approvedBy
+    }
+
+    /// Presentation only. Never use a previous vote or its finding as a current approval.
+    struct ApprovalLoss: Equatable, Sendable {
+        enum Reason { case withdrawn, reset, unknown }
+        let viewer: GitLabAuthenticatedUser
+        let reason: Reason
+        let finding: PostApprovalReview.Finding?
+    }
+
+    mutating func observeLoss(for user: GitLabAuthenticatedUser, on request: GitLabMergeRequest,
+                              baseline: ReviewApprovalBaseline?, localDecision: MRAutomationEvent?) {
+        let activity = reviewHistory.activities[user.id]
+        guard currentApproverIDs?.contains(user.id) == false,
+              activity?.previouslyApproved == true || baseline != nil || localDecision != nil else { return }
+        let check = baseline?.postApprovalReview.flatMap { $0.finding != nil && $0.covers(request) ? $0 : nil }
+        let approvedAt = baseline?.approvedAt ?? .distantPast
+        let change = activity?.lastApprovalChange.flatMap { event in
+            event.date.map { $0 < approvedAt } == true ? nil : event
+        }
+        let since = check?.checkedAt ?? approvedAt
+        let reason: ApprovalLoss.Reason
+        if let localDecision, localDecision.action == .removeApproval, localDecision.approvedHeadSHA == request.sha,
+           localDecision.createdAt >= since, change == nil || change?.date.map({ localDecision.createdAt >= $0 }) == true {
+            reason = .withdrawn
+        } else if change?.kind == .reset {
+            reason = .reset
+        } else if change?.kind == .withdrawn, check == nil || change?.date.map({ $0 >= since }) == true {
+            reason = .withdrawn
+        } else {
+            reason = .unknown
+        }
+        approvalLoss = .init(viewer: user, reason: reason, finding: check?.finding)
     }
 
     struct Participant: Identifiable {
@@ -215,6 +249,11 @@ struct PostApprovalReview: Codable, Equatable, Sendable {
     let semanticContext: SemanticContextDigest
     let outcome: Outcome
     let checkedAt: Date
+
+    var finding: Finding? {
+        if case .blocker(let finding) = outcome { return finding }
+        return nil
+    }
 
     init?(request: GitLabMergeRequest, outcome: Outcome) {
         guard let target = ReviewTargetBinding(request) else { return nil }

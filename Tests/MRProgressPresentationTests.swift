@@ -669,6 +669,15 @@ struct MRProgressPresentationTests {
         let current = try #require(model.stepChain?.style.info(at: 1, count: 3))
         #expect(current.explanation == String(localized: .AutomationTimeline.afterApprovalScope))
         #expect(current.facts.map(\.value) == ["aaaaaaaa", date.formatted(date: .abbreviated, time: .shortened), "feature", "main"])
+        let notice = try #require(model.boardFocus().approvalNotice)
+        #expect(notice.kind == .context)
+        #expect(notice.title == "Checking changes since your approval")
+        #expect(notice.detail == nil)
+        #expect(notice.context == current.explanation)
+        #expect(model.boardPrimary == .stop)
+        let unscoped = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true)
+        #expect(unscoped.boardFocus().approvalNotice == nil)
     }
 
     @Test func aMissingOrMismatchedReviewContextOffersDiscussionsWithoutQuotingANewerComment() throws {

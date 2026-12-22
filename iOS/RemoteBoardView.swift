@@ -770,7 +770,8 @@ struct RemoteCardView: View {
         return status
     }
     private var hasSupportingInformation: Bool {
-        reviewSummary != nil || card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
+        reviewSummary != nil || card.presentation?.approvalNotice != nil
+            || card.presentation?.requirements?.isEmpty == false || visibleStatus != nil
             || card.presentation?.pendingDrafts != nil || (expanded && card.dependencies != nil)
             || card.presentation?.steps?.isEmpty == false || visibleNextStep != nil
             || !(card.presentation?.chips.isEmpty ?? card.drafts.isEmpty)
@@ -787,8 +788,12 @@ struct RemoteCardView: View {
             if let stage = statusContext?.mergeStage, !covered.contains(.mergeStage) {
                 mergeStage(stage)
             }
+            if let notice = card.presentation?.approvalNotice { MRApprovalNoticeView(notice: notice) }
             if let reviewSummary {
                 MRReviewSummaryView(summary: reviewSummary, requestURL: card.url,
+                    isApprovalNotice: reviewSummary.kind == .blocker && card.actions.contains {
+                        $0.id == primaryCTA?.actionID && $0.kind == .removeApproval
+                    },
                     onOpenQuote: { selection?.wrappedValue = .init(card: card, quotedNoteID: $0) }) {
                     if selection != nil, let cta = primaryCTA, reviewSummary.kind == .blocker,
                        let action = card.actions.first(where: { $0.id == cta.actionID && $0.kind == .removeApproval }) {

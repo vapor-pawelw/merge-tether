@@ -394,6 +394,21 @@ import Testing
         #expect(!withoutQuoteStyle.matches(board))
     }
 
+    @Test func approvalNoticeTravelsWithTheCardAndOlderPhonesCanStillOpenIt() throws {
+        var board = board()
+        board.lanes[0].cards[0].presentation = .init(repository: "p", status: "Reviewing")
+        let legacy = try RemoteDetailRequest(card: board.cards[0], board: board)
+        let notice = RemoteReviewSummary(kind: .blocker, title: "Approval withdrawn after a regression",
+            detail: "Opening an empty list crashes the app.", context: "This revision needs a fix.")
+        board.lanes[0].cards[0].presentation?.approvalNotice = notice
+        let card = board.cards[0]
+        #expect(try JSONDecoder().decode(RemoteCard.self, from: JSONEncoder().encode(card)).presentation?.approvalNotice == notice)
+        #expect(legacy.matches(board))
+        #expect(card.boardStatus == "Reviewing")
+        board.lanes[0].cards[0].head = "changed"
+        #expect(!legacy.matches(board))
+    }
+
     @Test func olderPhonesCanOpenAReviewWithoutTheOptionalStepDetails() throws {
         var board = board()
         var text = RemoteCardText(repository: "p", steps: ["Review", "Check result"], currentStep: 0)

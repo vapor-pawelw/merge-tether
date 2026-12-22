@@ -399,6 +399,28 @@ extension GitHubProviderTests {
         #expect(scope.head == (["approved", "reset"].contains(scenario) ? api.head : nil))
         #expect(scope.instructions.contains("explicitly withdrew") == (scenario == "withdrawn"))
         #expect(scope.instructions.isEmpty == (scenario == "changes"))
+
+        let suite = "GitHubApprovalNotice.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let monitor = MergeRequestAttentionMonitor(glab: service, settings: SettingsManager(defaults: defaults),
+            verdictDirectory: api.directory, provenanceDirectory: api.directory, canAutomate: { _ in false })
+        await withCheckedContinuation { continuation in
+            monitor.onRefreshed = {
+                monitor.onRefreshed = nil
+                continuation.resume()
+            }
+            monitor.refresh(host: api.host, username: api.login, todos: [])
+        }
+        let item = try #require(monitor.currentOpenItems.first)
+        let loss = item.approvalProgress?.approvalLoss
+        switch scenario {
+        case "withdrawn": #expect(loss?.reason == .withdrawn)
+        case "reset": #expect(loss?.reason == .unknown)
+        default: #expect(loss == nil)
+        }
+        #expect(loss?.finding == nil)
+        #expect(api.operations.isEmpty && api.submitted.isEmpty)
     }
 }
 

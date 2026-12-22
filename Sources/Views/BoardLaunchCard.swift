@@ -12,6 +12,7 @@ extension BoardLaunchSnapshot.Card {
         finished = .init(row.displayRequest)
         isDraft = row.isDraft && finished == nil
         review = focus.review
+        approvalNotice = focus.approvalChange
         timeline = focus.chain?.withoutCommentExcerpts
         pendingDrafts = focus.pendingDrafts
         chips = model.chips(for: focus.chain?.style)
@@ -262,10 +263,10 @@ struct BoardLaunchCard: View {
                 .labelStyle(BoardCardStatusLabelStyle()).font(.subheadline)
         }
         if let decision = card.decision { decisionCard(decision) }
+        if let notice = card.approvalNotice?.remote { MRApprovalNoticeView(notice: notice) }
         if let summary = card.review?.remote {
-            MRReviewSummaryView(summary: summary, requestURL: card.url, onOpenQuote: onOpen.map { open in
-                { open(.reviewComment(noteID: $0)) }
-            }) {
+            MRReviewSummaryView(summary: summary, requestURL: card.url, isApprovalNotice: card.suggestsApprovalRemoval,
+                onOpenQuote: onOpen.map { open in { open(.reviewComment(noteID: $0)) } }) {
                 if let onOpen, summary.kind == .blocker, !card.suggestsApprovalRemoval {
                     Button(.AutomationTimeline.viewDiscussions) { onOpen(.feedback) }.buttonStyle(.bordered)
                 } else {

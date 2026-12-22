@@ -115,6 +115,7 @@ struct ReviewingContext {
     private(set) var queuedReviewTimeline: ReviewTimelineContext?
     private(set) var approvalFindingBlock: MergeRequestAttentionMonitor.ApprovalFindingBlock?
     private(set) var hasCurrentViewerApproval = false
+    private(set) var approvalLoss: MergeRequestApprovalProgress.ApprovalLoss?
     private(set) var postApproval: PostApprovalReview.Outcome?
     private(set) var discussionsBlockMerge = false
     var isAutomaticProcessing: Bool { nextStep == .automaticReview || nextStep == .verifying }
@@ -258,6 +259,13 @@ struct ReviewingContext {
         let assessment = row.evidenceMatchesCatalogContext ? item.evidence.reviewingAssessment : nil
         let observedReasons = assessment?.reasons ?? []
         postApproval = assessment?.postApproval
+        if row.evidenceMatchesCatalogContext, row.displayRequest?.isOpen == true,
+           let viewerUsername, !row.isOwnMergeRequest(viewer: viewerUsername),
+           let progress = row.displayItem.approvalProgress, let loss = progress.approvalLoss,
+           GitLabAccountIdentity.normalize(loss.viewer.username) == GitLabAccountIdentity.normalize(viewerUsername),
+           progress.currentApproverIDs?.contains(loss.viewer.id) == false {
+            approvalLoss = loss
+        }
         func readyAction(_ action: NextStep) -> NextStep {
             assistantReady || assistantChecking ? action : .setupAgent
         }

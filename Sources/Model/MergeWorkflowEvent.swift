@@ -330,11 +330,24 @@ struct ReReviewFeedback: Sendable {
 
 struct MergeRequestReviewHistory: Codable, Equatable, Sendable {
     struct Activity: Codable, Equatable, Sendable {
+        struct ApprovalChange: Codable, Equatable, Sendable {
+            enum Kind: String, Codable, Sendable { case approved, withdrawn, reset }
+            let kind: Kind
+            let noteID: Int
+            let date: Date?
+        }
         var author: Todo.Author?
         var previouslyApproved = false
         var commented = false
         var noteID = 0
         var changedAt: Date?
+        private(set) var lastApprovalChange: ApprovalChange?
+
+        mutating func record(_ kind: ApprovalChange.Kind, note: GitLabMergeRequestDiscussion.Note) {
+            previouslyApproved = true
+            guard let id = note.id, id > (lastApprovalChange?.noteID ?? 0) else { return }
+            lastApprovalChange = .init(kind: kind, noteID: id, date: MergeRequestReviewHistory.date(note.createdAt))
+        }
     }
     var activities: [Int: Activity] = [:]
 
@@ -347,12 +360,14 @@ struct MergeRequestReviewHistory: Codable, Equatable, Sendable {
         let notes = discussions.flatMap(\.notes)
         for note in notes {
             guard let id = note.id, id > 0, let user = note.author, user.id > 0, user.id != authorID else { continue }
-            let approval = note.approvalEvent != nil
+            let approval = note.approvalEvent
             let comment = note.system == false || (note.system == true && note.body == "left review comments")
-            guard approval || comment else { continue }
+            guard approval != nil || comment else { continue }
             var activity = activities[user.id] ?? Activity()
             activity.author = activity.author ?? user.author
-            activity.previouslyApproved = activity.previouslyApproved || approval
+            if let approval {
+                activity.record(approval == .approved ? .approved : .withdrawn, note: note)
+            }
             activity.commented = activity.commented || comment
             activity.noteID = max(activity.noteID, id)
             activity.changedAt = [activity.changedAt, Self.date(note.createdAt), Self.date(note.updatedAt)].compactMap { $0 }.max()
@@ -369,7 +384,9 @@ struct MergeRequestReviewHistory: Codable, Equatable, Sendable {
             for id in Array(activities.keys) {
                 guard let username = activities[id]?.author?.username, handles.contains(username) else { continue }
                 guard var activity = activities[id] else { continue }
-                if body.hasPrefix("reset approvals from @") { activity.previouslyApproved = true }
+                if body.hasPrefix("reset approvals from @") {
+                    activity.record(.reset, note: note)
+                }
                 activity.changedAt = [activity.changedAt, Self.date(note.createdAt)].compactMap { $0 }.max()
                 activities[id] = activity
             }

@@ -1507,6 +1507,9 @@ final class MergeRequestAttentionMonitor {
                     let target = commentReviewTarget(item.id, account: account)
                     let approvalThreshold = settings?.automation.autoApprovalThreshold ?? .noMajorIssues
                     let approvalBaseline = settings?.approvalBaseline(for: target, user: user)
+                    let localDecision = item.isAuthored ? nil : settings.flatMap {
+                        IncrementalReviewScope.localApprovalDecision(for: target, user: user, settings: $0)
+                    }
                     let approvalOptedOut = settings.map {
                         $0.automation.scope[target] != .paused && $0.actionPreference(.approval, for: target) == .off
                     } == true
@@ -1665,11 +1668,25 @@ final class MergeRequestAttentionMonitor {
                         }
                         var approvalRead: ApprovalBaselineRead?
                         if !item.isAuthored, let displayed = item.mergeRequest {
-                            let ownApproval = updated.approvalProgress?.currentApproverIDs?.contains(user.id) == true
+                            let counted = updated.approvalProgress?.currentApproverIDs?.contains(user.id)
+                            let ownApproval = counted == true
                             let readStartedAt = recoveryReadStartedAt ?? Date()
                             let request: GitLabMergeRequest? = if hasDrafts { recoveryRequest } else if ownApproval {
                                 try? await glab.fetchMergeRequest(projectID: item.id.projectID, iid: item.id.iid, host: host)
                             } else { displayed }
+                            if counted == false {
+                                // Lists omit the diff base. Reuse an existing detail read when possible.
+                                let check = approvalBaseline?.postApprovalReview
+                                let needsBase = !hasDrafts && check?.finding != nil && check?.target.headSHA == displayed.sha
+                                    && ReviewTargetBinding(displayed) == nil
+                                let live = if needsBase {
+                                    try? await glab.fetchMergeRequest(projectID: item.id.projectID, iid: item.id.iid, host: host)
+                                } else { request }
+                                if let live, (!hasDrafts && !needsBase) || MRAttentionRecord.sameContext(displayed, live) {
+                                    updated.approvalProgress?.observeLoss(for: user, on: live, baseline: approvalBaseline,
+                                                                        localDecision: localDecision)
+                                }
+                            }
                             if ownApproval, let request,
                                !request.isOwned(by: user.id, includingAssignee: treatAssignedMergeRequestsAsOwn),
                                MRAttentionRecord.sameContext(displayed, request), let discussions,
@@ -1900,8 +1917,12 @@ final class MergeRequestAttentionMonitor {
                     reviewers: states ?? [], discussions: threads, authorID: request.author.id)
             }
             guard isCurrent(account, revision: revision) else { return }
-            if item.approvalProgress?.currentApproverIDs?.contains(user.id) == false {
-                settings?.observeMissingApproval(for: target(for: request), user: user)
+            if item.approvalProgress?.currentApproverIDs?.contains(user.id) == false, let settings {
+                let target = target(for: request)
+                item.approvalProgress?.observeLoss(for: user, on: request,
+                    baseline: settings.approvalBaseline(for: target, user: user),
+                    localDecision: IncrementalReviewScope.localApprovalDecision(for: target, user: user, settings: settings))
+                settings.observeMissingApproval(for: target, user: user)
             }
             retainedCatalog[id] = item
         }
@@ -3804,11 +3825,17 @@ final class MergeRequestAttentionMonitor {
             signalAutomaticActionIdle()
         }
 
-        func confirm(_ progress: MergeRequestApprovalProgress?) {
+        func confirm(_ progress: MergeRequestApprovalProgress?, for current: GitLabMergeRequest) {
             approvedHeads[id] = action == .approve ? head : nil
             failedApprovalHeads[id] = nil
             approvalReadFailures.removeValue(forKey: id)
-            applyApprovalProgress(progress, to: displayed)
+            var confirmed = progress
+            if action == .remove {
+                let review = settings.approvalBaseline(for: target, user: user)?.postApprovalReview
+                confirmed?.approvalLoss = .init(viewer: user, reason: .withdrawn,
+                    finding: review?.covers(current) == true ? review?.finding : nil)
+            }
+            applyApprovalProgress(confirmed, to: displayed)
             updateItem(id, introducesAttention: false) {
                 $0.approvalObservation = .unchecked
                 if action == .remove { $0.reviewingAssessment = nil }
@@ -3851,7 +3878,7 @@ final class MergeRequestAttentionMonitor {
                     willSubmit: { submitted = true }, shouldProceed: canSubmit)
             }
             guard isCurrentSession() else { return .uncertain }
-            confirm(progress)
+            confirm(progress, for: current)
             needsRefresh = isLoading || progress == nil
             return .completed
         } catch {
@@ -3874,7 +3901,7 @@ final class MergeRequestAttentionMonitor {
                let current = try? await glab.fetchMergeRequest(projectID: id.projectID, iid: id.iid, host: account.host),
                isCurrentSession(), current.state == .opened, MRAttentionRecord.sameContext(current, displayed),
                let approvers = counts.approverIDs, approvers.contains(user.id) == (action == .approve) {
-                confirm(counts.progress(projectID: id.projectID, iid: id.iid))
+                confirm(counts.progress(projectID: id.projectID, iid: id.iid), for: current)
                 return .completed
             }
             Log.monitor.error("Could not change personal approval: \(String(describing: error), privacy: .private)")

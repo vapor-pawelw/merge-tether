@@ -195,8 +195,10 @@ private struct CommandCenterMRCardContent: View {
                     .font(.subheadline)
                 }
                 BusinessDecisionPanel(presentation: decisions, monitor: monitor)
+                if let notice = focus.approvalNotice { MRApprovalNoticeView(notice: notice) }
                 if let reviewSummary {
                     MRReviewSummaryView(summary: reviewSummary, requestURL: row.displayURL,
+                        isApprovalNotice: presentation.suggestsApprovalRemoval,
                         onOpenQuote: { openAttention(.reviewComment(noteID: $0)) }) {
                         if reviewSummary.kind == .blocker && !presentation.suggestsApprovalRemoval {
                             Button { openAttention(.feedback) } label: { Text(.AutomationTimeline.viewDiscussions) }

@@ -67,6 +67,7 @@ struct BoardLaunchSnapshot: Codable, Equatable, Sendable {
         var status: MRCardPresentation.BoardStatus?
         var mergeStage: MRCardPresentation.MergeStage?
         var review: MRCardPresentation.ReviewSummary?
+        var approvalNotice: MRCardPresentation.ReviewSummary?
         var timeline: MRCardPresentation.StepChain?
         var nextStep: MRCardMessage?
         var nextStepExplainsStatus = false

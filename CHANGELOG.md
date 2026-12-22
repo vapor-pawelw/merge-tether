@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Reviewing cards on Mac, iPhone and iPad explain when your approval stops counting. If a change introduced a confirmed regression, the card shows what broke, whether your approval still counts and why MergeTether paused auto-merge.
+
 - The Mac board restores card states and formats their labels on launch. Changes to card badges and policy information update the saved board even when the request list stays the same.
 
 - Open a review timeline step on Mac, iPhone or iPad to see what triggered the review, which commits and branches it compares, and what checks follow. Select a quoted comment to open its thread at that reply.

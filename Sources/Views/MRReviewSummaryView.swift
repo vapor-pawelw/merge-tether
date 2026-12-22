@@ -5,11 +5,17 @@ import SwiftUI
 struct MRReviewSummaryView<Action: View>: View {
     let summary: RemoteReviewSummary
     let requestURL: URL?
+    var isApprovalNotice = false
     var onOpenQuote: ((Int) -> Void)? = nil
     @ViewBuilder let action: () -> Action
 
     var body: some View {
-        if summary.kind == .context {
+        if isApprovalNotice {
+            highlightedSummary
+                .padding(9)
+                .background(noticeTint.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityElement(children: .contain)
+        } else if summary.kind == .context {
             Text(verbatim: summary.title).font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
@@ -76,11 +82,19 @@ struct MRReviewSummaryView<Action: View>: View {
         }
     }
 
+    private var noticeTint: Color { summary.kind == .blocker ? .orange : .blue }
+
     private var headline: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: summary.kind == .action ? "exclamationmark.circle.fill" : "minus.circle")
-                .foregroundStyle(summary.kind == .action ? Color.orange : .secondary)
-                .accessibilityHidden(true)
+            if isApprovalNotice {
+                Image(systemName: summary.kind == .blocker ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .foregroundStyle(noticeTint)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: summary.kind == .action ? "exclamationmark.circle.fill" : "minus.circle")
+                    .foregroundStyle(summary.kind == .action ? Color.orange : .secondary)
+                    .accessibilityHidden(true)
+            }
             Text(verbatim: summary.title).fixedSize(horizontal: false, vertical: true)
         }
         .font(.body.weight(.semibold))
@@ -98,6 +112,14 @@ struct MRReviewSummaryView<Action: View>: View {
         } else {
             action()
         }
+    }
+}
+
+struct MRApprovalNoticeView: View {
+    let notice: RemoteReviewSummary
+
+    var body: some View {
+        MRReviewSummaryView(summary: notice, requestURL: nil, isApprovalNotice: true) { EmptyView() }
     }
 }
 
