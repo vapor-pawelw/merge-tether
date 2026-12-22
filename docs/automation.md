@@ -119,7 +119,7 @@ For multiple issues, the card shows your count first and links to the discussion
 
 When a review without classified findings still requires discussion resolution for auto-approval, the card shows **Open discussions block auto-approval**. No reviewer is asked to confirm that wait.
 
-After you approve the current revision, **You approved** appears beside the approval count. The card keeps a short summary of open threads, with yours first. If the service reports that discussions block merge, the card identifies that requirement separately from your approval.
+A green checkmark on your avatar means your approval still counts. After you approve the current revision, the card keeps a short summary of open threads, with yours first. If the service reports that discussions block merge, the card identifies that requirement separately from your approval.
 
 On **Mine**, the timeline can identify the reviewer owed a reply after a verified fix, ask for a re-review decision or a CI handoff, or show a manual merge decision. When a retry is scheduled, the card shows the attempt and time. MergeTether checks the MR again before starting the new run.
 

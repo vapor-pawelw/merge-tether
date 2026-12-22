@@ -845,13 +845,6 @@
         "pl": {"stringUnit": {"state": "translated", "value": "Czekam na odpowiedź"}}
       }
     },
-    "youApproved": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "You approved"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Twoje zatwierdzenie"}}
-      }
-    },
     "youCommented": {
       "extractionState": "manual",
       "localizations": {

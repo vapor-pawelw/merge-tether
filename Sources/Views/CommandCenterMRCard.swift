@@ -413,7 +413,6 @@ private struct CommandCenterMRCardContent: View {
             if finishedState == nil {
                 BoardMRApprovalBadge(row: row, monitor: monitor)
                     .fixedSize(horizontal: true, vertical: false)
-                if presentation.showsReviewApprovalOutline && !isNewReview { ViewerApprovalLabel() }
             }
             if !issues.isEmpty {
                 MRIssueTag(issues: issues, mergeRequestURL: row.displayURL)
