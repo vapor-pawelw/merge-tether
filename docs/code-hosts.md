@@ -32,6 +32,8 @@ GitLab commit to-dos follow the source selection for their project. Group and ac
 
 ## Use the board
 
+The board’s actions menu also includes **Copy GitHub diagnostics** when GitHub is enabled. If a private draft read still has mismatched counts after a retry, **Latest PR refresh results** identifies the affected list of pending reviews, review threads or thread comments. The report shows the expected and received item counts and the number of pages in that attempt. The final count in parentheses is the number of matching failures in the refresh.
+
 The filter selects all services, GitHub or GitLab. GitHub uses `#123` for pull requests and GitLab uses `!123` for merge requests. You can paste a pull request or merge request URL to track it. With both services connected, a repository name or numeric ID also needs a service selection. Inbox actions, manual order, pins, drafts, activity and jobs stay with their originating account.
 
 The phone has its own service filter within the sources selected on the Mac. On the combined board, select a single service to regenerate a batch of drafts. The phone sends commands to the Mac. Changing a login or board sources invalidates commands issued for an earlier selection.

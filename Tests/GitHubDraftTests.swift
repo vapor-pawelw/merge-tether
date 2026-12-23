@@ -162,9 +162,53 @@ struct GitHubDraftTests {
             #expect(result.failure == nil)
         } else {
             #expect(result.value == nil)
-            #expect(result.failure == "Read private review drafts — Incomplete GitHub results")
+            #expect(result.failure == "Read private review drafts — Incomplete reviewThreads after retry (expected=1, received=0, pages=1)")
         }
         #expect(GitHubRefreshDiagnostics.reason(CodeHostError.decoding(api.summary)) == "Invalid or incomplete GitHub response")
+        #expect(api.operations.isEmpty)
+    }
+
+    @Test(arguments: ["reviews", "reviewThreads.comments"])
+    func draftDiagnosticsIdentifyTheIncompleteListWithoutCopyingValues(_ field: String) async throws {
+        let api = InMemoryGitHub()
+        defer { api.cleanup() }
+        api.inline(67, "Private draft content")
+        var reads = 0
+        let first = api.connection([api.review(80)])
+        var thread = api.threads[0]
+        var comments = api.connection(api.comments(0))
+        comments["totalCount"] = 3
+        thread["comments"] = comments
+        let threads = api.connection([thread])
+        api.transformPull = { pull in
+            reads += 1
+            if field == "reviews" {
+                var page = first
+                page["totalCount"] = 3
+                if reads.isMultiple(of: 2) {
+                    page["nodes"] = []
+                } else {
+                    page["pageInfo"] = ["hasNextPage": true, "endCursor": "private-cursor"] as InMemoryGitHub.JSON
+                }
+                pull["reviews"] = page
+            } else {
+                pull["reviewThreads"] = threads
+            }
+        }
+        let service = try await api.connect()
+        let result = await GitHubRefreshDiagnostics.catalogRead("Read private review drafts") {
+            try await api.drafts(service)
+        }
+        let pages = field == "reviews" ? 2 : 1
+        #expect(reads == 2 * pages)
+        #expect(result.value == nil)
+        let failure = try #require(result.failure)
+        #expect(failure == "Read private review drafts — Incomplete \(field) after retry (expected=3, received=1, pages=\(pages))")
+        let diagnostics = service.githubRefreshDiagnostics
+        diagnostics.recordCatalog(.inbox, revision: service.accountRevision, failures: Array(repeating: failure, count: 11))
+        let report = diagnostics.catalogLines(revision: service.accountRevision).joined(separator: "\n")
+        #expect(report.contains("\(failure) (11)"))
+        #expect(!report.contains("private-cursor") && !report.contains("Private draft content") && !report.contains("thread67"))
         #expect(api.operations.isEmpty)
     }
 

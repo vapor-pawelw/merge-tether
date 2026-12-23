@@ -118,8 +118,12 @@ final class GitHubRefreshDiagnostics {
             guard let result = catalogs[catalog] else { return [] }
             let header = "\(catalog.rawValue) at \(result.finishedAt.ISO8601Format())"
             if result.failures.isEmpty { return ["\(header) — No failures"] }
-            let details = result.failures.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-                .prefix(8).map { "  \($0.key) (\($0.value))" }
+            let sorted = result.failures.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            var details = sorted.prefix(8).map { "  \($0.key) (\($0.value))" }
+            if sorted.count > 8 {
+                let omitted = sorted.dropFirst(8).reduce(0) { $0 + $1.value }
+                details.append("  Additional failures omitted (\(omitted))")
+            }
             return [header] + details
         }
     }
@@ -144,6 +148,8 @@ final class GitHubRefreshDiagnostics {
         case CodeHostError.gitHubOrganizationAccess(.sso): "Organization requires SAML SSO authorization"
         case CodeHostError.gitHubOrganizationAccess(.ipAllowList): "Organization IP allow list denied access"
         case CodeHostError.network: "Network connection failed"
+        case let mismatch as GitHubProvider.CountMismatch:
+            "Incomplete \(mismatch.field.rawValue) after retry (expected=\(mismatch.expected), received=\(mismatch.received), pages=\(mismatch.pages))"
         case let error as GitHubProvider.PendingDraftError: error.rawValue
         case CodeHostError.decoding(let diagnostic):
             GitHubProvider.ReadValidation(rawValue: diagnostic)?.rawValue ?? "Invalid or incomplete GitHub response"

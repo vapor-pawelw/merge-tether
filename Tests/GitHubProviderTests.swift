@@ -88,6 +88,15 @@ struct GitHubProviderTests {
         #expect(diagnostics.catalogLines(revision: 1).isEmpty)
     }
 
+    @Test func catalogDiagnosticsCountFailuresBeyondTheDetailLimit() {
+        let diagnostics = GitHubRefreshDiagnostics()
+        let failures = (1...11).map { "Incomplete reviewThreads (expected=\($0), received=0)" }
+        diagnostics.recordCatalog(.inbox, revision: 1, failures: failures + failures)
+        let lines = diagnostics.catalogLines(revision: 1)
+        #expect(lines.count == 10)
+        #expect(lines.last == "  Additional failures omitted (6)")
+    }
+
     @Test func commentReferencesAreReversibleAndDoNotCollide() throws {
         var ids: Set<Int> = []
         for kind in GitHubCommentKind.allCases {

@@ -86,15 +86,31 @@ struct GitHubProvider: CodeHostProvider {
         var error: CodeHostError { .decoding(rawValue) }
     }
 
+    /// Only known field names and counts can enter a report. A server cursor or node
+    /// could identify a private review even if the response body itself is omitted.
+    struct CountMismatch: Error {
+        enum Field: String { case reviews, reviewThreads, threadComments = "reviewThreads.comments" }
+        let field: Field
+        let expected: Int
+        let received: Int
+        let pages: Int
+
+        static func validate(_ expected: Int?, received: Int, pages: Int, field: Field?,
+                             fallback: ReadValidation) throws {
+            guard let expected, expected != received else { return }
+            guard let field else { throw fallback.error }
+            throw Self(field: field, expected: expected, received: received, pages: pages)
+        }
+    }
+
     struct Connection<Node: Decodable & Sendable>: Decodable, Sendable {
         let nodes: [Node]
         let pageInfo: PageInfo
         let totalCount: Int?
 
-        func complete() throws -> [Node] {
-            guard !pageInfo.hasNextPage, totalCount == nil || totalCount == nodes.count else {
-                throw ReadValidation.incompleteConnection.error
-            }
+        func complete(reporting field: CountMismatch.Field? = nil) throws -> [Node] {
+            guard !pageInfo.hasNextPage else { throw ReadValidation.incompleteConnection.error }
+            try CountMismatch.validate(totalCount, received: nodes.count, pages: 1, field: field, fallback: .incompleteConnection)
             return nodes
         }
     }
@@ -227,7 +243,8 @@ struct GitHubProvider: CodeHostProvider {
         }
     }
 
-    func pages<T: Decodable & Sendable>(_ read: (String?) async throws -> Connection<T>) async throws -> [T] {
+    func pages<T: Decodable & Sendable>(reporting field: CountMismatch.Field? = nil,
+                                       _ read: (String?) async throws -> Connection<T>) async throws -> [T] {
         var cursor: String?
         var visited = Set<String>()
         var items: [T] = []
@@ -244,7 +261,7 @@ struct GitHubProvider: CodeHostProvider {
             }
             cursor = next
         } while true
-        guard count == nil || count == items.count else { throw ReadValidation.incompleteResults.error }
+        try CountMismatch.validate(count, received: items.count, pages: visited.count + 1, field: field, fallback: .incompleteResults)
         return items
     }
 

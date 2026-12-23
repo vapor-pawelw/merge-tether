@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Copy GitHub diagnostics from the organization access notice on the Mac board or in Connections. The report distinguishes a new denial from an inconclusive recheck that leaves a previous block in place.
 - On Mac, MergeTether explains when a selected GitHub organization requires SSO or a company network. Open the relevant sign-in or network settings from the notice. MergeTether checks access again when you return.
-- GitHub draft refresh reads pending reviews and their thread data independently of public comments and review history. Inconsistent draft pages get one fresh read before the Inbox shows a warning.
+- GitHub draft refresh reads pending reviews and their thread data independently of public comments and review history. Inconsistent draft pages get one fresh read before the Inbox shows a warning. If counts still differ, diagnostics show which list was incomplete and how many items GitHub returned.
 
 ## 2.2.1 - 2026-12-23
 

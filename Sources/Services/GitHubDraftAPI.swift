@@ -60,7 +60,7 @@ extension GitHubProvider {
 
         do {
             return try await read()
-        } catch PendingDraftError.missingReview, PendingDraftError.incompleteCommentList,
+        } catch is CountMismatch, PendingDraftError.missingReview, PendingDraftError.incompleteCommentList,
                 CodeHostError.decoding(ReadValidation.changedDuringPagination.rawValue),
                 CodeHostError.decoding(ReadValidation.incompleteResults.rawValue),
                 CodeHostError.decoding(ReadValidation.incompleteConnection.rawValue),

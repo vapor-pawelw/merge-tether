@@ -182,7 +182,7 @@ extension GitHubProvider {
         else { throw ReadValidation.invalidConversationRevision.error }
         func collect<T>(_ key: KeyPath<ConversationPage, Connection<T>?>, _ name: String, _ node: String,
                         label: String, filter: String = "") async throws -> [T] {
-            try await pages { cursor in
+            try await pages(reporting: includePublishedContext ? nil : CountMismatch.Field(rawValue: name)) { cursor in
                 var result = start
                 if let cursor {
                     let selection = """
@@ -204,9 +204,10 @@ extension GitHubProvider {
         let reviews = try await collect(\.reviews, "reviews", Self.reviewFields,
             label: includePublishedContext ? "PR conversation reviews page" : "PR pending reviews page", filter: reviewFilter)
         var threads = try await collect(\.reviewThreads, "reviewThreads", Self.threadFields, label: "PR review threads page")
+        let threadField: CountMismatch.Field? = includePublishedContext ? nil : .threadComments
         for index in threads.indices where threads[index].comments.pageInfo.hasNextPage {
             let thread = threads[index]
-            let all = try await pages { cursor in
+            let all = try await pages(reporting: threadField) { cursor in
                 guard let cursor else { return thread.comments }
                 return try await self.threadPage(thread.id, pullID: start.id, head: start.headRefOid, host: host, cursor: cursor)
             }
@@ -215,7 +216,7 @@ extension GitHubProvider {
         guard Set(threads.map(\.id)).count == threads.count, Set(reviews.map(\.id)).count == reviews.count,
               Set(comments.map(\.id)).count == comments.count else { throw ReadValidation.duplicateConversationData.error }
         for thread in threads {
-            let all = try thread.comments.complete()
+            let all = try thread.comments.complete(reporting: threadField)
             guard all.allSatisfy({ $0.state == "PENDING" || $0.state == "SUBMITTED" }) else {
                 throw ReadValidation.unknownCommentState.error
             }
