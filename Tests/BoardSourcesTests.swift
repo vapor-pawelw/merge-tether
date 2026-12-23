@@ -14,6 +14,7 @@ struct BoardSourcesTests {
         lab.close()
         hub.additionalEndpoint = nil
         hub.onRead = nil
+        hub.organizationAccessResponse = nil
         hub.cleanup()
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
@@ -245,6 +246,7 @@ struct BoardSourcesTests {
         #expect(item.automaticDraftIDs.isEmpty)
         let report = monitor.gitHubRefreshReport()
         #expect(report.contains("Read private review drafts — Pending review and thread comment counts differ (1)"))
+        #expect(report.contains("Organization access: not checked for Everything"))
         #expect(!report.contains(hub.url.absoluteString))
         #expect(!report.contains(hub.summary))
         #expect(report.contains("No active or failed reads recorded for this session."))
@@ -317,6 +319,10 @@ struct BoardSourcesTests {
         #expect(probes == 1)
         let report = monitor.gitHubRefreshReport()
         #expect(report.contains(requiresSSO ? "requires SAML SSO" : "IP allow list denied access"))
+        #expect(report.contains("Organization access: refresh at "))
+        #expect(report.contains("checked=1/1, verified=0"))
+        #expect(report.contains(requiresSSO ? "GraphQL FORBIDDEN (saml_failure=true)" : "GraphQL FORBIDDEN (ip_allow_list_failure=true)"))
+        #expect(!report.contains(requiresSSO ? "ip_allow_list_failure" : "saml_failure"))
         #expect(!report.contains("Do not copy this private GitHub response"))
 
         validEvidence = false
@@ -324,6 +330,11 @@ struct BoardSourcesTests {
         #expect(probes == 2)
         #expect(monitor.glab.gitHubOrganizationAccessBlock == block)
         #expect(monitor.currentAccountTodos == previous)
+        let unconfirmed = monitor.gitHubRefreshReport()
+        #expect(unconfirmed.contains("Organization access: recheck at "))
+        #expect(unconfirmed.contains("Unconfirmed — Invalid GraphQL response"))
+        #expect(unconfirmed.contains("active block:"))
+        #expect(!unconfirmed.contains("GraphQL FORBIDDEN"))
 
         hub.organizationAccessResponse = nil
         notificationID = 2
@@ -333,7 +344,51 @@ struct BoardSourcesTests {
         #expect(monitor.glab.gitHubOrganizationAccessBlock == nil)
         #expect(monitor.inboxRefreshState == .current)
         #expect(monitor.currentAccountTodos.map(\.id) == [2])
+        let recovered = monitor.gitHubRefreshReport()
+        #expect(recovered.contains("Organization access: recheck at "))
+        #expect(recovered.contains("checked=1/1, verified=1"))
+        #expect(!recovered.contains("active block:"))
+        #expect(!recovered.contains("Unconfirmed"))
         #expect(hub.operations.isEmpty)
+    }
+
+    @Test func organizationDiagnosticsDoNotInferRestrictionsOrExposePrivateResponses() async throws {
+        defer { cleanup() }
+        let connections = try await setup()
+        let monitor = connections.gitHub
+        let account = try #require(monitor.glab.boardAccount)
+        try #require(connections.applyBoardSources([account: .selected(personal: true, groups: ["confidential-team", "other-team"])]))
+        let adapter = GitHubProvider(service: monitor.glab)
+        var wrongViewer = false
+        hub.organizationAccessResponse = { organization in
+            if organization == "other-team" {
+                return ProcessRunner.Output(stdout: Data(), stderr: "gh: private-token (HTTP 503)", exitCode: 1)
+            }
+            let viewer: InMemoryGitHub.JSON = wrongViewer ? ["databaseId": 105, "login": "private-login"] : self.hub.actor
+            let failure: InMemoryGitHub.JSON = ["type": "FORBIDDEN", "path": ["organization"],
+                "extensions": ["saml_failure": wrongViewer, "ip_allow_list_failure": false],
+                "message": "private IP and organization"]
+            let data = try JSONSerialization.data(withJSONObject: ["data": ["viewer": viewer], "errors": [failure]])
+            return ProcessRunner.Output(stdout: data, stderr: "Access-Control-Expose-Headers: X-GitHub-SSO", exitCode: 1)
+        }
+        try await adapter.checkBoardOrganizationAccess(host: account.host)
+        let report = monitor.gitHubRefreshReport()
+        #expect(report.contains("checked=2/2, verified=0"))
+        #expect(report.contains("Unconfirmed — GraphQL FORBIDDEN without a recognized restriction"))
+        #expect(report.contains("Unconfirmed — gh exited with code 1, HTTP 503"))
+        #expect(!report.contains("SSO") && !report.contains("private") && !report.contains("confidential-team"))
+        #expect(monitor.glab.gitHubOrganizationAccessBlock == nil)
+
+        wrongViewer = true
+        try await adapter.checkBoardOrganizationAccess(host: account.host, force: true)
+        let mismatched = monitor.gitHubRefreshReport()
+        #expect(mismatched.contains("Unconfirmed — Sign-in or account verification failed"))
+        #expect(!mismatched.contains("saml_failure") && !mismatched.contains("private-login"))
+        #expect(monitor.glab.gitHubOrganizationAccessBlock == nil)
+        try #require(connections.applyBoardSources([account: .selected(personal: true, groups: [])]))
+        let changed = monitor.gitHubRefreshReport()
+        #expect(changed.contains("Organization access: no organizations selected"))
+        #expect(!changed.contains("Unconfirmed") && !changed.contains("HTTP 503"))
     }
 
     @Test func reviewRequestedInAnExcludedOrganizationDoesNotReachTheBoardNotificationsOrAutomation() async throws {

@@ -33,8 +33,10 @@ extension GitHubProvider {
         let recentlyChecked = service.githubState.organizationAccessCheckedAt.map { $0.duration(to: .now) < .seconds(15) } ?? false
         if service.githubState.organizationAccessRead == nil, force || !recentlyChecked {
             service.githubState.organizationAccessRead = Task {
-                let block = await organizationAccessBlock(organizations: organizations, host: host)
+                let (block, checks) = await organizationAccessBlock(organizations: organizations, host: host)
                 guard revision == service.accountRevision, !Task.isCancelled else { return }
+                service.githubRefreshDiagnostics.recordOrganizationCheck(checks, selected: organizations.count,
+                    recheck: force, revision: revision)
                 service.gitHubOrganizationAccessBlock = block
                 service.githubState.organizationAccessCheckedAt = .now
                 service.githubState.organizationAccessRead = nil
@@ -46,23 +48,28 @@ extension GitHubProvider {
         if let block = service.gitHubOrganizationAccessBlock { throw CodeHostError.gitHubOrganizationAccess(block.reason) }
     }
 
-    private func organizationAccessBlock(organizations: [String], host: String) async -> GitHubOrganizationAccessBlock? {
+    private func organizationAccessBlock(organizations: [String], host: String) async
+        -> (GitHubOrganizationAccessBlock?, [OrganizationAccess]) {
         let previous = service.gitHubOrganizationAccessBlock
+        var checks: [OrganizationAccess] = []
         for organization in organizations {
-            guard !Task.isCancelled else { return previous }
-            switch await organizationAccess(organization, host: host) {
+            guard !Task.isCancelled else { return (previous, checks) }
+            let check = await organizationAccess(organization, host: host)
+            checks.append(check)
+            switch check {
             case .available: continue
-            case .blocked(let reason): return .init(host: host, organization: organization, reason: reason)
+            case .blocked(let reason):
+                return (.init(host: host, organization: organization, reason: reason), checks)
             case .unconfirmed:
                 // A failed probe cannot clear a previously confirmed block.
-                if previous?.organization == organization { return previous }
+                if previous?.organization == organization { return (previous, checks) }
             }
         }
-        return nil
+        return (nil, checks)
     }
 
-    private enum OrganizationAccess {
-        case available, blocked(GitHubOrganizationAccessBlock.Reason), unconfirmed
+    enum OrganizationAccess {
+        case available, blocked(GitHubOrganizationAccessBlock.Reason), unconfirmed(String)
     }
 
     private func organizationAccess(_ organization: String, host: String) async -> OrganizationAccess {
@@ -94,17 +101,28 @@ extension GitHubProvider {
               organization(login:$login) { login repositories(first:1, privacy:PRIVATE) { totalCount } }
             }
             """
-        guard let output = try? await requestOutput("graphql", host: host,
-            arguments: ["-f", "query=\(query)", "-f", "login=\(organization)"]),
-            let response = try? JSONDecoder().decode(Response.self, from: output.stdout),
-            let data = response.data, (try? validateViewer(data.viewer)) != nil else { return .unconfirmed }
-        for error in response.errors ?? [] where error.type == "FORBIDDEN" && error.path?.first == "organization" {
-            if error.extensions?.ip_allow_list_failure == true { return .blocked(.ipAllowList) }
-            if error.extensions?.saml_failure == true { return .blocked(.sso) }
+        do {
+            let output = try await requestOutput("graphql", host: host,
+                arguments: ["-f", "query=\(query)", "-f", "login=\(organization)"])
+            // gh also exits nonzero for structured GraphQL denials. Verify the viewer before
+            // trusting any restriction, even when stderr suggests a particular cause.
+            let response = try? JSONDecoder().decode(Response.self, from: output.stdout)
+            if let data = response?.data {
+                try validateViewer(data.viewer)
+                let denials = (response?.errors ?? []).filter { $0.type == "FORBIDDEN" && $0.path?.first == "organization" }
+                for error in denials {
+                    if error.extensions?.ip_allow_list_failure == true { return .blocked(.ipAllowList) }
+                    if error.extensions?.saml_failure == true { return .blocked(.sso) }
+                }
+                if !denials.isEmpty { return .unconfirmed("GraphQL FORBIDDEN without a recognized restriction") }
+                if output.exitCode == 0, response?.errors?.isEmpty != false,
+                   data.organization?.login.caseInsensitiveCompare(organization) == .orderedSame,
+                   let count = data.organization?.repositories.totalCount, count >= 0 { return .available }
+            }
+            if output.exitCode != 0 { throw Self.requestFailure(output) }
+            return .unconfirmed(response == nil ? "Invalid GraphQL response" : "Incomplete organization response")
+        } catch {
+            return .unconfirmed(GitHubRefreshDiagnostics.reason(error))
         }
-        guard output.exitCode == 0, response.errors?.isEmpty != false,
-              data.organization?.login.caseInsensitiveCompare(organization) == .orderedSame,
-              let count = data.organization?.repositories.totalCount, count >= 0 else { return .unconfirmed }
-        return .available
     }
 }

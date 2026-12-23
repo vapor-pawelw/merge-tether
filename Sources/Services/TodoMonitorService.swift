@@ -599,17 +599,18 @@ final class TodoMonitorService {
         let host = glab.resolvedHost ?? settings.gitHubHost
         let inboxError = lastError.map(GitHubRefreshDiagnostics.reason) ?? "none"
         let lastSuccess = lastRefresh?.ISO8601Format() ?? "none"
+        let diagnostics = glab.githubRefreshDiagnostics
         let lines = [
             "MergeTether \(version) (\(build)) — GitHub refresh diagnostics",
             "Captured: \(now.ISO8601Format())",
             "Host: \(host)",
             "GitHub CLI available: \(glab.executableURL != nil), signed in: \(signedIn)",
+            diagnostics.organizationLine(for: glab),
             "Board: \(boardRefreshState), inbox: \(inboxRefreshState)",
             "Notifications or connection: running=\(isLoading || isCheckingConnection), last success=\(lastSuccess), error=\(inboxError)",
             "PR catalog and details: running=\(attention.isLoading), synced=\(attention.hasSyncedCurrentCatalog), failed=\(attention.hasError)",
             "Owned PRs: running=\(authoredMergeRequests.isLoading), synced=\(authoredMergeRequests.hasSyncedCurrentCatalog), failed=\(authoredMergeRequests.hasError)"
         ]
-        let diagnostics = glab.githubRefreshDiagnostics
         let catalogs = diagnostics.catalogLines(revision: glab.accountRevision)
         let reads = diagnostics.lines(revision: glab.accountRevision, now: now)
         return (lines + ["", "Latest PR refresh results"] + (catalogs.isEmpty ? ["No PR refresh results recorded for this session."] : catalogs)

@@ -30,6 +30,7 @@ final class GitHubRefreshDiagnostics {
     private var active: [UUID: Operation] = [:]
     private var failures: [Failure] = []
     private var catalogs: [Catalog: CatalogResult] = [:]
+    private var organizationCheck: String?
 
     private func useRevision(_ revision: UInt64) {
         if self.revision != revision {
@@ -37,6 +38,7 @@ final class GitHubRefreshDiagnostics {
             active.removeAll()
             failures.removeAll()
             catalogs.removeAll()
+            organizationCheck = nil
         }
     }
 
@@ -67,6 +69,41 @@ final class GitHubRefreshDiagnostics {
         return running + failures.reversed().map {
             "\($0.finishedAt.ISO8601Format())  \($0.label) — \($0.reason) (\($0.elapsed) s)"
         }
+    }
+
+    func recordOrganizationCheck(_ checks: [GitHubProvider.OrganizationAccess], selected: Int,
+                                 recheck: Bool, revision: UInt64, now: Date = .now) {
+        useRevision(revision)
+        var verified = 0
+        var failures: [String] = []
+        for check in checks {
+            switch check {
+            case .available: verified += 1
+            case .blocked(let reason):
+                let flag = reason == .ipAllowList ? "ip_allow_list_failure" : "saml_failure"
+                failures.append("GraphQL FORBIDDEN (\(flag)=true)")
+            case .unconfirmed(let reason): failures.append("Unconfirmed — \(reason)")
+            }
+        }
+        let action = recheck ? "recheck" : "refresh"
+        let summary = "\(action) at \(now.ISO8601Format()), checked=\(checks.count)/\(selected), verified=\(verified)"
+        organizationCheck = ([summary] + Set(failures).sorted()).joined(separator: ", ")
+    }
+
+    func organizationLine(for service: CodeHostService) -> String {
+        var details = [String]()
+        if service.githubState.organizationAccessRead != nil { details.append("in progress") }
+        if service.accountRevision == revision, let organizationCheck { details.append(organizationCheck) }
+        if let block = service.gitHubOrganizationAccessBlock {
+            details.append("active block: \(Self.reason(CodeHostError.gitHubOrganizationAccess(block.reason)))")
+        }
+        if details.isEmpty {
+            if service.boardFilter.owners == nil { details.append("not checked for Everything") }
+            else if let account = service.boardAccount, service.boardFilter.owners?.subtracting([account.username.lowercased()]).isEmpty == true {
+                details.append("no organizations selected")
+            } else { details.append("not checked yet") }
+        }
+        return "Organization access: " + details.joined(separator: " | ")
     }
 
     func recordCatalog(_ catalog: Catalog, revision: UInt64, failures: [String], now: Date = .now) {

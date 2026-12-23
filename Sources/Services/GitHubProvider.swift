@@ -319,13 +319,15 @@ struct GitHubProvider: CodeHostProvider {
     private func request(_ path: String, host: String, arguments: [String] = [], timeout: TimeInterval = 20,
                  authorize: Authorization? = nil) async throws -> Data {
         let output = try await requestOutput(path, host: host, arguments: arguments, timeout: timeout, authorize: authorize)
-        guard output.exitCode == 0 else {
-            if output.exitCode == 4 || output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
-                throw CodeHostError.notAuthenticated
-            }
-            throw CodeHostError.classify(exitCode: output.exitCode, stderr: output.stderr)
-        }
+        guard output.exitCode == 0 else { throw Self.requestFailure(output) }
         return output.stdout
+    }
+
+    static func requestFailure(_ output: ProcessRunner.Output) -> CodeHostError {
+        if output.exitCode == 4 || output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
+            return .notAuthenticated
+        }
+        return CodeHostError.classify(exitCode: output.exitCode, stderr: output.stderr)
     }
 
     func requestOutput(_ path: String, host: String, arguments: [String], timeout: TimeInterval = 20,

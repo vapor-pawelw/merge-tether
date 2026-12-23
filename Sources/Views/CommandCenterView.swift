@@ -262,7 +262,7 @@ struct CommandCenterView: View {
             }
             ClearAssistantRunFilesMenuItem(monitor: monitor)
             if let github = monitor.enabledServices.first(where: { $0.provider == .gitHub }) {
-                copyGitHubDiagnosticsButton(github)
+                CopyGitHubDiagnosticsButton(monitor: github)
             }
             ForEach(monitor.visibleServices, id: \.provider) { owner in
                 let regeneration = owner.draftRegeneration
@@ -371,7 +371,7 @@ struct CommandCenterView: View {
                     Text(.Board.boardServicesGithubFailed)
                 }
                 Spacer()
-                copyGitHubDiagnosticsButton(monitor)
+                CopyGitHubDiagnosticsButton(monitor: monitor)
                 Button(.GitLabConnection.integrationSettings) { SettingsNavigation.shared.showIntegration { openSettings() } }
                 Button(.Board.boardStaleRetry) { Task { await monitor.refreshManually() } }
             }
@@ -425,13 +425,6 @@ struct CommandCenterView: View {
         }
         if let id = monitor.failedAutomationTodoID {
             Text(.Menu.menuErrorAutomation(id)).font(.caption).padding(8).foregroundStyle(.orange)
-        }
-    }
-
-    private func copyGitHubDiagnosticsButton(_ monitor: TodoMonitorService) -> some View {
-        Button(.Board.boardServicesGithubCopyDiagnostics) {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(monitor.gitHubRefreshReport(), forType: .string)
         }
     }
 
@@ -532,6 +525,17 @@ struct CodeHostFilterPicker: View {
     }
 }
 
+private struct CopyGitHubDiagnosticsButton: View {
+    let monitor: TodoMonitorService
+
+    var body: some View {
+        Button(.Board.boardServicesGithubCopyDiagnostics) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(monitor.gitHubRefreshReport(), forType: .string)
+        }
+    }
+}
+
 struct GitHubOrganizationAccessBanner: View {
     let monitor: TodoMonitorService
     let block: GitHubOrganizationAccessBlock
@@ -549,7 +553,7 @@ struct GitHubOrganizationAccessBanner: View {
                 Image(systemName: "lock.shield").foregroundStyle(.orange)
             }
             Text(block.reason == .ipAllowList ? .Board.boardServicesGithubNetworkHelp : .Board.boardServicesGithubSSOHelp)
-            HStack {
+            StatusFlowLayout(spacing: 8, centerRows: true) {
                 if block.reason == .ipAllowList,
                    let networkSettings = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
                     Link(destination: networkSettings) { Text(.Board.boardServicesGithubOpenNetwork) }
@@ -575,6 +579,7 @@ struct GitHubOrganizationAccessBanner: View {
                 Button(.Board.boardServicesGithubCheckAccess) { Task { await monitor.recheckGitHubOrganizationAccess() } }
                     .disabled(monitor.isRecheckingGitHubOrganizationAccess)
                 if monitor.isRecheckingGitHubOrganizationAccess { ProgressView().controlSize(.small) }
+                CopyGitHubDiagnosticsButton(monitor: monitor)
             }
             if let failedLogin, failedLogin == monitor.loginCommand, block.reason == .sso {
                 Text(.Settings.settingsServicesLoginFailed).foregroundStyle(.orange)

@@ -26,6 +26,8 @@ MergeTether uses owner-qualified GitHub searches and group-scoped GitLab listing
 
 For individually selected GitHub organizations, the Mac checks whether GitHub CLI can read the organization. If GitHub requires SSO, open the organization’s sign-in from the notice, then sign in again with **Sign in with Terminal**. If GitHub blocks the current IP address, open **Network Settings** and connect through an organization-approved network or VPN. Previously loaded items remain available. MergeTether checks access when you return to the app. You can also choose **Check access**.
 
+Choose **Copy GitHub diagnostics** on the notice to see the last check time, how many organizations were checked and which restriction GitHub confirmed. An unconfirmed recheck keeps the last known block until GitHub confirms access. The report includes the GitHub host and omits organization names, IP addresses, account identities and response bodies. **Everything** and personal repositories alone do not trigger an organization check.
+
 GitLab commit to-dos follow the source selection for their project. Group and account to-dos without a project, such as group epics and SSH key reminders, stay in GitLab even when you select **Everything**. MergeTether keeps their pending IDs during refresh and leaves these to-dos untouched.
 
 ## Use the board
