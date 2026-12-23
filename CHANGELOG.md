@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- _No notable changes yet._
+
+## 2.2.1 - 2026-12-23
+
+
 - On Mac, write comments and replies and edit private drafts in Details. The editor offers Markdown formatting and a preview. Publish saved drafts from the existing review controls.
 
 - On Mac, details opened from a saved board card show loading progress and switch to the current request in the same window when startup sync finishes.
@@ -36,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Mac, click a repository name to see and copy the full path. Click badges for approvals, assignees, issues, dependencies and agent context. Press Escape or click outside to close the popover.
 - On Mac, iPhone and iPad, the board now shows **Mine** and **Reviewing** with separate count badges. The selected tab has a blue badge.
 - In **Settings → Merge requests → Rules for Reviewing** on Mac, describe when to hide new review requests, turn off all automation or disable selected actions. Existing filters keep their behavior. The rules exclude **Mine**.
+
 
 ## 2.2.0 - 2026-12-20
 
