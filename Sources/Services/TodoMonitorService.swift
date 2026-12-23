@@ -8,6 +8,7 @@ import Observation
 final class TodoMonitorService {
     @ObservationIgnored weak var connections: CodeHostConnections?
     private(set) var draftRecoveryFailed = false
+    private(set) var isRecheckingGitHubOrganizationAccess = false
     private var connectionGeneration = 0
     private(set) var isCheckingConnection = false
     let settings: SettingsManager
@@ -1667,6 +1668,19 @@ final class TodoMonitorService {
     }
 
     // MARK: - Commands
+
+    func recheckGitHubOrganizationAccess() async {
+        guard sessionEnabled, let block = glab.gitHubOrganizationAccessBlock,
+              !isRecheckingGitHubOrganizationAccess else { return }
+        isRecheckingGitHubOrganizationAccess = true
+        defer { isRecheckingGitHubOrganizationAccess = false }
+        let revision = glab.accountRevision
+        do {
+            try await GitHubProvider(service: glab).checkBoardOrganizationAccess(host: block.host, force: true)
+        } catch { return }
+        guard sessionEnabled, revision == glab.accountRevision else { return }
+        await refreshAfterChange()
+    }
 
     /// A visible user request may join a background read. Its intent remains until the
     /// existing catalog children settle; it never changes their fetch or action policy.

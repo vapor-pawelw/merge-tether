@@ -113,6 +113,7 @@ extension GitHubProvider {
         do {
             guard let host, service.authenticatedUserID != nil else { throw CodeHostError.notAuthenticated }
             let revision = service.accountRevision
+            try await checkBoardOrganizationAccess(host: host)
             let feed: [Notification] = try await list("notifications?all=false", host: host)
             var excludedIDs: Set<Int> = []
             var todos: [Todo] = []

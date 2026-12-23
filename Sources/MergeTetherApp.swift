@@ -96,7 +96,7 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard !terminating else { return }
-        Task { await connections.recheckPendingSignIns() }
+        Task { await connections.recheckAccessOnActivation() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -137,6 +137,9 @@ struct CodeHostConfiguration: View {
             }
             if !pendingHost && (monitor.glab.executableURL != nil || !monitor.isCheckingConnection) {
                 ServiceAuthentication(monitor: monitor, layout: compact ? .selection : .settings)
+                if let block = monitor.glab.gitHubOrganizationAccessBlock {
+                    GitHubOrganizationAccessBanner(monitor: monitor, block: block)
+                }
             }
         }
     }

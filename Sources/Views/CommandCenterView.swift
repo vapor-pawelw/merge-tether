@@ -356,7 +356,10 @@ struct CommandCenterView: View {
             }
             .font(.caption).padding(10).background(.orange.opacity(0.1))
         }
-        if monitor.provider == .gitHub && (monitor.lastError != nil || monitor.inboxRefreshState == .unavailable
+        if let block = monitor.glab.gitHubOrganizationAccessBlock {
+            GitHubOrganizationAccessBanner(monitor: monitor, block: block)
+                .padding(10).background(.orange.opacity(0.1))
+        } else if monitor.provider == .gitHub && (monitor.lastError != nil || monitor.inboxRefreshState == .unavailable
             || monitor.attention.hasError || monitor.authoredMergeRequests.hasError) {
             HStack {
                 Image(systemName: "exclamationmark.triangle")
@@ -526,6 +529,60 @@ struct CodeHostFilterPicker: View {
         .labelsHidden()
         .fixedSize()
         .accessibilityIdentifier("command-center.service-filter")
+    }
+}
+
+struct GitHubOrganizationAccessBanner: View {
+    let monitor: TodoMonitorService
+    let block: GitHubOrganizationAccessBlock
+    @State private var failedLogin: CodeHostLogin?
+    @State private var openingTerminal = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(block.reason == .ipAllowList
+                    ? .Board.boardServicesGithubNetworkBlocked(block.organization)
+                    : .Board.boardServicesGithubSSORequired(block.organization))
+                    .fontWeight(.semibold)
+            } icon: {
+                Image(systemName: "lock.shield").foregroundStyle(.orange)
+            }
+            Text(block.reason == .ipAllowList ? .Board.boardServicesGithubNetworkHelp : .Board.boardServicesGithubSSOHelp)
+            HStack {
+                if block.reason == .ipAllowList,
+                   let networkSettings = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
+                    Link(destination: networkSettings) { Text(.Board.boardServicesGithubOpenNetwork) }
+                } else if let url = block.signInURL {
+                    Link(destination: url) {
+                        Text(block.host == CodeHost.defaultGitHubHost || block.host.hasSuffix(".ghe.com")
+                            ? .Board.boardServicesGithubOpenSSO : .Board.boardServicesGithubOpenOrganization)
+                    }
+                    if let login = monitor.loginCommand {
+                        Button(.Settings.settingsServicesLoginTerminal) {
+                            openingTerminal = true
+                            failedLogin = nil
+                            Task {
+                                defer { openingTerminal = false }
+                                guard monitor.glab.gitHubOrganizationAccessBlock == block, monitor.loginCommand == login else { return }
+                                do { try await login.openInTerminal() }
+                                catch { failedLogin = login }
+                            }
+                        }
+                        .disabled(openingTerminal)
+                    }
+                }
+                Button(.Board.boardServicesGithubCheckAccess) { Task { await monitor.recheckGitHubOrganizationAccess() } }
+                    .disabled(monitor.isRecheckingGitHubOrganizationAccess)
+                if monitor.isRecheckingGitHubOrganizationAccess { ProgressView().controlSize(.small) }
+            }
+            if let failedLogin, failedLogin == monitor.loginCommand, block.reason == .sso {
+                Text(.Settings.settingsServicesLoginFailed).foregroundStyle(.orange)
+                CommandBox(command: failedLogin.command)
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

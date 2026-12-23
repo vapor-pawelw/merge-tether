@@ -304,6 +304,7 @@ extension GitHubProvider {
         let revision = service.accountRevision
         let filter = service.boardFilter
         let username = service.currentUsername?.lowercased()
+        try await checkBoardOrganizationAccess(host: host)
         // Separate searches work with the legacy search syntax on Enterprise
         // and give each namespace its own pagination limit.
         let owners: [String?] = filter.owners?.sorted().map { Optional($0) } ?? [nil]

@@ -43,6 +43,7 @@ final class InMemoryGitHub {
     var onRead: ((String) throws -> Void)?
     var additionalEndpoint: ((String, [String], JSON?) throws -> Any)?
     var pullListingResponse: (([String]) throws -> Any)?
+    var organizationAccessResponse: ((String) throws -> Any)?
     var transformPull: ((inout JSON) -> Void)?
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let date = "2026-03-20T13:00:00Z"
@@ -90,6 +91,12 @@ final class InMemoryGitHub {
                         guard let search = arguments.first(where: { $0.hasPrefix("search=") }) else { throw Failure.unexpected }
                         searches.append(String(search.dropFirst(7)))
                         result = try pullListingResponse?(arguments) ?? ["data": ["viewer": actor, "search": connection([pull()])]]
+                    } else if query.contains("query BoardOrganizationAccess(") {
+                        guard let login = arguments.first(where: { $0.hasPrefix("login=") })?.dropFirst(6) else {
+                            throw Failure.unexpected
+                        }
+                        result = try organizationAccessResponse?(String(login)) ?? ["data": ["viewer": actor,
+                            "organization": ["login": String(login), "repositories": ["totalCount": 1]] as JSON]]
                     } else if query.contains("query RepositoryPulls(") {
                         guard arguments.contains("repo=repo") else { throw Failure.unexpected }
                         result = try pullListingResponse?(arguments) ?? ["data": ["viewer": actor,

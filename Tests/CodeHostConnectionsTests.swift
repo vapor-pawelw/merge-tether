@@ -333,7 +333,7 @@ extension CodeHostConnectionsTests {
         }
         defer { gitlab.handler = nil }
         let connections = CodeHostConnections(settings: settings, gitLab: lab, gitHub: hub, start: false)
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(github.requested.isEmpty && gitlab.requests.isEmpty)
         #expect(connections.gitHub.loginCommand == nil && connections.gitLab.loginCommand == nil)
         await connections.setEnabled(true, for: .gitHub, hostname: github.host)
@@ -345,22 +345,22 @@ extension CodeHostConnectionsTests {
         #expect(connections.gitHub.pendingLoginCommand?.command == "gh auth login --hostname \(github.host)")
         #expect(connections.gitLab.pendingLoginCommand?.command == "glab auth login")
         github.signedIn = true
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(connections.gitHub.signedIn && !connections.gitLab.signedIn)
         #expect(connections.gitHub.pendingLoginCommand == nil && connections.gitLab.pendingLoginCommand != nil)
         #expect(github.requested == ["user", "user"])
         gitlab.write("authenticated")
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(connections.gitLab.signedIn && lab.currentUsername == "reader")
         #expect(github.requested == ["user", "user"])
         let count = gitlab.requests.count
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(github.requested.count == 2 && gitlab.requests.count == count)
         github.signedIn = false
         await connections.gitHub.checkConnection()
         #expect(!connections.gitHub.signedIn && connections.gitHub.awaitingSignIn)
         await connections.setEnabled(false, for: .gitHub)
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(github.requested.count == 3 && gitlab.requests.count == count)
     }
 
@@ -460,7 +460,7 @@ extension CodeHostConnectionsTests {
         #expect(github.requested == ["user"])
         #expect(session.lastRefresh == nil)
         github.signedIn = true
-        await connections.recheckPendingSignIns()
+        await connections.recheckAccessOnActivation()
         #expect(session.signedIn && session.pendingLoginCommand == nil)
         #expect(session.lastError == nil)
         #expect(session.needsBoardSources)

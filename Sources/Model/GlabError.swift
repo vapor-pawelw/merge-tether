@@ -3,6 +3,7 @@ import Foundation
 enum CodeHostError: Error, Equatable, Sendable {
     case cliNotInstalled
     case notAuthenticated
+    case gitHubOrganizationAccess(GitHubOrganizationAccessBlock.Reason)
     case network(String)
     case decoding(String)
     case nonZeroExit(code: Int32, stderr: String)

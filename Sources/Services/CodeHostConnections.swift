@@ -133,10 +133,13 @@ final class CodeHostConnections {
         }
     }
 
-    func recheckPendingSignIns() async {
+    func recheckAccessOnActivation() async {
         await withTaskGroup(of: Void.self) { group in
             for session in enabled where session.awaitingSignIn {
                 group.addTask { await session.checkConnection(onlyIfPending: true) }
+            }
+            if gitHub.signedIn, gitHub.glab.gitHubOrganizationAccessBlock != nil {
+                group.addTask { await self.gitHub.recheckGitHubOrganizationAccess() }
             }
         }
     }

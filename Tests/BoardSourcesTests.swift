@@ -266,6 +266,76 @@ struct BoardSourcesTests {
         #expect(!recovered.contains("Read private review drafts"))
     }
 
+    @Test(arguments: [true, false])
+    func blockedGitHubOrganizationKeepsInboxAndRechecksOnActivation(requiresSSO: Bool) async throws {
+        defer { cleanup() }
+        let connections = try await setup()
+        let monitor = connections.gitHub
+        defer {
+            monitor.authoredMergeRequests.setVisible(false)
+            monitor.stopTimer()
+        }
+        let account = try #require(monitor.glab.boardAccount)
+        try #require(connections.applyBoardSources([account: .selected(personal: true, groups: ["org"])]))
+        connections.settings.onboardingCompleted = true
+        var notificationID = 1
+        hub.additionalEndpoint = { endpoint, _, _ in
+            guard endpoint == "notifications?all=false&per_page=100" else { throw InMemoryGitHub.Failure.unexpected }
+            var row = self.notification(id: notificationID, path: "org/example")
+            row["repository"] = ["id": self.hub.project, "node_id": "repo", "full_name": "org/example"]
+            row["reason"] = "review_requested"
+            return [[row]]
+        }
+        monitor.authoredMergeRequests.setVisible(true)
+        await monitor.refreshManually()
+        try #require(monitor.inboxRefreshState == .current)
+        let previous = monitor.currentAccountTodos
+        try #require(previous.map(\.id) == [1])
+
+        // Force a fresh probe without waiting for the short shared-read window.
+        monitor.glab.githubState.organizationAccessCheckedAt = nil
+        var probes = 0
+        var validEvidence = true
+        hub.organizationAccessResponse = { organization in
+            #expect(organization == "org")
+            probes += 1
+            if !validEvidence { return Data() }
+            let failure: InMemoryGitHub.JSON = ["type": "FORBIDDEN", "path": ["organization"], "extensions": [
+                "saml_failure": requiresSSO, "ip_allow_list_failure": !requiresSSO
+            ], "message": "Do not copy this private GitHub response"]
+            let data = try JSONSerialization.data(withJSONObject: ["data": ["viewer": self.hub.actor,
+                "organization": NSNull()], "errors": [failure]])
+            return ProcessRunner.Output(stdout: data, stderr: "gh: error", exitCode: 1)
+        }
+        await monitor.refreshManually()
+        let block = try #require(monitor.glab.gitHubOrganizationAccessBlock)
+        #expect(block.reason == (requiresSSO ? .sso : .ipAllowList))
+        #expect(block.organization == "org")
+        #expect(block.signInURL?.absoluteString == (requiresSSO ? "https://\(hub.host)/org" : nil))
+        #expect(monitor.signedIn && monitor.inboxRefreshState == .unavailable)
+        #expect(monitor.currentAccountTodos == previous)
+        #expect(probes == 1)
+        let report = monitor.gitHubRefreshReport()
+        #expect(report.contains(requiresSSO ? "requires SAML SSO" : "IP allow list denied access"))
+        #expect(!report.contains("Do not copy this private GitHub response"))
+
+        validEvidence = false
+        await connections.recheckAccessOnActivation()
+        #expect(probes == 2)
+        #expect(monitor.glab.gitHubOrganizationAccessBlock == block)
+        #expect(monitor.currentAccountTodos == previous)
+
+        hub.organizationAccessResponse = nil
+        notificationID = 2
+        await connections.recheckAccessOnActivation()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while monitor.isRefreshingInbox && .now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(monitor.glab.gitHubOrganizationAccessBlock == nil)
+        #expect(monitor.inboxRefreshState == .current)
+        #expect(monitor.currentAccountTodos.map(\.id) == [2])
+        #expect(hub.operations.isEmpty)
+    }
+
     @Test func reviewRequestedInAnExcludedOrganizationDoesNotReachTheBoardNotificationsOrAutomation() async throws {
         defer { cleanup() }
         var delivered = 0

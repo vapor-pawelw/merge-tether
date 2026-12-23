@@ -16,6 +16,7 @@ struct GlabErrorPresentation {
             else { kind = .signIn; action = .signIn }
             diagnostic = nil
         case .network(let value): kind = .connection; action = .retry; diagnostic = value
+        case .gitHubOrganizationAccess: kind = .permissions; action = .integrationSettings; diagnostic = nil
         case .timedOut: kind = .timedOut; action = .retry; diagnostic = nil
         case .decoding(let value): kind = .invalidResponse; action = .retry; diagnostic = value
         case .nonZeroExit(_, let value):

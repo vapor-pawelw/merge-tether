@@ -104,6 +104,8 @@ final class GitHubRefreshDiagnostics {
         case ProcessRunner.RunError.timedOut, CodeHostError.timedOut: "Timed out"
         case CodeHostError.cliNotInstalled: "GitHub CLI unavailable"
         case CodeHostError.notAuthenticated: "Sign-in or account verification failed"
+        case CodeHostError.gitHubOrganizationAccess(.sso): "Organization requires SAML SSO authorization"
+        case CodeHostError.gitHubOrganizationAccess(.ipAllowList): "Organization IP allow list denied access"
         case CodeHostError.network: "Network connection failed"
         case let error as GitHubProvider.PendingDraftError: error.rawValue
         case CodeHostError.decoding(let diagnostic):

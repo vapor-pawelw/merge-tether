@@ -8,11 +8,16 @@ struct GitHubSession {
     var draftDirectory = InstallationStorage.current.root.appendingPathComponent("GitHub Drafts", isDirectory: true)
     var checks: [Int: GitHubProvider.CheckIdentity] = [:]
     var mentionAuthors: [Todo.FeedbackIdentity: Todo.Author] = [:]
+    var organizationAccessRead: Task<Void, Never>?
+    var organizationAccessCheckedAt: ContinuousClock.Instant?
 
     mutating func reset() {
         repositories.removeAll()
         checks.removeAll()
         mentionAuthors.removeAll()
+        organizationAccessRead?.cancel()
+        organizationAccessRead = nil
+        organizationAccessCheckedAt = nil
     }
 }
 
@@ -313,6 +318,18 @@ struct GitHubProvider: CodeHostProvider {
 
     private func request(_ path: String, host: String, arguments: [String] = [], timeout: TimeInterval = 20,
                  authorize: Authorization? = nil) async throws -> Data {
+        let output = try await requestOutput(path, host: host, arguments: arguments, timeout: timeout, authorize: authorize)
+        guard output.exitCode == 0 else {
+            if output.exitCode == 4 || output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
+                throw CodeHostError.notAuthenticated
+            }
+            throw CodeHostError.classify(exitCode: output.exitCode, stderr: output.stderr)
+        }
+        return output.stdout
+    }
+
+    func requestOutput(_ path: String, host: String, arguments: [String], timeout: TimeInterval = 20,
+                       authorize: Authorization? = nil) async throws -> ProcessRunner.Output {
         try Task.checkCancellation()
         guard service.provider == .gitHub, let executable = service.executableURL else { throw CodeHostError.cliNotInstalled }
         guard CodeHost.gitHubHostname(host) == host, service.resolvedHost == host,
@@ -331,12 +348,6 @@ struct GitHubProvider: CodeHostProvider {
         catch { throw Self.failure(error) }
         guard !Task.isCancelled, service.accountRevision == revision, service.executableURL == executable,
               service.resolvedHost == host else { throw CancellationError() }
-        guard output.exitCode == 0 else {
-            if output.exitCode == 4 || output.stderr.contains("gh auth login") || output.stderr.contains("Bad credentials") {
-                throw CodeHostError.notAuthenticated
-            }
-            throw CodeHostError.classify(exitCode: output.exitCode, stderr: output.stderr)
-        }
-        return output.stdout
+        return output
     }
 }

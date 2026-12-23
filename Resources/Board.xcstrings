@@ -155,6 +155,142 @@
         }
       }
     },
+    "board.services.githubNetworkBlocked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub organization %@ blocks this IP address."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizacja %@ na GitHubie blokuje ten adres IP."
+          }
+        }
+      }
+    },
+    "board.services.githubNetworkHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to an approved company network or VPN. MergeTether checks access again when you return."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Połącz się z zatwierdzoną siecią firmową lub VPN. MergeTether sprawdzi dostęp po Twoim powrocie."
+          }
+        }
+      }
+    },
+    "board.services.githubSSORequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub organization %@ requires company sign-in (SSO)."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizacja %@ na GitHubie wymaga logowania firmowego (SSO)."
+          }
+        }
+      }
+    },
+    "board.services.githubSSOHelp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in through your organization, then sign in again with GitHub CLI in Terminal. MergeTether checks access again when you return."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaloguj się przez swoją organizację, a potem ponownie zaloguj GitHub CLI w Terminalu. MergeTether sprawdzi dostęp po Twoim powrocie."
+          }
+        }
+      }
+    },
+    "board.services.githubOpenNetwork": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Network Settings"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz ustawienia sieci"
+          }
+        }
+      }
+    },
+    "board.services.githubOpenSSO": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open GitHub SSO"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz logowanie SSO w GitHubie"
+          }
+        }
+      }
+    },
+    "board.services.githubOpenOrganization": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open organization on GitHub"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz organizację w GitHubie"
+          }
+        }
+      }
+    },
+    "board.services.githubCheckAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check access"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprawdź dostęp"
+          }
+        }
+      }
+    },
     "board.services.githubSignIn": {
       "extractionState": "manual",
       "localizations": {

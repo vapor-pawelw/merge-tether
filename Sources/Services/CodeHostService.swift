@@ -15,6 +15,7 @@ struct FeedbackAccountKindUpdate: Sendable {
 final class CodeHostService {
     let provider: CodeHost
     @ObservationIgnored var githubState = GitHubSession()
+    var gitHubOrganizationAccessBlock: GitHubOrganizationAccessBlock?
     @ObservationIgnored let githubRefreshDiagnostics = GitHubRefreshDiagnostics()
     var api: any CodeHostProvider {
         switch provider {
@@ -274,6 +275,7 @@ final class CodeHostService {
     private(set) var accountRevision: UInt64 = 0 {
         didSet {
             githubState.reset()
+            gitHubOrganizationAccessBlock = nil
             recentDiscussions.removeAll()
             clearReviewerActivity()
         }
