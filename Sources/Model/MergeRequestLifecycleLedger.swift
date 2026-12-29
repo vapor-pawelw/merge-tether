@@ -251,13 +251,26 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         baselinesEstablished?.contains(Account(host: host, username: username)) != true
     }
 
-    mutating func recordConfirmedAssignment(_ request: GitLabMergeRequest, for target: MRAutomationScope.Target, at date: Date) {
+    private func previousListing(for account: Account) -> BoardRepositoryFilter {
+        guard baselinesEstablished?.contains(account) == true else { return .none }
+        return BoardRepositoryFilter(owners: lastListedOwners?[account])
+    }
+
+    mutating func recordConfirmedAssignment(_ request: GitLabMergeRequest, for target: MRAutomationScope.Target,
+                                            reviewerID: Int, joinedReview: Bool, at date: Date) {
         let account = Account(host: target.host, username: target.username)
         let id = ID(projectID: request.projectID, iid: request.iid)
         let existing = listings[account]?[id]
         guard existing?.confirmedAt.map({ $0 > date }) != true else { return }
+        // A toolbar add can reach the ledger before the poll that would detect the assignment.
+        // Joining a review explicitly also proves it is new before the first successful listing.
+        var initialReview = existing?.initialReview
+        if initialReview == nil, joinedReview || (existing == nil && previousListing(for: account).includes(request.webURL)),
+           reviewerID > 0, request.reviewers?.contains(where: { $0.id == reviewerID && $0.username == target.username }) == true {
+            initialReview = .init(reviewerID: reviewerID, observedAt: date)
+        }
         listings[account, default: [:]][id] = .init(request: request, newSince: existing?.newSince, confirmedAt: date,
-            initialReview: existing?.initialReview)
+            initialReview: initialReview)
     }
 
     mutating func observe(_ requests: [GitLabMergeRequest], host: String, username: String, at date: Date,
@@ -266,7 +279,7 @@ struct ReviewAssignmentLedger: Codable, Sendable {
         let account = Account(host: host, username: username)
         let previous = listings[account]
         let establishingBaseline = needsBaseline(host: host, username: username)
-        let lastListing = BoardRepositoryFilter(owners: lastListedOwners?[account])
+        let lastListing = previousListing(for: account)
         var next: [ID: Entry] = [:]
         for request in requests where request.isOpen && request.projectID > 0 && request.iid > 0
             && request.author.username != username && request.webURL.isGitLabMergeRequest(host: host, iid: request.iid) {
@@ -274,7 +287,7 @@ struct ReviewAssignmentLedger: Codable, Sendable {
             guard next[id] == nil, boardFilter.includes(request.webURL) else { continue }
             // Expanding the selection is a first observation for the newly
             // included owners. Their existing assignments are not new events.
-            let firstObservation = establishingBaseline || !lastListing.includes(request.webURL)
+            let firstObservation = !lastListing.includes(request.webURL)
             let newSince: Date?
             if firstObservation {
                 let target = MRAutomationScope.Target.mergeRequest(host: host, username: username, projectID: id.projectID, iid: id.iid)

@@ -608,6 +608,84 @@ struct NewReviewIntakeTests {
         }
     }
 
+    @Test(arguments: ["noListing", "newSource", "existingAssignment", "newAssignment"])
+    func addingAnAssignedRequestBeforeTheNextPollKeepsOnlyNewAssignmentsEligible(_ scenario: String) async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .manual, reviewers: #"[{"id":7,"username":"alice","name":"Alice"}]"#,
+                          gitLab: gitlab) { monitor, settings in
+            let request = try JSONDecoder().decode(GitLabMergeRequest.self, from: gitlab.data("merge-request"))
+            if scenario != "noListing" {
+                settings.reviewAssignments.observe(scenario == "existingAssignment" ? [request] : [],
+                    host: host, username: target.username, at: .now, boardFilter: scenario == "newSource" ? .none : .all)
+            }
+            _ = try await monitor.addManagedMergeRequest(from: "!42", projectID: 1)
+            settings.reviewAssignments.observe([request], host: host, username: target.username, at: .now)
+            let saved = try JSONDecoder().decode(ReviewAssignmentLedger.self, from: JSONEncoder().encode(settings.reviewAssignments))
+            #expect(saved.initialReview(for: target)?.reviewerID == (scenario == "newAssignment" ? 7 : nil))
+            #expect(settings.mrActionIntents.isEmpty)
+        }
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func joiningAReviewFromTheToolbarStartsOnceWithoutAPendingTodo(automatic: Bool, hasListing: Bool) async throws {
+        let gitlab = InMemoryGitLab()
+        try await fixture(preset: .trusted, reviewers: "[]", gitLab: gitlab) { monitor, settings in
+            gitlab.write("todos", "[]")
+            settings.automation.startNewReviewsAutomatically = automatic
+            if hasListing {
+                settings.reviewAssignments.observe([], host: host, username: target.username, at: .now)
+                await monitor.refreshNow()
+            }
+            let original = try #require(gitlab.handler)
+            gitlab.handler = { call in
+                if call.endpoint == "graphql" {
+                    gitlab.write("merge-request", "\(mergeRequestJSON.dropLast())," +
+                        #""reviewers":[{"id":7,"username":"alice","name":"Alice"}],"merge_when_pipeline_succeeds":true}"#)
+                    return InMemoryGitLab.output(#"{"data":{"mergeRequestSetReviewers":{"mergeRequest":{"iid":"42"},"errors":[]}}}"#)
+                }
+                if call.endpoint.hasPrefix("/merge_requests?scope=all&state=opened&reviewer_id=7") {
+                    return InMemoryGitLab.output("[\(gitlab.text("merge-request"))]")
+                }
+                if call.endpoint.contains("/reviewers") {
+                    return InMemoryGitLab.output(#"[{"user":{"id":7,"username":"alice"},"state":"unreviewed"}]"#)
+                }
+                if call.endpoint.hasSuffix("/approvals") {
+                    return InMemoryGitLab.output(#"{"approved_by":[],"approvals_required":2,"approvals_left":2}"#)
+                }
+                return try await original(call)
+            }
+            var launches: [MRTodoIntent] = []
+            monitor.mrTodoRouter = MergeRequestTodoRouter(settings: settings, glab: monitor.glab, canAutomate: { true },
+                launcher: { intent, manual in
+                    #expect(!manual)
+                    launches.append(intent)
+                    return UUID()
+                })
+
+            let confirmation = try await toolbarReviewerConfirmation(monitor)
+            let confirmed = try await monitor.assignSelfAndAddMergeRequest(confirmation)
+            let assignment = try #require(settings.reviewAssignments.initialReview(for: target))
+            if automatic {
+                let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+                while launches.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+                #expect(launches.count == 1)
+            }
+            _ = try await monitor.addManagedMergeRequest(from: "!42", projectID: 1)
+            settings.reviewAssignments.observe([confirmed], host: host, username: target.username, at: .now)
+            #expect(settings.reviewAssignments.initialReview(for: target) == assignment)
+            await monitor.refreshNow()
+            await monitor.refreshNow()
+
+            #expect(launches.count == (automatic ? 1 : 0))
+            if automatic {
+                let intent = try #require(launches.first)
+                #expect(intent.kind == .review && intent.target == target && intent.headSHA == confirmed.sha)
+                #expect(intent.reviewAssignment?.reviewerID == 7 && intent.sourceEvents.isEmpty)
+            }
+            #expect(settings.routedMRTodoReceipts.isEmpty)
+        }
+    }
+
     @Test func toolbarAssignmentConsentExpiresWhenTheAccountChanges() async throws {
         let gitlab = InMemoryGitLab()
         try await fixture(preset: .manual, reviewers: "[]", gitLab: gitlab) { monitor, settings in

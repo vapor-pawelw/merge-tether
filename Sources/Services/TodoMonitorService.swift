@@ -1448,7 +1448,8 @@ final class TodoMonitorService {
             username: target.username, intent: .assignSelf, shouldProceed: authorized)
         guard authorized() else { throw CancellationError() }
         try Self.requireOpenMergeRequest(confirmed)
-        try trackManuallyAddedMergeRequest(confirmed, for: target, userID: confirmation.user.id, observedAt: .now)
+        try trackManuallyAddedMergeRequest(confirmed, for: target, userID: confirmation.user.id,
+                                           joinedReview: true, observedAt: .now)
         return confirmed
     }
 
@@ -1460,13 +1461,14 @@ final class TodoMonitorService {
     }
 
     private func trackManuallyAddedMergeRequest(_ request: GitLabMergeRequest, for target: MRAutomationScope.Target,
-                                                userID: Int, observedAt: Date) throws {
+                                                userID: Int, joinedReview: Bool = false, observedAt: Date) throws {
         guard settings.mrLifecycleLedger.accepts(request, for: target, observedAt: observedAt) else {
             throw CancellationError()
         }
         // The exact GitLab read supplies board evidence without waiting for the next inbox poll.
         if !settings.owns(request, userID: userID) {
-            settings.reviewAssignments.recordConfirmedAssignment(request, for: target, at: observedAt)
+            settings.reviewAssignments.recordConfirmedAssignment(request, for: target, reviewerID: userID,
+                                                                  joinedReview: joinedReview, at: observedAt)
         }
         settings.mrLifecycleLedger.record(request, for: target, now: observedAt)
         enableAutomationTarget(target, projectPath: request.webURL.gitLabProjectPath)
