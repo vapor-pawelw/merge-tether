@@ -70,7 +70,7 @@ struct MRCardPresentation {
     }
 
     enum CardActivity {
-        enum Work { case confirmation, assistantJob, merging, pipeline, conflict, automaticReview, reviewResult }
+        enum Work { case confirmation, assistantJob, merging, pipeline, conflict, automaticReview, reviewResult, reviewStatus }
 
         struct ReadCheck {
             let refresh: Bool
@@ -148,6 +148,8 @@ struct MRCardPresentation {
     let automaticMergeProgress: Bool
     let mergeControls: MRManualMergePresentation
     let confirmedSubmission: MergeSubmissionState?
+    let mergeStage: MergeStage?
+    let showsReviewAlongsideMerge: Bool
     let cardActivity: CardActivity
     let timelinePolicy: TimelinePolicy
     let timelineReviewReasons: [ReviewLaunchReason]
@@ -209,6 +211,10 @@ struct MRCardPresentation {
             evidenceMatchesCatalogContext: row.evidenceMatchesCatalogContext, hasCurrentCatalog: hasCurrentMergeCatalog)
         self.mergeControls = controls
         self.confirmedSubmission = controls.status?.displayedSubmissionState
+        mergeStage = Self.mergeStage(for: row, submission: confirmedSubmission, merging: automaticMergeProgress)
+        // A queue belongs to the whole request. It says nothing about this reviewer's progress.
+        showsReviewAlongsideMerge = allowsRemoval && !row.item.isAuthored && !reviewingContext.hasCurrentViewerApproval
+            && (mergeStage == .queued || mergeStage == .inTrain)
         self.automaticMergePolicyHold = showsAutomaticMergePolicyHold ? controls.status?.automaticMergePolicyHold : nil
         self.assistant = assistant
         self.assistantReady = assistantReady; self.confirmationState = confirmationState
@@ -224,9 +230,15 @@ struct MRCardPresentation {
         // A quiet refresh normally keeps the last status. A review completed after that
         // read makes its "Review required" message stale until the next observation.
         if case .readCheck(let read, false) = activity, read.refresh, !read.busy, !read.reconciliation,
-           allowsRemoval, refreshFailures.isEmpty, reviewingContext.nextStep == .runReview,
-           reviewingContext.status == .reviewNeeded, Self.reviewFinishedAfterRead(row) {
-            cardActivity = .working(.reviewResult, busy: true)
+           allowsRemoval, refreshFailures.isEmpty {
+            if reviewingContext.nextStep == .runReview, reviewingContext.status == .reviewNeeded, Self.reviewFinishedAfterRead(row) {
+                cardActivity = .working(.reviewResult, busy: true)
+            } else if showsReviewAlongsideMerge, !row.needsAttention, !row.hasIndependentStoppedWork, !row.waitsForAssignmentClaim,
+                      !row.evidenceMatchesCatalogContext || reviewingContext.status == .activityUnknown {
+                cardActivity = .working(.reviewStatus, busy: true)
+            } else {
+                cardActivity = activity
+            }
         } else {
             cardActivity = activity
         }
@@ -300,10 +312,11 @@ struct MRCardPresentation {
         }
     }
 
-    var mergeStage: MergeStage? {
+    private static func mergeStage(for row: MergeRequestBoardSnapshot.Row, submission: MergeSubmissionState?,
+                                   merging: Bool) -> MergeStage? {
         guard let request = row.displayRequest, request.isOpen, !row.isDraft else { return nil }
-        if automaticMergeProgress { return .merging }
-        switch confirmedSubmission ?? (request.hasQueuedMerge ? .queued : .none) {
+        if merging { return .merging }
+        switch submission ?? (request.hasQueuedMerge ? .queued : .none) {
         case .inTrain: return .inTrain
         case .queued: return .queued
         default: return nil
@@ -516,7 +529,10 @@ struct MRCardPresentation {
             return hold == .loginRequired ? .AutomationProgress.progressPausedLogin : .AutomationProgress.progressPausedLimit
         }
         if busy || (isRefreshingAttention && showsReadProgress) { return progressTitle }
-        if let mergeStage { return mergeStage.title }
+        if let mergeStage, !showsReviewAlongsideMerge { return mergeStage.title }
+        if showsReviewAlongsideMerge, !row.evidenceMatchesCatalogContext || reviewingContext.status == .activityUnknown {
+            return .ReviewingContext.reviewingActivityUnknown
+        }
         if let waitingStatus { return waitingStatus.title }
         if let automaticMergePolicyHold { return automaticMergePolicyHold }
         guard allowsRemoval else {
@@ -538,8 +554,9 @@ struct MRCardPresentation {
             && MRWaitingStatus.awaitsApprovals(row.displayItem.approvalProgress))
     }
     var cardNeutralStatus: LocalizedStringResource? {
-        guard mergeStage == nil, confirmedSubmission == nil || confirmedSubmission == MergeSubmissionState.none,
-              !reviewCompletionInDetailsOnly else { return nil }
+        guard !reviewCompletionInDetailsOnly else { return nil }
+        if showsReviewAlongsideMerge { return neutralStatus }
+        guard mergeStage == nil, confirmedSubmission == nil || confirmedSubmission == MergeSubmissionState.none else { return nil }
         return neutralStatus
     }
     var cardWaitingRequirements: MRWaitingStatus? {
@@ -609,6 +626,7 @@ struct MRCardPresentation {
     private var progressTitle: LocalizedStringResource { progress.title }
     private var progress: (title: LocalizedStringResource, effect: MRActionEffect?) {
         if case .working(.reviewResult, _, _) = cardActivity { return (.AutomationTimeline.checkingReviewResult, nil) }
+        if case .working(.reviewStatus, _, _) = cardActivity { return (.ReviewingContext.reviewingCheckingReviewAndApproval, nil) }
         if confirmationState == .publishing { return (.AutomationProgress.progressPublishing, nil) }
         if confirmationState == .approving { return (.AutomationProgress.progressApproving, nil) }
         if confirmationState == .removingApproval { return (.Board.boardApprovalsRemoving, nil) }
@@ -634,6 +652,7 @@ struct MRCardPresentation {
             guard canShowTimeline, let kind = humanAction?.kind, kind == .publication || kind == .commentReview else { return nil }
             return .localized(item.isAuthored ? .CommentReview.commentReviewAfterOwn : .CommentReview.commentReviewAfterReviewed)
         }
+        if showsReviewAlongsideMerge, !row.evidenceMatchesCatalogContext { return nil }
         if let reviewActionMessage { return reviewActionMessage }
         return finishedState == nil && allowsRemoval && humanAction == nil && !busy
             && !(quietReadCheck && reviewingContext.status == .activityUnknown)

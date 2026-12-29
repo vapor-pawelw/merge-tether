@@ -169,7 +169,7 @@ extension MRCardPresentation {
     var stepChain: StepChain? {
         guard canShowTimeline else { return nil }
         switch cardActivity {
-        case .finished, .blockedByJob: return nil
+        case .finished, .blockedByJob, .working(.reviewStatus, _, _): return nil
         case .working(.assistantJob, _, _), .waitingOnCLI:
             return workerSteps
         case .working(.confirmation, _, _):
@@ -201,7 +201,7 @@ extension MRCardPresentation {
             fallthrough
         case .idle:
             if let human = humanAction { return attentionSteps(human) }
-            if let stage = mergeStage {
+            if let stage = mergeStage, !showsReviewAlongsideMerge {
                 return .init(.waiting, stage.title, previous: .AutomationTimeline.mergeRequested,
                              replaces: [.status, .mergeStage])
             }

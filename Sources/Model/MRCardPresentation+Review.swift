@@ -83,6 +83,14 @@ extension MRCardPresentation {
         return nil
     }
 
+    /// Keep a known review prompt in place while the background check blocks starting work.
+    var showsDisabledReviewStart: Bool {
+        guard case .readCheck(let read, false) = cardActivity, read.refresh, !working, !refreshFailed,
+              showsReviewAlongsideMerge, row.evidenceMatchesCatalogContext, !row.hasIndependentStoppedWork,
+              !row.waitsForAssignmentClaim, humanAction == nil else { return false }
+        return reviewingContext.status == .reviewNeeded && reviewingContext.nextStep == .runReview
+    }
+
     /// Only the Reviewing lane replaces the detailed status with one board headline.
     private func reviewSummary(replacing steps: StepChain?) -> ReviewSummary? {
         guard allowsRemoval, !row.item.isAuthored, row.evidenceMatchesCatalogContext,
@@ -99,6 +107,7 @@ extension MRCardPresentation {
            activity.openThreadCount + activity.otherOpenThreadCount > 0 {
             return .init(kind: .context, title: activity.afterApproval(blocksMerge: reviewingContext.discussionsBlockMerge))
         }
+        if showsDisabledReviewStart { return reviewPrompt }
         guard boardPrimary == .workflow else { return nil }
         if let human = humanAction {
             switch human.kind {

@@ -205,6 +205,13 @@
         "pl": {"stringUnit": {"state": "translated", "value": "@%1$@ prosi o zatwierdzenie"}}
       }
     },
+    "reviewing.checkingReviewAndApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Checking your review and approval"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Sprawdzanie stanu Twojego przeglądu i akceptacji"}}
+      }
+    },
     "reviewing.activityUnknown": {
       "extractionState": "manual",
       "localizations": {

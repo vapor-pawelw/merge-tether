@@ -205,6 +205,9 @@ private struct CommandCenterMRCardContent: View {
                                 .buttonStyle(.bordered)
                         } else if let pendingPrimary {
                             primary(pendingPrimary.title, cta: pendingPrimary.cta, enabled: false) {}
+                        } else if presentation.showsDisabledReviewStart {
+                            primary(.CommandCenter.commandCenterReviewRun, cta: .runReview, enabled: false) {}
+                                .help(Text(.ReviewingContext.reviewingCheckingReviewAndApproval))
                         } else if let label = presentation.reviewDecisionLabel {
                             primary(label) { openAttention(.drafts) }
                         } else {

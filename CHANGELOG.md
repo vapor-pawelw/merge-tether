@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Reviewing cards on Mac, iPhone and iPad keep your review and pending approval visible alongside the merge queue. During a refresh, the card keeps the last matching review requirement or explains what it is checking.
 - Automatic review now starts for new assignments added from the Mac toolbar even when GitLab has already closed the review to-do. Existing assignments are not replayed.
 - Copy GitHub diagnostics from the organization access notice on the Mac board or in Connections. The report distinguishes a new denial from an inconclusive recheck that leaves a previous block in place.
 - On Mac, MergeTether explains when a selected GitHub organization requires SSO or a company network. Open the relevant sign-in or network settings from the notice. MergeTether checks access again when you return.

@@ -881,6 +881,75 @@ struct MRProgressPresentationTests {
         #expect(!model.working && model.activityStartedAt == nil && model.humanAction == nil)
     }
 
+    @Test(arguments: ["unknown", "changedRevision", "required", "ready"])
+    func queuedMergeKeepsTheReviewStatusVisibleDuringRefresh(_ scenario: String) throws {
+        let request = try mergeRequestWithAutoMerge(head: String(repeating: "a", count: 40))
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        if scenario == "changedRevision" { item.reviewingProgress = .current }
+        if scenario == "required" || scenario == "ready" { item.reviewingProgress = .needsReview }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            evidenceMatchesCatalogContext: scenario != "changedRevision")
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row),
+            allowsRemoval: true, assistantReady: true, isRefreshingAttention: scenario != "ready", showsReadProgress: false)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+
+        #expect(model.mergeStage == .queued)
+        #expect(phone.presentation?.statusContext?.mergeStage?.title == "Queued for auto-merge")
+        #expect(model.boardFocus().chain == nil)
+        #expect(phone.presentation?.reviewSummary == model.boardFocus().summary)
+        #expect(model.showsDisabledReviewStart == (scenario == "required"))
+        if scenario == "required" || scenario == "ready" {
+            #expect(model.boardFocus().summary?.title == "Review required")
+            #expect((phone.primaryCTA?.title == "Run review") == (scenario == "ready"))
+        } else {
+            #expect(model.status == "Checking your review and approval")
+            #expect(phone.boardStatus == model.status)
+            #expect(model.working && model.activityEffect == nil)
+        }
+        #expect(model.actionsBlocked == (scenario != "ready"))
+        #expect(!model.confirmationOffers.approve)
+    }
+
+    @Test(arguments: ["notLoaded", "outdated", "waitingForMe", "approved", "checking", "agentQueued"])
+    func mergeQueueDoesNotImplyThatTheReviewerHasApproved(_ scenario: String) throws {
+        let request = try mergeRequestWithAutoMerge(head: String(repeating: "a", count: 40))
+        var item = MergeRequestAttentionMonitor.Item(id: request.mergeRequestID, title: request.title,
+            url: request.webURL, mergeRequest: request)
+        let me = Todo.Author(id: 3, username: "me", name: "Me", avatarURL: nil)
+        let other = Todo.Author(id: 4, username: "other", name: "Other", avatarURL: nil)
+        item.approvalProgress = .init(completed: 1, required: 2, approvedBy: [scenario == "approved" ? me : other])
+        switch scenario {
+        case "approved", "waitingForMe", "outdated": item.reviewingProgress = .current
+        case "checking": item.reviewingProgress = .checking
+        case "agentQueued": item.reviewingProgress = .queued
+        default: break
+        }
+        let row = MergeRequestBoardSnapshot.Row(item: item, latestJob: nil, intents: [],
+            evidenceMatchesCatalogContext: scenario != "outdated")
+        let model = MRCardPresentation(row: row, reviewingContext: ReviewingContext(row: row, viewerUsername: me.username),
+            allowsRemoval: true, assistantReady: true, showsReadProgress: false)
+        let phone = RemoteBoardAdapter.presentation(RemoteBoardAdapter.card(item, account: "me@host"), model: model)
+
+        #expect(model.mergeStage == .queued)
+        #expect(phone.presentation?.statusContext?.mergeStage?.title == "Queued for auto-merge")
+        #expect((model.boardFocus().chain?.style.replaces.contains(.mergeStage) == true) == (scenario == "approved"))
+        #expect((phone.presentation?.timelineStyle?.replaces.contains(.mergeStage) == true) == (scenario == "approved"))
+        switch scenario {
+        case "notLoaded", "outdated":
+            #expect(!model.working)
+            #expect(model.cardNeutralStatus.map { String(localized: $0) } == "Review activity not loaded")
+            #expect(phone.boardStatus == "Review activity not loaded")
+            if scenario == "outdated" { #expect(model.cardNextStep == nil && phone.boardNextStep == nil) }
+        case "waitingForMe":
+            #expect(model.cardNextStep == "You haven’t approved this revision.")
+            #expect(phone.boardNextStep == model.cardNextStep)
+        case "checking": #expect(model.working && model.status == "Checking review")
+        case "agentQueued": #expect(model.working && model.activityEffect == .agent)
+        default: #expect(model.showsReviewApprovalOutline && !model.working)
+        }
+    }
+
     @Test(arguments: [true, false])
     func confirmedTrainMembershipAppliesOnlyToTheMatchingRequest(_ sameContext: Bool) throws {
         let request = try mergeRequestWithAutoMerge()
