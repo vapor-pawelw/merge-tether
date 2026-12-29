@@ -83,15 +83,19 @@ final class MergeTetherAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = remote
         NSApplication.shared.setActivationPolicy(.regular)
-        #if DEBUG || MERGETETHER_BUILD_TIME
-        // Local replacements can keep both the bundle ID and version of an older Dock tile.
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let icon = NSImage(contentsOf: url) {
+        // The Dock can retain an earlier build's tile after an in-place update.
+        if let values = try? Bundle.main.bundleURL.resourceValues(forKeys: [.customIconKey]),
+           let icon = Self.dockIcon(in: .main, customIcon: values.customIcon) {
             NSApplication.shared.applicationIconImage = icon
         }
-        #endif
         monitor.notifications.onOpenMainWindow = { MainWindowPresentation.show() }
         updater.start { [weak self] in self?.connections.hasActiveWorkForUpdate ?? false }
+    }
+
+    static func dockIcon(in bundle: Bundle, customIcon: NSImage?) -> NSImage? {
+        // Leave any icon the user chose in Finder under macOS control.
+        guard customIcon == nil, let url = bundle.url(forResource: "AppIcon", withExtension: "icns") else { return nil }
+        return NSImage(contentsOf: url)
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

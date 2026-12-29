@@ -4,6 +4,14 @@ import Testing
 
 @Suite("Application launch isolation")
 struct ApplicationLaunchModeTests {
+    @MainActor @Test func dockUsesTheBundledIconUnlessTheUserHasChosenOneInFinder() throws {
+        let icon = try #require(MergeTetherAppDelegate.dockIcon(in: .main, customIcon: nil))
+        #expect(icon.isValid)
+        #expect(icon.representations.contains { $0.pixelsWide >= 128 && $0.pixelsHigh >= 128 })
+        let custom = NSImage(size: .init(width: 32, height: 32))
+        #expect(MergeTetherAppDelegate.dockIcon(in: .main, customIcon: custom) == nil)
+    }
+
     @MainActor @Test func injectedHostHasNoInteractiveApplicationOrVisibleWindows() {
         let app = NSApplication.shared
         #expect(app.activationPolicy() == .prohibited)
