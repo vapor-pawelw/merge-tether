@@ -6,12 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- _No notable changes yet._
+
+## 2.2.2 - 2026-12-29
+
+
 - On launch, MergeTether refreshes its running Dock icon from the updated app. Custom icons set in Finder are preserved.
 - Reviewing cards on Mac, iPhone and iPad keep your review and pending approval visible alongside the merge queue. During a refresh, the card keeps the last matching review requirement or explains what it is checking.
 - Automatic review now starts for new assignments added from the Mac toolbar even when GitLab has already closed the review to-do. Existing assignments are not replayed.
 - Copy GitHub diagnostics from the organization access notice on the Mac board or in Connections. The report distinguishes a new denial from an inconclusive recheck that leaves a previous block in place.
 - On Mac, MergeTether explains when a selected GitHub organization requires SSO or a company network. Open the relevant sign-in or network settings from the notice. MergeTether checks access again when you return.
 - GitHub draft refresh reads pending reviews and their thread data independently of public comments and review history. Inconsistent draft pages get one fresh read before the Inbox shows a warning. If counts still differ, diagnostics show which list was incomplete and how many items GitHub returned.
+
 
 ## 2.2.1 - 2026-12-23
 
